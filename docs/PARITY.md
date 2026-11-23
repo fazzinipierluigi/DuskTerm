@@ -26,11 +26,11 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Multi-chord hotkeys | built-in | `tabby-core/src/services/hotkeys.service.ts:266` | 2 | todo |
 | UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | todo |
 | Community color schemes | built-in | `tabby-community-color-schemes/src/colorSchemes.ts:2` | 2 | todo |
-| Fonts and ligatures | built-in | `tabby-terminal/src/components/appearanceSettingsTab.component.pug:24` | 1 | todo |
+| Fonts and ligatures | built-in | `tabby-terminal/src/components/appearanceSettingsTab.component.pug:24` | 1 | in-progress (embedded font works, `->` and `!=` do not form ligatures) |
 | Opacity and blur | built-in | `app/lib/window.ts:117` | 2 | todo |
 | Raw config editor | built-in | `tabby-settings/src/components/settingsTab.component.pug:151` | 2 | todo |
 | Portable mode | built-in | `app/lib/portable.ts:7` | 8 | todo |
-| Native Nerd Fonts (JetBrains Mono) | new | none | 1 | todo |
+| Native Nerd Fonts (JetBrains Mono) | new | none | 1 | done |
 
 ## Modules
 

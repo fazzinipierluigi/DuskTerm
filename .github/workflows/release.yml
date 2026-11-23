@@ -53,6 +53,12 @@ jobs:
         with:
           toolchain: 1.100.0
           targets: ${{ matrix.asset == 'macos-universal' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake clang pkg-config libfontconfig-dev libfreetype6-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         shell: bash
