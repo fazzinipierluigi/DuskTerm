@@ -1,6 +1,6 @@
 //! `vte` callbacks and screen operations.
 
-use crate::cell::{Cell, SPACER, WIDE};
+use crate::cell::{COMBINING, Cell, SPACER, WIDE};
 use crate::grid::{Grid, Row};
 use crate::history::History;
 use crate::integration::{BlockMarks, decode_cwd, is_safe_link};
@@ -1018,6 +1018,27 @@ impl State {
 
 impl Perform for State {
     fn print(&mut self, c: char) {
+        // Fast path for plain ASCII over simple cells, the dominant case in bulk output.
+        if c.is_ascii()
+            && !self.pending_wrap
+            && !self.modes.insert
+            && self.charsets[self.active_charset] == Charset::Ascii
+        {
+            let (x, y, pen, link) = (self.x, self.y, self.pen, self.current_link);
+            let row = &mut self.grid.rows[y];
+            let target = &mut row.cells[x];
+            if target.flags & (WIDE | SPACER | COMBINING) == 0 {
+                *target = Cell::styled(c, pen, 0, link);
+                if x + 1 < self.grid.cols {
+                    self.x = x + 1;
+                } else {
+                    row.wide_pad = false;
+                    self.pending_wrap = self.modes.autowrap;
+                }
+                self.dirty[y] = true;
+                return;
+            }
+        }
         let c = if self.charsets[self.active_charset] == Charset::LineDrawing {
             line_drawing(c)
         } else {

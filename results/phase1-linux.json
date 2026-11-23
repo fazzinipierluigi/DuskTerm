@@ -1,0 +1,242 @@
+{
+  "evidence": "measured unless labeled",
+  "binary_bytes": 26428432,
+  "cold_start_desktop": {
+    "duskterm": {
+      "target": "duskterm",
+      "evidence": "measured",
+      "startup_ms": {
+        "n": 10,
+        "median": 233.40293400000002,
+        "p95": 661.0042040000001,
+        "min": 200.861815,
+        "max": 661.0042040000001
+      },
+      "rss_kib": {
+        "n": 10,
+        "median": 71304.0,
+        "p95": 71588.0,
+        "min": 71120.0,
+        "max": 71588.0
+      },
+      "rss_anon_kib": {
+        "n": 10,
+        "median": 20538.0,
+        "p95": 20556.0,
+        "min": 20512.0,
+        "max": 20556.0
+      },
+      "rss_file_kib": {
+        "n": 10,
+        "median": 50714.0,
+        "p95": 51004.0,
+        "min": 50540.0,
+        "max": 51004.0
+      },
+      "pss_kib": {
+        "n": 10,
+        "median": 66977.0,
+        "p95": 67294.0,
+        "min": 66825.0,
+        "max": 67294.0
+      },
+      "private_kib": {
+        "n": 10,
+        "median": 65700.0,
+        "p95": 66016.0,
+        "min": 65552.0,
+        "max": 66016.0
+      },
+      "gpu_kib": {
+        "n": 10,
+        "median": 112992.0,
+        "p95": 112992.0,
+        "min": 112992.0,
+        "max": 112992.0
+      },
+      "environment": {
+        "commit": "b3bb8d11f36a48ad9632823784cfdb37fa0a84e2",
+        "cpu": "Intel(R) Core(TM) Ultra 9 285H",
+        "kernel": "7.3.5-arch1-1",
+        "gpu_driver": "i915",
+        "session": "wayland",
+        "compositor": "GNOME",
+        "refresh_hz": "59.95",
+        "scale": "1.0"
+      }
+    },
+    "alacritty": {
+      "target": "alacritty",
+      "evidence": "measured",
+      "startup_ms": {
+        "n": 10,
+        "median": 110.577933,
+        "p95": 133.677685,
+        "min": 93.905574,
+        "max": 133.677685
+      },
+      "rss_kib": {
+        "n": 10,
+        "median": 125360.0,
+        "p95": 125592.0,
+        "min": 125128.0,
+        "max": 125592.0
+      },
+      "rss_anon_kib": {
+        "n": 10,
+        "median": 29334.0,
+        "p95": 29356.0,
+        "min": 29316.0,
+        "max": 29356.0
+      },
+      "rss_file_kib": {
+        "n": 10,
+        "median": 95378.0,
+        "p95": 95620.0,
+        "min": 95124.0,
+        "max": 95620.0
+      },
+      "pss_kib": {
+        "n": 10,
+        "median": 97778.5,
+        "p95": 98094.0,
+        "min": 96568.0,
+        "max": 98094.0
+      },
+      "private_kib": {
+        "n": 10,
+        "median": 90612.0,
+        "p95": 90912.0,
+        "min": 88812.0,
+        "max": 90912.0
+      },
+      "gpu_kib": {
+        "n": 10,
+        "median": 27826.0,
+        "p95": 28152.0,
+        "min": 27624.0,
+        "max": 28152.0
+      },
+      "environment": {
+        "commit": "b3bb8d11f36a48ad9632823784cfdb37fa0a84e2",
+        "cpu": "Intel(R) Core(TM) Ultra 9 285H",
+        "kernel": "7.3.5-arch1-1",
+        "gpu_driver": "i915",
+        "session": "wayland",
+        "compositor": "GNOME",
+        "refresh_hz": "59.95",
+        "scale": "1.0"
+      }
+    }
+  },
+  "runtime": {
+    "environment": "headless mutter, 2560x1440 at 60 Hz, scale 1.0, Intel Arc iGPU",
+    "targets": {
+      "duskterm": {
+        "idle_private_mib": {
+          "n": 10,
+          "median": 46.265625,
+          "p95": 46.59765625,
+          "min": 46.08203125,
+          "max": 46.59765625
+        },
+        "full_history_extra_private_mib": {
+          "n": 10,
+          "median": 10.66796875,
+          "p95": 11.18359375,
+          "min": 10.65234375,
+          "max": 11.18359375
+        },
+        "idle_cpu_percent": {
+          "n": 10,
+          "median": 0.25,
+          "p95": 0.5,
+          "min": 0.1,
+          "max": 0.5
+        },
+        "cat_500mb": {
+          "seconds": {
+            "n": 10,
+            "median": 5.942799241501234,
+            "p95": 6.083865374001107,
+            "min": 5.699424165000892,
+            "max": 6.083865374001107
+          },
+          "frame_gap_ms": {
+            "n": 3205,
+            "median": 16.662470000000212,
+            "p95": 18.09961199999998,
+            "min": 11.454275999999936,
+            "max": 21.556910999999673
+          }
+        },
+        "latency": {
+          "app_work_lower_bound_ms": {
+            "n": 200,
+            "median": 0.388618,
+            "p95": 0.638869,
+            "min": 0.159494,
+            "max": 0.91706
+          },
+          "input_to_next_frame_upper_bound_ms": {
+            "n": 200,
+            "median": 25.165428,
+            "p95": 33.909869,
+            "min": 16.731913,
+            "max": 34.700604
+          }
+        }
+      },
+      "alacritty": {
+        "idle_private_mib": {
+          "n": 10,
+          "median": 44.634765625,
+          "p95": 44.796875,
+          "min": 44.28125,
+          "max": 44.796875
+        },
+        "full_history_extra_private_mib": {
+          "n": 10,
+          "median": 48.490234375,
+          "p95": 48.54296875,
+          "min": 48.2734375,
+          "max": 48.54296875
+        },
+        "idle_cpu_percent": {
+          "n": 10,
+          "median": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "cat_500mb": {
+          "seconds": {
+            "n": 10,
+            "median": 5.406290100499973,
+            "p95": 5.586219980999886,
+            "min": 5.221304945000156,
+            "max": 5.586219980999886
+          }
+        }
+      }
+    }
+  },
+  "scale": {
+    "evidence": "approximated",
+    "environment": "Xvfb with lavapipe in an Arch container",
+    "scale_1.0_idle_private_mib": {
+      "n": 10,
+      "median": 111.46875,
+      "p95": 125.29296875,
+      "min": 111.19921875,
+      "max": 125.29296875
+    },
+    "scale_2.0_idle_private_mib": {
+      "n": 10,
+      "median": 126.720703125,
+      "p95": 127.3671875,
+      "min": 124.58203125,
+      "max": 127.3671875
+    }
+  }
+}

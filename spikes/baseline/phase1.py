@@ -244,6 +244,12 @@ elif MODE == "headless":
     (SCRATCH / "phase1-headless.json").write_text(json.dumps(headless()))
 elif MODE == "scale":
     (SCRATCH / "phase1-scale.json").write_text(json.dumps(scale()))
+elif MODE == "cat":
+    part = SCRATCH / "phase1-headless.json"
+    data = json.loads(part.read_text())
+    for target in ("duskterm", "alacritty"):
+        data["targets"][target]["cat_500mb"] = throughput(target)
+    part.write_text(json.dumps(data))
 elif MODE == "merge":
     merged = {"evidence": "measured unless labeled", "binary_bytes": RELEASE_BIN.stat().st_size,
               "cold_start_desktop": json.loads((SCRATCH / "phase1-desktop.json").read_text()),
