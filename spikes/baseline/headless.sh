@@ -3,7 +3,7 @@
 # Runs a command inside an isolated headless compositor with a visible virtual monitor.
 set -u
 SCRATCH=$1; shift; SOCK=dt-bench-$$
-mutter --headless --wayland --no-x11 --virtual-monitor 1920x1080 --wayland-display "$SOCK" >"$SCRATCH/mutter.log" 2>&1 &
+mutter --headless --wayland --no-x11 --virtual-monitor "${HEADLESS_MONITOR:-1920x1080}" --wayland-display "$SOCK" >"$SCRATCH/mutter.log" 2>&1 &
 M=$!
 trap 'kill $M 2>/dev/null; wait $M 2>/dev/null' EXIT
 for _ in $(seq 1 100); do [ -S "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done

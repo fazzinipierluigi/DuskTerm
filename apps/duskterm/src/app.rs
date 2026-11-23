@@ -55,7 +55,8 @@ pub fn run() -> anyhow::Result<()> {
         if let Err(error) = register_fonts(cx) {
             tracing::error!(%error, "continuing with system fonts");
         }
-        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+        let (width, height) = crate::probe::window_size().unwrap_or((1280.0, 800.0));
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {

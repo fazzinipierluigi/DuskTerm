@@ -120,6 +120,7 @@ const fn term_button(button: MouseButton) -> TermButton {
 }
 
 impl TerminalView {
+    #[allow(clippy::too_many_lines, reason = "linear wiring of one view")]
     pub fn new(command: Option<CommandSpec>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let config = TerminalConfig {
             cols: INITIAL_COLS,
@@ -180,8 +181,29 @@ impl TerminalView {
         };
         let on_painted: Rc<dyn Fn()> = {
             let bridge = bridge.clone();
-            Rc::new(move || bridge.begin_frame())
+            Rc::new(move || {
+                crate::probe::paint_start();
+                bridge.begin_frame();
+            })
         };
+        let auto_input = crate::probe::auto_input_count();
+        if auto_input > 0 {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                for _ in 0..auto_input {
+                    if this
+                        .update(cx, |view, cx| view.send_user_input(b"x".to_vec(), cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(33))
+                        .await;
+                }
+            })
+            .detach();
+        }
         let focus = cx.focus_handle();
         window.focus(&focus);
         cx.observe_window_activation(window, |view, window, cx| {
@@ -300,6 +322,7 @@ impl TerminalView {
         }
         self.selection = None;
         self.cursor_on = true;
+        crate::probe::input();
         self.write(bytes);
         cx.notify();
     }
@@ -686,6 +709,9 @@ impl Render for TerminalView {
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                if crate::probe::paint_end() {
+                    window.on_next_frame(|_, _| crate::probe::next_frame());
+                }
             },
         )
         .absolute()
