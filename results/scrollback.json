@@ -1,0 +1,47 @@
+{
+  "budget_mib_per_tab": 6,
+  "evidence": "measured",
+  "fixtures": {
+    "mixed_unicode": {
+      "alacritty_terminal_0_26": {
+        "heap_mib": 59.049471855163574,
+        "throughput_mib_s": 68.35515293619649
+      },
+      "compact": {
+        "heap_mib": 3.0379486083984375,
+        "history_lines": 10000,
+        "history_mib": 2.8516464233398438,
+        "throughput_mib_s": 52.25453225949629
+      },
+      "input_mib": 3.2710065841674805
+    },
+    "repetitive": {
+      "alacritty_terminal_0_26": {
+        "heap_mib": 48.49758434295654,
+        "throughput_mib_s": 54.897375237471394
+      },
+      "compact": {
+        "heap_mib": 0.31052112579345703,
+        "history_lines": 10000,
+        "history_mib": 0.12421894073486328,
+        "throughput_mib_s": 96.97840456992863
+      },
+      "input_mib": 1.9310455322265625
+    },
+    "varied_styled": {
+      "alacritty_terminal_0_26": {
+        "heap_mib": 48.49758434295654,
+        "throughput_mib_s": 105.60155853318385
+      },
+      "compact": {
+        "heap_mib": 2.7705001831054688,
+        "history_lines": 10000,
+        "history_mib": 2.584197998046875,
+        "throughput_mib_s": 99.49060104853194
+      },
+      "input_mib": 3.169565200805664
+    }
+  },
+  "judged_fixture": "varied_styled",
+  "scene": "10k x 200, allocator live bytes"
+}
