@@ -11,6 +11,8 @@ publish = false
 dt-core.workspace = true
 dt-term.workspace = true
 gpui.workspace = true
+swash.workspace = true
+unicode-width.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

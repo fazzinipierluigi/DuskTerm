@@ -10,7 +10,7 @@ use dt_core::mouse::{
 use dt_core::paste::prepare_paste;
 use dt_core::theme::Theme;
 use dt_pty::{CommandSpec, PtySession, SpawnConfig, detect_default_shell, inject_integration};
-use dt_render::{FONT_FAMILY, Geometry, SharedTerminal, TerminalElement};
+use dt_render::{FONT_FAMILY, Geometry, GridShaper, SharedTerminal, TerminalElement};
 use dt_term::{MouseMode, Selection, SelectionKind, TermEvent, Terminal, TerminalConfig};
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
@@ -20,7 +20,7 @@ use gpui::{
     MouseUpEvent, ParentElement, PromptLevel, Render, ScrollWheelEvent, Styled, Task, Window,
     canvas, div, font, px, rgb,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -58,6 +58,7 @@ pub struct TerminalView {
     cursor_on: bool,
     blink_task: Option<Task<()>>,
     wake_watchdog: Option<Task<()>>,
+    shaper: Rc<RefCell<GridShaper>>,
 }
 
 fn integration_dir() -> PathBuf {
@@ -239,6 +240,7 @@ impl TerminalView {
             cursor_on: true,
             blink_task: None,
             wake_watchdog: None,
+            shaper: Rc::new(RefCell::new(GridShaper::new())),
         }
     }
 
@@ -748,6 +750,7 @@ impl Render for TerminalView {
             self.geometry.clone(),
             self.on_grid.clone(),
             self.on_painted.clone(),
+            self.shaper.clone(),
         );
         let entity = cx.entity();
         let drag_view = self.is_dragging().then(|| entity.clone());

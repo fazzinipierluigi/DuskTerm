@@ -1518,8 +1518,10 @@ dependencies = [
  "dt-core",
  "dt-term",
  "gpui",
+ "swash",
  "thiserror 2.0.21",
  "tracing",
+ "unicode-width",
 ]
 
 [[package]]

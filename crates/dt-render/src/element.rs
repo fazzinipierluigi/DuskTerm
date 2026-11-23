@@ -2,15 +2,16 @@
 
 use crate::fonts::FONT_FAMILY;
 use crate::metrics::{CellMetrics, grid_size};
-use crate::snapshot::{RowMarks, RowSnapshot, TextRun as Run};
+use crate::shaping::{Face, GridShaper, PlacedGlyph};
+use crate::snapshot::{RowMarks, RowSnapshot, Segment, TextRun as Run};
 use dt_core::theme::Theme;
 use dt_term::{CursorShape, CursorState, Selection, Terminal};
 use gpui::{
-    App, Bounds, FontStyle, FontWeight, Hsla, IntoElement, Pixels, RenderOnce, Rgba, SharedString,
-    StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window, canvas, fill, font, outline,
-    point, px, rgb, size,
+    App, Bounds, FontStyle, FontWeight, GlyphId, Hsla, IntoElement, Pixels, RenderOnce, Rgba,
+    SharedString, StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window, canvas, fill, font,
+    outline, point, px, rgb, size,
 };
-use std::cell::Cell as StdCell;
+use std::cell::{Cell as StdCell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -51,6 +52,7 @@ pub struct TerminalElement {
     geometry: Rc<StdCell<Option<Geometry>>>,
     on_grid: Rc<dyn Fn(u16, u16)>,
     on_painted: Rc<dyn Fn()>,
+    shaper: Rc<RefCell<GridShaper>>,
 }
 
 impl TerminalElement {
@@ -69,6 +71,7 @@ impl TerminalElement {
         geometry: Rc<StdCell<Option<Geometry>>>,
         on_grid: Rc<dyn Fn(u16, u16)>,
         on_painted: Rc<dyn Fn()>,
+        shaper: Rc<RefCell<GridShaper>>,
     ) -> Self {
         Self {
             terminal,
@@ -80,6 +83,7 @@ impl TerminalElement {
             geometry,
             on_grid,
             on_painted,
+            shaper,
         }
     }
 }
@@ -182,6 +186,106 @@ fn text_runs(runs: &[Run]) -> Vec<TextRun> {
         .collect()
 }
 
+fn face_font(face: Face) -> gpui::Font {
+    let mut base = font(FONT_FAMILY);
+    if matches!(face, Face::Bold | Face::BoldItalic) {
+        base.weight = FontWeight::BOLD;
+    }
+    if matches!(face, Face::Italic | Face::BoldItalic) {
+        base.style = FontStyle::Italic;
+    }
+    base
+}
+
+fn paint_glyphs(
+    segment: &Segment,
+    glyphs: &[PlacedGlyph],
+    face: Face,
+    at: gpui::Point<Pixels>,
+    metrics: CellMetrics,
+    window: &mut Window,
+) {
+    let system = window.text_system();
+    let id = system.resolve_font(&face_font(face));
+    let size_px = px(metrics.font_size);
+    let ascent = f32::from(system.ascent(id, size_px));
+    let descent = f32::from(system.descent(id, size_px)).abs();
+    let baseline = f32::from(at.y) + (metrics.height - ascent - descent) / 2.0 + ascent;
+    let (mut run, mut run_end) = (0, segment.runs[0].len);
+    for glyph in glyphs {
+        let byte = glyph.byte as usize;
+        while byte >= run_end && run + 1 < segment.runs.len() {
+            run += 1;
+            run_end += segment.runs[run].len;
+        }
+        if segment.text.as_bytes().get(byte) == Some(&b' ') {
+            continue;
+        }
+        let x = f32::from(at.x) + f32::from(glyph.cell) * metrics.width + glyph.x;
+        let origin = point(px(x), px(baseline - glyph.y));
+        if let Err(error) = window.paint_glyph(
+            origin,
+            id,
+            GlyphId(u32::from(glyph.id)),
+            size_px,
+            color(segment.runs[run].fg),
+        ) {
+            tracing::warn!(%error, "failed to paint glyph");
+        }
+    }
+    let (mut start, mut cell) = (0, 0.0);
+    for run in &segment.runs {
+        let cells = segment.text[start..start + run.len].chars().count() as f32;
+        let left = f32::from(at.x) + cell * metrics.width;
+        let width = cells * metrics.width;
+        if run.underline {
+            let area = Bounds::new(
+                point(px(left), px(baseline + 2.0)),
+                size(px(width), px(1.0)),
+            );
+            window.paint_quad(fill(area, color(run.fg)));
+        }
+        if run.strike {
+            let area = Bounds::new(
+                point(px(left), px(baseline - ascent * 0.32)),
+                size(px(width), px(1.0)),
+            );
+            window.paint_quad(fill(area, color(run.fg)));
+        }
+        start += run.len;
+        cell += cells;
+    }
+}
+
+fn paint_segment(
+    segment: &Segment,
+    at: gpui::Point<Pixels>,
+    metrics: CellMetrics,
+    shaper: &mut GridShaper,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(first) = segment.runs.first() else {
+        return;
+    };
+    let face = Face::from_style(first.bold, first.italic);
+    if let Some(glyphs) = shaper.shape(face, &segment.text, metrics.font_size) {
+        paint_glyphs(segment, &glyphs, face, at, metrics, window);
+        return;
+    }
+    // Characters outside the embedded font use the system font fallback.
+    let runs = text_runs(&segment.runs);
+    let shaped = window.text_system().shape_line(
+        SharedString::from(segment.text.clone()),
+        px(metrics.font_size),
+        &runs,
+        Some(px(metrics.width)),
+    );
+    if let Err(error) = shaped.paint(at, px(metrics.height), window, cx) {
+        tracing::warn!(%error, "failed to paint terminal text");
+    }
+}
+
 fn paint_cursor(
     frame: &Frame,
     element: &TerminalElement,
@@ -239,20 +343,13 @@ fn paint(element: &TerminalElement, bounds: Bounds<Pixels>, window: &mut Window,
             window.paint_quad(fill(Bounds::new(at, area), color(run.color)));
         }
     }
+    let shaper_cell = element.shaper.clone();
+    let mut shaper = shaper_cell.borrow_mut();
     for (y, row) in frame.rows.iter().enumerate() {
         let top = y as f32 * metrics.height;
         for segment in &row.segments {
-            let runs = text_runs(&segment.runs);
-            let shaped = window.text_system().shape_line(
-                SharedString::from(segment.text.clone()),
-                px(metrics.font_size),
-                &runs,
-                Some(px(metrics.width)),
-            );
             let at = bounds.origin + point(px(f32::from(segment.col) * metrics.width), px(top));
-            if let Err(error) = shaped.paint(at, px(metrics.height), window, cx) {
-                tracing::warn!(%error, "failed to paint terminal text");
-            }
+            paint_segment(segment, at, metrics, &mut shaper, window, cx);
         }
     }
     paint_cursor(&frame, element, bounds, metrics, window);

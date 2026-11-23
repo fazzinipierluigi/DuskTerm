@@ -19,6 +19,7 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 unicode-width = "0.2"
+swash = "0.2"
 vte = "0.15"
 
 dt-core = { path = "crates/dt-core" }
