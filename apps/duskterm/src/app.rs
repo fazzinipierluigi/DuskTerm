@@ -50,6 +50,7 @@ pub fn run() -> anyhow::Result<()> {
         return Ok(());
     };
     gpu_check::check()?;
+    gpu_check::limit_vulkan_drivers();
     gpu_check::install_panic_hook();
     crate::probe::mark("gpu_check");
 
