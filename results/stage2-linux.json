@@ -1,0 +1,52 @@
+{
+  "evidence": "measured",
+  "machine": "linux reference, headless mutter",
+  "scene": "tab bar and four live panes in a nested 2x2 split, 1280x800",
+  "note": "App work is pane 1 input-to-echo plus the whole frame's render, layout and paint.",
+  "idle_memory": {
+    "rss_anon_mib": {
+      "n": 10,
+      "median": 9.38671875,
+      "p95": 9.46484375,
+      "min": 9.34765625,
+      "max": 9.46484375
+    },
+    "vmrss_mib": {
+      "n": 10,
+      "median": 122.986328125,
+      "p95": 123.30078125,
+      "min": 122.41796875,
+      "max": 123.30078125
+    }
+  },
+  "load": {
+    "cat_seconds": {
+      "n": 10,
+      "median": 7.514187902000231,
+      "p95": 7.8413336329999765,
+      "min": 7.307812796000235,
+      "max": 7.8413336329999765
+    },
+    "pane1_app_work_ms": {
+      "n": 1500,
+      "median": 1.39438,
+      "p95": 3.380051,
+      "min": 0.449979,
+      "max": 7.837444
+    },
+    "frame_gap_ms": {
+      "n": 4192,
+      "median": 16.653455999999778,
+      "p95": 18.444578000000092,
+      "min": 9.687487999999917,
+      "max": 23.70622699999967
+    },
+    "rss_anon_after_cat_mib": {
+      "n": 10,
+      "median": 10.640625,
+      "p95": 10.85546875,
+      "min": 10.58203125,
+      "max": 10.85546875
+    }
+  }
+}

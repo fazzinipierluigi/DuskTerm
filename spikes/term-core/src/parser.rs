@@ -367,6 +367,12 @@ impl Terminal {
         self.screen.resize(usize::from(cols), usize::from(rows));
     }
 
+    /// Current grid size as `(cols, rows)`.
+    #[must_use]
+    pub fn size(&self) -> (u16, u16) {
+        (self.screen.cols as u16, self.screen.rows as u16)
+    }
+
     #[must_use]
     pub fn visible_row(&self, y: u16) -> &[Cell] {
         &self.screen.grid[usize::from(y)].cells

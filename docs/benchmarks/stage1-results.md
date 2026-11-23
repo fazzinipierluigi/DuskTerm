@@ -53,3 +53,9 @@ The spike also gained per-frame wake coalescing, which bounds UI wakeups during 
   comparable. The desktop value, 210-239 ms, still misses the 150 ms budget.
 - The `cat` time here (7.74 s) has no Alacritty run in the same compositor, so no ratio is claimed.
 - Without Vulkan, GPUI panics on Linux with `Unable to init GPU context: NoSupportedDeviceFound`.
+
+## GPUI without a hardware GPU
+
+- **Linux, software Vulkan (lavapipe, Mesa 26.3.1):** GPUI starts and renders. App work median 1.29 ms, p95 2.27 ms. `measured`.
+- **Linux, no Vulkan driver at all:** panic at startup. The product must catch this and show a clear error.
+- **Windows:** the D3D11 renderer walks every DXGI adapter and takes the first that supports feature level 10.1 or later. WARP should therefore qualify when no hardware adapter does, but this comes from reading the source and is `unverified` until run.

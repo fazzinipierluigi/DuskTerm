@@ -116,16 +116,28 @@ pub struct PtySession {
 impl PtySession {
     /// Spawns `$DT_SPIKE_CMD` through `sh -c`, or the user's shell.
     pub fn spawn(cols: u16, rows: u16, notify: impl Fn() + Send + 'static) -> Result<Self, String> {
+        Self::spawn_script(cols, rows, std::env::var("DT_SPIKE_CMD").ok(), true, notify)
+    }
+
+    /// Spawns `script` through `sh -c`, or the user's shell. Only a session with
+    /// `echo_probe` attributes its output to the pending probe input.
+    pub fn spawn_script(
+        cols: u16,
+        rows: u16,
+        script: Option<String>,
+        echo_probe: bool,
+        notify: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
         let pty = native_pty_system()
             .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
             .map_err(|error| error.to_string())?;
-        let mut command = match std::env::var("DT_SPIKE_CMD") {
-            Ok(script) => {
+        let mut command = match script {
+            Some(script) => {
                 let mut command = CommandBuilder::new("sh");
                 command.args(["-c", &script]);
                 command
             }
-            Err(_) => CommandBuilder::new(std::env::var("SHELL").unwrap_or_else(|_| "sh".into())),
+            None => CommandBuilder::new(std::env::var("SHELL").unwrap_or_else(|_| "sh".into())),
         };
         command.env("TERM", "xterm-256color");
         if let Ok(dir) = std::env::current_dir() {
@@ -151,7 +163,9 @@ impl PtySession {
                     if let Ok(mut term) = shared.lock() {
                         term.feed(&buffer[..count]);
                     }
-                    probe_echo();
+                    if echo_probe {
+                        probe_echo();
+                    }
                     seen.store(true, Ordering::Relaxed);
                     if !flag.swap(true, Ordering::AcqRel) {
                         notify();
