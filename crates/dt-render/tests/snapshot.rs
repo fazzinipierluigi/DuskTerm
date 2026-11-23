@@ -119,3 +119,23 @@ fn ligature_runs_are_not_split_inside_same_style() {
     assert_eq!(row.segments[0].text, "a -> b != c");
     assert_eq!(row.segments[0].runs.len(), 1);
 }
+
+#[test]
+fn font_change_starts_new_segment() {
+    let row = snapshot(
+        "\x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m x",
+        RowMarks::default(),
+    );
+    let parts: Vec<_> = row
+        .segments
+        .iter()
+        .map(|s| (s.col, s.text.as_str()))
+        .collect();
+    assert_eq!(parts, [(0, "bold"), (4, " "), (5, "italic"), (11, " x")]);
+    assert!(row.segments.iter().all(|segment| {
+        segment
+            .runs
+            .windows(2)
+            .all(|pair| (pair[0].bold, pair[0].italic) == (pair[1].bold, pair[1].italic))
+    }));
+}

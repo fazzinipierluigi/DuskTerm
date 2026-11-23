@@ -177,6 +177,14 @@ impl RowSnapshot {
                 row.segments.push(alone);
                 continue;
             }
+            // GPUI shapes a line with one font, so every font change needs its own segment.
+            if current
+                .as_ref()
+                .and_then(|segment| segment.runs.last())
+                .is_some_and(|last| (last.bold, last.italic) != (run.bold, run.italic))
+            {
+                row.segments.extend(current.take());
+            }
             let segment = current.get_or_insert_with(|| Segment {
                 col: x,
                 ..Segment::default()
