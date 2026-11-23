@@ -1,0 +1,21 @@
+[package]
+name = "spike-font"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+raw = []
+compressed = ["dep:ruzstd"]
+
+[dependencies]
+swash = "0.2"
+cosmic-text = "0.15"
+ruzstd = { version = "0.8", optional = true }
+serde_json = "1"
+
+[profile.release]
+strip = true
+lto = "thin"

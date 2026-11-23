@@ -1,0 +1,154 @@
+{
+  "evidence": "measured",
+  "font": "JetBrainsMonoNerdFontMono v3.5.1, four styles",
+  "baseline_binary_bytes": 322248,
+  "strategies": {
+    "raw": {
+      "binary_bytes": 11942504,
+      "styles_1": {
+        "first_glyph_us": {
+          "n": 10,
+          "median": 69.5,
+          "p95": 104,
+          "max": 104
+        },
+        "all_glyphs_us": {
+          "n": 10,
+          "median": 459.5,
+          "p95": 511,
+          "max": 511
+        },
+        "rss_delta_kib": {
+          "n": 10,
+          "median": 1322.0,
+          "p95": 1424,
+          "max": 1424
+        },
+        "anon_delta_kib": {
+          "n": 10,
+          "median": 76.0,
+          "p95": 80,
+          "max": 80
+        }
+      },
+      "styles_4": {
+        "first_glyph_us": {
+          "n": 10,
+          "median": 76.5,
+          "p95": 92,
+          "max": 92
+        },
+        "all_glyphs_us": {
+          "n": 10,
+          "median": 1695.0,
+          "p95": 1741,
+          "max": 1741
+        },
+        "rss_delta_kib": {
+          "n": 10,
+          "median": 2802.0,
+          "p95": 2948,
+          "max": 2948
+        },
+        "anon_delta_kib": {
+          "n": 10,
+          "median": 112.0,
+          "p95": 112,
+          "max": 112
+        }
+      }
+    },
+    "compressed": {
+      "binary_bytes": 6941200,
+      "styles_1": {
+        "first_glyph_us": {
+          "n": 10,
+          "median": 14159.5,
+          "p95": 14925,
+          "max": 14925
+        },
+        "all_glyphs_us": {
+          "n": 10,
+          "median": 14541.0,
+          "p95": 15306,
+          "max": 15306
+        },
+        "rss_delta_kib": {
+          "n": 10,
+          "median": 8772.0,
+          "p95": 8844,
+          "max": 8844
+        },
+        "anon_delta_kib": {
+          "n": 10,
+          "median": 6724.0,
+          "p95": 6728,
+          "max": 6728
+        }
+      },
+      "styles_4": {
+        "first_glyph_us": {
+          "n": 10,
+          "median": 60047.0,
+          "p95": 64568,
+          "max": 64568
+        },
+        "all_glyphs_us": {
+          "n": 10,
+          "median": 61781.5,
+          "p95": 65803,
+          "max": 65803
+        },
+        "rss_delta_kib": {
+          "n": 10,
+          "median": 28620.0,
+          "p95": 30188,
+          "max": 30188
+        },
+        "anon_delta_kib": {
+          "n": 10,
+          "median": 22764.0,
+          "p95": 24360,
+          "max": 24360
+        }
+      }
+    }
+  },
+  "shaping": {
+    "cell_width_px": 9.600000381469727,
+    "cjk_fallback": "unverified: no CJK font installed",
+    "emoji_fallback": true,
+    "evidence": "measured",
+    "ligature_samples": [
+      "->",
+      "!=",
+      "==",
+      "=>",
+      "<=",
+      "&&"
+    ],
+    "ligatures_cosmic_text_buffer": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ligatures_swash": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "nerd_icons_checked": [
+      "U+F0E7",
+      "U+E0B0",
+      "U+F07B",
+      "U+E725"
+    ],
+    "nerd_icons_single_cell": true
+  }
+}
