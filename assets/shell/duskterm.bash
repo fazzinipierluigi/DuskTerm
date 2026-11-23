@@ -37,7 +37,10 @@ if [[ $- == *i* && -z "${__DUSKTERM_LOADED:-}" ]]; then
     if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
         PROMPT_COMMAND=(__dt_before_prompt "${PROMPT_COMMAND[@]}" __dt_after_prompt)
     else
-        PROMPT_COMMAND="__dt_before_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}; __dt_after_prompt"
+        __dt_user_command=${PROMPT_COMMAND:-}
+        while [[ $__dt_user_command == *[[:space:]\;] ]]; do __dt_user_command=${__dt_user_command%?}; done
+        PROMPT_COMMAND="__dt_before_prompt${__dt_user_command:+; $__dt_user_command}; __dt_after_prompt"
+        unset __dt_user_command
     fi
     PS0=${PS0:-}$'\e]133;C\a'
 fi

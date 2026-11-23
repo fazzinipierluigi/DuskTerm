@@ -15,10 +15,10 @@ use dt_term::{MouseMode, Selection, SelectionKind, TermEvent, Terminal, Terminal
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    ClipboardItem, Context, ElementInputHandler, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, PromptLevel, Render, ScrollWheelEvent, Styled, Task, Window, canvas, div, font,
-    px, rgb,
+    ClipboardItem, Context, DispatchPhase, ElementInputHandler, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PromptLevel, Render, ScrollWheelEvent, Styled, Task, Window,
+    canvas, div, font, px, rgb,
 };
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -32,6 +32,7 @@ const INITIAL_COLS: u16 = 120;
 const INITIAL_ROWS: u16 = 36;
 const BLINK_INTERVAL: Duration = Duration::from_millis(530);
 const NOTIFY_MIN_COMMAND: Duration = Duration::from_secs(10);
+const WAKE_WATCHDOG: Duration = Duration::from_millis(250);
 const COPY_ON_SELECT: bool = false;
 const RIGHT_CLICK_PASTE: bool = false;
 
@@ -56,6 +57,7 @@ pub struct TerminalView {
     exit: Option<Option<i32>>,
     cursor_on: bool,
     blink_task: Option<Task<()>>,
+    wake_watchdog: Option<Task<()>>,
 }
 
 fn integration_dir() -> PathBuf {
@@ -233,16 +235,36 @@ impl TerminalView {
             exit: None,
             cursor_on: true,
             blink_task: None,
+            wake_watchdog: None,
         }
     }
 
     fn on_wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let activity = self.activity.on_output(Instant::now());
+        self.drain_terminal(activity, window, cx);
+        if self.wake_watchdog.is_none() {
+            self.wake_watchdog = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(WAKE_WATCHDOG).await;
+                let _ = this.update_in(cx, |view, window, cx| {
+                    view.wake_watchdog = None;
+                    view.bridge.watchdog_tick();
+                    view.drain_terminal(None, window, cx);
+                });
+            }));
+        }
+    }
+
+    fn drain_terminal(
+        &mut self,
+        activity: Option<Notification>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let events = self
             .terminal
             .lock()
             .map_or_default(|mut term| term.take_events());
-        let mut notes = Vec::new();
-        notes.extend(self.activity.on_output(Instant::now()));
+        let mut notes: Vec<Notification> = activity.into_iter().collect();
         for event in events {
             match event {
                 TermEvent::Title(title) => {
@@ -426,14 +448,14 @@ impl TerminalView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app_shortcut(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.exit.is_some() || self.start_error.is_some() {
             if event.keystroke.key == "enter" {
                 window.remove_window();
             }
-            cx.stop_propagation();
-            return;
-        }
-        if self.app_shortcut(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -457,6 +479,9 @@ impl TerminalView {
     }
 
     fn report_mouse(&self, input: &MouseInput) -> bool {
+        if self.exit.is_some() {
+            return false;
+        }
         let Ok(term) = self.terminal.lock() else {
             return false;
         };
@@ -504,6 +529,7 @@ impl TerminalView {
             };
             if self.report_mouse(&input) {
                 self.pressed = Some(button);
+                cx.notify();
                 return;
             }
         }
@@ -531,6 +557,18 @@ impl TerminalView {
     }
 
     fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // While dragging, the window-level listener handles motion, also outside the window.
+        if !self.selecting && self.pressed.is_none() {
+            self.handle_mouse_move(event, window, cx);
+        }
+    }
+
+    fn handle_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
         _window: &mut Window,
@@ -577,6 +615,7 @@ impl TerminalView {
                 mods: mods(event.modifiers),
             };
             let _ = self.report_mouse(&input);
+            cx.notify();
             return;
         }
         if self.selecting {
@@ -652,6 +691,10 @@ impl TerminalView {
         self.scroll_lines(lines, cx);
     }
 
+    const fn is_dragging(&self) -> bool {
+        self.selecting || self.pressed.is_some()
+    }
+
     fn banner(&self) -> Option<String> {
         if let Some(error) = &self.start_error {
             return Some(format!(
@@ -704,11 +747,25 @@ impl Render for TerminalView {
             self.on_painted.clone(),
         );
         let entity = cx.entity();
+        let drag_view = self.is_dragging().then(|| entity.clone());
         let focus = self.focus.clone();
         let input = canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                if let Some(view) = drag_view {
+                    let moved = view.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture {
+                            moved.update(cx, |view, cx| view.handle_mouse_move(event, window, cx));
+                        }
+                    });
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture {
+                            view.update(cx, |view, cx| view.on_mouse_up(event, window, cx));
+                        }
+                    });
+                }
                 if crate::probe::paint_end() {
                     window.on_next_frame(|_, _| crate::probe::next_frame());
                 }

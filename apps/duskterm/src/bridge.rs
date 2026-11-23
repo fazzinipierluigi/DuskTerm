@@ -49,6 +49,11 @@ impl TerminalBridge {
         self.wake_pending.store(false, Ordering::Release);
     }
 
+    /// Rearms the wake when no frame is being drawn, for example while the window is hidden.
+    pub fn watchdog_tick(&self) {
+        self.wake_pending.store(false, Ordering::Release);
+    }
+
     /// The child's exit status once it has ended.
     pub fn exit_status(&self) -> Option<Option<i32>> {
         self.exit.lock().ok().and_then(|exit| *exit)

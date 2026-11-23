@@ -62,3 +62,14 @@ fn bridge_reports_child_exit() {
     assert_eq!(bridge.exit_status(), Some(Some(3)));
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn bridge_watchdog_rearms_wake_without_a_frame() {
+    let (bridge, wakes) = bridge();
+    bridge.output(b"a");
+    bridge.output(b"b");
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    bridge.watchdog_tick();
+    bridge.output(b"c");
+    assert_eq!(wakes.load(Ordering::SeqCst), 2);
+}

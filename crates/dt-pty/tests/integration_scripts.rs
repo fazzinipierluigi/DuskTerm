@@ -168,3 +168,22 @@ fn unknown_shell_is_unchanged() {
         with_args
     );
 }
+
+#[test]
+fn bash_prompt_command_with_trailing_semicolon_works() {
+    if !has("bash") {
+        return;
+    }
+    let base = temp("semicolon");
+    std::fs::write(
+        base.join("home/.bashrc"),
+        "unset PROMPT_COMMAND\nPROMPT_COMMAND=\"true; \"\n",
+    )
+    .unwrap();
+    let (session, recorder) = start("bash", &base);
+    assert!(recorder.wait("\x1b]133;A"), "no prompt mark");
+    session.write(b"false\r".to_vec());
+    assert!(recorder.wait("\x1b]133;D;1"), "no exit mark");
+    assert!(!String::from_utf8_lossy(&recorder.output.lock().unwrap()).contains("syntax error"));
+    let _ = session.shutdown();
+}

@@ -89,6 +89,10 @@ fn build_command(config: &SpawnConfig) -> CommandBuilder {
     }
     if let Some(cwd) = &config.cwd {
         command.cwd(cwd);
+    } else if let Ok(current) = std::env::current_dir().map(PathBuf::into_os_string)
+        && current != "/"
+    {
+        command.cwd(current);
     } else if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
     {
         command.cwd(home);

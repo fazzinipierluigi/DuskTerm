@@ -25,3 +25,16 @@ fn multiline_paste_needs_confirmation() {
 fn unbracketed_paste_uses_cr() {
     assert_eq!(prepare_paste("a\nb\r\nc\rd", false).bytes, b"a\rb\rc\rd");
 }
+
+#[test]
+fn paste_strips_control_bytes() {
+    assert_eq!(
+        prepare_paste("touch PWNED\x0f", false).bytes,
+        b"touch PWNED"
+    );
+    assert_eq!(
+        prepare_paste("a\x1bb\u{9b}c\x03d\x7fe", false).bytes,
+        b"abcde"
+    );
+    assert_eq!(prepare_paste("a\tb", false).bytes, b"a\tb");
+}

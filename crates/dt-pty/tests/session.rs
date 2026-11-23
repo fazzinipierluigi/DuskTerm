@@ -176,3 +176,14 @@ fn shell_exit_reports_once() {
     assert!(session.shutdown());
     assert_eq!(recorder.exits.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn default_cwd_is_the_launch_directory() {
+    let recorder = Arc::new(Recorder::default());
+    let session =
+        PtySession::spawn(shell("pwd; echo done-pwd; sleep 5"), recorder.clone()).unwrap();
+    assert!(recorder.wait_output("done-pwd"));
+    let expected = std::env::current_dir().unwrap().canonicalize().unwrap();
+    assert!(recorder.wait_output(expected.to_str().unwrap()));
+    assert!(session.shutdown());
+}

@@ -77,7 +77,7 @@ impl Terminal {
                     }
                     None => index = bytes.len(),
                 },
-                OscGuard::Escape => {
+                OscGuard::Escape | OscGuard::OscEscape => {
                     self.guard = match bytes[index] {
                         b']' => OscGuard::Osc(0),
                         0x1b => OscGuard::Escape,
@@ -108,14 +108,6 @@ impl Terminal {
                         index += 1;
                     }
                 },
-                OscGuard::OscEscape => {
-                    self.guard = if bytes[index] == b']' {
-                        OscGuard::Osc(0)
-                    } else {
-                        OscGuard::Ground
-                    };
-                    index += 1;
-                }
             }
         }
         self.parser.advance(&mut self.state, &bytes[start..]);

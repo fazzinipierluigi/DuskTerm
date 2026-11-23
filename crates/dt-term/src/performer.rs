@@ -752,7 +752,8 @@ impl State {
         match mode {
             5 => self.reply(b"\x1b[0n"),
             6 => {
-                let row = self.y + 1 - if self.modes.origin { self.top } else { 0 };
+                let base = if self.modes.origin { self.top } else { 0 };
+                let row = (self.y + 1).saturating_sub(base).max(1);
                 let text = if private {
                     format!("\x1b[?{row};{}R", self.x + 1)
                 } else {
@@ -1018,6 +1019,9 @@ impl State {
 
 impl Perform for State {
     fn print(&mut self, c: char) {
+        if c == '\x7f' {
+            return;
+        }
         // Fast path for plain ASCII over simple cells, the dominant case in bulk output.
         if c.is_ascii()
             && !self.pending_wrap

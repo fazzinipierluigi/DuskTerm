@@ -189,3 +189,12 @@ fn reflow_peak_is_bounded() {
         .unwrap();
     assert!(peak <= 8 * 1024, "reflow added {peak} KiB at peak");
 }
+
+#[test]
+fn reflow_keeps_cursor_on_its_logical_line() {
+    let mut t = term(10, 4, 100);
+    t.feed(b"aaaaaaaaaa\r\nbbbbbbbbbb\r\ncccccccccc\r\ndddddddddd\x1b[1;3H");
+    t.resize(5, 4);
+    t.feed(b"X");
+    assert_eq!(t.logical_lines()[0], "aaXaaaaaaa");
+}

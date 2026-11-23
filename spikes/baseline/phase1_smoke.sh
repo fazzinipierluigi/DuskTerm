@@ -2,8 +2,6 @@
 # Drives the real binary with real key events on Xvfb and software Vulkan.
 # Usage: docker run --rm -v <binary>:/usr/local/bin/duskterm:ro -v <script>:/smoke.sh:ro -v <out>:/out archlinux:latest bash /smoke.sh
 set -u
-pacman -Syu --noconfirm --needed xorg-server-xvfb xdotool imagemagick openbox vim less htop tmux vulkan-swrast vulkan-icd-loader \
-    libxkbcommon-x11 libxcb xcb-util-cursor fontconfig ttf-dejavu noto-fonts-cjk noto-fonts-emoji wayland >/out/pacman.log 2>&1 || { echo "pacman failed"; exit 2; }
 export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=/tmp/run
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"; unset WAYLAND_DISPLAY
 Xvfb :99 -screen 0 1280x800x24 >/out/xvfb.log 2>&1 &

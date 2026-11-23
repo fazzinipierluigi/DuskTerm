@@ -25,7 +25,10 @@ fn strip_markers(text: &str) -> String {
 /// Sanitizes pasted text and normalizes line endings to carriage returns.
 #[must_use]
 pub fn prepare_paste(text: &str, bracketed: bool) -> PreparedPaste {
-    let clean = strip_markers(text);
+    let clean: String = strip_markers(text)
+        .chars()
+        .filter(|ch| !ch.is_control() || matches!(ch, '\t' | '\n' | '\r'))
+        .collect();
     let normalized = clean.replace("\r\n", "\r").replace('\n', "\r");
     let body = normalized.strip_suffix('\r').unwrap_or(&normalized);
     let needs_confirmation = body.contains('\r') || (!bracketed && normalized.contains('\r'));

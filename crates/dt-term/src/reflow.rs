@@ -41,6 +41,14 @@ impl Rewrap {
             self.tail.push_back(row);
             self.emitted += 1;
             while self.tail.len() > self.height {
+                // Never evict the cursor row. Rows that no longer fit below it are dropped.
+                if self.cursor.is_some_and(|(row, _, _)| row == self.evicted) {
+                    self.tail.pop_back();
+                    if let Some(last) = self.tail.back_mut() {
+                        last.wrapped = false;
+                    }
+                    break;
+                }
                 if let Some(oldest) = self.tail.pop_front() {
                     self.history.push(&oldest);
                     self.evicted += 1;

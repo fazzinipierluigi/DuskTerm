@@ -215,3 +215,29 @@ fn huge_osc_is_bounded() {
     }
     assert_eq!(t.line_text(0), "ok");
 }
+
+#[test]
+fn double_escape_cannot_bypass_osc_cap() {
+    let mut t = term(10, 2);
+    let mut data = b"\x1b]0;x\x1b\x1b]0;".to_vec();
+    data.extend(std::iter::repeat_n(b'A', 64 * 1024));
+    t.feed(&data);
+    assert_eq!(t.osc_buffered_bytes(), 8 * 1024);
+}
+
+#[test]
+fn dsr_after_origin_restore_does_not_underflow() {
+    let mut t = term(20, 24);
+    feed(&mut t, "\x1b[?6h\x1b[5;10r\x1b7\x1b[12;20r\x1b8\x1b[6n");
+    let reply = String::from_utf8(t.take_replies()).unwrap();
+    assert!(reply.len() < 12, "{reply:?}");
+}
+
+#[test]
+fn del_is_not_printed() {
+    let mut t = term(10, 2);
+    feed(&mut t, "a\x7fb");
+    assert_eq!(t.line_text(0), "ab");
+    assert_eq!(t.cursor().x, 2);
+    assert!(!t.row(0)[0].has_combining());
+}
