@@ -9,9 +9,23 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("bench") => bench(args),
+        Some("win-bundle") => win_bundle(args),
         Some(command) => bail!("unknown xtask command: {command}"),
         None => bail!("usage: cargo xtask <command>"),
     }
+}
+
+fn win_bundle(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let mut out = PathBuf::from("dist/duskterm-phase0-windows.zip");
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--out" => out = PathBuf::from(args.next().context("--out needs a value")?),
+            _ => bail!("unknown win-bundle flag: {flag}"),
+        }
+    }
+    let names = xtask::bundle::build_bundle(&std::env::current_dir()?, &out)?;
+    println!("{}: {} files", out.display(), names.len());
+    Ok(())
 }
 
 fn bench(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {

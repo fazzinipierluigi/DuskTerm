@@ -133,10 +133,17 @@ impl PtySession {
             .map_err(|error| error.to_string())?;
         let mut command = match script {
             Some(script) => {
-                let mut command = CommandBuilder::new("sh");
-                command.args(["-c", &script]);
+                #[cfg(windows)]
+                let (shell, flag) = ("cmd.exe", "/C");
+                #[cfg(not(windows))]
+                let (shell, flag) = ("sh", "-c");
+                let mut command = CommandBuilder::new(shell);
+                command.args([flag, &script]);
                 command
             }
+            #[cfg(windows)]
+            None => CommandBuilder::new(std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())),
+            #[cfg(not(windows))]
             None => CommandBuilder::new(std::env::var("SHELL").unwrap_or_else(|_| "sh".into())),
         };
         command.env("TERM", "xterm-256color");
