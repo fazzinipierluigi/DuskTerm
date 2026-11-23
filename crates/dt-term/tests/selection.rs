@@ -1,5 +1,5 @@
 //! Selection and text extraction.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use dt_term::{Selection, SelectionKind, Terminal, TerminalConfig};
 

@@ -9,7 +9,6 @@ publish = false
 
 [dependencies]
 lz4_flex.workspace = true
-thiserror.workspace = true
 tracing.workspace = true
 unicode-width.workspace = true
 vte.workspace = true

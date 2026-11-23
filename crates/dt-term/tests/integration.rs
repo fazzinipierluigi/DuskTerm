@@ -1,5 +1,5 @@
 //! Shell integration, hyperlinks and untrusted OSC input.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use dt_term::{TermEvent, Terminal, TerminalConfig};
 
