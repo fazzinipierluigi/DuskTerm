@@ -124,6 +124,7 @@ const fn term_button(button: MouseButton) -> TermButton {
 impl TerminalView {
     #[allow(clippy::too_many_lines, reason = "linear wiring of one view")]
     pub fn new(command: Option<CommandSpec>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::probe::mark("view_new");
         let config = TerminalConfig {
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
@@ -145,6 +146,7 @@ impl TerminalView {
             Ok(session) => (Some(Arc::new(session)), None),
             Err(error) => (None, Some(error.to_string())),
         };
+        crate::probe::mark("pty_spawned");
         if let Some(session) = &session {
             let weak = Arc::downgrade(session);
             bridge.set_reply_writer(move |bytes| {
@@ -184,6 +186,7 @@ impl TerminalView {
         let on_painted: Rc<dyn Fn()> = {
             let bridge = bridge.clone();
             Rc::new(move || {
+                crate::probe::mark("first_paint_start");
                 crate::probe::paint_start();
                 bridge.begin_frame();
             })
@@ -766,6 +769,7 @@ impl Render for TerminalView {
                         }
                     });
                 }
+                crate::probe::mark("first_paint_end");
                 if crate::probe::paint_end() {
                     window.on_next_frame(|_, _| crate::probe::next_frame());
                 }

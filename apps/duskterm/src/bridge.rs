@@ -88,6 +88,7 @@ impl PtySink for TerminalBridge {
             }
             Err(_) => Vec::new(),
         };
+        crate::probe::mark("first_pty_output");
         crate::probe::output_seen();
         self.send_replies(replies);
         self.request_wake();

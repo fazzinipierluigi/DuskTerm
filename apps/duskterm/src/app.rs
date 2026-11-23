@@ -39,6 +39,7 @@ fn parse_args(
 /// # Errors
 /// Returns an error for invalid arguments or when no graphics driver is available.
 pub fn run() -> anyhow::Result<()> {
+    crate::probe::mark("main");
     let filter = tracing_subscriber::EnvFilter::try_from_env("DUSKTERM_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     tracing_subscriber::fmt()
@@ -50,11 +51,14 @@ pub fn run() -> anyhow::Result<()> {
     };
     gpu_check::check()?;
     gpu_check::install_panic_hook();
+    crate::probe::mark("gpu_check");
 
     Application::new().run(move |cx: &mut App| {
+        crate::probe::mark("app_ready");
         if let Err(error) = register_fonts(cx) {
             tracing::error!(%error, "continuing with system fonts");
         }
+        crate::probe::mark("fonts_registered");
         let (width, height) = crate::probe::window_size().unwrap_or((1280.0, 800.0));
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
@@ -75,6 +79,7 @@ pub fn run() -> anyhow::Result<()> {
             cx.quit();
             return;
         }
+        crate::probe::mark("window_opened");
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();

@@ -125,6 +125,24 @@ mod enabled {
         }
     }
 
+    /// Appends a named startup phase to `$DT_PROBE_MARKS`, once per name.
+    pub fn mark(name: &'static str) {
+        static START: OnceLock<Instant> = OnceLock::new();
+        static SEEN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+        let start = *START.get_or_init(Instant::now);
+        let Some(path) = std::env::var_os("DT_PROBE_MARKS") else {
+            return;
+        };
+        let Ok(mut seen) = SEEN.lock() else { return };
+        if seen.contains(&name) {
+            return;
+        }
+        seen.push(name);
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{name} {:.3}", start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
     pub fn auto_input_count() -> usize {
         std::env::var("DT_PROBE_AUTO_INPUT")
             .ok()
@@ -141,7 +159,7 @@ mod enabled {
 
 #[cfg(feature = "bench-probe")]
 pub(crate) use enabled::{
-    auto_input_count, input, next_frame, output_seen, paint_end, paint_start, window_size,
+    auto_input_count, input, mark, next_frame, output_seen, paint_end, paint_start, window_size,
 };
 
 #[cfg(not(feature = "bench-probe"))]
@@ -159,6 +177,8 @@ mod disabled {
     #[inline]
     pub const fn next_frame() {}
     #[inline]
+    pub const fn mark(_name: &'static str) {}
+    #[inline]
     pub const fn auto_input_count() -> usize {
         0
     }
@@ -170,5 +190,5 @@ mod disabled {
 
 #[cfg(not(feature = "bench-probe"))]
 pub(crate) use disabled::{
-    auto_input_count, input, next_frame, output_seen, paint_end, paint_start, window_size,
+    auto_input_count, input, mark, next_frame, output_seen, paint_end, paint_start, window_size,
 };
