@@ -1,6 +1,6 @@
 # ADR 0002: Terminal core and rendering
 
-Status: **Proposed.** The custom grid and JetBrains Mono choices were made by the owner. Date: 2026-11-23.
+Status: **Accepted by the owner on 2026-11-23.** Date: 2026-11-23.
 
 ## Context
 
@@ -42,7 +42,7 @@ Nerd icons occupy one cell. Emoji fallback works. `swash` shapes all tested liga
 - Grid semantics, reflow, selection, search and VT compatibility become our test burden.
 - `vttest` and `esctest` have not run against the spike.
 - **History is capped in rows.** Narrowing a full history evicts the oldest rows, and widening cannot
-  restore them. With room in history, resize keeps every line. The owner must confirm this behavior.
+  restore them. With room in history, resize keeps every line. The owner accepted this behavior.
 - **The spike's reflow is not product-ready.** A review measured 86-113 ms and a transient 156 MiB of heap
   to resize a full 10k × 200 history. Phase 1 needs streaming or lazy reflow, with peak memory measured.
 - **The spike does not preserve the cursor through reflow.** Phase 1 must track it.

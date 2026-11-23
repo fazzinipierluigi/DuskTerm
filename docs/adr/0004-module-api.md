@@ -1,6 +1,6 @@
 # ADR 0004: Module API
 
-Status: **Proposed.** Date: 2026-11-23.
+Status: **Accepted by the owner on 2026-11-23.** Date: 2026-11-23.
 
 ## Context
 

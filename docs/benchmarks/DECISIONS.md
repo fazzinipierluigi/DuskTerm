@@ -19,10 +19,10 @@ Each line states the decision, the reason, and the cost if it is wrong.
 - **Task 10:** upgraded xtask zip from 2 to 9 instead of ignoring RUSTSEC advisories — security advisories must not be waived — none.
 - **Task 10:** Phase 0 release builds tar.gz and zip only; AppImage, deb, rpm, dmg, MSI and code signing stay in Phase 8 — no product binary exists yet — release.yml must be extended before the first real release.
 - **Task 10:** performance regression gate covers the binary budget only — no product runtime exists to baseline — Phase 1 must add the RSS, startup and latency gates.
-- **Final:** row-capped history stays pending owner decision — it matches common terminal behavior but contradicts the plan's strict wording — wrong choice loses old lines on narrow resize.
+- **Final:** the owner approved row-capped history on 2026-11-23. Narrowing a full history may evict the oldest rows.
 - **Final:** reflow cost and cursor tracking deferred to the Phase 1 grid and recorded in ADR 0002 — spike code is throwaway — Phase 1 must not copy it.
 - **Final:** results are not rerun for provenance; PROVENANCE.md records them and scale 2.0 stays unverified — rerunning does not change decisions now — budgets cannot be signed off yet.
-- **Final:** old commit 4a74470 still contains a home-relative path — rewriting history needs owner approval — must be fixed before the repository goes public.
+- **Final:** history was rewritten with owner approval on 2026-11-23 to remove local paths. Earlier commit hashes no longer exist.
 
 ## Deferred minor review findings
 

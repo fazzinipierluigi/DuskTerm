@@ -1,6 +1,6 @@
 # ADR 0001: GUI framework
 
-Status: **Proposed.** The owner selected GPUI for Stage 2 on 2026-11-23. Final approval of this ADR is pending. Date: 2026-11-23.
+Status: **Accepted by the owner on 2026-11-23.** Date: 2026-11-23.
 
 ## Context
 
@@ -30,12 +30,12 @@ GPUI Stage 2, four live panes with 500 MB `cat` in an isolated compositor:
 
 ## Decision
 
-Proposed: use **GPUI** with Apache-2.0 crates only. iced is no longer developed, by owner decision.
+Use **GPUI** with Apache-2.0 crates only. iced is no longer developed, by owner decision.
 
 ## Consequences
 
 - Lowest anonymous memory of the tested options, and smooth multi-pane rendering under load.
-- The 35 MB budget is unmet under `VmRSS`, and cold start misses 150 ms. Both remain open in `docs/RISKS.md`.
+- The budget now counts private memory. Cold start misses 150 ms and must be profiled in Phase 1.
 - With no Vulkan driver, GPUI panics on Linux. The product must fail clearly. Lavapipe started in 10 of 10 runs.
 - GPUI has no accessibility layer, layer-shell or global hotkey support.
 - Windows builds require a Windows host. Windows, WARP, IME and macOS remain `unverified`.

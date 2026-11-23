@@ -1,6 +1,6 @@
 # ADR 0003: WASM plugin runtime
 
-Status: **Proposed.** The owner confirmed that third-party plugins stay in scope. Date: 2026-11-23.
+Status: **Accepted by the owner on 2026-11-23.** Third-party plugins stay in scope. Date: 2026-11-23.
 
 ## Context
 

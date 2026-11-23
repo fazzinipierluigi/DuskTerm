@@ -2,15 +2,12 @@
 
 Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/PLAN.md`.
 
-## Owner decisions
+## Owner decisions (2026-11-23)
 
-1. **Name conflict.** `dusk-song/duskterm` is an active Rust SSH terminal with 16 releases. Decide
-   whether to keep or change the name before creating the public repository. See `docs/NAME-CHECK.md`.
-2. **RAM budget definition.** GPUI measures 120.0 MiB `VmRSS`, 9.1 MiB anonymous RSS and 110.3 MiB GPU
-   memory. The 35 MB budget is unmet under `VmRSS` and met under anonymous RSS. Recommendation: gate
-   `Private_Clean + Private_Dirty` at 35 MB and set a separate GPU budget after a real glyph atlas exists.
-3. **Cold start.** GPUI measures 210 ms on the desktop against a 150 ms budget. Recommendation: keep
-   the budget and profile startup in Phase 1. Ask to change it only if profiling shows a framework floor.
+1. **Name:** keep DuskTerm despite the active project `dusk-song/duskterm`. The collision risk is accepted.
+2. **RAM:** count private memory only. 35 MB is the target and may be raised after evaluation.
+3. **Scrollback:** a row cap is accepted.
+4. **Open budget:** cold start is 210 ms against 150 ms. Profile it in Phase 1.
 
 ## Technical risks
 
@@ -18,7 +15,7 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 |---|---|---|---|
 | GPU memory on the office PC | Integrated GPU uses system RAM, and GPUI reports 110.3 MiB here | `measured` on Linux, `unverified` on Windows | Measure atlas sizing and the Windows bundle before Phase 1 ends |
 | Latency budget | App work of 1.14 ms is a lower bound that omits GPU submission | Budget not proven | Timestamp at submission in Phase 1 |
-| Scrollback row cap | Narrowing a full history loses the oldest rows | `measured` | Owner to confirm, or cap by logical lines |
+| Scrollback row cap | Narrowing a full history loses the oldest rows | `measured` | Accepted by the owner |
 | Reflow cost | One full-history resize costs 86-113 ms and 156 MiB transient heap | `measured` by review | Streaming or lazy reflow in Phase 1 |
 | No Vulkan on Linux | GPUI panics at startup | `measured` | Detect failure and show a clear error. Document the software Vulkan path, which started in 10 of 10 lavapipe runs |
 | WARP on Windows | Office PC fallback depends on it | `unverified` | Run the bundle's Office profile. Source suggests D3D11 adapter enumeration can select WARP |

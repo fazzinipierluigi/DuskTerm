@@ -12,8 +12,9 @@ Checked on 2026-11-23. Availability can change, and this is not legal or tradema
 - Created: 2026-06-05, last push: 2026-11-23
 - Releases: 16, latest `v1.2.6` on 2026-11-03
 
-Publishing under the same name would risk user confusion, search collisions and package name
-disputes. The owner must decide before the public repository is created.
+Publishing under the same name risks user confusion, search collisions and package name disputes.
+
+**Owner decision (2026-11-23): keep the name DuskTerm.** The mascot is named Dusk.
 
 ## Other checks
 

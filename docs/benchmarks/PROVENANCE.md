@@ -8,13 +8,13 @@ Early results do not embed their full environment. Treat this file as their prov
 - Binaries came from the working tree just before the listed commit, so the commit is the closest record.
 - `stage1.py` now keeps the harness environment for future runs.
 
-| Result | Added in commit |
+| Result | Added in commit (after the history rewrite) |
 |---|---|
-| `results/baseline-linux.json` | `4a74470` |
-| `results/scrollback.json` | `0f91f8a` |
-| `results/stage1-linux.json` | `fa9616b` |
-| `results/gpui-headless-linux.json` | `0db8266` |
-| `results/stage2-linux.json` | `346ab9c` |
-| `results/font.json` | `41219af` |
-| `results/wasm.json` | `feb9c70` |
-| `results/gpui-lavapipe-linux.json` | commit that adds this file |
+| `results/baseline-linux.json` | `0ad0e52` |
+| `results/scrollback.json` | `4a03fa7` |
+| `results/stage1-linux.json` | `2b59186` |
+| `results/gpui-headless-linux.json` | `ffd2fef` |
+| `results/stage2-linux.json` | `aba0b61` |
+| `results/font.json` | `6861d6f` |
+| `results/wasm.json` | `fc14c5a` |
+| `results/gpui-lavapipe-linux.json` | `e8ebc5e` |

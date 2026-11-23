@@ -322,6 +322,15 @@ The owner supplied the final icon and mascot, superseding the kickoff's placehol
   to respect the 200 KB page budget.
 - `xtask icons` must generate platform icons from `docs/assets/icon.png`. The kickoff's SVG source is not available.
 
+## 16. Owner decisions closing Phase 0 (2026-11-23)
+
+- **Name:** the project stays **DuskTerm** despite the existing `dusk-song/duskterm`. The mascot is named **Dusk**.
+- **RAM:** the budget counts **private memory only**. 35 MB remains the target, and the owner accepts raising it if needed.
+- **Priority:** first a working, fluid product, written with care for efficiency. Full memory evaluation and optimization follow.
+- **Scrollback:** a row cap is accepted. Narrowing a full history may evict the oldest rows.
+- **History:** local git history was rewritten to remove local paths.
+- ADRs 0001-0004 are accepted, and Phase 1 may start.
+
 ## Appendix A. Kickoff workspace layout
 
 ```
