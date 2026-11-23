@@ -8,7 +8,7 @@ use thiserror::Error;
 pub const FONT_FAMILY: &str = "JetBrainsMono Nerd Font Mono";
 
 /// Embedded faces: Regular, Bold, Italic, Bold Italic.
-pub(crate) const FONT_DATA: [&[u8]; 4] = [
+pub(crate) static FONT_DATA: [&[u8]; 4] = [
     include_bytes!("../../../assets/fonts/Regular.ttf"),
     include_bytes!("../../../assets/fonts/Bold.ttf"),
     include_bytes!("../../../assets/fonts/Italic.ttf"),
