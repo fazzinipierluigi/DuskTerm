@@ -6,7 +6,7 @@ pub mod report;
 pub mod stats;
 
 use anyhow::{Context, bail};
-use probe::{EventKind, parse_probe};
+use probe::{ProbeError, parse_probe};
 use report::{Report, capture_environment, redact_command};
 use stats::summarize;
 use std::fs;
@@ -57,8 +57,11 @@ fn is_ready(path: &Path) -> anyhow::Result<bool> {
     if !text.ends_with('\n') {
         return Ok(false);
     }
-    let run = parse_probe(&text)?;
-    Ok(run.events.iter().any(|e| e.event == EventKind::Ready))
+    match parse_probe(&text) {
+        Ok(_) => Ok(true),
+        Err(ProbeError::MissingReady) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn run_once(config: &BenchConfig, index: usize) -> anyhow::Result<Sample> {

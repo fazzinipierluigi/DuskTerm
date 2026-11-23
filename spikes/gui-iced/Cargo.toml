@@ -1,0 +1,16 @@
+[package]
+name = "spike-iced"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+iced = { version = "0.14", features = ["canvas", "tokio"] }
+spike-common = { path = "../common" }
+futures = "0.3"
+
+[profile.release]
+lto = "thin"
+strip = true

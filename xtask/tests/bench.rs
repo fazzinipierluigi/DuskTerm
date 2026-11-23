@@ -120,3 +120,23 @@ fn recorded_command_contains_no_user_paths() {
         "exec ~/app --dir=/tmp/x-home-<user>/profile"
     );
 }
+
+#[test]
+fn frame_before_ready_keeps_waiting() {
+    let dir = temp_dir("early-frame");
+    let out = dir.join("result.json");
+    let command = concat!(
+        "printf '%s\\n' '{\"event\":\"frame\",\"t_ns\":1}' > \"$DT_PROBE_FILE\"; sleep 0.1; ",
+        "printf '%s\\n' '{\"event\":\"ready\",\"t_ns\":2}' >> \"$DT_PROBE_FILE\"; exec sleep 5"
+    );
+    let config = BenchConfig {
+        target: "early-frame".into(),
+        command: command.into(),
+        runs: 1,
+        out,
+        ready_timeout: Duration::from_secs(2),
+        settle: Duration::from_millis(10),
+    };
+    let report = run_bench(&config).unwrap();
+    assert!(report.startup_ms.min >= 90.0);
+}

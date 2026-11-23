@@ -1,0 +1,232 @@
+{
+  "evidence": "measured",
+  "machine": "linux reference",
+  "notes": [
+    "Latency is input message to built frame, through PTY echo, excluding OS delivery and vsync wait.",
+    "Alacritty cold start means shell started. Spike cold start means first frame with PTY output.",
+    "Spikes have no blinking cursor, so idle CPU covers the event loop only."
+  ],
+  "targets": {
+    "iced": {
+      "input_latency": {
+        "alive": true,
+        "ms": {
+          "n": 200,
+          "median": 9.208757,
+          "p95": 16.802395,
+          "min": 0.82511,
+          "max": 19.913968
+        }
+      },
+      "memory_startup": {
+        "startup_ms": {
+          "n": 10,
+          "median": 242.743141,
+          "p95": 249.162099,
+          "min": 218.67478100000002,
+          "max": 249.162099
+        },
+        "rss_kib": {
+          "n": 10,
+          "median": 275832.0,
+          "p95": 276028.0,
+          "min": 275556.0,
+          "max": 276028.0
+        },
+        "rss_anon_kib": {
+          "n": 10,
+          "median": 22348.0,
+          "p95": 22500.0,
+          "min": 22320.0,
+          "max": 22500.0
+        },
+        "rss_file_kib": {
+          "n": 10,
+          "median": 252484.0,
+          "p95": 252636.0,
+          "min": 252196.0,
+          "max": 252636.0
+        },
+        "pss_kib": {
+          "n": 10,
+          "median": 232432.0,
+          "p95": 232535.0,
+          "min": 232267.0,
+          "max": 232535.0
+        },
+        "gpu_kib": {
+          "n": 10,
+          "median": 79376.0,
+          "p95": 79376.0,
+          "min": 79376.0,
+          "max": 79376.0
+        }
+      },
+      "idle_cpu_percent": 0.03333333333333333,
+      "cat_500mb": {
+        "seconds": {
+          "n": 10,
+          "median": 7.111651218500128,
+          "p95": 7.767884767000396,
+          "min": 6.9726917020002475,
+          "max": 7.767884767000396
+        },
+        "input_latency_during_cat_ms": {
+          "n": 600,
+          "median": 11.3980765,
+          "p95": 3235.942735,
+          "min": 0.237419,
+          "max": 3630.575053
+        }
+      }
+    },
+    "gpui": {
+      "input_latency": {
+        "alive": true,
+        "ms": {
+          "n": 184,
+          "median": 10.065278,
+          "p95": 17.505752,
+          "min": 1.192149,
+          "max": 20.387771
+        }
+      },
+      "memory_startup": {
+        "startup_ms": {
+          "n": 10,
+          "median": 210.410213,
+          "p95": 266.294779,
+          "min": 189.59003199999998,
+          "max": 266.294779
+        },
+        "rss_kib": {
+          "n": 10,
+          "median": 123620.0,
+          "p95": 123760.0,
+          "min": 123072.0,
+          "max": 123760.0
+        },
+        "rss_anon_kib": {
+          "n": 10,
+          "median": 9432.0,
+          "p95": 9456.0,
+          "min": 9416.0,
+          "max": 9456.0
+        },
+        "rss_file_kib": {
+          "n": 10,
+          "median": 114138.0,
+          "p95": 114300.0,
+          "min": 113608.0,
+          "max": 114300.0
+        },
+        "pss_kib": {
+          "n": 10,
+          "median": 110595.0,
+          "p95": 110711.0,
+          "min": 110158.0,
+          "max": 110711.0
+        },
+        "gpu_kib": {
+          "n": 10,
+          "median": 112992.0,
+          "p95": 112992.0,
+          "min": 112992.0,
+          "max": 112992.0
+        }
+      },
+      "idle_cpu_percent": 0.6666666666666667,
+      "cat_500mb": {
+        "seconds": {
+          "n": 10,
+          "median": 7.548585168499812,
+          "p95": 7.882176928999797,
+          "min": 6.810267550999924,
+          "max": 7.882176928999797
+        },
+        "input_latency_during_cat_ms": {
+          "n": 600,
+          "median": 11.757632999999998,
+          "p95": 2231.19184,
+          "min": 0.763912,
+          "max": 2739.111354
+        }
+      }
+    },
+    "alacritty": {
+      "memory_startup": {
+        "startup_ms": {
+          "n": 10,
+          "median": 102.7266195,
+          "p95": 128.095466,
+          "min": 79.28497800000001,
+          "max": 128.095466
+        },
+        "rss_kib": {
+          "n": 10,
+          "median": 276682.0,
+          "p95": 276920.0,
+          "min": 276056.0,
+          "max": 276920.0
+        },
+        "rss_anon_kib": {
+          "n": 10,
+          "median": 30156.0,
+          "p95": 30180.0,
+          "min": 29836.0,
+          "max": 30180.0
+        },
+        "rss_file_kib": {
+          "n": 10,
+          "median": 245530.0,
+          "p95": 245728.0,
+          "min": 245192.0,
+          "max": 245728.0
+        },
+        "pss_kib": {
+          "n": 10,
+          "median": 225080.0,
+          "p95": 225307.0,
+          "min": 224435.0,
+          "max": 225307.0
+        },
+        "gpu_kib": {
+          "n": 10,
+          "median": 35796.0,
+          "p95": 36356.0,
+          "min": 29840.0,
+          "max": 36356.0
+        }
+      },
+      "idle_cpu_percent": 0.0,
+      "cat_500mb": {
+        "seconds": {
+          "n": 10,
+          "median": 5.313517854000111,
+          "p95": 5.400542313999722,
+          "min": 5.195126974999766,
+          "max": 5.400542313999722
+        },
+        "input_latency_during_cat_ms": null
+      }
+    }
+  },
+  "software_rendering": {
+    "iced_tiny_skia": {
+      "ready": true,
+      "exit_code": null
+    },
+    "iced_no_vulkan_auto_fallback": {
+      "ready": true,
+      "exit_code": null
+    },
+    "gpui_no_vulkan": {
+      "ready": false,
+      "exit_code": 101
+    },
+    "gpui_lavapipe": {
+      "ready": null,
+      "note": "lavapipe not installed"
+    }
+  }
+}
