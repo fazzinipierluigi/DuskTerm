@@ -59,7 +59,7 @@ fn resolve(color: u32, default: u32, theme: &Theme) -> u32 {
 }
 
 fn blend_half(fg: u32, bg: u32) -> u32 {
-    let channel = |shift: u32| ((((fg >> shift) & 0xff) + ((bg >> shift) & 0xff)) / 2) << shift;
+    let channel = |shift: u32| u32::midpoint((fg >> shift) & 0xff, (bg >> shift) & 0xff) << shift;
     channel(16) | channel(8) | channel(0)
 }
 
@@ -110,7 +110,7 @@ fn push_text(segment: &mut Segment, text: &str, run: TextRun) {
                 ..run
             } == *last =>
         {
-            last.len += text.len()
+            last.len += text.len();
         }
         _ => segment.runs.push(TextRun {
             len: text.len(),
@@ -142,7 +142,7 @@ impl RowSnapshot {
             if let Some(color) = bg {
                 match row.backgrounds.last_mut() {
                     Some(last) if last.color == color && last.col + last.cols == x => {
-                        last.cols += 1
+                        last.cols += 1;
                     }
                     _ => row.backgrounds.push(BackgroundRun {
                         col: x,

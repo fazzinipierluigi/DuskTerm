@@ -1,0 +1,726 @@
+//! The terminal window content.
+
+use crate::bridge::TerminalBridge;
+use crate::keys::{mods, to_key_input};
+use dt_core::activity::{ActivityTracker, Notification};
+use dt_core::input::{InputModes, Key, KeyInput, Mods, encode_key};
+use dt_core::mouse::{
+    MouseAction, MouseButton as TermButton, MouseInput, MouseLevel, MouseModes, encode_mouse,
+};
+use dt_core::paste::prepare_paste;
+use dt_core::theme::Theme;
+use dt_pty::{CommandSpec, PtySession, SpawnConfig, detect_default_shell, inject_integration};
+use dt_render::{FONT_FAMILY, Geometry, SharedTerminal, TerminalElement};
+use dt_term::{MouseMode, Selection, SelectionKind, TermEvent, Terminal, TerminalConfig};
+use futures::StreamExt;
+use futures::channel::mpsc::unbounded;
+use gpui::{
+    ClipboardItem, Context, ElementInputHandler, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, PromptLevel, Render, ScrollWheelEvent, Styled, Task, Window, canvas, div, font,
+    px, rgb,
+};
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const FONT_SIZE: f32 = 16.0;
+const SCROLLBACK: usize = 10_000;
+const INITIAL_COLS: u16 = 120;
+const INITIAL_ROWS: u16 = 36;
+const BLINK_INTERVAL: Duration = Duration::from_millis(530);
+const NOTIFY_MIN_COMMAND: Duration = Duration::from_secs(10);
+const COPY_ON_SELECT: bool = false;
+const RIGHT_CLICK_PASTE: bool = false;
+
+/// The single terminal of the window.
+pub struct TerminalView {
+    pub(crate) terminal: SharedTerminal,
+    pub(crate) geometry: Rc<Cell<Option<Geometry>>>,
+    pub(crate) preedit: Option<String>,
+    bridge: Arc<TerminalBridge>,
+    session: Option<Arc<PtySession>>,
+    start_error: Option<String>,
+    theme: Theme,
+    focus: FocusHandle,
+    on_grid: Rc<dyn Fn(u16, u16)>,
+    on_painted: Rc<dyn Fn()>,
+    selection_stale: Rc<Cell<bool>>,
+    selection: Option<Selection>,
+    selecting: bool,
+    pressed: Option<TermButton>,
+    scroll_remainder: f32,
+    activity: ActivityTracker,
+    exit: Option<Option<i32>>,
+    cursor_on: bool,
+    blink_task: Option<Task<()>>,
+}
+
+fn integration_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("duskterm").join("shell")
+}
+
+fn shell_command(command: Option<CommandSpec>) -> CommandSpec {
+    if let Some(command) = command {
+        return command;
+    }
+    let shell = detect_default_shell();
+    if std::env::var_os("DUSKTERM_NO_SHELL_INTEGRATION").is_some() {
+        return shell;
+    }
+    match inject_integration(shell.clone(), &integration_dir()) {
+        Ok(spec) => spec,
+        Err(error) => {
+            tracing::warn!(%error, "starting without shell integration");
+            shell
+        }
+    }
+}
+
+fn notify_desktop(note: &Notification) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let spawned = std::process::Command::new("notify-send")
+        .args(["--app-name=DuskTerm", &note.title, &note.body])
+        .spawn();
+    if let Ok(mut child) = spawned {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
+fn mouse_modes(terminal: &Terminal) -> MouseModes {
+    let modes = terminal.modes();
+    let level = match modes.mouse {
+        MouseMode::Off => MouseLevel::Off,
+        MouseMode::Press => MouseLevel::Press,
+        MouseMode::Drag => MouseLevel::Drag,
+        MouseMode::Any => MouseLevel::Any,
+    };
+    MouseModes {
+        level,
+        sgr: modes.mouse_sgr,
+    }
+}
+
+const fn term_button(button: MouseButton) -> TermButton {
+    match button {
+        MouseButton::Left => TermButton::Left,
+        MouseButton::Right => TermButton::Right,
+        _ => TermButton::Middle,
+    }
+}
+
+impl TerminalView {
+    pub fn new(command: Option<CommandSpec>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let config = TerminalConfig {
+            cols: INITIAL_COLS,
+            rows: INITIAL_ROWS,
+            scrollback: SCROLLBACK,
+        };
+        let terminal: SharedTerminal = Arc::new(Mutex::new(Terminal::new(config)));
+        let (wake_tx, mut wake_rx) = unbounded::<()>();
+        let bridge = Arc::new(TerminalBridge::new(terminal.clone(), move || {
+            let _ = wake_tx.unbounded_send(());
+        }));
+        let spawn = SpawnConfig {
+            cols: INITIAL_COLS,
+            rows: INITIAL_ROWS,
+            command: Some(shell_command(command)),
+            cwd: None,
+            env: Vec::new(),
+        };
+        let (session, start_error) = match PtySession::spawn(spawn, bridge.clone()) {
+            Ok(session) => (Some(Arc::new(session)), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        if let Some(session) = &session {
+            let weak = Arc::downgrade(session);
+            bridge.set_reply_writer(move |bytes| {
+                if let Some(session) = weak.upgrade() {
+                    session.write(bytes);
+                }
+            });
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            while wake_rx.next().await.is_some() {
+                if this.update_in(cx, TerminalView::on_wake).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let selection_stale = Rc::new(Cell::new(false));
+        let on_grid: Rc<dyn Fn(u16, u16)> = {
+            let (terminal, session, stale) =
+                (terminal.clone(), session.clone(), selection_stale.clone());
+            Rc::new(move |cols, rows| {
+                let changed = terminal.lock().is_ok_and(|mut term| {
+                    let changed = term.size() != (cols, rows);
+                    if changed {
+                        term.resize(cols, rows);
+                    }
+                    changed
+                });
+                if changed {
+                    stale.set(true);
+                    if let Some(session) = &session {
+                        session.resize(cols, rows);
+                    }
+                }
+            })
+        };
+        let on_painted: Rc<dyn Fn()> = {
+            let bridge = bridge.clone();
+            Rc::new(move || bridge.begin_frame())
+        };
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        cx.observe_window_activation(window, |view, window, cx| {
+            let active = window.is_window_active();
+            let _ = view.activity.on_focus(active);
+            view.update_blink(window, cx);
+            cx.notify();
+        })
+        .detach();
+        Self {
+            terminal,
+            geometry: Rc::new(Cell::new(None)),
+            preedit: None,
+            bridge,
+            session,
+            start_error,
+            theme: Theme::dusk(),
+            focus,
+            on_grid,
+            on_painted,
+            selection_stale,
+            selection: None,
+            selecting: false,
+            pressed: None,
+            scroll_remainder: 0.0,
+            activity: ActivityTracker::new(NOTIFY_MIN_COMMAND),
+            exit: None,
+            cursor_on: true,
+            blink_task: None,
+        }
+    }
+
+    fn on_wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let events = self
+            .terminal
+            .lock()
+            .map_or_default(|mut term| term.take_events());
+        let mut notes = Vec::new();
+        notes.extend(self.activity.on_output(Instant::now()));
+        for event in events {
+            match event {
+                TermEvent::Title(title) => {
+                    let title = if title.is_empty() {
+                        "DuskTerm".to_owned()
+                    } else {
+                        title
+                    };
+                    window.set_window_title(&title);
+                }
+                TermEvent::CommandEnd { exit } => {
+                    let duration = self
+                        .terminal
+                        .lock()
+                        .ok()
+                        .and_then(|term| term.last_command_block())
+                        .and_then(|b| b.duration);
+                    notes.extend(self.activity.on_command_end(exit, duration));
+                }
+                TermEvent::Bell if !window.is_window_active() => {
+                    notes.push(Notification {
+                        title: "DuskTerm".to_owned(),
+                        body: "Terminal bell".to_owned(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        for note in notes.iter().take(1) {
+            notify_desktop(note);
+        }
+        if self.exit.is_none() {
+            self.exit = self.bridge.exit_status();
+        }
+        self.update_blink(window, cx);
+        cx.notify();
+    }
+
+    fn update_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let wanted = self.exit.is_none()
+            && window.is_window_active()
+            && self.terminal.lock().is_ok_and(|term| {
+                let cursor = term.cursor();
+                cursor.visible && cursor.blinking
+            });
+        if !wanted {
+            self.blink_task = None;
+            self.cursor_on = true;
+        } else if self.blink_task.is_none() {
+            self.blink_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(BLINK_INTERVAL).await;
+                    let alive = this.update(cx, |view, cx| {
+                        view.cursor_on = !view.cursor_on;
+                        cx.notify();
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn write(&self, bytes: Vec<u8>) {
+        if let Some(session) = &self.session {
+            session.write(bytes);
+        }
+    }
+
+    pub(crate) fn send_user_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.exit.is_some() || bytes.is_empty() {
+            return;
+        }
+        if let Ok(mut term) = self.terminal.lock() {
+            term.scroll_to_bottom();
+        }
+        self.selection = None;
+        self.cursor_on = true;
+        self.write(bytes);
+        cx.notify();
+    }
+
+    fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
+        let Some(selection) = self
+            .selection
+            .as_ref()
+            .filter(|selection| !selection.is_empty())
+        else {
+            return false;
+        };
+        let text = self
+            .terminal
+            .lock()
+            .map_or_default(|term| term.selection_text(selection));
+        if text.is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        true
+    }
+
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let bracketed = self
+            .terminal
+            .lock()
+            .is_ok_and(|term| term.modes().bracketed_paste);
+        let prepared = prepare_paste(&text, bracketed);
+        if !prepared.needs_confirmation {
+            self.send_user_input(prepared.bytes, cx);
+            return;
+        }
+        let lines = text.lines().count();
+        let preview: String = text
+            .lines()
+            .take(5)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .chars()
+            .take(400)
+            .collect();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Paste {lines} lines into the terminal?"),
+            Some(&preview),
+            &["Paste", "Cancel"],
+            cx,
+        );
+        let bytes = prepared.bytes;
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |view, cx| view.send_user_input(bytes, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn scroll_lines(&self, delta: isize, cx: &mut Context<Self>) {
+        if let Ok(mut term) = self.terminal.lock() {
+            term.scroll_by(delta);
+        }
+        cx.notify();
+    }
+
+    fn page(&self) -> isize {
+        self.geometry.get().map_or(24, |geometry| {
+            isize::try_from(geometry.rows.saturating_sub(1).max(1)).unwrap_or(24)
+        })
+    }
+
+    fn app_shortcut(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keystroke = &event.keystroke;
+        let Modifiers {
+            control,
+            shift,
+            platform,
+            alt,
+            ..
+        } = keystroke.modifiers;
+        let copy_chord = (control && shift && !alt) || (cfg!(target_os = "macos") && platform);
+        match keystroke.key.as_str() {
+            "c" if copy_chord => {
+                let _ = self.copy_selection(cx);
+            }
+            "v" if copy_chord => self.paste(window, cx),
+            "insert" if shift && !control && !alt => self.paste(window, cx),
+            "pageup" if shift && !control && !alt => self.scroll_lines(self.page(), cx),
+            "pagedown" if shift && !control && !alt => self.scroll_lines(-self.page(), cx),
+            _ => return false,
+        }
+        true
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.exit.is_some() || self.start_error.is_some() {
+            if event.keystroke.key == "enter" {
+                window.remove_window();
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.app_shortcut(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.preedit.is_some() {
+            return;
+        }
+        let Some(input) = to_key_input(&event.keystroke) else {
+            return;
+        };
+        let modes = self.terminal.lock().map_or_default(|term| {
+            let modes = term.modes();
+            InputModes {
+                application_cursor: modes.application_cursor,
+                newline: modes.newline,
+            }
+        });
+        if let Some(bytes) = encode_key(&input, &modes) {
+            self.send_user_input(bytes, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    fn report_mouse(&self, input: &MouseInput) -> bool {
+        let Ok(term) = self.terminal.lock() else {
+            return false;
+        };
+        let modes = mouse_modes(&term);
+        drop(term);
+        if modes.level == MouseLevel::Off {
+            return false;
+        }
+        if let Some(bytes) = encode_mouse(input, &modes) {
+            self.write(bytes);
+        }
+        true
+    }
+
+    fn selection_kind(event: &MouseDownEvent) -> SelectionKind {
+        if event.modifiers.alt {
+            return SelectionKind::Block;
+        }
+        match event.click_count {
+            2 => SelectionKind::Word,
+            count if count >= 3 => SelectionKind::Line,
+            _ => SelectionKind::Cell,
+        }
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus);
+        let Some(geometry) = self.geometry.get() else {
+            return;
+        };
+        let (col, row) = geometry.cell_at(event.position);
+        if !event.modifiers.shift {
+            let button = term_button(event.button);
+            let input = MouseInput {
+                button,
+                action: MouseAction::Press,
+                col,
+                row,
+                mods: mods(event.modifiers),
+            };
+            if self.report_mouse(&input) {
+                self.pressed = Some(button);
+                return;
+            }
+        }
+        match event.button {
+            MouseButton::Left => {
+                let Ok(term) = self.terminal.lock() else {
+                    return;
+                };
+                let point = term.point_at(col, row);
+                if (event.modifiers.control || event.modifiers.platform)
+                    && let Some(url) = term.hyperlink_at(point).map(str::to_owned)
+                {
+                    drop(term);
+                    cx.open_url(&url);
+                    return;
+                }
+                drop(term);
+                self.selection = Some(Selection::start(point, Self::selection_kind(event)));
+                self.selecting = true;
+                cx.notify();
+            }
+            MouseButton::Right if RIGHT_CLICK_PASTE => self.paste(window, cx),
+            _ => {}
+        }
+    }
+
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(geometry) = self.geometry.get() else {
+            return;
+        };
+        let (col, row) = geometry.cell_at(event.position);
+        if self.selecting {
+            let top = f32::from(event.position.y - geometry.bounds.origin.y) < 0.0;
+            let bottom = event.position.y > geometry.bounds.origin.y + geometry.bounds.size.height;
+            if top {
+                self.scroll_lines(1, cx);
+            } else if bottom {
+                self.scroll_lines(-1, cx);
+            }
+            if let (Some(selection), Ok(term)) = (self.selection.as_mut(), self.terminal.lock()) {
+                selection.update(term.point_at(col, row));
+            }
+            cx.notify();
+            return;
+        }
+        if !event.modifiers.shift {
+            let input = MouseInput {
+                button: self.pressed.unwrap_or(TermButton::None),
+                action: MouseAction::Motion,
+                col,
+                row,
+                mods: mods(event.modifiers),
+            };
+            let _ = self.report_mouse(&input);
+        }
+    }
+
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if let (Some(button), Some(geometry)) = (self.pressed.take(), self.geometry.get()) {
+            let (col, row) = geometry.cell_at(event.position);
+            let input = MouseInput {
+                button,
+                action: MouseAction::Release,
+                col,
+                row,
+                mods: mods(event.modifiers),
+            };
+            let _ = self.report_mouse(&input);
+            return;
+        }
+        if self.selecting {
+            self.selecting = false;
+            if self.selection.is_some_and(|selection| selection.is_empty()) {
+                self.selection = None;
+            } else if COPY_ON_SELECT {
+                let _ = self.copy_selection(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn on_scroll(
+        &mut self,
+        event: &ScrollWheelEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(geometry) = self.geometry.get() else {
+            return;
+        };
+        let delta = f32::from(event.delta.pixel_delta(px(geometry.metrics.height)).y);
+        self.scroll_remainder += delta / geometry.metrics.height;
+        #[allow(clippy::cast_possible_truncation, reason = "wheel deltas are small")]
+        let lines = self.scroll_remainder.trunc() as isize;
+        if lines == 0 {
+            return;
+        }
+        #[allow(clippy::cast_precision_loss, reason = "wheel deltas are small")]
+        {
+            self.scroll_remainder -= lines as f32;
+        }
+        let (col, row) = geometry.cell_at(event.position);
+        let button = if lines > 0 {
+            TermButton::WheelUp
+        } else {
+            TermButton::WheelDown
+        };
+        let wheel = MouseInput {
+            button,
+            action: MouseAction::Press,
+            col,
+            row,
+            mods: mods(event.modifiers),
+        };
+        if !event.modifiers.shift && self.report_mouse(&wheel) {
+            for _ in 1..lines.unsigned_abs().min(8) {
+                let _ = self.report_mouse(&wheel);
+            }
+            return;
+        }
+        let (alternate, application_cursor) = self.terminal.lock().map_or((false, false), |term| {
+            (term.is_alt_screen(), term.modes().application_cursor)
+        });
+        if alternate {
+            let key = if lines > 0 { Key::Up } else { Key::Down };
+            let modes = InputModes {
+                application_cursor,
+                newline: false,
+            };
+            if let Some(bytes) = encode_key(
+                &KeyInput {
+                    key,
+                    mods: Mods::default(),
+                },
+                &modes,
+            ) {
+                self.write(bytes.repeat(lines.unsigned_abs().min(8)));
+            }
+            return;
+        }
+        self.scroll_lines(lines, cx);
+    }
+
+    fn banner(&self) -> Option<String> {
+        if let Some(error) = &self.start_error {
+            return Some(format!(
+                "Could not start the shell: {error}. Press Enter to close."
+            ));
+        }
+        self.exit.map(|code| match code {
+            Some(code) => format!("Process exited with code {code}. Press Enter to close."),
+            None => "Process ended. Press Enter to close.".to_owned(),
+        })
+    }
+
+    fn preedit_overlay(&self) -> Option<impl IntoElement> {
+        let text = self.preedit.clone()?;
+        let geometry = self.geometry.get()?;
+        let cursor = self.terminal.lock().ok()?.cursor();
+        let metrics = geometry.metrics;
+        Some(
+            div()
+                .absolute()
+                .left(px(f32::from(cursor.x) * metrics.width))
+                .top(px(f32::from(cursor.y) * metrics.height))
+                .h(px(metrics.height))
+                .bg(rgb(self.theme.panel))
+                .text_color(rgb(self.theme.accent))
+                .font(font(FONT_FAMILY))
+                .text_size(px(metrics.font_size))
+                .underline()
+                .child(text),
+        )
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.selection_stale.replace(false) {
+            self.selection = None;
+            self.selecting = false;
+        }
+        let focused = self.focus.is_focused(window) && window.is_window_active();
+        let element = TerminalElement::new(
+            self.terminal.clone(),
+            self.theme,
+            self.selection,
+            focused,
+            self.cursor_on,
+            FONT_SIZE,
+            self.geometry.clone(),
+            self.on_grid.clone(),
+            self.on_painted.clone(),
+        );
+        let entity = cx.entity();
+        let focus = self.focus.clone();
+        let input = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+            },
+        )
+        .absolute()
+        .size_full();
+        let banner = self.banner().map(|text| {
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .px_3()
+                .py_1()
+                .bg(rgb(self.theme.panel))
+                .text_color(rgb(self.theme.accent))
+                .font(font(FONT_FAMILY))
+                .text_size(px(14.0))
+                .child(text)
+        });
+        div()
+            .relative()
+            .size_full()
+            .bg(rgb(self.theme.background))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .child(element)
+            .child(input)
+            .children(self.preedit_overlay())
+            .children(banner)
+    }
+}

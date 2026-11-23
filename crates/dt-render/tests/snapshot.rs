@@ -1,5 +1,9 @@
 //! Conversion of terminal rows into paintable runs.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::cast_possible_truncation
+)]
 
 use dt_core::theme::Theme;
 use dt_render::{CellMetrics, RowMarks, RowSnapshot, grid_size};

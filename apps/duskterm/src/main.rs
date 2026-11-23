@@ -1,5 +1,5 @@
-//! `DuskTerm` binary. Phase 0 placeholder: no product code yet.
+//! `DuskTerm` binary.
 
-fn main() {
-    println!("duskterm {}", env!("CARGO_PKG_VERSION"));
+fn main() -> anyhow::Result<()> {
+    duskterm_app::run()
 }

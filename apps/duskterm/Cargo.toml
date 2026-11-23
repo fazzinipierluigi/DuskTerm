@@ -7,5 +7,28 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+name = "duskterm_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "duskterm"
+path = "src/main.rs"
+
+[features]
+bench-probe = []
+
+[dependencies]
+anyhow.workspace = true
+dt-core.workspace = true
+dt-pty.workspace = true
+dt-render.workspace = true
+dt-term.workspace = true
+futures.workspace = true
+gpui.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
 [lints]
 workspace = true

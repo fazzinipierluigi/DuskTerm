@@ -1,8 +1,10 @@
-//! Terminal rendering on GPUI, with embedded JetBrains Mono Nerd Font.
+//! Terminal rendering on `GPUI`, with embedded `JetBrains Mono` Nerd Font.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss,
+    clippy::similar_names,
+    clippy::struct_excessive_bools,
     reason = "grid and pixel values are clamped before conversion"
 )]
 
