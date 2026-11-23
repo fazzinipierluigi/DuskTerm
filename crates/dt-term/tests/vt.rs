@@ -1,8 +1,8 @@
 //! Terminal behavior, driven only through the byte stream.
 #![allow(
-#![allow(clippy::assert_is_empty)]
     clippy::unwrap_used,
     clippy::expect_used,
+    clippy::assert_is_empty,
     clippy::cast_possible_truncation
 )]
 

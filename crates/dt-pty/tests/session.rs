@@ -1,6 +1,6 @@
 //! PTY behavior with real child processes.
 #![cfg(unix)]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::option_option)]
 
 use dt_pty::{CommandSpec, PtySession, PtySink, SpawnConfig};
 use std::sync::atomic::{AtomicUsize, Ordering};
