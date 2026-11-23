@@ -23,6 +23,8 @@ pub enum PtyError {
     Open(String),
     #[error("failed to start {program}: {message}")]
     Spawn { program: String, message: String },
+    #[error("failed to install shell integration: {0}")]
+    Integration(String),
     #[error("failed to start PTY thread: {0}")]
     Thread(#[from] std::io::Error),
 }

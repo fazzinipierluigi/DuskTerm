@@ -65,6 +65,7 @@ impl Default for Theme {
     }
 }
 
+#[allow(clippy::cast_precision_loss, reason = "color channels are at most 255")]
 fn luminance(color: u32) -> f32 {
     let channel = |shift: u32| {
         let value = ((color >> shift) & 0xff) as f32 / 255.0;

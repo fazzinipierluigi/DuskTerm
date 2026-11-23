@@ -50,14 +50,17 @@ pub struct MouseModes {
 
 /// Encodes a mouse event, or returns `None` if the application did not ask for it.
 #[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "legacy values are range-checked to fit in a byte"
+)]
 pub fn encode_mouse(input: &MouseInput, modes: &MouseModes) -> Option<Vec<u8>> {
     let wanted = match (modes.level, input.action) {
-        (MouseLevel::Off, _) => false,
+        (MouseLevel::Off, _) | (MouseLevel::Press, MouseAction::Motion) => false,
         (_, MouseAction::Press | MouseAction::Release) | (MouseLevel::Any, MouseAction::Motion) => {
             true
         }
         (MouseLevel::Drag, MouseAction::Motion) => input.button != MouseButton::None,
-        (MouseLevel::Press, MouseAction::Motion) => false,
     };
     if !wanted {
         return None;
