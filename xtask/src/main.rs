@@ -2,13 +2,17 @@
 
 use anyhow::{Context, bail};
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
+#[cfg(target_os = "linux")]
 use xtask::bench::{BenchConfig, run_bench};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
+        #[cfg(target_os = "linux")]
         Some("bench") => bench(args),
+        Some("release-check") => release_check(args),
         Some("win-bundle") => win_bundle(args),
         Some(command) => bail!("unknown xtask command: {command}"),
         None => bail!("usage: cargo xtask <command>"),
@@ -28,6 +32,27 @@ fn win_bundle(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn release_check(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let (mut tag, mut sha, mut main_ref) = (None, None, "origin/main".to_owned());
+    while let Some(flag) = args.next() {
+        let value = args
+            .next()
+            .with_context(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--tag" => tag = Some(value),
+            "--sha" => sha = Some(value),
+            "--main-ref" => main_ref = value,
+            _ => bail!("unknown release-check flag: {flag}"),
+        }
+    }
+    let tag = tag.context("--tag is required")?;
+    let sha = sha.context("--sha is required")?;
+    xtask::release_check::check_release(&std::env::current_dir()?, &tag, &sha, &main_ref)?;
+    println!("release {tag} at {sha} is valid");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn bench(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let (mut target, mut command, mut out) = (None, None, None);
     let (mut runs, mut settle_ms, mut timeout_ms) = (10_usize, 2_000_u64, 30_000_u64);

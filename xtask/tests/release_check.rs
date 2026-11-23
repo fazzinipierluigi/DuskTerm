@@ -1,0 +1,119 @@
+//! Release validation against a real local repository and bare origin.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use xtask::release_check::{ReleaseError, check_release, valid_tag};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn commit_version(dir: &Path, version: &str) -> String {
+    fs::write(
+        dir.join("Cargo.toml"),
+        format!("[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"{version}\"\n"),
+    )
+    .unwrap();
+    git(dir, &["add", "Cargo.toml"]);
+    git(dir, &["commit", "-m", &format!("version {version}")]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn repo(name: &str) -> (PathBuf, String) {
+    let base = std::env::temp_dir().join(format!("dt-release-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (origin, work) = (base.join("origin.git"), base.join("work"));
+    fs::create_dir_all(&origin).unwrap();
+    fs::create_dir_all(&work).unwrap();
+    git(&origin, &["init", "--bare", "-b", "main"]);
+    git(&work, &["init", "-b", "main"]);
+    git(
+        &work,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let sha = commit_version(&work, "1.2.3");
+    git(&work, &["push", "origin", "main"]);
+    (work, sha)
+}
+
+#[test]
+fn accepts_plain_semver() {
+    assert!(valid_tag("0.1.0"));
+    assert!(valid_tag("1.4.2"));
+    assert!(valid_tag("10.20.30"));
+    let (work, sha) = repo("ok");
+    check_release(&work, "1.2.3", &sha, "origin/main").unwrap();
+}
+
+#[test]
+fn rejects_v_prefix() {
+    assert!(!valid_tag("v1.2.3"));
+    let (work, sha) = repo("prefix");
+    assert!(matches!(
+        check_release(&work, "v1.2.3", &sha, "origin/main"),
+        Err(ReleaseError::InvalidTag(_))
+    ));
+}
+
+#[test]
+fn rejects_two_part() {
+    assert!(!valid_tag("1.4"));
+    assert!(!valid_tag("1.2.3.4"));
+    assert!(!valid_tag(""));
+    assert!(!valid_tag("1..3"));
+}
+
+#[test]
+fn rejects_prerelease() {
+    assert!(!valid_tag("1.4.2-rc1"));
+    assert!(!valid_tag("1.4.2+build"));
+    assert!(!valid_tag("1.4.2\n"));
+    assert!(!valid_tag("١.٢.٣"));
+}
+
+#[test]
+fn leading_zeros_follow_the_specified_regex() {
+    assert!(valid_tag("01.2.3"));
+}
+
+#[test]
+fn rejects_commit_not_on_main() {
+    let (work, _) = repo("branch");
+    git(&work, &["checkout", "-b", "develop"]);
+    let sha = commit_version(&work, "1.2.4");
+    assert!(matches!(
+        check_release(&work, "1.2.4", &sha, "origin/main"),
+        Err(ReleaseError::NotOnMain { .. })
+    ));
+}
+
+#[test]
+fn rejects_version_mismatch() {
+    let (work, sha) = repo("mismatch");
+    assert!(matches!(
+        check_release(&work, "1.2.4", &sha, "origin/main"),
+        Err(ReleaseError::VersionMismatch { .. })
+    ));
+}

@@ -1,4 +1,5 @@
 //! Behavior of the benchmark harness: statistics, probe parsing, failed runs.
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::time::Duration;
