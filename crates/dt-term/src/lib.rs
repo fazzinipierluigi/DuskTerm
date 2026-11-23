@@ -13,8 +13,10 @@
 
 mod cell;
 mod grid;
+mod history;
 mod modes;
 mod performer;
+mod reflow;
 mod style;
 mod terminal;
 

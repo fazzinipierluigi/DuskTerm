@@ -2,7 +2,9 @@
 
 use crate::cell::{Cell, SPACER, WIDE};
 use crate::grid::{Grid, Row};
+use crate::history::History;
 use crate::modes::{CursorShape, CursorState, Modes, MouseMode};
+use crate::reflow::{TrackedCursor, reflow};
 use crate::style::{
     BLINK, BOLD, DEFAULT_COLOR, DIM, HIDDEN, INVERSE, ITALIC, STRIKE, Style, UNDERLINE, indexed,
     rgb,
@@ -56,8 +58,8 @@ pub(crate) struct State {
     cursor_blinking: bool,
     dirty: Vec<bool>,
     full_damage: bool,
-    #[allow(dead_code, reason = "used by the scrollback in the next layer")]
-    scrollback: usize,
+    pub history: History,
+    pub scroll_offset: usize,
 }
 
 fn default_tabs(cols: usize) -> Vec<bool> {
@@ -124,6 +126,26 @@ fn raw_param(params: &Params, index: usize) -> u16 {
         .unwrap_or(0)
 }
 
+fn resize_plain(grid: &mut Grid, cols: usize, rows: usize) {
+    for row in &mut grid.rows {
+        row.cells.resize(cols, Cell::default());
+        row.extras.retain(|(x, _)| usize::from(*x) < cols);
+        if row.cells[cols - 1].is_wide() {
+            row.put(cols - 1, Cell::default());
+        }
+        if row.cells[0].is_spacer() {
+            row.put(0, Cell::default());
+        }
+        row.wrapped = false;
+        row.wide_pad = false;
+    }
+    grid.rows.truncate(rows);
+    while grid.rows.len() < rows {
+        grid.rows.push_back(Row::blank(cols, DEFAULT_COLOR));
+    }
+    grid.cols = cols;
+}
+
 fn extended_color(values: &[u16]) -> Option<u32> {
     match values {
         [5, index, ..] => Some(indexed(*index as u8)),
@@ -160,7 +182,8 @@ impl State {
             cursor_blinking: false,
             dirty: vec![false; rows],
             full_damage: true,
-            scrollback: config.scrollback,
+            history: History::new(config.scrollback),
+            scroll_offset: 0,
         }
     }
 
@@ -174,6 +197,10 @@ impl State {
         }
     }
 
+    pub fn mark_all(&mut self) {
+        self.full_damage = true;
+    }
+
     pub fn take_damage(&mut self) -> Damage {
         let rows = self
             .dirty
@@ -185,6 +212,75 @@ impl State {
             full: std::mem::take(&mut self.full_damage),
             rows,
         }
+    }
+
+    /// Changes the grid size, reflowing the primary screen and its history.
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        let cols = usize::from(cols.max(1));
+        let rows = usize::from(rows.max(1));
+        if cols == self.cols() && rows == self.rows() {
+            return;
+        }
+        let tracked = if self.alt_active {
+            self.saved[0].map_or(
+                TrackedCursor {
+                    x: 0,
+                    y: 0,
+                    pending_wrap: false,
+                },
+                |saved| TrackedCursor {
+                    x: saved.x,
+                    y: saved.y,
+                    pending_wrap: saved.pending_wrap,
+                },
+            )
+        } else {
+            TrackedCursor {
+                x: self.x,
+                y: self.y,
+                pending_wrap: self.pending_wrap,
+            }
+        };
+        let limit = self.history.limit();
+        let history = std::mem::replace(&mut self.history, History::new(limit));
+        let primary = if self.alt_active {
+            &mut self.other
+        } else {
+            &mut self.grid
+        };
+        let result = reflow(history, &primary.rows, tracked, cols, rows);
+        primary.rows = result.rows;
+        primary.cols = cols;
+        self.history = result.history;
+        let alternate = if self.alt_active {
+            &mut self.grid
+        } else {
+            &mut self.other
+        };
+        resize_plain(alternate, cols, rows);
+        if self.alt_active {
+            if let Some(saved) = &mut self.saved[0] {
+                saved.x = result.cursor.x;
+                saved.y = result.cursor.y;
+                saved.pending_wrap = result.cursor.pending_wrap;
+            }
+            self.x = self.x.min(cols - 1);
+            self.y = self.y.min(rows - 1);
+            self.pending_wrap = false;
+        } else {
+            self.x = result.cursor.x;
+            self.y = result.cursor.y;
+            self.pending_wrap = result.cursor.pending_wrap;
+        }
+        self.top = 0;
+        self.bottom = rows - 1;
+        let old_tabs = std::mem::replace(&mut self.tabs, default_tabs(cols));
+        for (slot, value) in self.tabs.iter_mut().zip(old_tabs) {
+            *slot = value;
+        }
+        self.dirty = vec![false; rows];
+        self.full_damage = true;
+        self.scroll_offset = self.scroll_offset.min(self.history.len());
     }
 
     fn mark(&mut self, y: usize) {
@@ -219,6 +315,12 @@ impl State {
         let cols = self.cols();
         for _ in 0..count.min(height) {
             if let Some(mut row) = self.grid.rows.remove(self.top) {
+                if self.top == 0 && !self.alt_active {
+                    self.history.push(&row);
+                    if self.scroll_offset > 0 {
+                        self.scroll_offset = (self.scroll_offset + 1).min(self.history.len());
+                    }
+                }
                 row.reset(bg);
                 self.grid.rows.insert(self.bottom, row);
             } else {
@@ -409,7 +511,13 @@ impl State {
                 self.erase_line(1);
                 0..self.y
             }
-            2 | 3 => 0..rows,
+            2 => 0..rows,
+            3 => {
+                self.history.clear();
+                self.scroll_offset = 0;
+                self.full_damage = true;
+                return;
+            }
             _ => return,
         };
         for y in range {
@@ -613,6 +721,8 @@ impl State {
         self.charsets = [Charset::Ascii; 2];
         self.active_charset = 0;
         self.saved = [None, None];
+        self.history.clear();
+        self.scroll_offset = 0;
         self.cursor_visible = true;
         self.cursor_shape = CursorShape::Block;
         self.cursor_blinking = false;

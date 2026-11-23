@@ -128,10 +128,9 @@ impl Row {
         self.wide_pad = false;
     }
 
-    /// Display text without trailing blanks.
-    pub fn text(&self) -> String {
-        let mut text = String::with_capacity(self.cells.len());
-        for (x, cell) in self.cells.iter().enumerate() {
+    /// Appends the text of the first `end` cells.
+    pub fn push_text(&self, end: usize, text: &mut String) {
+        for (x, cell) in self.cells.iter().enumerate().take(end) {
             if cell.is_spacer() {
                 continue;
             }
@@ -142,8 +141,24 @@ impl Row {
                 text.push_str(extra);
             }
         }
+    }
+
+    /// Display text without trailing blanks.
+    pub fn text(&self) -> String {
+        let mut text = String::with_capacity(self.cells.len());
+        self.push_text(self.cells.len(), &mut text);
         text.truncate(text.trim_end_matches(' ').len());
         text
+    }
+
+    /// Appends this row to a logical line, without wrap padding or trailing blanks.
+    pub fn push_logical(&self, line: &mut String) {
+        if self.wrapped {
+            let end = self.cells.len().saturating_sub(usize::from(self.wide_pad));
+            self.push_text(end, line);
+        } else {
+            line.push_str(&self.text());
+        }
     }
 }
 

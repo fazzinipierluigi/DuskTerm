@@ -1,8 +1,10 @@
 //! Public terminal API.
 
 use crate::cell::Cell;
+use crate::grid::Row;
 use crate::modes::{CursorState, Modes};
 use crate::performer::State;
+use std::borrow::Cow;
 use vte::Parser;
 
 const MAX_OSC_BYTES: usize = 8 * 1024;
@@ -115,6 +117,94 @@ impl Terminal {
             }
         }
         self.parser.advance(&mut self.state, &bytes[start..]);
+    }
+
+    /// Resizes the grid, reflowing the primary screen and scrollback.
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        self.state.resize(cols, rows);
+    }
+
+    pub const fn history_len(&self) -> usize {
+        self.state.history.len()
+    }
+
+    /// Rows the view is scrolled above the live screen.
+    pub const fn scroll_offset(&self) -> usize {
+        self.state.scroll_offset
+    }
+
+    /// Scrolls the view. Positive values move up into history.
+    pub fn scroll_by(&mut self, delta: isize) {
+        if self.state.alt_active {
+            return;
+        }
+        let limit = self.state.history.len();
+        let current = self.state.scroll_offset.min(isize::MAX as usize) as isize;
+        self.state.scroll_offset = current
+            .saturating_add(delta)
+            .clamp(0, limit.min(isize::MAX as usize) as isize)
+            as usize;
+        self.state.mark_all();
+        if self.state.scroll_offset == 0 {
+            self.state.history.release_cache();
+        }
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        if self.state.scroll_offset != 0 {
+            self.state.scroll_offset = 0;
+            self.state.mark_all();
+            self.state.history.release_cache();
+        }
+    }
+
+    fn display_source(&self, y: u16) -> Cow<'_, Row> {
+        let offset = self.state.scroll_offset;
+        let y = usize::from(y);
+        if offset > y {
+            let line = self.state.history.len() - offset + y;
+            let mut row = self.state.history.row(line).unwrap_or_default();
+            row.cells.resize(self.state.grid.cols, Cell::default());
+            Cow::Owned(row)
+        } else {
+            Cow::Borrowed(&self.state.grid.rows[y - offset])
+        }
+    }
+
+    /// Cells shown at a view row, taking the scroll offset into account.
+    pub fn display_row(&self, y: u16) -> Cow<'_, [Cell]> {
+        match self.display_source(y) {
+            Cow::Borrowed(row) => Cow::Borrowed(row.cells.as_slice()),
+            Cow::Owned(row) => Cow::Owned(row.cells),
+        }
+    }
+
+    /// Text shown at a view row, without trailing blanks.
+    pub fn display_text(&self, y: u16) -> String {
+        self.display_source(y).text()
+    }
+
+    /// Unwrapped lines of history and screen, without trailing empty lines.
+    pub fn logical_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut current = String::new();
+        let mut visit = |row: &Row| {
+            row.push_logical(&mut current);
+            if !row.wrapped {
+                lines.push(std::mem::take(&mut current));
+            }
+        };
+        self.state.history.for_each(&mut visit);
+        for row in &self.state.grid.rows {
+            visit(row);
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        lines
     }
 
     /// Bytes the terminal must send back to the child.

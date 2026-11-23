@@ -78,7 +78,6 @@ impl Cell {
         self.link
     }
 
-    #[allow(dead_code, reason = "used by scrollback compaction")]
     pub(crate) fn is_blank(&self) -> bool {
         self.ch == ' '
             && self.flags == 0
