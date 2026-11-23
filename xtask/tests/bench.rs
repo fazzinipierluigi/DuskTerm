@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 use xtask::bench::probe::{ProbeError, input_latencies_ns, parse_probe};
-use xtask::bench::proc::parse_drm_fdinfo;
+use xtask::bench::proc::{parse_drm_fdinfo, parse_private_kib};
 use xtask::bench::report::redact_command;
 use xtask::bench::stats::summarize;
 use xtask::bench::{BenchConfig, run_bench};
@@ -191,4 +191,10 @@ fn dead_app_behind_wrapper_records_no_result() {
     let error = run_bench(&config).unwrap_err().to_string();
     assert!(error.contains("not alive"), "{error}");
     assert!(!out.exists());
+}
+
+#[test]
+fn private_memory_sums_clean_and_dirty() {
+    let text = "Rss: 100 kB\nPss: 80 kB\nPrivate_Clean: 10 kB\nPrivate_Dirty: 32 kB\nShared_Clean: 58 kB\n";
+    assert_eq!(parse_private_kib(text), 42);
 }

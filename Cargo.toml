@@ -9,6 +9,33 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT"
 
+[workspace.dependencies]
+anyhow = "1"
+futures = "0.3"
+gpui = "0.2"
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
+portable-pty = "0.9"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+unicode-width = "0.2"
+vte = "0.15"
+
+dt-core = { path = "crates/dt-core" }
+dt-pty = { path = "crates/dt-pty" }
+dt-render = { path = "crates/dt-render" }
+dt-term = { path = "crates/dt-term" }
+
+# xattr 0.2.3, required by GPUI 0.2, no longer builds with current libc, which removed ENOATTR on Linux.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

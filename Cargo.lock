@@ -595,3 +595,7 @@ dependencies = [
  "log",
  "simd-adler32",
 ]
+
+[[patch.unused]]
+name = "xattr"
+version = "0.2.3"

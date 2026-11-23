@@ -33,6 +33,7 @@ struct Sample {
     rss_anon_kib: f64,
     rss_file_kib: f64,
     pss_kib: f64,
+    private_kib: f64,
     gpu_kib: f64,
 }
 
@@ -132,6 +133,7 @@ fn sample(
         rss_anon_kib: memory.rss_anon_kib as f64,
         rss_file_kib: memory.rss_file_kib as f64,
         pss_kib: memory.pss_kib as f64,
+        private_kib: memory.private_kib as f64,
         gpu_kib: memory.gpu_kib as f64,
     })
 }
@@ -176,6 +178,7 @@ pub fn run_bench(config: &BenchConfig) -> anyhow::Result<Report> {
         rss_anon_kib: summarize(&pick(|s| s.rss_anon_kib)),
         rss_file_kib: summarize(&pick(|s| s.rss_file_kib)),
         pss_kib: summarize(&pick(|s| s.pss_kib)),
+        private_kib: summarize(&pick(|s| s.private_kib)),
         gpu_kib: summarize(&pick(|s| s.gpu_kib)),
         environment: capture_environment(),
     };

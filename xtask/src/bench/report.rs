@@ -29,6 +29,7 @@ pub struct Report {
     pub rss_anon_kib: Summary,
     pub rss_file_kib: Summary,
     pub pss_kib: Summary,
+    pub private_kib: Summary,
     pub gpu_kib: Summary,
     pub environment: Environment,
 }

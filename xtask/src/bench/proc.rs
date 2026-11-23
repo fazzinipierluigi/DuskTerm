@@ -13,6 +13,8 @@ pub struct Memory {
     pub rss_anon_kib: u64,
     pub rss_file_kib: u64,
     pub pss_kib: u64,
+    /// `Private_Clean + Private_Dirty`, the memory budget metric.
+    pub private_kib: u64,
     /// GPU memory resident for this tree, deduplicated by DRM client.
     pub gpu_kib: u64,
 }
@@ -37,6 +39,12 @@ fn field_kib(text: &str, key: &str) -> u64 {
         .and_then(|rest| rest.split_whitespace().next())
         .and_then(|value| value.parse().ok())
         .unwrap_or(0)
+}
+
+/// Sums `Private_Clean` and `Private_Dirty` from `smaps_rollup`.
+#[must_use]
+pub fn parse_private_kib(smaps_rollup: &str) -> u64 {
+    field_kib(smaps_rollup, "Private_Clean:") + field_kib(smaps_rollup, "Private_Dirty:")
 }
 
 /// Returns whether `pid` exists and is not a zombie.
@@ -131,6 +139,7 @@ pub fn tree_memory(root: u32) -> Memory {
         }
         if let Ok(rollup) = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) {
             total.pss_kib += field_kib(&rollup, "Pss:");
+            total.private_kib += parse_private_kib(&rollup);
         }
         drm_clients(pid, &mut clients);
     }
