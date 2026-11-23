@@ -1,0 +1,21 @@
+[package]
+name = "spike-wasm"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+wasmtime-host = ["dep:wasmtime"]
+wasmi-host = ["dep:wasmi", "dep:wat"]
+
+[dependencies]
+serde_json = "1"
+wasmtime = { version = "51", optional = true, default-features = false, features = ["std", "runtime", "cranelift", "component-model", "wat"] }
+wasmi = { version = "2", optional = true }
+wat = { version = "1", optional = true }
+
+[profile.release]
+strip = true
+lto = "thin"

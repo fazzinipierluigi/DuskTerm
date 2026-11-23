@@ -1,0 +1,41 @@
+{
+  "evidence": "measured",
+  "baseline_binary_bytes": 367928,
+  "runtimes": {
+    "wasmtime": {
+      "binary_delta_bytes": 15087936,
+      "runs": 10,
+      "runtime_rss_kib": 2118.0,
+      "module_rss_kib": 7678.0,
+      "instance_rss_kib": 0.0,
+      "compile_us": 1159.7199999999998,
+      "instantiate_us": 2.7031585,
+      "call_ns": 9.947477,
+      "work_ms": 29.135348,
+      "memory_limit_enforced": true,
+      "trap_isolated": true,
+      "runaway_stopped": true,
+      "component_model": true,
+      "runaway_stop_ms": 50.147476,
+      "component_call_ns": 31.719630000000002,
+      "checksums_match": true
+    },
+    "wasmi": {
+      "binary_delta_bytes": 2971256,
+      "runs": 10,
+      "runtime_rss_kib": 128.0,
+      "module_rss_kib": 772.0,
+      "instance_rss_kib": 84.0,
+      "compile_us": 28.4495,
+      "instantiate_us": 1.5315725,
+      "call_ns": 63.69758,
+      "work_ms": 116.894765,
+      "memory_limit_enforced": true,
+      "trap_isolated": true,
+      "runaway_stopped": true,
+      "component_model": false,
+      "runaway_stop_ms": 6.9150335,
+      "checksums_match": true
+    }
+  }
+}
