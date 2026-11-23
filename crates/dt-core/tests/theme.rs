@@ -1,4 +1,5 @@
 //! Default palette.
+#![allow(clippy::unreadable_literal)]
 
 use dt_core::theme::{Theme, contrast_ratio};
 

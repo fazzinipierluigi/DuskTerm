@@ -1,0 +1,117 @@
+//! Conversion of terminal rows into paintable runs.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use dt_core::theme::Theme;
+use dt_render::{CellMetrics, RowMarks, RowSnapshot, grid_size};
+use dt_term::{Terminal, TerminalConfig};
+
+fn snapshot(text: &str, marks: RowMarks) -> RowSnapshot {
+    let mut t = Terminal::new(TerminalConfig {
+        cols: 20,
+        rows: 2,
+        scrollback: 0,
+    });
+    t.feed(text.as_bytes());
+    RowSnapshot::from_cells(
+        t.row(0),
+        &|x| t.combining(x as u16, 0),
+        &Theme::dusk(),
+        marks,
+        false,
+    )
+}
+
+#[test]
+fn runs_merge_equal_styles() {
+    let row = snapshot("abc\x1b[31mde\x1b[31mf\x1b[0mg", RowMarks::default());
+    assert_eq!(row.segments.len(), 1);
+    assert_eq!(row.segments[0].text, "abcdefg");
+    let lengths: Vec<_> = row.segments[0].runs.iter().map(|run| run.len).collect();
+    assert_eq!(lengths, [3, 3, 1]);
+    assert_eq!(row.segments[0].runs[1].fg, Theme::dusk().ansi[1]);
+}
+
+#[test]
+fn run_lengths_are_utf8_bytes() {
+    let row = snapshot("é\x1b[31m→x", RowMarks::default());
+    let segment = &row.segments[0];
+    assert_eq!(segment.text, "é→x");
+    assert_eq!(
+        segment.runs.iter().map(|run| run.len).sum::<usize>(),
+        segment.text.len()
+    );
+    assert_eq!(segment.runs[0].len, 2);
+}
+
+#[test]
+fn wide_spacers_emit_no_text() {
+    let row = snapshot("a界b", RowMarks::default());
+    let parts: Vec<_> = row
+        .segments
+        .iter()
+        .map(|s| (s.col, s.text.as_str()))
+        .collect();
+    assert_eq!(parts, [(0, "a"), (1, "界"), (3, "b")]);
+}
+
+#[test]
+fn combining_mark_keeps_its_cell() {
+    let row = snapshot("ae\u{301}b", RowMarks::default());
+    let parts: Vec<_> = row
+        .segments
+        .iter()
+        .map(|s| (s.col, s.text.as_str()))
+        .collect();
+    assert_eq!(parts, [(0, "a"), (1, "e\u{301}"), (2, "b")]);
+}
+
+#[test]
+fn inverse_and_selection_colors() {
+    let theme = Theme::dusk();
+    let inverse = snapshot("\x1b[7mx", RowMarks::default());
+    assert_eq!(inverse.segments[0].runs[0].fg, theme.background);
+    assert_eq!(inverse.backgrounds[0].color, theme.foreground);
+    let selected = snapshot(
+        "abcd",
+        RowMarks {
+            selected: Some((1, 3)),
+            block_cursor: None,
+        },
+    );
+    assert_eq!(selected.backgrounds.len(), 1);
+    assert_eq!(
+        (selected.backgrounds[0].col, selected.backgrounds[0].cols),
+        (1, 2)
+    );
+    assert_eq!(selected.backgrounds[0].color, theme.selection_bg);
+    assert_eq!(selected.segments[0].runs[1].fg, theme.selection_fg);
+    let cursor = snapshot(
+        "abcd",
+        RowMarks {
+            selected: None,
+            block_cursor: Some(2),
+        },
+    );
+    assert_eq!(cursor.backgrounds[0].color, theme.cursor);
+    assert_eq!(cursor.segments[0].runs[1].fg, theme.cursor_text);
+}
+
+#[test]
+fn grid_size_never_zero() {
+    let metrics = CellMetrics {
+        width: 10.0,
+        height: 20.0,
+        font_size: 16.0,
+    };
+    assert_eq!(grid_size(805.0, 410.0, &metrics), (80, 20));
+    assert_eq!(grid_size(0.0, 0.0, &metrics), (1, 1));
+    assert_eq!(grid_size(-5.0, f32::NAN, &metrics), (1, 1));
+}
+
+#[test]
+fn ligature_runs_are_not_split_inside_same_style() {
+    let row = snapshot("a -> b != c", RowMarks::default());
+    assert_eq!(row.segments.len(), 1);
+    assert_eq!(row.segments[0].text, "a -> b != c");
+    assert_eq!(row.segments[0].runs.len(), 1);
+}

@@ -181,6 +181,17 @@ impl Terminal {
         }
     }
 
+    /// Calls `visit` with the cells and combining marks shown at a view row.
+    pub fn with_display_row<R>(
+        &self,
+        y: u16,
+        visit: impl for<'a> FnOnce(&'a [Cell], &dyn Fn(usize) -> Option<&'a str>) -> R,
+    ) -> R {
+        let row = self.display_source(y);
+        let row: &Row = &row;
+        visit(&row.cells, &|x| row.extra(x))
+    }
+
     /// Text shown at a view row, without trailing blanks.
     pub fn display_text(&self, y: u16) -> String {
         self.display_source(y).text()

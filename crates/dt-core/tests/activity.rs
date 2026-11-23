@@ -1,4 +1,5 @@
 //! Notifications for background terminals.
+#![allow(clippy::expect_used)]
 
 use dt_core::activity::ActivityTracker;
 use std::time::{Duration, Instant};
