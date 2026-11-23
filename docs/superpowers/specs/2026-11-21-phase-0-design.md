@@ -312,6 +312,16 @@ the Stage 1 stop thresholds. iced is no longer developed, and Stage 2 runs on GP
 - GPUI did not start without Vulkan on Linux. The software-rendering requirement remains
   open and must be verified on Linux and Windows, then recorded in ADR 0001 and the risks.
 
+## 15. Brand assets (2026-11-23)
+
+The owner supplied the final icon and mascot, superseding the kickoff's placeholder:
+
+- Sources: `docs/assets/icon.png` (1024×1024) and `docs/assets/macotte.png` (1376×768), both with transparency.
+- Web versions: `docs/assets/web/icon-192.png` and `docs/assets/web/mascot-720.webp`.
+- The README shows both. **The mini-site must show both** when `site/` is created, using the web versions
+  to respect the 200 KB page budget.
+- `xtask icons` must generate platform icons from `docs/assets/icon.png`. The kickoff's SVG source is not available.
+
 ## Appendix A. Kickoff workspace layout
 
 ```

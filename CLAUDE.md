@@ -10,3 +10,4 @@
 - Retained code: `clippy::pedantic`, no `unwrap`/`expect` outside tests, `thiserror` in libraries, `anyhow` in apps, `tracing`, no telemetry.
 - `dt-term` uses its own grid and scrollback on `vte`. Spikes live in `spikes/`, are throwaway and never become product code.
 - Disabled modules must cost no threads, allocations or UI.
+- Brand assets are in `docs/assets/`. Use `docs/assets/web/` in the README and mini-site.
