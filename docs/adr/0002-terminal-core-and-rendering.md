@@ -41,6 +41,11 @@ Nerd icons occupy one cell. Emoji fallback works. `swash` shapes all tested liga
 - Scrollback fits the budget on the tested fixtures, with heap measured rather than RSS.
 - Grid semantics, reflow, selection, search and VT compatibility become our test burden.
 - `vttest` and `esctest` have not run against the spike.
+- **History is capped in rows.** Narrowing a full history evicts the oldest rows, and widening cannot
+  restore them. With room in history, resize keeps every line. The owner must confirm this behavior.
+- **The spike's reflow is not product-ready.** A review measured 86-113 ms and a transient 156 MiB of heap
+  to resize a full 10k × 200 history. Phase 1 needs streaming or lazy reflow, with peak memory measured.
+- **The spike does not preserve the cursor through reflow.** Phase 1 must track it.
 - The fonts use about 10.3 MB of the 30 MB binary budget and must ship with `OFL.txt`.
 
 Data: `results/scrollback.json`, `results/font.json`.

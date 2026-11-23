@@ -1,0 +1,14 @@
+{
+  "evidence": "measured",
+  "machine": "linux reference, headless mutter, lavapipe (Mesa 26.3.1)",
+  "runs": 10,
+  "started_all_runs": true,
+  "frames": 620,
+  "app_work_ms": {
+    "n": 600,
+    "median": 1.1334624999999998,
+    "p95": 2.376655,
+    "max": 5.339218
+  },
+  "note": "App work is input-to-echo plus paint. It is a lower bound and excludes queueing before paint and GPU submission."
+}

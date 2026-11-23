@@ -6,7 +6,7 @@ pub mod report;
 pub mod stats;
 
 use anyhow::{Context, bail};
-use probe::{ProbeError, parse_probe};
+use probe::{EventKind, ProbeError, parse_probe};
 use report::{Report, capture_environment, redact_command};
 use stats::summarize;
 use std::fs;
@@ -111,7 +111,17 @@ fn sample(
     if let Some(status) = group.0.try_wait()? {
         bail!("target {} exited while settling: {status}", config.target);
     }
-    let memory = proc::tree_memory(group.0.id());
+    let run = parse_probe(&fs::read_to_string(probe)?)?;
+    let root = run
+        .events
+        .iter()
+        .find(|event| event.event == EventKind::Ready)
+        .and_then(|event| event.pid)
+        .unwrap_or_else(|| group.0.id());
+    if !proc::is_alive(root) {
+        bail!("target {} app process {root} is not alive", config.target);
+    }
+    let memory = proc::tree_memory(root);
     if memory.rss_kib == 0 {
         bail!("target {} reported no memory", config.target);
     }
@@ -126,11 +136,32 @@ fn sample(
     })
 }
 
+fn recorded_command(command: &str) -> String {
+    let repo =
+        std::env::current_dir().map_or_else(|_| String::new(), |path| path.display().to_string());
+    let tmp = std::env::temp_dir().display().to_string();
+    let tmp = tmp.trim_end_matches('/').to_owned();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let user = std::env::var("USER").unwrap_or_default();
+    redact_command(
+        command,
+        &[
+            (&repo, "<repo>"),
+            (&tmp, "<tmp>"),
+            (&home, "~"),
+            (&user, "<user>"),
+        ],
+    )
+}
+
 /// Runs the benchmark. The report is written only if every run succeeds.
 ///
 /// # Errors
 /// Returns an error if any run fails or the report cannot be written.
 pub fn run_bench(config: &BenchConfig) -> anyhow::Result<Report> {
+    if config.runs == 0 {
+        bail!("benchmark needs at least one run");
+    }
     let mut samples = Vec::with_capacity(config.runs);
     for index in 0..config.runs {
         samples.push(run_once(config, index)?);
@@ -138,11 +169,7 @@ pub fn run_bench(config: &BenchConfig) -> anyhow::Result<Report> {
     let pick = |f: fn(&Sample) -> f64| samples.iter().map(f).collect::<Vec<_>>();
     let report = Report {
         target: config.target.clone(),
-        command: redact_command(
-            &config.command,
-            std::env::var("HOME").ok().as_deref(),
-            std::env::var("USER").ok().as_deref(),
-        ),
+        command: recorded_command(&config.command),
         evidence: "measured",
         startup_ms: summarize(&pick(|s| s.startup_ms)),
         rss_kib: summarize(&pick(|s| s.rss_kib)),

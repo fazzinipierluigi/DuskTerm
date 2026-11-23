@@ -66,11 +66,13 @@ impl Cell {
 pub struct Row {
     pub cells: Vec<Cell>,
     pub wrapped: bool,
+    /// The last cell is padding because a wide character wrapped to the next row.
+    pub wide_pad: bool,
 }
 
 impl Row {
     pub(crate) fn blank(cols: usize) -> Self {
-        Self { cells: vec![Cell::default(); cols], wrapped: false }
+        Self { cells: vec![Cell::default(); cols], wrapped: false, wide_pad: false }
     }
 
     pub(crate) fn text(&self) -> String {

@@ -70,3 +70,43 @@ fn history_limit_evicts_oldest() {
     assert_eq!(term.history_text(0), "14");
     assert_eq!(term.history_text(4), "18");
 }
+
+#[test]
+fn real_space_before_wrapped_wide_char_survives() {
+    let mut term = Terminal::new(5, 3, 100);
+    term.feed("abcd 界x\r\n".as_bytes());
+    assert_eq!(term.logical_lines(), vec!["abcd 界x"]);
+    term.resize(20, 3);
+    assert_eq!(term.logical_lines(), vec!["abcd 界x"]);
+}
+
+#[test]
+fn wide_pad_is_removed_on_reflow() {
+    let mut term = Terminal::new(5, 3, 100);
+    term.feed("abcd界x\r\n".as_bytes());
+    assert_eq!(term.logical_lines(), vec!["abcd界x"]);
+    term.resize(20, 3);
+    assert_eq!(term.logical_lines(), vec!["abcd界x"]);
+}
+
+#[test]
+fn erase_through_wide_char_clears_both_halves() {
+    let mut term = Terminal::new(10, 2, 10);
+    term.feed("a界b\x1b[1;3H\x1b[K".as_bytes());
+    let row = term.visible_row(0);
+    assert!(row.iter().all(|cell| !cell.wide && !cell.spacer));
+    assert_eq!(row[0].text(), "a");
+}
+
+#[test]
+fn resize_with_history_room_keeps_every_line() {
+    let mut term = Terminal::new(10, 3, 1000);
+    for n in 0..60 {
+        term.feed(format!("line-{n:04}-abcdefgh\r\n").as_bytes());
+    }
+    let before = term.logical_lines();
+    term.resize(7, 3);
+    assert_eq!(term.logical_lines(), before);
+    term.resize(40, 3);
+    assert_eq!(term.logical_lines(), before);
+}

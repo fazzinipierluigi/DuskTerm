@@ -115,10 +115,17 @@ fn non_drm_fdinfo_is_ignored() {
 
 #[test]
 fn recorded_command_contains_no_user_paths() {
-    let command = "exec /home/alice/app --dir=/tmp/x-home-alice/profile";
+    let command =
+        "exec /home/alice/work/dusk/app --dir=/tmp/scratch-home-alice/x --cfg=/home/alice/.cfg";
+    let replacements = [
+        ("/home/alice/work/dusk", "<repo>"),
+        ("/tmp/scratch-home-alice", "<tmp>"),
+        ("/home/alice", "~"),
+        ("alice", "<user>"),
+    ];
     assert_eq!(
-        redact_command(command, Some("/home/alice"), Some("alice")),
-        "exec ~/app --dir=/tmp/x-home-<user>/profile"
+        redact_command(command, &replacements),
+        "exec <repo>/app --dir=<tmp>/x --cfg=~/.cfg"
     );
 }
 
@@ -140,4 +147,48 @@ fn frame_before_ready_keeps_waiting() {
     };
     let report = run_bench(&config).unwrap();
     assert!(report.startup_ms.min >= 90.0);
+}
+
+fn config(name: &str, command: &str, runs: usize) -> (BenchConfig, std::path::PathBuf) {
+    let out = temp_dir(name).join("result.json");
+    let config = BenchConfig {
+        target: name.into(),
+        command: command.into(),
+        runs,
+        out: out.clone(),
+        ready_timeout: Duration::from_secs(2),
+        settle: Duration::from_millis(80),
+    };
+    (config, out)
+}
+
+#[test]
+fn zero_runs_is_rejected() {
+    let (config, out) = config("zero-runs", "exit 3", 0);
+    assert!(run_bench(&config).is_err());
+    assert!(!out.exists());
+}
+
+#[test]
+fn malformed_probe_after_ready_invalidates_result() {
+    let command = concat!(
+        "printf '%s\\n' '{\"event\":\"ready\",\"t_ns\":1}' > \"$DT_PROBE_FILE\"; sleep 0.02; ",
+        "printf '%s\\n' '{\"event\":\"fra' >> \"$DT_PROBE_FILE\"; exec sleep 5"
+    );
+    let (config, out) = config("late-malformed", command, 1);
+    assert!(run_bench(&config).is_err());
+    assert!(!out.exists());
+}
+
+#[test]
+fn dead_app_behind_wrapper_records_no_result() {
+    let command = concat!(
+        "sleep 0.01 & app=$!; ",
+        "printf '{\"event\":\"ready\",\"t_ns\":1,\"pid\":%s}\\n' \"$app\" > \"$DT_PROBE_FILE\"; ",
+        "wait $app; sleep 5"
+    );
+    let (config, out) = config("dead-app", command, 1);
+    let error = run_bench(&config).unwrap_err().to_string();
+    assert!(error.contains("not alive"), "{error}");
+    assert!(!out.exists());
 }

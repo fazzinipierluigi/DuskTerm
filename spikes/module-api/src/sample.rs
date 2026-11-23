@@ -106,12 +106,30 @@ impl ActiveModule for ActiveSample {
     }
 }
 
-/// Reports whether this process has a thread with exactly this name.
-#[must_use]
-pub fn thread_exists(name: &str) -> bool {
+fn scan_threads(name: &str) -> bool {
     std::fs::read_dir("/proc/self/task").is_ok_and(|tasks| {
         tasks.flatten().any(|task| {
             std::fs::read_to_string(task.path().join("comm")).is_ok_and(|comm| comm.trim_end() == name)
         })
+    })
+}
+
+/// Reports whether this process has a thread with exactly this name.
+///
+/// Scans several times, because `/proc` listings can skip entries while other threads exit.
+#[must_use]
+pub fn thread_exists(name: &str) -> bool {
+    (0..8).any(|_| scan_threads(name))
+}
+
+/// Waits up to one second for a joined thread to leave `/proc`.
+#[must_use]
+pub fn thread_gone(name: &str) -> bool {
+    (0..200).any(|_| {
+        let gone = !thread_exists(name);
+        if !gone {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        gone
     })
 }

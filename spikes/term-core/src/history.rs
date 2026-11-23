@@ -58,7 +58,7 @@ fn encode(row: &Row, text: &mut Vec<u8>, meta: &mut Vec<u8>) {
     }
     let cells = &row.cells[..count];
     put_varint(meta, count);
-    meta.push(u8::from(row.wrapped));
+    meta.push(u8::from(row.wrapped) | (u8::from(row.wide_pad) << 1));
 
     let mut spans: Vec<(Style, usize)> = Vec::new();
     for cell in cells {
@@ -100,7 +100,8 @@ fn decode(text: &[u8], meta: &[u8], lines: usize) -> Vec<Row> {
     let mut rows = Vec::with_capacity(lines);
     for _ in 0..lines {
         let count = get_varint(meta, &mut pos);
-        let wrapped = meta[pos] == 1;
+        let wrapped = meta[pos] & 1 != 0;
+        let wide_pad = meta[pos] & 2 != 0;
         pos += 1;
         let mut cells = vec![Cell::default(); count];
         let spans = get_varint(meta, &mut pos);
@@ -134,7 +135,7 @@ fn decode(text: &[u8], meta: &[u8], lines: usize) -> Vec<Row> {
                 cells[index].ch = ch;
             }
         }
-        rows.push(Row { cells, wrapped });
+        rows.push(Row { cells, wrapped, wide_pad });
     }
     rows
 }

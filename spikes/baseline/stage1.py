@@ -79,7 +79,8 @@ def startup_memory(name):
     subprocess.run([str(XTASK), "bench", "--target", name, "--cmd", command, "--runs", str(RUNS), "--out", str(out)],
                    cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     report = json.loads(out.read_text())
-    return {key: report[key] for key in ("startup_ms", "rss_kib", "rss_anon_kib", "rss_file_kib", "pss_kib", "gpu_kib")}
+    keys = ("startup_ms", "rss_kib", "rss_anon_kib", "rss_file_kib", "pss_kib", "gpu_kib", "environment")
+    return {key: report[key] for key in keys}
 
 
 def input_latency(name):
@@ -89,6 +90,8 @@ def input_latency(name):
     time.sleep(9)
     alive = process.poll() is None
     stop(process)
+    if not alive:
+        raise SystemExit(f"{name} crashed during the latency run")
     values = latencies(probe)
     os.unlink(probe)
     return {"alive": alive, "ms": summary(values)}
@@ -98,9 +101,11 @@ def idle_cpu(name):
     process = launch(name, "printf '$ '; exec sleep 600")
     time.sleep(3)
     if process.poll() is not None:
-        return None
+        raise SystemExit(f"{name} exited before the idle CPU run")
     before = cpu_ticks(process.pid)
     time.sleep(30)
+    if process.poll() is not None:
+        raise SystemExit(f"{name} crashed during the idle CPU run")
     after = cpu_ticks(process.pid)
     stop(process)
     return (after - before) / CLK / 30 * 100
@@ -119,7 +124,7 @@ def throughput(name):
         while not done.exists():
             if process.poll() is not None or time.monotonic() - start > 180:
                 stop(process)
-                return {"failed": f"run {run} did not finish", "seconds": summary(seconds)}
+                raise SystemExit(f"{name} run {run} did not finish")
             time.sleep(0.01)
         seconds.append(time.monotonic() - start - 1)
         stop(process)

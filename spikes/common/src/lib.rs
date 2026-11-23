@@ -41,8 +41,15 @@ fn probe() -> Option<&'static ProbeState> {
 
 fn emit(state: &ProbeState, kind: &str, id: Option<u64>) {
     let t_ns = state.start.elapsed().as_nanos();
+    let pid = std::process::id();
     let line = id.map_or_else(
-        || format!("{{\"event\":\"{kind}\",\"t_ns\":{t_ns}}}\n"),
+        || {
+            if kind == "ready" {
+                format!("{{\"event\":\"ready\",\"t_ns\":{t_ns},\"pid\":{pid}}}\n")
+            } else {
+                format!("{{\"event\":\"{kind}\",\"t_ns\":{t_ns}}}\n")
+            }
+        },
         |id| format!("{{\"event\":\"{kind}\",\"t_ns\":{t_ns},\"id\":{id}}}\n"),
     );
     if let Ok(mut file) = state.file.lock() {

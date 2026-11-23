@@ -54,6 +54,8 @@ def idle_latency():
     time.sleep(9)
     alive = process.poll() is None
     stop(process)
+    if not alive:
+        raise SystemExit("GPUI crashed during the latency run")
     raw, work, _ = analyze(probe)
     probe.unlink()
     return {"alive": alive, "input_to_frame_including_vsync_ms": summary(raw), "app_work_excluding_vsync_ms": summary(work)}

@@ -47,8 +47,9 @@ def idle_memory():
         probe.unlink(missing_ok=True)
         process = launch("printf '$ '; exec cat", probe, 0)
         time.sleep(3)
-        if process.poll() is not None:
-            raise SystemExit("prototype exited while idle")
+        if process.poll() is not None or '"ready"' not in probe.read_text():
+            stop(process)
+            raise SystemExit("prototype exited or never became ready while idle")
         anon.append(status_mib(process.pid, "RssAnon"))
         rss.append(status_mib(process.pid, "VmRSS"))
         stop(process)

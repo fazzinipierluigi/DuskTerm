@@ -9,11 +9,11 @@ lists, command palette (`spikes/gui-gpui/src/bin/stage2.rs`). Raw data: `results
 
 | Metric | Median | p95 | Max |
 |---|---:|---:|---:|
-| Pane 1 app work per input, whole frame included | 1.39 ms | 3.38 ms | 7.84 ms |
+| Pane 1 app work per input (lower bound, excludes GPU submission) | 1.39 ms | 3.38 ms | 7.84 ms |
 | Frame gap | 16.65 ms | 18.44 ms | 23.71 ms |
 | `cat` time | 7.51 s | 7.84 s | |
-| Private RSS, four idle panes | 9.39 MiB | 9.46 MiB | |
-| Private RSS after `cat` | 10.64 MiB | 10.86 MiB | |
+| Anonymous RSS, four idle panes | 9.39 MiB | 9.46 MiB | |
+| Anonymous RSS after `cat` | 10.64 MiB | 10.86 MiB | |
 | `VmRSS`, four idle panes | 122.99 MiB | 123.30 MiB | |
 
 The `cat` fixture is highly repetitive, so the post-`cat` memory is a best case for scrollback.

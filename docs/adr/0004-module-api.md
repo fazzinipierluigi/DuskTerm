@@ -22,12 +22,13 @@ real cost is runtime state.
   and removes them automatically.
 - Enabling is hot and stays inert until the next event. Disabling first deactivates active dependents.
 - Unknown dependencies and dependency cycles are rejected at registry creation.
+- One failing module does not block others. `dispatch` activates the rest and returns all failures.
 - `activate` returns a typed error instead of the kickoff's `anyhow::Result`, so the stable API crate
   does not expose `anyhow`.
 
 ## Evidence
 
-`spikes/module-api` passes 9 tests, `measured`:
+`spikes/module-api` passes 10 tests, `measured`:
 
 - A disabled module gets no `activate` call, even when its event fires, and has no thread.
 - A disabled module adds at most 120 KiB of process RSS, which is mostly registry and allocator noise.

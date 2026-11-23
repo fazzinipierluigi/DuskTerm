@@ -40,6 +40,8 @@ pub enum ModuleError {
     UnknownDependency { module: &'static str, dependency: &'static str },
     #[error("dependency cycle involving module {0}")]
     Cycle(&'static str),
+    #[error("{} module(s) failed to activate", .0.len())]
+    Activations(Vec<ModuleError>),
     #[error("module {module} failed to activate: {message}")]
     Activation { module: &'static str, message: String },
 }
@@ -150,7 +152,7 @@ impl Registry {
         self.dispatch(Activation::OnStartup)
     }
 
-    /// Activates enabled modules that declare `event`. Disabled modules are never touched.
+    /// Activates enabled modules that declare `event`. A failure does not block other modules.
     ///
     /// # Errors
     /// Returns an error if a module fails to activate.
@@ -162,12 +164,15 @@ impl Registry {
             .filter(|manifest| self.enabled.contains(manifest.id) && manifest.activation.contains(&event))
             .map(|manifest| manifest.id)
             .collect();
+        let mut failures = Vec::new();
         for id in targets {
-            if self.dependencies_enabled(id)? {
-                self.activate(id)?;
+            if self.dependencies_enabled(id)?
+                && let Err(error) = self.activate(id)
+            {
+                failures.push(error);
             }
         }
-        Ok(())
+        if failures.is_empty() { Ok(()) } else { Err(ModuleError::Activations(failures)) }
     }
 
     fn dependencies_enabled(&self, id: &'static str) -> Result<bool, ModuleError> {

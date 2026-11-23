@@ -1,8 +1,32 @@
 //! Validates that a tag may be released from a given commit.
 
+use serde::{Deserialize, Deserializer};
 use std::path::Path;
 use std::process::Command;
 use thiserror::Error;
+
+/// CI jobs that must succeed on the tagged commit.
+pub const REQUIRED_CHECKS: [&str; 5] = [
+    "ci-check (ubuntu-24.04)",
+    "ci-check (macos-15)",
+    "ci-check (windows-2025)",
+    "ci-deny",
+    "ci-budgets",
+];
+
+/// One GitHub check run.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CheckRun {
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub started_at: String,
+}
+
+fn null_as_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
 
 /// Why a release must not proceed.
 #[derive(Debug, Error)]
@@ -13,6 +37,8 @@ pub enum ReleaseError {
     NotOnMain { sha: String, main_ref: String },
     #[error("Cargo.toml version {version} does not match tag {tag}")]
     VersionMismatch { version: String, tag: String },
+    #[error("required CI is not green: {0}")]
+    CiNotGreen(String),
     #[error("git failed: {0}")]
     Git(String),
     #[error("invalid Cargo.toml at the tagged commit: {0}")]
@@ -27,6 +53,28 @@ pub fn valid_tag(tag: &str) -> bool {
         && parts
             .iter()
             .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Requires the latest attempt of every required job to have succeeded.
+///
+/// # Errors
+/// Returns [`ReleaseError::CiNotGreen`] naming the first missing or unsuccessful job.
+pub fn ci_green(runs: &[CheckRun]) -> Result<(), ReleaseError> {
+    for required in REQUIRED_CHECKS {
+        let latest = runs
+            .iter()
+            .filter(|run| run.name == required)
+            .max_by(|left, right| left.started_at.cmp(&right.started_at))
+            .ok_or_else(|| ReleaseError::CiNotGreen(format!("{required} is missing")))?;
+        if latest.status != "completed" || latest.conclusion.as_deref() != Some("success") {
+            return Err(ReleaseError::CiNotGreen(format!(
+                "{required} is {} ({})",
+                latest.status,
+                latest.conclusion.as_deref().unwrap_or("no conclusion")
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output, ReleaseError> {

@@ -13,6 +13,7 @@ fn main() -> anyhow::Result<()> {
         #[cfg(target_os = "linux")]
         Some("bench") => bench(args),
         Some("release-check") => release_check(args),
+        Some("ci-gate") => ci_gate(args),
         Some("win-bundle") => win_bundle(args),
         Some(command) => bail!("unknown xtask command: {command}"),
         None => bail!("usage: cargo xtask <command>"),
@@ -29,6 +30,21 @@ fn win_bundle(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     }
     let names = xtask::bundle::build_bundle(&std::env::current_dir()?, &out)?;
     println!("{}: {} files", out.display(), names.len());
+    Ok(())
+}
+
+fn ci_gate(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let mut file = None;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--file" => file = Some(PathBuf::from(args.next().context("--file needs a value")?)),
+            _ => bail!("unknown ci-gate flag: {flag}"),
+        }
+    }
+    let file = file.context("--file is required")?;
+    let runs: Vec<xtask::release_check::CheckRun> = serde_json::from_slice(&std::fs::read(file)?)?;
+    xtask::release_check::ci_green(&runs)?;
+    println!("all required CI jobs are green");
     Ok(())
 }
 
@@ -56,7 +72,12 @@ fn release_check(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
 fn bench(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let (mut target, mut command, mut out) = (None, None, None);
     let (mut runs, mut settle_ms, mut timeout_ms) = (10_usize, 2_000_u64, 30_000_u64);
+    let mut allow_few_runs = false;
     while let Some(flag) = args.next() {
+        if flag == "--allow-few-runs" {
+            allow_few_runs = true;
+            continue;
+        }
         let value = args
             .next()
             .with_context(|| format!("{flag} needs a value"))?;
@@ -71,6 +92,9 @@ fn bench(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
             }
             _ => bail!("unknown bench flag: {flag}"),
         }
+    }
+    if runs < 10 && !allow_few_runs {
+        bail!("--runs must be at least 10, or pass --allow-few-runs for a non-reportable run");
     }
     let config = BenchConfig {
         target: target.context("--target is required")?,

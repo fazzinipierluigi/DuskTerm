@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use xtask::release_check::{ReleaseError, check_release, valid_tag};
+use xtask::release_check::{
+    CheckRun, REQUIRED_CHECKS, ReleaseError, check_release, ci_green, valid_tag,
+};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -116,4 +118,42 @@ fn rejects_version_mismatch() {
         check_release(&work, "1.2.4", &sha, "origin/main"),
         Err(ReleaseError::VersionMismatch { .. })
     ));
+}
+
+fn run(name: &str, conclusion: &str, started_at: &str) -> CheckRun {
+    CheckRun {
+        name: name.to_owned(),
+        status: "completed".to_owned(),
+        conclusion: Some(conclusion.to_owned()),
+        started_at: started_at.to_owned(),
+    }
+}
+
+fn all_green() -> Vec<CheckRun> {
+    REQUIRED_CHECKS
+        .iter()
+        .map(|name| run(name, "success", "2026-11-23T10:00:00Z"))
+        .collect()
+}
+
+#[test]
+fn ci_gate_accepts_all_required_jobs() {
+    ci_green(&all_green()).unwrap();
+}
+
+#[test]
+fn ci_gate_rejects_missing_job_even_with_duplicates() {
+    let mut runs = all_green();
+    runs.retain(|check| check.name != "ci-budgets");
+    runs.push(run("ci-deny", "success", "2026-11-23T11:00:00Z"));
+    assert!(matches!(ci_green(&runs), Err(ReleaseError::CiNotGreen(_))));
+}
+
+#[test]
+fn ci_gate_uses_latest_attempt() {
+    let mut runs = all_green();
+    runs.push(run("ci-deny", "failure", "2026-11-23T11:00:00Z"));
+    assert!(matches!(ci_green(&runs), Err(ReleaseError::CiNotGreen(_))));
+    runs.push(run("ci-deny", "success", "2026-11-23T12:00:00Z"));
+    ci_green(&runs).unwrap();
 }

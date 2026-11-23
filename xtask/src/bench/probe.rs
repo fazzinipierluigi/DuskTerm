@@ -19,6 +19,9 @@ pub struct ProbeEvent {
     pub t_ns: u64,
     #[serde(default)]
     pub id: Option<u64>,
+    /// Process that owns the terminal, when the target runs behind a wrapper.
+    #[serde(default)]
+    pub pid: Option<u32>,
 }
 
 /// A complete, valid probe recording.

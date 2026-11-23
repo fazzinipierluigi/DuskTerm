@@ -1,5 +1,5 @@
-use module_api::sample::{Sample, thread_exists};
-use module_api::{Activation, Registry};
+use module_api::sample::{Sample, thread_exists, thread_gone};
+use module_api::{Activation, ActiveModule, Module, ModuleContext, ModuleError, ModuleManifest, Registry};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -60,7 +60,7 @@ fn deactivate_releases_tasks_and_buffers() {
     assert!(buffer.upgrade().is_some());
     registry.disable(module.id()).unwrap();
     assert!(!registry.is_active(module.id()));
-    assert!(!thread_exists(module.thread_name()));
+    assert!(thread_gone(module.thread_name()));
     assert!(buffer.upgrade().is_none());
     assert!(registry.context().commands().is_empty());
 }
@@ -85,7 +85,7 @@ fn disabling_dependency_deactivates_dependents() {
     assert!(registry.is_active(dependent.id()));
     registry.disable(base.id()).unwrap();
     assert!(!registry.is_active(dependent.id()));
-    assert!(!thread_exists(dependent.thread_name()));
+    assert!(thread_gone(dependent.thread_name()));
 }
 
 #[test]
@@ -105,4 +105,37 @@ fn disabled_module_rss_delta_in_noise() {
     let enabled = (0..5).map(|_| run("enabled")).min().unwrap();
     assert!(disabled < 256, "disabled module added {disabled} KiB");
     assert!(enabled > 4096, "positive control added only {enabled} KiB");
+}
+
+struct Failing;
+
+static FAILING: ModuleManifest = ModuleManifest {
+    id: "failing",
+    name: "Failing",
+    description: "Always fails to activate",
+    depends_on: &[],
+    activation: &[Activation::OnCommand("sample.open")],
+    default_enabled: false,
+    settings_schema: None,
+};
+
+impl Module for Failing {
+    fn manifest(&self) -> &'static ModuleManifest {
+        &FAILING
+    }
+
+    fn activate(&self, _cx: &mut ModuleContext) -> Result<Box<dyn ActiveModule>, String> {
+        Err("boom".to_owned())
+    }
+}
+
+#[test]
+fn failed_activation_does_not_block_other_modules() {
+    static MODULE: Failing = Failing;
+    let healthy = sample(&[]);
+    let mut registry = Registry::new(vec![&MODULE, healthy], ["failing", healthy.id()]).unwrap();
+    let error = registry.dispatch(Activation::OnCommand("sample.open")).unwrap_err();
+    assert!(matches!(error, ModuleError::Activations(ref failures) if failures.len() == 1));
+    assert!(registry.is_active(healthy.id()));
+    assert!(!registry.is_active("failing"));
 }

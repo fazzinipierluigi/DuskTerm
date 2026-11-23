@@ -39,6 +39,17 @@ fn field_kib(text: &str, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Returns whether `pid` exists and is not a zombie.
+#[must_use]
+pub fn is_alive(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rfind(')')
+            .and_then(|close| stat.get(close + 2..))
+            .and_then(|rest| rest.split_whitespace().next())
+            .is_some_and(|state| state != "Z" && state != "X")
+    })
+}
+
 /// Parses a DRM fdinfo file into its client id and resident memory in KiB.
 #[must_use]
 pub fn parse_drm_fdinfo(text: &str) -> Option<(u64, u64)> {

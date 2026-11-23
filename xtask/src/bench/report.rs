@@ -33,17 +33,15 @@ pub struct Report {
     pub environment: Environment,
 }
 
-/// Removes the home directory and user name from a recorded command.
+/// Applies path and user replacements in order, skipping empty needles.
 #[must_use]
-pub fn redact_command(command: &str, home: Option<&str>, user: Option<&str>) -> String {
-    let mut redacted = command.to_owned();
-    if let Some(home) = home.filter(|home| !home.is_empty()) {
-        redacted = redacted.replace(home, "~");
-    }
-    if let Some(user) = user.filter(|user| !user.is_empty()) {
-        redacted = redacted.replace(user, "<user>");
-    }
-    redacted
+pub fn redact_command(command: &str, replacements: &[(&str, &str)]) -> String {
+    replacements
+        .iter()
+        .filter(|(needle, _)| !needle.is_empty())
+        .fold(command.to_owned(), |text, (needle, value)| {
+            text.replace(needle, value)
+        })
 }
 
 fn env_or_unknown(key: &str) -> String {

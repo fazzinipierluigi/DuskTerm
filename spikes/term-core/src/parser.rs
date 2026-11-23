@@ -30,20 +30,13 @@ pub struct Terminal {
     screen: Screen,
 }
 
-fn is_wide_pad(row: &Row, next: Option<&Row>, cols: usize) -> bool {
-    row.wrapped
-        && row.cells.len() == cols
-        && row.cells.last().is_some_and(Cell::is_blank)
-        && next.and_then(|next| next.cells.first()).is_some_and(|cell| cell.wide)
-}
-
-fn join_logical(rows: &[Row], cols: usize) -> Vec<Vec<Cell>> {
+fn join_logical(rows: &[Row]) -> Vec<Vec<Cell>> {
     let mut lines = Vec::new();
     let mut current = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
+    for row in rows {
         let mut cells = row.cells.as_slice();
-        if is_wide_pad(row, rows.get(index + 1), cols) {
-            cells = &cells[..cells.len() - 1];
+        if row.wide_pad {
+            cells = &cells[..cells.len().saturating_sub(1)];
         }
         current.extend_from_slice(cells);
         if !row.wrapped {
@@ -67,15 +60,16 @@ fn rewrap(lines: Vec<Vec<Cell>>, cols: usize) -> Vec<Row> {
         while index < line.len() {
             let width = if line[index].wide { 2 } else { 1 };
             if row.len() + width > cols {
-                if width == 2 && row.len() + 1 == cols {
+                let wide_pad = width == 2 && row.len() + 1 == cols;
+                if wide_pad {
                     row.push(Cell::default());
                 }
-                rows.push(Row { cells: std::mem::take(&mut row), wrapped: true });
+                rows.push(Row { cells: std::mem::take(&mut row), wrapped: true, wide_pad });
             }
             row.extend_from_slice(&line[index..(index + width).min(line.len())]);
             index += width;
         }
-        rows.push(Row { cells: row, wrapped: false });
+        rows.push(Row { cells: row, wrapped: false, wide_pad: false });
     }
     rows
 }
@@ -199,10 +193,20 @@ impl Screen {
     }
 
     fn erase(&mut self, y: usize, from: usize, to: usize) {
-        for x in from..to.min(self.cols) {
+        let to = to.min(self.cols);
+        if from < to {
+            if from > 0 && self.grid[y].cells[from].spacer {
+                self.clear_cell(from - 1, y);
+            }
+            if to < self.cols && self.grid[y].cells[to].spacer {
+                self.clear_cell(to, y);
+            }
+        }
+        for x in from..to {
             self.clear_cell(x, y);
         }
         self.grid[y].wrapped = false;
+        self.grid[y].wide_pad = false;
         self.mark(y);
     }
 
@@ -215,8 +219,7 @@ impl Screen {
             visible.pop();
         }
         all.extend(visible);
-        let old_cols = self.cols;
-        let wrapped = rewrap(join_logical(&all, old_cols), cols);
+        let wrapped = rewrap(join_logical(&all), cols);
         let keep = rows - 1;
         let split = wrapped.len().saturating_sub(keep);
         let mut history = History::new(self.history.limit());
@@ -252,6 +255,9 @@ impl Perform for Screen {
             self.wrap();
         }
         if width == 2 && self.cx + 1 >= self.cols {
+            self.break_wide_at(self.cx);
+            self.clear_cell(self.cx, self.cy);
+            self.grid[self.cy].wide_pad = true;
             self.wrap();
         }
         self.break_wide_at(self.cx);
@@ -260,6 +266,9 @@ impl Perform for Screen {
         if width == 2 {
             self.break_wide_at(self.cx + 1);
             self.grid[self.cy].cells[self.cx + 1] = Cell { style, spacer: true, ..Cell::default() };
+        }
+        if self.cx + width >= self.cols {
+            self.grid[self.cy].wide_pad = false;
         }
         self.mark(self.cy);
         self.cx += width;
@@ -418,7 +427,7 @@ impl Terminal {
     pub fn logical_lines(&self) -> Vec<String> {
         let mut rows = self.screen.history.rows();
         rows.extend(self.screen.grid.iter().cloned());
-        let mut lines: Vec<String> = join_logical(&rows, self.screen.cols)
+        let mut lines: Vec<String> = join_logical(&rows)
             .iter()
             .map(|line| {
                 let text: String = line.iter().map(Cell::text).collect();

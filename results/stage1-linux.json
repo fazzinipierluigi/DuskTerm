@@ -2,7 +2,7 @@
   "evidence": "measured",
   "machine": "linux reference",
   "notes": [
-    "Latency is input message to built frame, through PTY echo, excluding OS delivery and vsync wait.",
+    "Latency is input message to built frame through PTY echo. It includes waiting for the next frame callback and excludes OS delivery.",
     "Alacritty cold start means shell started. Spike cold start means first frame with PTY output.",
     "Spikes have no blinking cursor, so idle CPU covers the event loop only."
   ],
