@@ -1,0 +1,11 @@
+[package]
+name = "dt-mod-highlight"
+description = "DuskTerm highlight module."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "dt-module-api"
+description = "Stable module API: manifests, lifecycle and extension points."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

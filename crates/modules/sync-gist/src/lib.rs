@@ -1,0 +1,1 @@
+//! `DuskTerm` sync-gist module.

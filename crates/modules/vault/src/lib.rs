@@ -1,0 +1,1 @@
+//! `DuskTerm` vault module.

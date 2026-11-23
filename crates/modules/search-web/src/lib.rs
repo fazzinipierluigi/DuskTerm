@@ -1,0 +1,1 @@
+//! `DuskTerm` search-web module.

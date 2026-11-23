@@ -1,0 +1,11 @@
+[package]
+name = "dt-secrets"
+description = "Encrypted vault and OS keychain access."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

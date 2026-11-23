@@ -1,0 +1,11 @@
+[package]
+name = "dt-term"
+description = "Terminal emulation: custom grid and scrollback on the vte parser, shell integration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

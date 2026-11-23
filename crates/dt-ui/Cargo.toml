@@ -1,0 +1,11 @@
+[package]
+name = "dt-ui"
+description = "UI components: tab bar, split tree, settings, palette and dialogs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
