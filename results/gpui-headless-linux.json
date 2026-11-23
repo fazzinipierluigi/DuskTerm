@@ -1,0 +1,90 @@
+{
+  "evidence": "measured",
+  "machine": "linux reference",
+  "target": "gpui 0.2.2 with per-frame wake coalescing",
+  "note": "App work is input-to-PTY-echo plus paint. It excludes waiting for the next frame callback.",
+  "idle_latency": {
+    "alive": true,
+    "input_to_frame_including_vsync_ms": {
+      "n": 200,
+      "median": 8.498067500000001,
+      "p95": 16.390413,
+      "min": 0.802817,
+      "max": 17.485725
+    },
+    "app_work_excluding_vsync_ms": {
+      "n": 200,
+      "median": 0.8170105000000001,
+      "p95": 1.142403,
+      "min": 0.261525,
+      "max": 1.336599
+    }
+  },
+  "memory_startup": {
+    "startup_ms": {
+      "n": 10,
+      "median": 525.9204615000001,
+      "p95": 693.670075,
+      "min": 494.967628,
+      "max": 693.670075
+    },
+    "rss_kib": {
+      "n": 10,
+      "median": 122862.0,
+      "p95": 123112.0,
+      "min": 122768.0,
+      "max": 123112.0
+    },
+    "rss_anon_kib": {
+      "n": 10,
+      "median": 9366.0,
+      "p95": 9448.0,
+      "min": 9312.0,
+      "max": 9448.0
+    },
+    "rss_file_kib": {
+      "n": 10,
+      "median": 113452.0,
+      "p95": 113620.0,
+      "min": 113352.0,
+      "max": 113620.0
+    },
+    "pss_kib": {
+      "n": 10,
+      "median": 72249.5,
+      "p95": 72448.0,
+      "min": 72153.0,
+      "max": 72448.0
+    },
+    "gpu_kib": {
+      "n": 10,
+      "median": 112992.0,
+      "p95": 112992.0,
+      "min": 112992.0,
+      "max": 112992.0
+    }
+  },
+  "under_load": {
+    "cat_seconds": {
+      "n": 10,
+      "median": 7.74287728850004,
+      "p95": 8.236612488999981,
+      "min": 7.336810375000368,
+      "max": 8.236612488999981
+    },
+    "input_to_frame_during_cat_ms": {
+      "n": 1500,
+      "median": 9.523340000000001,
+      "p95": 16.484439,
+      "min": 0.527989,
+      "max": 24.830458
+    },
+    "frame_gap_during_cat_ms": {
+      "n": 4349,
+      "median": 16.663744999999835,
+      "p95": 18.19104200000038,
+      "min": 8.873066999999992,
+      "max": 24.515194000000065
+    }
+  }
+}

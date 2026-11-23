@@ -15,6 +15,10 @@ struct ProbeState {
     start: Instant,
     ready: AtomicBool,
     next_id: AtomicU64,
+    /// Input time in ns plus one, or zero when no input awaits its echo.
+    awaiting_echo: AtomicU64,
+    /// Input-to-echo delay in ns plus one, or zero when no echo awaits a frame.
+    echo_ns: AtomicU64,
 }
 
 fn probe() -> Option<&'static ProbeState> {
@@ -28,6 +32,8 @@ fn probe() -> Option<&'static ProbeState> {
                 start: Instant::now(),
                 ready: AtomicBool::new(false),
                 next_id: AtomicU64::new(1),
+                awaiting_echo: AtomicU64::new(0),
+                echo_ns: AtomicU64::new(0),
             })
         })
         .as_ref()
@@ -47,7 +53,38 @@ fn emit(state: &ProbeState, kind: &str, id: Option<u64>) {
 /// Records that an input event reached the application.
 pub fn probe_input() {
     if let Some(state) = probe() {
+        let now = state.start.elapsed().as_nanos() as u64;
+        state.awaiting_echo.store(now + 1, Ordering::Release);
         emit(state, "input", Some(state.next_id.fetch_add(1, Ordering::Relaxed)));
+    }
+}
+
+fn probe_echo() {
+    if let Some(state) = probe() {
+        let input = state.awaiting_echo.swap(0, Ordering::AcqRel);
+        if input != 0 {
+            let now = state.start.elapsed().as_nanos() as u64;
+            state.echo_ns.store(now.saturating_sub(input - 1) + 1, Ordering::Release);
+        }
+    }
+}
+
+/// Records a frame and its app work: input-to-echo plus paint, excluding vsync wait.
+pub fn probe_frame_timed(has_output: bool, paint_start: Instant) {
+    if let Some(state) = probe() {
+        if has_output && !state.ready.swap(true, Ordering::Relaxed) {
+            emit(state, "ready", None);
+        }
+        let echo = state.echo_ns.swap(0, Ordering::AcqRel);
+        if echo == 0 {
+            emit(state, "frame", None);
+        } else {
+            let work = echo - 1 + paint_start.elapsed().as_nanos() as u64;
+            let t_ns = state.start.elapsed().as_nanos();
+            if let Ok(mut file) = state.file.lock() {
+                let _ = writeln!(file, "{{\"event\":\"frame\",\"t_ns\":{t_ns},\"work_ns\":{work}}}");
+            }
+        }
     }
 }
 
@@ -114,6 +151,7 @@ impl PtySession {
                     if let Ok(mut term) = shared.lock() {
                         term.feed(&buffer[..count]);
                     }
+                    probe_echo();
                     seen.store(true, Ordering::Relaxed);
                     if !flag.swap(true, Ordering::AcqRel) {
                         notify();
@@ -122,6 +160,12 @@ impl PtySession {
             })
             .map_err(|error| error.to_string())?;
         Ok(Self { term, has_output, pending, writer, master: pty.master })
+    }
+
+    /// Returns the flag a renderer clears just before reading the terminal for a frame.
+    #[must_use]
+    pub fn frame_gate(&self) -> Arc<AtomicBool> {
+        self.pending.clone()
     }
 
     /// Clears the coalescing flag so the next output notifies the UI again.

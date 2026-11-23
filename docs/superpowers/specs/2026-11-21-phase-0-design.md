@@ -302,6 +302,16 @@ our code and our test burden. History stays in RAM and is never written to disk.
 - **License boundary:** kitty is GPL-3.0 and iTerm2 is GPL-2.0. Reuse ideas, behavior
   and public protocols only. **Never copy or translate their code.**
 
+## 14. Owner decision after GUI Stage 1 (2026-11-23)
+
+**The owner selected GPUI** after reviewing `docs/benchmarks/stage1-results.md`, overriding
+the Stage 1 stop thresholds. iced is no longer developed, and Stage 2 runs on GPUI only.
+
+- The budgets are unchanged. The owner has not yet chosen how the 35 MB RAM budget is
+  counted, so results keep reporting `VmRSS`, private memory, PSS and GPU memory.
+- GPUI did not start without Vulkan on Linux. The software-rendering requirement remains
+  open and must be verified on Linux and Windows, then recorded in ADR 0001 and the risks.
+
 ## Appendix A. Kickoff workspace layout
 
 ```

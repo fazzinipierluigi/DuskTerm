@@ -6,9 +6,9 @@ use gpui::{
     App, Application, Bounds, Context, FocusHandle, Hsla, KeyDownEvent, Render, Rgba, SharedString, TextRun, Window,
     WindowBounds, WindowOptions, canvas, div, fill, font, point, prelude::*, px, rgb, size,
 };
-use spike_common::{PtySession, auto_input_count, probe_frame, probe_input};
+use spike_common::{PtySession, auto_input_count, probe_frame_timed, probe_input};
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CELL_W: f32 = 9.6;
 const CELL_H: f32 = 19.0;
@@ -67,10 +67,7 @@ impl TermView {
         cx.spawn(async move |this, cx| {
             while let Some(wake) = rx.next().await {
                 let updated = this.update(cx, |view, cx| match wake {
-                    Wake::Output => {
-                        view.session.acknowledge();
-                        cx.notify();
-                    }
+                    Wake::Output => cx.notify(),
                     Wake::AutoKey => {
                         probe_input();
                         view.session.write(b"x");
@@ -102,6 +99,7 @@ impl Render for TermView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let term = self.session.term.clone();
         let has_output = self.session.has_output.clone();
+        let gate = self.session.frame_gate();
         div()
             .size_full()
             .bg(rgb(0x1a1b26))
@@ -111,6 +109,9 @@ impl Render for TermView {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, cx| {
+                        let paint_start = Instant::now();
+                        // Clear before reading, so output arriving during paint wakes the next frame.
+                        gate.store(false, Ordering::Release);
                         let base = font("monospace");
                         if let Ok(term) = term.lock() {
                             for y in 0..ROWS {
@@ -152,7 +153,7 @@ impl Render for TermView {
                                 let _ = shaped.paint(origin, px(CELL_H), window, cx);
                             }
                         }
-                        probe_frame(has_output.load(Ordering::Relaxed));
+                        probe_frame_timed(has_output.load(Ordering::Relaxed), paint_start);
                     },
                 )
                 .size_full(),

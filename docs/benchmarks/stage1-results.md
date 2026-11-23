@@ -1,7 +1,7 @@
 # GUI Stage 1 results (Linux reference machine)
 
-Status: **paused for owner decision.** Both frameworks cross at least one stop threshold, so
-the design requires showing the owner the numbers before Stage 2. Raw data:
+Status: **owner selected GPUI on 2026-11-23** after reviewing these numbers, overriding the
+stop thresholds. Budgets are unchanged and the RAM counting method is still open. Raw data:
 `results/stage1-linux.json`. Evidence label: `measured`, 10 runs unless noted.
 
 | Metric (median unless noted) | Stop threshold | iced 0.14 | GPUI 0.2.2 | Alacritty 0.17 |
@@ -31,3 +31,25 @@ the design requires showing the owner the numbers before Stage 2. Raw data:
 - **GPUI has no software path in this test.** Lavapipe is not installed, so GPUI on a software
   Vulkan driver is `unverified`. iced falls back to `tiny-skia`.
 - Windows and the office profile have not been measured.
+
+## GPUI recheck in an isolated compositor
+
+The multi-second stalls above were a **measurement artifact**. The benchmark window could be
+covered on the owner's desktop, and the compositor then withholds frame callbacks. Rerunning in
+a headless `mutter` with a visible window removed them. Raw data: `results/gpui-headless-linux.json`.
+The spike also gained per-frame wake coalescing, which bounds UI wakeups during massive output.
+
+| Metric | GPUI, isolated compositor |
+|---|---:|
+| App work per input, excluding vsync wait, p95 | **1.14 ms** (budget ≤ 8 ms) |
+| Input to frame, including vsync wait, p95 | 16.39 ms |
+| Input to frame during 500 MB `cat`, p95 / max | 16.48 ms / 24.83 ms |
+| Frame gap during `cat`, p95 / max | 18.19 ms / 24.52 ms |
+| Private anonymous RSS | 9.1 MiB |
+| `VmRSS` | 120.0 MiB |
+| GPU resident memory | 110.3 MiB |
+
+- Cold start in this compositor (526 ms) includes its session and portal setup and is not
+  comparable. The desktop value, 210-239 ms, still misses the 150 ms budget.
+- The `cat` time here (7.74 s) has no Alacritty run in the same compositor, so no ratio is claimed.
+- Without Vulkan, GPUI panics on Linux with `Unable to init GPU context: NoSupportedDeviceFound`.
