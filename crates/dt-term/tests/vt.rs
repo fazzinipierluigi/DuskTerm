@@ -1,5 +1,9 @@
 //! Terminal behavior, driven only through the byte stream.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::cast_possible_truncation
+)]
 
 use dt_term::{
     BOLD, DEFAULT_COLOR, INVERSE, MouseMode, TermEvent, Terminal, TerminalConfig, UNDERLINE,

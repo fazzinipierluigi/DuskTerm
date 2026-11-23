@@ -25,6 +25,7 @@ pub(crate) struct History {
     skip: usize,
     len: usize,
     next_id: u64,
+    total: u64,
     cache: RefCell<Option<(u64, Vec<Row>)>>,
 }
 
@@ -209,6 +210,7 @@ impl History {
             skip: 0,
             len: 0,
             next_id: 0,
+            total: 0,
             cache: RefCell::new(None),
         }
     }
@@ -221,11 +223,20 @@ impl History {
         self.limit
     }
 
+    /// Rows ever pushed, used as the absolute line of the screen top.
+    pub const fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// Clears stored rows and keeps absolute line numbering.
     pub fn clear(&mut self) {
+        let total = self.total;
         *self = Self::new(self.limit);
+        self.total = total;
     }
 
     pub fn push(&mut self, row: &Row) {
+        self.total += 1;
         if self.limit == 0 {
             return;
         }

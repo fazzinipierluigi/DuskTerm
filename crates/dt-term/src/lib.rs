@@ -14,14 +14,18 @@
 mod cell;
 mod grid;
 mod history;
+mod integration;
 mod modes;
 mod performer;
 mod reflow;
+mod selection;
 mod style;
 mod terminal;
 
 pub use cell::Cell;
+pub use integration::CommandBlock;
 pub use modes::{CursorShape, CursorState, Modes, MouseMode};
+pub use selection::{Point, Selection, SelectionKind, SelectionRange};
 pub use style::{
     BLINK, BOLD, DEFAULT_COLOR, DIM, HIDDEN, INVERSE, ITALIC, STRIKE, Style, UNDERLINE, indexed,
     rgb,

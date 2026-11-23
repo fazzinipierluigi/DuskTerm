@@ -3,19 +3,25 @@
 use crate::cell::{Cell, SPACER, WIDE};
 use crate::grid::{Grid, Row};
 use crate::history::History;
+use crate::integration::{BlockMarks, decode_cwd, is_safe_link};
 use crate::modes::{CursorShape, CursorState, Modes, MouseMode};
 use crate::reflow::{TrackedCursor, reflow};
+use crate::selection::Point;
 use crate::style::{
     BLINK, BOLD, DEFAULT_COLOR, DIM, HIDDEN, INVERSE, ITALIC, STRIKE, Style, UNDERLINE, indexed,
     rgb,
 };
 use crate::terminal::{Damage, TermEvent, TerminalConfig};
+use std::collections::HashMap;
+use std::time::Instant;
 use unicode_width::UnicodeWidthChar;
 use vte::{Params, Perform};
 
 const MAX_TITLE_BYTES: usize = 4096;
 const MAX_REPLY_BYTES: usize = 64 * 1024;
 const MAX_EVENTS: usize = 1024;
+const MAX_LINKS: usize = 4096;
+const MAX_URI_BYTES: usize = 2048;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum Charset {
@@ -60,6 +66,10 @@ pub(crate) struct State {
     full_damage: bool,
     pub history: History,
     pub scroll_offset: usize,
+    pub links: Vec<Box<str>>,
+    link_ids: HashMap<Box<str>, u16>,
+    current_link: u16,
+    pub marks: BlockMarks,
 }
 
 fn default_tabs(cols: usize) -> Vec<bool> {
@@ -184,6 +194,10 @@ impl State {
             full_damage: true,
             history: History::new(config.scrollback),
             scroll_offset: 0,
+            links: Vec::new(),
+            link_ids: HashMap::new(),
+            current_link: 0,
+            marks: BlockMarks::default(),
         }
     }
 
@@ -281,6 +295,7 @@ impl State {
         self.dirty = vec![false; rows];
         self.full_damage = true;
         self.scroll_offset = self.scroll_offset.min(self.history.len());
+        self.marks = BlockMarks::default();
     }
 
     fn mark(&mut self, y: usize) {
@@ -721,6 +736,10 @@ impl State {
         self.charsets = [Charset::Ascii; 2];
         self.active_charset = 0;
         self.saved = [None, None];
+        self.links.clear();
+        self.link_ids.clear();
+        self.current_link = 0;
+        self.marks = BlockMarks::default();
         self.history.clear();
         self.scroll_offset = 0;
         self.cursor_visible = true;
@@ -886,8 +905,104 @@ impl State {
         }
     }
 
+    fn cursor_point(&self) -> Point {
+        Point {
+            line: self.history.total() + self.y as u64,
+            col: self.x as u16,
+        }
+    }
+
+    fn set_hyperlink(&mut self, uri: &[u8]) {
+        self.current_link = 0;
+        let Ok(uri) = std::str::from_utf8(uri) else {
+            return;
+        };
+        if uri.is_empty() || uri.len() > MAX_URI_BYTES || !is_safe_link(uri) {
+            return;
+        }
+        if let Some(&id) = self.link_ids.get(uri) {
+            self.current_link = id;
+        } else if self.links.len() < MAX_LINKS {
+            self.links.push(uri.into());
+            let id = self.links.len() as u16;
+            self.link_ids.insert(uri.into(), id);
+            self.current_link = id;
+        }
+    }
+
+    fn shell_mark(&mut self, params: &[&[u8]]) {
+        let point = self.cursor_point();
+        match params.get(1).copied() {
+            Some(b"A") => {
+                self.marks = BlockMarks::default();
+                self.event(TermEvent::Prompt);
+            }
+            Some(b"B") => self.marks.command_start = Some(point),
+            Some(b"C") => {
+                self.marks.output_start = Some(point);
+                self.marks.started = Some(Instant::now());
+                self.event(TermEvent::CommandStart);
+            }
+            Some(b"D") => {
+                let exit = params
+                    .get(2)
+                    .and_then(|raw| std::str::from_utf8(raw).ok())
+                    .and_then(|raw| raw.parse().ok());
+                self.marks.output_end = Some(point);
+                self.marks.exit = exit;
+                self.marks.duration = self.marks.started.map(|started| started.elapsed());
+                self.event(TermEvent::CommandEnd { exit });
+            }
+            _ => {}
+        }
+    }
+
+    fn progress(&mut self, params: &[&[u8]]) {
+        let number = |index: usize| {
+            params
+                .get(index)
+                .and_then(|raw| std::str::from_utf8(raw).ok())
+                .and_then(|raw| raw.parse::<u16>().ok())
+        };
+        if params.get(1).copied() == Some(b"4".as_slice())
+            && let Some(state) = number(2).filter(|state| *state <= 4)
+        {
+            let percent = number(3).unwrap_or(0).min(100) as u8;
+            self.event(TermEvent::Progress {
+                state: state as u8,
+                percent,
+            });
+        }
+    }
+
     fn osc(&mut self, params: &[&[u8]]) {
         let Some(&code) = params.first() else { return };
+        match code {
+            b"7" => {
+                if let Some(path) = params.get(1).and_then(|uri| decode_cwd(uri)) {
+                    self.event(TermEvent::Cwd(path));
+                }
+                return;
+            }
+            b"8" => {
+                let uri = if params.len() > 2 {
+                    params[2..].join(&b';')
+                } else {
+                    Vec::new()
+                };
+                self.set_hyperlink(&uri);
+                return;
+            }
+            b"9" => {
+                self.progress(params);
+                return;
+            }
+            b"133" => {
+                self.shell_mark(params);
+                return;
+            }
+            _ => {}
+        }
         if matches!(code, b"0" | b"2") && params.len() > 1 {
             let joined = params[1..].join(&b';');
             let text = String::from_utf8_lossy(&joined);
@@ -934,17 +1049,17 @@ impl Perform for State {
                 self.x = cols - 2;
             }
         }
-        let (x, y, pen) = (self.x, self.y, self.pen);
+        let (x, y, pen, link) = (self.x, self.y, self.pen, self.current_link);
         let row = &mut self.grid.rows[y];
         if self.modes.insert {
             row.insert_blanks(x, width, pen.bg);
         }
         row.clear_range(x, x + width, pen.bg);
         if width == 2 {
-            row.put(x, Cell::styled(c, pen, WIDE, 0));
-            row.put(x + 1, Cell::styled(' ', pen, SPACER, 0));
+            row.put(x, Cell::styled(c, pen, WIDE, link));
+            row.put(x + 1, Cell::styled(' ', pen, SPACER, link));
         } else {
-            row.put(x, Cell::styled(c, pen, 0, 0));
+            row.put(x, Cell::styled(c, pen, 0, link));
         }
         self.mark(y);
         self.x += width;

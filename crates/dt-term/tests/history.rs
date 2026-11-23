@@ -1,5 +1,9 @@
 //! Scrollback compaction and reflow.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::cast_possible_truncation
+)]
 
 use dt_term::{BOLD, Terminal, TerminalConfig, indexed};
 

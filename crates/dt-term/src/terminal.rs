@@ -2,8 +2,10 @@
 
 use crate::cell::Cell;
 use crate::grid::Row;
+use crate::integration::CommandBlock;
 use crate::modes::{CursorState, Modes};
 use crate::performer::State;
+use crate::selection::{Point, Selection, SelectionKind, SelectionRange, is_word_char};
 use std::borrow::Cow;
 use vte::Parser;
 
@@ -205,6 +207,241 @@ impl Terminal {
             lines.pop();
         }
         lines
+    }
+
+    /// Absolute point shown at a view cell.
+    pub fn point_at(&self, x: u16, y: u16) -> Point {
+        let top = self
+            .state
+            .history
+            .total()
+            .saturating_sub(self.state.scroll_offset as u64);
+        Point {
+            line: top + u64::from(y),
+            col: x,
+        }
+    }
+
+    fn row_at(&self, line: u64) -> Option<Cow<'_, Row>> {
+        let history = &self.state.history;
+        let total = history.total();
+        if line >= total {
+            let y = usize::try_from(line - total).ok()?;
+            return self.state.grid.rows.get(y).map(Cow::Borrowed);
+        }
+        let first = total - history.len() as u64;
+        let index = usize::try_from(line.checked_sub(first)?).ok()?;
+        history.row(index).map(Cow::Owned)
+    }
+
+    fn expand_word(&self, point: Point) -> (Point, Point) {
+        let mut start = point;
+        let mut end = point;
+        let is_word = |at: Point| {
+            self.row_at(at.line)
+                .and_then(|row| row.cells.get(usize::from(at.col)).copied())
+                .is_some_and(|cell| cell.is_spacer() || is_word_char(cell.ch))
+        };
+        if !is_word(point) {
+            return (start, end);
+        }
+        loop {
+            let previous = if start.col > 0 {
+                Point {
+                    line: start.line,
+                    col: start.col - 1,
+                }
+            } else if start.line > 0
+                && let Some(row) = self.row_at(start.line - 1)
+                && row.wrapped
+            {
+                let skip = 1 + usize::from(row.wide_pad);
+                Point {
+                    line: start.line - 1,
+                    col: row.cells.len().saturating_sub(skip) as u16,
+                }
+            } else {
+                break;
+            };
+            if !is_word(previous) {
+                break;
+            }
+            start = previous;
+        }
+        while let Some(row) = self.row_at(end.line) {
+            let last = row
+                .cells
+                .len()
+                .saturating_sub(1 + usize::from(row.wide_pad)) as u16;
+            let next = if end.col < last {
+                Point {
+                    line: end.line,
+                    col: end.col + 1,
+                }
+            } else if row.wrapped {
+                Point {
+                    line: end.line + 1,
+                    col: 0,
+                }
+            } else {
+                break;
+            };
+            if !is_word(next) {
+                break;
+            }
+            end = next;
+        }
+        (start, end)
+    }
+
+    fn expand_line(&self, point: Point) -> (Point, Point) {
+        let mut first = point.line;
+        while first > 0 && self.row_at(first - 1).is_some_and(|row| row.wrapped) {
+            first -= 1;
+        }
+        let mut last = point.line;
+        while self.row_at(last).is_some_and(|row| row.wrapped) && self.row_at(last + 1).is_some() {
+            last += 1;
+        }
+        (
+            Point {
+                line: first,
+                col: 0,
+            },
+            Point {
+                line: last,
+                col: u16::MAX,
+            },
+        )
+    }
+
+    /// Normalizes and expands a selection.
+    pub fn selection_range(&self, selection: &Selection) -> Option<SelectionRange> {
+        let (low, high) = if selection.anchor <= selection.head {
+            (selection.anchor, selection.head)
+        } else {
+            (selection.head, selection.anchor)
+        };
+        let (start, end, block) = match selection.kind {
+            SelectionKind::Cell => (low, high, false),
+            SelectionKind::Word => (self.expand_word(low).0, self.expand_word(high).1, false),
+            SelectionKind::Line => (self.expand_line(low).0, self.expand_line(high).1, false),
+            SelectionKind::Block => (
+                Point {
+                    line: low.line,
+                    col: low.col.min(high.col),
+                },
+                Point {
+                    line: high.line,
+                    col: low.col.max(high.col),
+                },
+                true,
+            ),
+        };
+        Some(SelectionRange { start, end, block })
+    }
+
+    fn range_text(&self, range: SelectionRange) -> String {
+        let mut text = String::new();
+        for line in range.start.line..=range.end.line {
+            let Some(row) = self.row_at(line) else {
+                continue;
+            };
+            let len = row.cells.len();
+            let mut from = if range.block || line == range.start.line {
+                usize::from(range.start.col)
+            } else {
+                0
+            };
+            let mut to = if range.block || line == range.end.line {
+                (usize::from(range.end.col) + 1).min(len)
+            } else {
+                len
+            };
+            if from < len && from > 0 && row.cells[from].is_spacer() {
+                from -= 1;
+            }
+            if row.wide_pad && to == len {
+                to = to.saturating_sub(1);
+            }
+            let start_of_line = text.len();
+            for x in from..to {
+                let cell = row.cells[x];
+                if cell.is_spacer() {
+                    continue;
+                }
+                text.push(cell.ch);
+                if let Some(extra) = row.extra(x) {
+                    text.push_str(extra);
+                }
+            }
+            let joins_next =
+                row.wrapped && !range.block && to >= len.saturating_sub(usize::from(row.wide_pad));
+            if !joins_next {
+                let trimmed = text[start_of_line..].trim_end_matches(' ').len();
+                text.truncate(start_of_line + trimmed);
+                if line != range.end.line {
+                    text.push('\n');
+                }
+            }
+        }
+        text
+    }
+
+    /// Text covered by a selection.
+    pub fn selection_text(&self, selection: &Selection) -> String {
+        self.selection_range(selection)
+            .map_or_else(String::new, |range| self.range_text(range))
+    }
+
+    /// Validated hyperlink at a point.
+    pub fn hyperlink_at(&self, point: Point) -> Option<&str> {
+        let id = self
+            .row_at(point.line)?
+            .cells
+            .get(usize::from(point.col))?
+            .link();
+        let index = usize::from(id).checked_sub(1)?;
+        self.state.links.get(index).map(|uri| &**uri)
+    }
+
+    fn marked_text(&self, start: Point, end: Point) -> String {
+        if end <= start {
+            return String::new();
+        }
+        let last = if end.col > 0 {
+            Point {
+                line: end.line,
+                col: end.col - 1,
+            }
+        } else {
+            Point {
+                line: end.line - 1,
+                col: u16::MAX,
+            }
+        };
+        let text = self.range_text(SelectionRange {
+            start,
+            end: last,
+            block: false,
+        });
+        text.trim_end_matches(['\n', ' ']).to_owned()
+    }
+
+    /// The last command completed through OSC 133.
+    pub fn last_command_block(&self) -> Option<CommandBlock> {
+        let marks = self.state.marks;
+        let output_start = marks.output_start?;
+        let output_end = marks.output_end?;
+        let command = marks
+            .command_start
+            .map_or_else(String::new, |start| self.marked_text(start, output_start));
+        Some(CommandBlock {
+            command,
+            output: self.marked_text(output_start, output_end),
+            exit: marks.exit,
+            duration: marks.duration,
+        })
     }
 
     /// Bytes the terminal must send back to the child.
