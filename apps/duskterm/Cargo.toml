@@ -16,12 +16,16 @@ name = "duskterm"
 path = "src/main.rs"
 
 [features]
+default = ["quick-cmds"]
+quick-cmds = ["dep:dt-mod-quick-cmds"]
 bench-probe = []
 
 [dependencies]
 anyhow.workspace = true
 dt-config = { path = "../../crates/dt-config" }
 dt-core.workspace = true
+dt-mod-quick-cmds = { path = "../../crates/modules/quick-cmds", optional = true }
+dt-module-api = { path = "../../crates/dt-module-api" }
 dt-pty.workspace = true
 dt-render.workspace = true
 dt-term.workspace = true

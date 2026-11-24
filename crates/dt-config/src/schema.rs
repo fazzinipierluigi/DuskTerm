@@ -16,6 +16,10 @@ pub struct Config {
     pub hotkeys: BTreeMap<String, Vec<String>>,
     pub profiles: Vec<ProfileConfig>,
     pub groups: Vec<GroupConfig>,
+    /// Module on/off choices. A missing entry uses the module default.
+    pub modules: BTreeMap<String, bool>,
+    /// Settings owned by each module.
+    pub module_settings: BTreeMap<String, toml::Table>,
 }
 
 impl Default for Config {
@@ -28,6 +32,8 @@ impl Default for Config {
             hotkeys: BTreeMap::new(),
             profiles: Vec::new(),
             groups: Vec::new(),
+            modules: BTreeMap::new(),
+            module_settings: BTreeMap::new(),
         }
     }
 }

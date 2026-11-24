@@ -1451,6 +1451,11 @@ version = "0.0.0"
 [[package]]
 name = "dt-mod-quick-cmds"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+ "serde",
+ "toml 0.9.12+spec-1.1.0",
+]
 
 [[package]]
 name = "dt-mod-save-output"
@@ -1589,6 +1594,8 @@ dependencies = [
  "anyhow",
  "dt-config",
  "dt-core",
+ "dt-mod-quick-cmds",
+ "dt-module-api",
  "dt-pty",
  "dt-render",
  "dt-term",
