@@ -2,8 +2,8 @@
 
 use crate::vault::{ImportError, StoredVault};
 use dt_config::{
-    Config, GroupConfig, ProfileConfig, RightClick, SerialProfile, SshProfile, TabsLocation,
-    TelnetProfile,
+    Config, GroupConfig, LoginScript, ProfileConfig, RightClick, SerialProfile, SshProfile,
+    TabsLocation, TelnetProfile,
 };
 use dt_core::commands::action;
 use dt_core::hotkeys::parse_sequence;
@@ -16,8 +16,8 @@ const MAX_CONFIG: usize = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Report {
     pub imported: Vec<String>,
-    /// Environment values to put in the secret store. Their values are hidden from `Debug`.
-    pub env_secrets: Vec<crate::env::EnvSecret>,
+    /// Values to put in the secret store. They are hidden from `Debug`.
+    pub secrets: Vec<crate::env::ImportSecret>,
     pub adapted: Vec<String>,
     pub skipped: Vec<String>,
 }
@@ -78,7 +78,12 @@ fn key_path(entry: &str) -> String {
     entry.strip_prefix("file://").unwrap_or(entry).to_owned()
 }
 
-fn ssh_profile(name: &str, options: &Value, report: &mut Report) -> Option<SshProfile> {
+fn ssh_profile(
+    profile_id: &str,
+    name: &str,
+    options: &Value,
+    report: &mut Report,
+) -> Option<SshProfile> {
     let host = owned(options, "host")?;
     let keys = strings(options, "privateKeys");
     // A `vault://` entry is not a path, and its key material stays in the Tabby vault.
@@ -99,7 +104,6 @@ fn ssh_profile(name: &str, options: &Value, report: &mut Report) -> Option<SshPr
         (usable.len() > 1, "extra private keys"),
         (text(options, "jumpHost").is_some(), "jump host"),
         (non_empty_list(options, "forwardedPorts"), "port forwarding"),
-        (non_empty_list(options, "scripts"), "login scripts"),
         (flag(options, "agentForward"), "agent forwarding"),
         (flag(options, "x11"), "X11 forwarding"),
         (text(options, "proxyCommand").is_some(), "proxy command"),
@@ -121,7 +125,36 @@ fn ssh_profile(name: &str, options: &Value, report: &mut Report) -> Option<SshPr
         // Tabby omits its default user when saving.
         user: owned(options, "user").unwrap_or_else(|| "root".to_owned()),
         key_file: usable.first().map(|entry| key_path(entry)),
+        login_scripts: login_scripts(profile_id, options, report),
     })
+}
+
+/// Tabby's `scripts`: `expect`, `send`, `isRegex` and `optional`. An answer to a password-like
+/// prompt goes to the secret store, and the script keeps a reference.
+fn login_scripts(profile_id: &str, options: &Value, report: &mut Report) -> Vec<LoginScript> {
+    options
+        .get("scripts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, script)| {
+            let expect = owned(script, "expect").unwrap_or_default();
+            let mut send = owned(script, "send").unwrap_or_default();
+            if !send.is_empty() && crate::env::is_secret_prompt(&expect) {
+                report
+                    .secrets
+                    .push(crate::env::ImportSecret::script(profile_id, index, &send));
+                send = crate::env::script_reference(profile_id, index);
+            }
+            LoginScript {
+                expect,
+                send,
+                regex: flag(script, "isRegex"),
+                optional: flag(script, "optional"),
+            }
+        })
+        .collect()
 }
 
 fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> {
@@ -159,11 +192,9 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
                         continue;
                     };
                     if crate::env::is_secret_name(key) {
-                        report.env_secrets.push(crate::env::EnvSecret::new(
-                            &profile.id,
-                            key,
-                            value,
-                        ));
+                        report
+                            .secrets
+                            .push(crate::env::ImportSecret::env(&profile.id, key, value));
                         profile
                             .env
                             .insert(key.clone(), crate::env::env_reference(&profile.id, key));
@@ -182,7 +213,7 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
             !profile.command.is_empty()
         }
         "ssh" => {
-            profile.ssh = ssh_profile(name, options, report);
+            profile.ssh = ssh_profile(&profile.id, name, options, report);
             profile.ssh.is_some()
         }
         "telnet" => {

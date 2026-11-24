@@ -3,7 +3,7 @@
 use anyhow::{Context as _, bail};
 use dt_config::{ConfigStore, config_dir};
 use dt_mod_tabby_import::{
-    EnvSecret, Report, TabbyVault, decrypt_vault, keychain_lookups, move_secrets, plan_import,
+    ImportSecret, Report, TabbyVault, decrypt_vault, keychain_lookups, move_secrets, plan_import,
 };
 use dt_secrets::{KdfParams, Vault};
 use std::fs;
@@ -172,7 +172,7 @@ fn execute(options: Options) -> anyhow::Result<()> {
         target = Some(vault);
     }
     copy_keychain_passwords(&plan.config, &vault_path, &mut target)?;
-    store_env_secrets(&plan.report.env_secrets, &vault_path, &mut target)?;
+    store_env_secrets(&plan.report.secrets, &vault_path, &mut target)?;
     backup(&store.path())?;
     *store.config_mut() = plan.config;
     store.save()?;
@@ -251,10 +251,10 @@ fn copy_keychain_passwords(
     Ok(())
 }
 
-/// Stores environment values that look secret, where profiles read them on open: the vault
+/// Stores secret environment values and login script answers, where profiles read them: the vault
 /// when it exists, else the system keychain. Existing values are kept.
 fn store_env_secrets(
-    secrets: &[EnvSecret],
+    secrets: &[ImportSecret],
     vault_path: &Path,
     target: &mut Option<Vault>,
 ) -> anyhow::Result<()> {
@@ -268,18 +268,16 @@ fn store_env_secrets(
         }
         if let Some(vault) = target.as_mut() {
             for secret in secrets {
-                if vault.get(&secret.key()).is_some() {
+                if vault.get(secret.key()).is_some() {
                     kept += 1;
                 } else {
-                    vault.set(&secret.key(), secret.value());
+                    vault.set(secret.key(), secret.value());
                     stored += 1;
                 }
             }
             vault.save().context("could not save the DuskTerm vault")?;
         }
-        println!(
-            "Secret environment values stored in the vault: {stored}. Already present and kept: {kept}"
-        );
+        println!("Secret values stored in the vault: {stored}. Already present and kept: {kept}");
         return Ok(());
     }
     #[cfg(target_os = "linux")]
@@ -293,7 +291,7 @@ fn store_env_secrets(
             }
         }
         println!(
-            "Secret environment values stored in the system keychain: {stored}. Already present and kept: {kept}"
+            "Secret values stored in the system keychain: {stored}. Already present and kept: {kept}"
         );
         Ok(())
     }

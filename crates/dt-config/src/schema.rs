@@ -257,6 +257,21 @@ pub struct SshProfile {
     /// Private key file. Without one, the password is asked at each connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_file: Option<String>,
+    /// Text sent when the output shows `expect`, as Tabby's login scripts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub login_scripts: Vec<LoginScript>,
+}
+
+/// One login script step. An empty `expect` at the start of the list is sent at connect.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct LoginScript {
+    pub expect: String,
+    pub send: String,
+    /// `expect` is a regular expression instead of plain text.
+    pub regex: bool,
+    /// Skipped when the next output does not show `expect`.
+    pub optional: bool,
 }
 
 const fn default_ssh_port() -> u16 {

@@ -19,9 +19,9 @@ path = "src/main.rs"
 default = ["quick-cmds", "tabby-import", "ssh", "auto-sudo"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
-ssh = ["dep:dt-mod-ssh", "dep:zeroize", "vault"]
-vault = ["dep:dt-secrets", "dep:zeroize"]
-tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword", "dep:zeroize", "dep:oo7"]
+ssh = ["dep:dt-mod-ssh", "vault"]
+vault = ["dep:dt-secrets"]
+tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword", "dep:oo7"]
 bench-probe = []
 
 [dependencies]
@@ -45,7 +45,7 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 rpassword = { version = "7", optional = true }
-zeroize = { version = "1", optional = true }
+zeroize = "1"
 
 [dev-dependencies]
 aes = "0.8"

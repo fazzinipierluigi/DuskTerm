@@ -35,13 +35,13 @@ fn secret_values_become_references() {
     );
     let names: Vec<&str> = plan
         .report
-        .env_secrets
+        .secrets
         .iter()
         .map(|secret| secret.name.as_str())
         .collect();
     assert_eq!(names, ["DB_PASSWORD", "GITHUB_TOKEN"]);
-    assert_eq!(plan.report.env_secrets[1].value(), "ghp_secret");
-    assert_eq!(plan.report.env_secrets[1].profile_id, "tabby:dev");
+    assert_eq!(plan.report.secrets[1].value(), "ghp_secret");
+    assert_eq!(plan.report.secrets[1].profile_id, "tabby:dev");
     let config = toml::to_string(&plan.config).unwrap();
     assert!(!config.contains("ghp_secret") && !config.contains("hunter2"));
 }
@@ -49,7 +49,7 @@ fn secret_values_become_references() {
 #[test]
 fn secrets_never_appear_in_debug_output() {
     let plan = plan_import(FIXTURE, &Config::default()).unwrap();
-    let shown = format!("{:?}", plan.report.env_secrets);
+    let shown = format!("{:?}", plan.report.secrets);
     assert!(!shown.contains("ghp_secret"), "{shown}");
 }
 

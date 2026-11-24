@@ -191,7 +191,17 @@ pub fn env_reference(profile_id: &str, name: &str) -> String {
 /// The secret store entry behind an environment value, if it is a reference.
 #[must_use]
 pub fn env_secret_key(value: &str) -> Option<&str> {
-    value
-        .strip_prefix("secret:")
-        .filter(|key| key.starts_with("env/"))
+    secret_key(value).filter(|key| key.starts_with("env/"))
+}
+
+/// The value a login script keeps for text stored in the secret store.
+#[must_use]
+pub fn script_reference(profile_id: &str, index: usize) -> String {
+    format!("secret:script/{profile_id}/{index}")
+}
+
+/// The secret store entry behind any `secret:` reference.
+#[must_use]
+pub fn secret_key(value: &str) -> Option<&str> {
+    value.strip_prefix("secret:")
 }

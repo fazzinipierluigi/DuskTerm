@@ -164,3 +164,15 @@ Format: decision, reason, alternative, cost to reverse.
 | Each secret row offers Show and Delete. Tabby also has Rename, Replace and Export | DuskTerm stores only SSH passwords for now | — | Low |
 | Not done: Tabby's "Encrypt config file" option | Needs a config format change, which the owner must approve | — | — |
 | Sudo lookups now go through the workspace, so a locked vault asks for its passphrase at a sudo prompt, as in Tabby | One store for logins and sudo | — | Low |
+
+## Full Tabby import (owner request, 2026-11-24)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| SSH passwords Tabby saved in the system keychain (keytar: service `ssh@host[:port]`, account user) are copied, Linux only for now | Owner asked for a full import. macOS and Windows keychain reading is a gap | — | Low |
+| Plain environment values are imported and expanded like Tabby (`$NAME`, `%NAME%` on Windows, unknown names empty) | Tabby's behavior | — | Low |
+| **Differs from Tabby:** environment values whose names look secret (TOKEN, SECRET, PASSWORD, PASS, KEY, AUTH, CREDENTIAL...) and login script answers to password-like prompts go to the vault or keychain. The config keeps `secret:...` references, read when the profile opens or connects | The kickoff rule: no secrets in config files. Tabby keeps them in its config | Keep them in config like Tabby | Low |
+| Login scripts follow Tabby: checked per output chunk, in order, text sent with a line feed, `\x`/`\u`/C escapes, leading scripts without `expect` sent at connect, optional scripts dropped on a non-matching chunk | Tabby's `LoginScriptProcessor` | — | Low |
+| An invalid regular expression in a login script is skipped. Tabby throws | Avoids breaking the connection | — | Low |
+| Login scripts run on SSH only for now. Tabby also runs them on Telnet and serial | Those connections are not wired yet | — | — |
+| **Open:** the import adds about 1.4 MB, mostly D-Bus code (`zbus`, `oo7`, `ashpd`) for reading Tabby's keychain. The default binary is 34.19 MB against 35 MB | Cause not found yet. Matching GPUI's attribute types did not help | Read the keychain through GPUI, or deduplicate the two RustCrypto generations | — |

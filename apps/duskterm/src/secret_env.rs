@@ -12,7 +12,17 @@ use zeroize::Zeroizing;
 pub(crate) type EnvDone =
     Box<dyn FnOnce(&mut Workspace, Vec<(String, String)>, &mut Window, &mut Context<Workspace>)>;
 
-/// Keychain entry of a secret environment value.
+/// Receives secret store entries by key.
+pub(crate) type SecretsDone = Box<
+    dyn FnOnce(
+        &mut Workspace,
+        HashMap<String, Zeroizing<String>>,
+        &mut Window,
+        &mut Context<Workspace>,
+    ),
+>;
+
+/// Keychain entry of a secret value.
 #[must_use]
 pub(crate) fn keychain_url(key: &str) -> String {
     format!("secret://{key}")
@@ -58,20 +68,17 @@ fn apply(
 }
 
 impl Workspace {
-    /// Reads the secret values of `env`, unlocking the vault if needed, then calls `done`.
-    pub(crate) fn resolve_env(
+    /// Reads secret store entries, from the vault when it exists (unlocking it if needed), else
+    /// from the system keychain. Entries that cannot be read are missing from the map.
+    pub(crate) fn resolve_secrets(
         &mut self,
-        env: Vec<(String, String)>,
+        keys: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        done: EnvDone,
+        done: SecretsDone,
     ) {
-        let keys: Vec<String> = env
-            .iter()
-            .filter_map(|(_, value)| env_secret_key(value).map(str::to_owned))
-            .collect();
         if keys.is_empty() {
-            return done(self, env, window, cx);
+            return done(self, HashMap::new(), window, cx);
         }
         #[cfg(feature = "vault")]
         if self.vault.exists() {
@@ -84,7 +91,7 @@ impl Workspace {
                             Some((key.clone(), Zeroizing::new(vault.get(key)?.to_owned())))
                         })
                         .collect();
-                    done(this, apply(env, &secrets), window, cx);
+                    done(this, secrets, window, cx);
                 }),
                 window,
                 cx,
@@ -106,11 +113,29 @@ impl Workspace {
                     secrets.insert(key, Zeroizing::new(text));
                 }
             }
-            let _ = this.update_in(cx, |this, window, cx| {
-                done(this, apply(env, &secrets), window, cx);
-            });
+            let _ = this.update_in(cx, |this, window, cx| done(this, secrets, window, cx));
         })
         .detach();
+    }
+
+    /// Reads the secret values of `env`, unlocking the vault if needed, then calls `done`.
+    pub(crate) fn resolve_env(
+        &mut self,
+        env: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: EnvDone,
+    ) {
+        let keys: Vec<String> = env
+            .iter()
+            .filter_map(|(_, value)| env_secret_key(value).map(str::to_owned))
+            .collect();
+        self.resolve_secrets(
+            keys,
+            window,
+            cx,
+            Box::new(move |this, secrets, window, cx| done(this, apply(env, &secrets), window, cx)),
+        );
     }
 
     /// Starts a local profile whose environment holds secrets in `pane`, once they are read.

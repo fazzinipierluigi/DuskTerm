@@ -22,15 +22,15 @@
 
 ### Task 2: Environment variables
 
-- [ ] Tests: plain values go to `env`, secret-looking names go to the vault as `env/<profile>/<NAME>`, report lists both.
-- [ ] Resolve vault environment references when the profile opens, unlocking the vault if needed.
+- [x] Tests: plain values go to `env`, secret-looking names go to the vault as `env/<profile>/<NAME>`, report lists both.
+- [x] Resolve vault environment references when the profile opens, unlocking the vault if needed.
 
 ### Task 3: Login scripts
 
-- [ ] Tests: import of `expect`, `send`, `isRegex`, `optional`, and the runner: in order, plain or regex match, optional steps skipped when a later one matches.
-- [ ] Run scripts on SSH output after login and send the text with a carriage return.
+- [x] Tests: import of `expect`, `send`, `isRegex`, `optional`, and the runner: in order, plain or regex match, optional steps skipped when a later one matches.
+- [x] Run scripts on SSH output after login and send the text with a line feed, as Tabby.
 
 ### Task 4: Verification
 
-- [ ] SSH flow with a login script against the test server; import fixtures with keychain entries in the test container.
-- [ ] fmt, clippy, tests, deny, UI and SSH flows, binary size. Update docs and commit.
+- [x] SSH flow with a login script against the test server; import fixtures with keychain entries in the test container.
+- [x] fmt, clippy, tests, deny, UI and SSH flows, binary size. Update docs and commit.

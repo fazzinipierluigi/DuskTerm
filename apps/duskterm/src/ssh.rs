@@ -4,18 +4,20 @@ use crate::palette::{PaletteItem, PaletteKind};
 use crate::pane::{CancelCheck, Connector, PaneOptions, TerminalPane};
 use crate::vault::ssh_password_key;
 use crate::workspace::Workspace;
+use dt_config::LoginScript;
 use dt_config::config_dir;
 use dt_core::profiles::Profile;
-use dt_mod_ssh::SshError;
+use dt_core::profiles::secret_key;
 use dt_mod_ssh::{
     HostKeyStatus, KnownHosts, SshAuth, SshConfig, SshSession, SshTarget, probe_host_key,
 };
+use dt_mod_ssh::{LoginScriptRunner, SshError};
 use dt_pty::{PtySink, TerminalBackend};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{Context, WeakEntity, Window};
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use zeroize::Zeroizing;
 
 const TRUST: &str = "trust";
@@ -116,9 +118,25 @@ fn connector(
     key_file: Option<String>,
     outcome: Option<UnboundedSender<bool>>,
     wrap: Option<SinkWrap>,
+    scripts: Vec<LoginScript>,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
+            // Each connection runs the login scripts from the start, as Tabby.
+            let scripts = (!scripts.is_empty()).then(|| {
+                Arc::new(Mutex::new(ScriptState {
+                    runner: LoginScriptRunner::new(&scripts),
+                    writer: None,
+                    pending: Vec::new(),
+                }))
+            });
+            let sink = match &scripts {
+                Some(state) => Arc::new(ScriptTee {
+                    inner: sink,
+                    state: state.clone(),
+                }) as Arc<dyn PtySink>,
+                None => sink,
+            };
             let sink = match &wrap {
                 Some(wrap) => wrap(sink),
                 None => sink,
@@ -149,7 +167,11 @@ fn connector(
             match SshSession::connect_cancellable(config, &known, sink, cancelled) {
                 Ok(session) => {
                     report(true);
-                    Ok(Arc::new(session) as Arc<dyn TerminalBackend>)
+                    let session = Arc::new(session) as Arc<dyn TerminalBackend>;
+                    if let Some(state) = &scripts {
+                        attach_scripts(state, &session);
+                    }
+                    Ok(session)
                 }
                 Err(error) => {
                     if matches!(error, SshError::AuthFailed) {
@@ -160,6 +182,68 @@ fn connector(
             }
         },
     )
+}
+
+/// Login scripts of one connection, and where their text goes once connected.
+struct ScriptState {
+    runner: LoginScriptRunner,
+    /// Weak, so the scripts never keep a closed session alive.
+    writer: Option<Weak<dyn TerminalBackend>>,
+    /// Text matched before the session was ready.
+    pending: Vec<Vec<u8>>,
+}
+
+/// Watches SSH output for login script prompts.
+struct ScriptTee {
+    inner: Arc<dyn PtySink>,
+    state: Arc<Mutex<ScriptState>>,
+}
+
+impl PtySink for ScriptTee {
+    fn output(&self, bytes: &[u8]) {
+        self.inner.output(bytes);
+        let (sends, writer) = {
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            if state.runner.is_done() {
+                return;
+            }
+            let sends = state.runner.feed(bytes);
+            let writer = state.writer.as_ref().and_then(Weak::upgrade);
+            if writer.is_none() {
+                state.pending.extend(sends);
+                return;
+            }
+            (sends, writer)
+        };
+        // Written outside the lock, so a slow session cannot block other output.
+        if let Some(writer) = writer {
+            for text in sends {
+                writer.write(text);
+            }
+        }
+    }
+
+    fn exited(&self, code: Option<i32>) {
+        self.inner.exited(code);
+    }
+}
+
+/// Starts the scripts once the session is open: leading scripts, then text matched meanwhile.
+fn attach_scripts(state: &Arc<Mutex<ScriptState>>, session: &Arc<dyn TerminalBackend>) {
+    let sends = {
+        let Ok(mut state) = state.lock() else {
+            return;
+        };
+        state.writer = Some(Arc::downgrade(session));
+        let mut sends = state.runner.start();
+        sends.append(&mut state.pending);
+        sends
+    };
+    for text in sends {
+        session.write(text);
+    }
 }
 
 impl Workspace {
@@ -476,6 +560,48 @@ impl Workspace {
         let Some(profile) = self.pending_ssh.take() else {
             return;
         };
+        let into = self.ssh_queue.target.take();
+        let scripts = profile
+            .ssh
+            .as_ref()
+            .map_or_else(Vec::new, |ssh| ssh.login_scripts.clone());
+        let keys: Vec<String> = scripts
+            .iter()
+            .filter_map(|script| secret_key(&script.send).map(str::to_owned))
+            .collect();
+        // Login script answers kept in the secret store are read before connecting.
+        self.resolve_secrets(
+            keys,
+            window,
+            cx,
+            Box::new(move |this, secrets, window, cx| {
+                let scripts = scripts
+                    .into_iter()
+                    .map(|mut script| {
+                        if let Some(key) = secret_key(&script.send) {
+                            script.send = secrets
+                                .get(key)
+                                .map_or_else(String::new, |value| value.to_string());
+                        }
+                        script
+                    })
+                    .collect();
+                this.finish_ssh_pane(profile, into, password, source, scripts, window, cx);
+            }),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one login attempt")]
+    fn finish_ssh_pane(
+        &mut self,
+        profile: Profile,
+        into: Option<WeakEntity<TerminalPane>>,
+        password: Option<Zeroizing<String>>,
+        source: PasswordSource,
+        scripts: Vec<LoginScript>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(target), Some(key_file)) = (
             pending_target(&profile),
             profile.ssh.as_ref().map(|ssh| ssh.key_file.clone()),
@@ -499,9 +625,9 @@ impl Workspace {
             key_file,
             watched.then_some(outcome),
             wrap,
+            scripts,
         );
-        let pane = if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade())
-        {
+        let pane = if let Some(pane) = into.and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, cx| pane.connect(connector, cx));
             Some(pane)
         } else {

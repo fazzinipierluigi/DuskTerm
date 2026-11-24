@@ -130,7 +130,6 @@ fn reports_unsupported_options() {
     for feature in [
         "jump host",
         "port forwarding",
-        "login scripts",
         "agent forwarding",
         "extra private keys",
     ] {

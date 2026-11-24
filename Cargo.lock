@@ -1877,6 +1877,7 @@ dependencies = [
  "dt-config",
  "dt-pty",
  "rand 0.10.4",
+ "regex-lite",
  "russh",
  "thiserror 2.0.21",
  "tokio",

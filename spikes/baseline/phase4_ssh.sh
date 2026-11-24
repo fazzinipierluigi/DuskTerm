@@ -143,5 +143,19 @@ key ctrl+shift+e; xdotool type --delay 15 'Devshell'; sleep 0.3; key Return; sle
 xdotool type --delay 15 'echo "$API_TOKEN|$WHERE" > /tmp/t-env'; key Return; sleep 0.8
 check profile_env_resolved "$(cat /tmp/t-env 2>/dev/null)" "tok-123|/root/x"
 kill "$APP" 2>/dev/null
+
+# --- login scripts, as Tabby: plain answers, and answers kept in the secret store ---
+cp /tmp/dt-ssh/known_hosts "$DUSKTERM_CONFIG_DIR/known_hosts"
+echo -n pw | secret-tool store --label=DuskTerm url "$SECRET_URL" username dusk
+echo -n s3cret | secret-tool store --label=DuskTerm url 'secret://script/lab/1' username 'login script 2'
+printf 'version = 1\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2222\nuser = "dusk"\n[[profiles.ssh.login_scripts]]\nexpect = "ssh-ok"\nsend = "echo scripted"\n[[profiles.ssh.login_scripts]]\nexpect = "scripted"\nsend = "secret:script/lab/1"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+rm -f "$DUSKTERM_CONFIG_DIR/session.toml"
+test_server 2222 /tmp/ssh5.log /tmp/hostkey & SRV=$!; sleep 0.5
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+open_profile; sleep 2
+grep -q '^data:echo scripted\\n$' /tmp/ssh5.log; check login_script_answers_prompt "$?" 0
+grep -q '^data:s3cret\\n$' /tmp/ssh5.log; check login_script_secret_from_store "$?" 0
+grep -q 's3cret' "$DUSKTERM_CONFIG_DIR/config.toml"; check login_script_secret_not_in_config "$?" 1
+kill "$APP" "$SRV" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"
