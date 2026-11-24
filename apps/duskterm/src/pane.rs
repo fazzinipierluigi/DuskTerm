@@ -1,4 +1,4 @@
-//! The terminal window content.
+//! One terminal pane: a PTY, its terminal state and its view.
 
 use crate::bridge::TerminalBridge;
 use crate::keys::{mods, to_key_input};
@@ -15,10 +15,10 @@ use dt_term::{MouseMode, Selection, SelectionKind, TermEvent, Terminal, Terminal
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    ClipboardItem, Context, DispatchPhase, ElementInputHandler, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PromptLevel, Render, ScrollWheelEvent, Styled, Task, Window,
-    canvas, div, font, px, rgb,
+    ClipboardItem, Context, DispatchPhase, ElementInputHandler, EventEmitter, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, PromptLevel, Render, ScrollWheelEvent, Styled,
+    Task, Window, canvas, div, font, px, rgb,
 };
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -36,8 +36,31 @@ const WAKE_WATCHDOG: Duration = Duration::from_millis(250);
 const COPY_ON_SELECT: bool = false;
 const RIGHT_CLICK_PASTE: bool = false;
 
-/// The single terminal of the window.
-pub struct TerminalView {
+/// How to start a pane.
+#[derive(Clone, Debug, Default)]
+pub struct PaneOptions {
+    /// Command to run. `None` starts the default shell with integration.
+    pub command: Option<CommandSpec>,
+    /// Working directory. A directory that no longer exists is ignored.
+    pub cwd: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
+    pub profile_id: Option<String>,
+}
+
+/// What a pane reports to its container.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PaneEvent {
+    TitleChanged(String),
+    CwdChanged,
+    Focused,
+    Exited,
+    CloseRequested,
+}
+
+impl EventEmitter<PaneEvent> for TerminalPane {}
+
+/// A terminal with its own PTY.
+pub struct TerminalPane {
     pub(crate) terminal: SharedTerminal,
     pub(crate) geometry: Rc<Cell<Option<Geometry>>>,
     pub(crate) preedit: Option<String>,
@@ -59,6 +82,9 @@ pub struct TerminalView {
     blink_task: Option<Task<()>>,
     wake_watchdog: Option<Task<()>>,
     shaper: Rc<RefCell<GridShaper>>,
+    title: String,
+    cwd: Option<String>,
+    profile_id: Option<String>,
 }
 
 fn integration_dir() -> PathBuf {
@@ -122,9 +148,9 @@ const fn term_button(button: MouseButton) -> TermButton {
     }
 }
 
-impl TerminalView {
+impl TerminalPane {
     #[allow(clippy::too_many_lines, reason = "linear wiring of one view")]
-    pub fn new(command: Option<CommandSpec>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(options: PaneOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::probe::mark("view_new");
         let config = TerminalConfig {
             cols: INITIAL_COLS,
@@ -132,6 +158,7 @@ impl TerminalView {
             scrollback: SCROLLBACK,
         };
         let terminal: SharedTerminal = Arc::new(Mutex::new(Terminal::new(config)));
+        let start_cwd = options.cwd.filter(|dir| dir.is_dir());
         let (wake_tx, mut wake_rx) = unbounded::<()>();
         let bridge = Arc::new(TerminalBridge::new(terminal.clone(), move || {
             let _ = wake_tx.unbounded_send(());
@@ -139,9 +166,9 @@ impl TerminalView {
         let spawn = SpawnConfig {
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
-            command: Some(shell_command(command)),
-            cwd: None,
-            env: Vec::new(),
+            command: Some(shell_command(options.command)),
+            cwd: start_cwd.clone(),
+            env: options.env,
         };
         let (session, start_error) = match PtySession::spawn(spawn, bridge.clone()) {
             Ok(session) => (Some(Arc::new(session)), None),
@@ -158,7 +185,7 @@ impl TerminalView {
         }
         cx.spawn_in(window, async move |this, cx| {
             while wake_rx.next().await.is_some() {
-                if this.update_in(cx, TerminalView::on_wake).is_err() {
+                if this.update_in(cx, TerminalPane::on_wake).is_err() {
                     break;
                 }
             }
@@ -241,7 +268,34 @@ impl TerminalView {
             blink_task: None,
             wake_watchdog: None,
             shaper: Rc::new(RefCell::new(GridShaper::new())),
+            title: "DuskTerm".to_owned(),
+            cwd: start_cwd.map(|dir| dir.display().to_string()),
+            profile_id: options.profile_id,
         }
+    }
+
+    /// The focus handle of this pane.
+    #[must_use]
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// The latest title set by the program.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The working directory reported by the shell, or the starting one.
+    #[must_use]
+    pub fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+
+    /// The profile this pane started from.
+    #[must_use]
+    pub fn profile_id(&self) -> Option<&str> {
+        self.profile_id.as_deref()
     }
 
     fn on_wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -278,7 +332,12 @@ impl TerminalView {
                     } else {
                         title
                     };
-                    window.set_window_title(&title);
+                    self.title.clone_from(&title);
+                    cx.emit(PaneEvent::TitleChanged(title));
+                }
+                TermEvent::Cwd(cwd) => {
+                    self.cwd = Some(cwd);
+                    cx.emit(PaneEvent::CwdChanged);
                 }
                 TermEvent::CommandEnd { exit } => {
                     let duration = self
@@ -303,6 +362,9 @@ impl TerminalView {
         }
         if self.exit.is_none() {
             self.exit = self.bridge.exit_status();
+            if self.exit.is_some() {
+                cx.emit(PaneEvent::Exited);
+            }
         }
         self.update_blink(window, cx);
         cx.notify();
@@ -459,7 +521,7 @@ impl TerminalView {
         }
         if self.exit.is_some() || self.start_error.is_some() {
             if event.keystroke.key == "enter" {
-                window.remove_window();
+                cx.emit(PaneEvent::CloseRequested);
             }
             cx.stop_propagation();
             return;
@@ -519,6 +581,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus);
+        cx.emit(PaneEvent::Focused);
         let Some(geometry) = self.geometry.get() else {
             return;
         };
@@ -733,7 +796,7 @@ impl TerminalView {
     }
 }
 
-impl Render for TerminalView {
+impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.selection_stale.replace(false) {
             self.selection = None;

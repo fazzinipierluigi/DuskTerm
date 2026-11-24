@@ -1,10 +1,10 @@
 //! IME composition through GPUI's input handler.
 
-use crate::view::TerminalView;
+use crate::pane::TerminalPane;
 use gpui::{Bounds, Context, EntityInputHandler, Pixels, UTF16Selection, Window, point, px, size};
 use std::ops::Range;
 
-impl EntityInputHandler for TerminalView {
+impl EntityInputHandler for TerminalPane {
     fn text_for_range(
         &mut self,
         range: Range<usize>,

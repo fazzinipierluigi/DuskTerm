@@ -9,7 +9,7 @@ pub mod bridge;
 pub mod gpu_check;
 mod ime;
 mod keys;
+pub mod pane;
 mod probe;
-mod view;
 
 pub use app::run;
