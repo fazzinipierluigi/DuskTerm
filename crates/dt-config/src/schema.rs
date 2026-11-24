@@ -1,0 +1,199 @@
+//! Configuration schema. Option names follow Tabby where an equivalent exists.
+
+use crate::migrate::CURRENT_VERSION;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Settings that may be synchronized between devices.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Config {
+    pub version: u32,
+    pub general: General,
+    pub appearance: Appearance,
+    pub terminal: TerminalSettings,
+    /// User overrides by action id. An empty list disables the action.
+    pub hotkeys: BTreeMap<String, Vec<String>>,
+    pub profiles: Vec<ProfileConfig>,
+    pub groups: Vec<GroupConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: CURRENT_VERSION,
+            general: General::default(),
+            appearance: Appearance::default(),
+            terminal: TerminalSettings::default(),
+            hotkeys: BTreeMap::new(),
+            profiles: Vec::new(),
+            groups: Vec::new(),
+        }
+    }
+}
+
+/// Application behavior.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct General {
+    pub recover_tabs: bool,
+    pub enable_welcome_tab: bool,
+    pub default_profile: Option<String>,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            recover_tabs: true,
+            enable_welcome_tab: true,
+            default_profile: None,
+        }
+    }
+}
+
+/// Side of the window that holds the tab bar.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabsLocation {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// Window and tab appearance.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub tabs_location: TabsLocation,
+    pub flex_tabs: bool,
+    pub cycle_tabs: bool,
+    pub last_tab_closes_window: bool,
+    pub color_scheme: String,
+    pub opacity: f32,
+    pub blur: bool,
+    pub spaciness: f32,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            tabs_location: TabsLocation::Top,
+            flex_tabs: false,
+            cycle_tabs: true,
+            last_tab_closes_window: true,
+            color_scheme: "Dusk".to_owned(),
+            opacity: 1.0,
+            blur: false,
+            spaciness: 1.0,
+        }
+    }
+}
+
+/// Cursor shape.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorStyle {
+    #[default]
+    Block,
+    Beam,
+    Underline,
+}
+
+/// Right mouse button action.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RightClick {
+    #[default]
+    Menu,
+    Paste,
+    Off,
+}
+
+/// Bell behavior.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bell {
+    #[default]
+    Off,
+    Visual,
+    Notify,
+}
+
+/// Terminal behavior.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct TerminalSettings {
+    pub font_family: Option<String>,
+    pub font_size: f32,
+    pub ligatures: bool,
+    pub cursor: CursorStyle,
+    pub cursor_blink: bool,
+    pub scrollback: usize,
+    pub copy_on_select: bool,
+    pub right_click: RightClick,
+    pub paste_on_middle_click: bool,
+    pub warn_on_multiline_paste: bool,
+    pub scroll_on_input: bool,
+    pub word_separator: String,
+    pub bell: Bell,
+    pub shell_integration: bool,
+    pub pane_resize_step: f32,
+    pub focus_follows_mouse: bool,
+}
+
+impl Default for TerminalSettings {
+    fn default() -> Self {
+        Self {
+            font_family: None,
+            font_size: 16.0,
+            ligatures: true,
+            cursor: CursorStyle::Block,
+            cursor_blink: true,
+            scrollback: 10_000,
+            copy_on_select: false,
+            right_click: RightClick::Menu,
+            paste_on_middle_click: true,
+            warn_on_multiline_paste: true,
+            scroll_on_input: true,
+            word_separator: " ()[]{}'\"".to_owned(),
+            bell: Bell::Off,
+            shell_integration: true,
+            pane_resize_step: 0.1,
+            focus_follows_mouse: false,
+        }
+    }
+}
+
+/// A user-defined local profile.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ProfileConfig {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub cwd: Option<String>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub group: Option<String>,
+}
+
+/// A profile group.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct GroupConfig {
+    pub id: String,
+    pub name: String,
+}
+
+/// Device-local state, never synchronized.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct LocalState {
+    pub window_width: Option<f32>,
+    pub window_height: Option<f32>,
+    pub maximized: bool,
+}

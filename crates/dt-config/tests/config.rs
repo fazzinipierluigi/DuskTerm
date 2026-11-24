@@ -1,0 +1,155 @@
+//! Configuration persistence.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use dt_config::{CURRENT_VERSION, Config, ConfigStore, LoadStatus, LocalState, TabsLocation};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn dir() -> PathBuf {
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("dt-config-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+#[test]
+fn defaults_round_trip() {
+    let path = dir();
+    let (mut store, report) = ConfigStore::open(&path).unwrap();
+    assert_eq!(report.config, LoadStatus::Missing);
+    assert_eq!(store.config().version, CURRENT_VERSION);
+    store.config_mut().appearance.tabs_location = TabsLocation::Left;
+    store.config_mut().terminal.font_size = 15.0;
+    store.save().unwrap();
+    let (again, report) = ConfigStore::open(&path).unwrap();
+    assert_eq!(report.config, LoadStatus::Loaded);
+    assert_eq!(again.config(), store.config());
+}
+
+#[test]
+fn missing_fields_use_defaults() {
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[terminal]\nfont_size = 18.0\n",
+    )
+    .unwrap();
+    let (store, _) = ConfigStore::open(&path).unwrap();
+    assert!((store.config().terminal.font_size - 18.0).abs() < f32::EPSILON);
+    assert_eq!(
+        store.config().terminal.scrollback,
+        Config::default().terminal.scrollback
+    );
+}
+
+#[test]
+fn unknown_fields_survive_save() {
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\nfuture_key = 7\n[terminal]\nfuture_option = \"x\"\n",
+    )
+    .unwrap();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    store.config_mut().terminal.font_size = 13.0;
+    store.save().unwrap();
+    let text = fs::read_to_string(path.join("config.toml")).unwrap();
+    assert!(text.contains("future_key = 7"), "{text}");
+    assert!(text.contains("future_option"), "{text}");
+    assert!(text.contains("font_size = 13"), "{text}");
+}
+
+#[test]
+fn migrates_old_version() {
+    let path = dir();
+    fs::write(path.join("config.toml"), "[terminal]\nfont_size = 11.0\n").unwrap();
+    let (store, report) = ConfigStore::open(&path).unwrap();
+    assert_eq!(report.config, LoadStatus::Migrated { from: 0 });
+    assert_eq!(store.config().version, CURRENT_VERSION);
+    assert!(
+        fs::read_dir(&path)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains(".v0.bak"))
+    );
+}
+
+#[test]
+fn newer_version_is_read_only() {
+    let path = dir();
+    let text = format!(
+        "version = {}\n[terminal]\nfont_size = 22.0\n",
+        CURRENT_VERSION + 1
+    );
+    fs::write(path.join("config.toml"), &text).unwrap();
+    let (mut store, report) = ConfigStore::open(&path).unwrap();
+    assert!(matches!(report.config, LoadStatus::NewerVersion { .. }));
+    assert!(store.save().is_err());
+    assert_eq!(fs::read_to_string(path.join("config.toml")).unwrap(), text);
+}
+
+#[test]
+fn corrupt_file_keeps_defaults_and_text() {
+    let path = dir();
+    let text = "version = 1\n[terminal\nbroken";
+    fs::write(path.join("config.toml"), text).unwrap();
+    let (mut store, report) = ConfigStore::open(&path).unwrap();
+    assert!(matches!(report.config, LoadStatus::Invalid { .. }));
+    assert_eq!(store.config(), &Config::default());
+    assert!(store.save().is_err());
+    assert_eq!(fs::read_to_string(path.join("config.toml")).unwrap(), text);
+}
+
+#[test]
+fn reload_keeps_last_valid_config() {
+    let path = dir();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    store.config_mut().terminal.font_size = 17.0;
+    store.save().unwrap();
+    fs::write(path.join("config.toml"), "not = [valid").unwrap();
+    assert!(store.reload().is_err());
+    assert!((store.config().terminal.font_size - 17.0).abs() < f32::EPSILON);
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[terminal]\nfont_size = 19.0\n",
+    )
+    .unwrap();
+    store.reload().unwrap();
+    assert!((store.config().terminal.font_size - 19.0).abs() < f32::EPSILON);
+    store.save().unwrap();
+}
+
+#[test]
+fn save_is_atomic() {
+    let path = dir();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    store.save().unwrap();
+    let leftovers: Vec<_> = fs::read_dir(&path)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty());
+}
+
+#[test]
+fn local_state_is_separate() {
+    let path = dir();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    *store.local_mut() = LocalState {
+        window_width: Some(900.0),
+        window_height: Some(700.0),
+        maximized: true,
+    };
+    store.save().unwrap();
+    let config = fs::read_to_string(path.join("config.toml")).unwrap();
+    let local = fs::read_to_string(path.join("local.toml")).unwrap();
+    assert!(!config.contains("window_width"));
+    assert!(local.contains("window_width"));
+    let (again, _) = ConfigStore::open(&path).unwrap();
+    assert!(again.local().maximized);
+}
