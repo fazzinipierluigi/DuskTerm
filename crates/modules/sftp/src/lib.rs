@@ -492,11 +492,11 @@ impl SftpClient {
                 .try_exists(remote.to_owned())
                 .await
                 .map_err(protocol)?;
-            if existed {
-                if let Err(error) = self.session.rename(remote.to_owned(), backup.clone()).await {
-                    let _ = self.session.remove_file(temporary.clone()).await;
-                    return Err(protocol(error));
-                }
+            if existed
+                && let Err(error) = self.session.rename(remote.to_owned(), backup.clone()).await
+            {
+                let _ = self.session.remove_file(temporary.clone()).await;
+                return Err(protocol(error));
             }
             if let Err(error) = self
                 .session
