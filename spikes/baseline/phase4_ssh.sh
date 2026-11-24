@@ -1,10 +1,15 @@
 #!/bin/bash
 # SSH profile flow with real X11 input. Needs a binary built with the `ssh` feature and the test server.
+# Run the container with --cap-add=IPC_LOCK so gnome-keyring can start as the test keychain.
 export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=/tmp/run
 export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=/tmp/dt-ssh DUSKTERM_NO_SHELL_INTEGRATION=1
 mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1
 echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/o.xml; openbox --config-file /tmp/o.xml >/dev/null 2>&1 & sleep 1
+# A session bus and an unlocked keychain, as on a desktop.
+eval "$(dbus-daemon --session --fork --print-address=1 | sed 's/^/export DBUS_SESSION_BUS_ADDRESS=/')"
+eval "$(echo -n test | gnome-keyring-daemon --unlock --components=secrets)"
+SECRET_URL=ssh://dusk@127.0.0.1:2222
 FAILED=0
 check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got '$2', want '$3')"; FAILED=1; fi; }
 window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done; xdotool windowfocus "$W" 2>/dev/null; sleep 0.5; }
@@ -31,15 +36,28 @@ grep -rqs 'pw' "$DUSKTERM_CONFIG_DIR/config.toml" "$DUSKTERM_CONFIG_DIR/known_ho
 # --- restore and reconnect, as Tabby ---
 sleep 1; kill "$APP"; sleep 0.8
 duskterm >/tmp/app.log 2>&1 & APP=$!; window; sleep 1.5
-# The key is known, so only the password is asked for the restored SSH tab.
-xdotool type --delay 15 'pw'; sleep 0.2; key Return; sleep 1
+check password_not_remembered_by_default "$(secret-tool lookup url "$SECRET_URL")" ""
+# The key is known, so only the password is asked for the restored SSH tab. Tab ticks Remember.
+xdotool type --delay 15 'pw'; sleep 0.2; key Tab; key Return; sleep 1.5
 check restore_reconnects_ssh "$(grep -c '^auth' /tmp/ssh1.log)" 2
 check restore_opens_no_extra_shell "$(pgrep -P "$APP" -c bash)" 1
+check remembered_password_in_keychain "$(secret-tool lookup url "$SECRET_URL")" pw
+grep -rqs 'pw' "$DUSKTERM_CONFIG_DIR"; check remembered_password_not_in_files "$?" 1
 kill "$SRV"; sleep 1
 test_server 2222 /tmp/ssh1.log /tmp/hostkey & SRV=$!; sleep 0.5
-key space; sleep 1
-xdotool type --delay 15 'pw'; sleep 0.2; key Return; sleep 1
+# Any key reconnects, and the saved password logs in without a prompt.
+key space; sleep 1.5
 check key_press_reconnects "$(grep -c '^auth' /tmp/ssh1.log)" 3
+xdotool type --delay 15 'zq'; sleep 0.5
+grep -q '^data:z' /tmp/ssh1.log; check saved_password_skips_prompt "$?" 0
+# A saved password the server rejects is deleted and asked again in the same tab.
+echo -n wrong | secret-tool store --label=DuskTerm url "$SECRET_URL" username dusk
+kill "$SRV"; sleep 1
+test_server 2222 /tmp/ssh1.log /tmp/hostkey & SRV=$!; sleep 0.5
+key space; sleep 2
+xdotool type --delay 15 'pw'; sleep 0.2; key Return; sleep 1.5
+check rejected_password_asks_again "$(grep -c '^auth' /tmp/ssh1.log)" 5
+check rejected_password_deleted "$(secret-tool lookup url "$SECRET_URL")" ""
 kill "$SRV"; sleep 0.5
 test_server 2222 /tmp/ssh2.log & SRV=$!; sleep 0.5
 key ctrl+shift+t

@@ -53,6 +53,8 @@ pub struct Palette {
     selected: usize,
     focus: FocusHandle,
     theme: Theme,
+    /// Password prompts: save the password after a successful login, as Tabby's "Remember".
+    pub(crate) remember: bool,
 }
 
 impl EventEmitter<PaletteEvent> for Palette {}
@@ -75,6 +77,7 @@ impl Palette {
             selected: 0,
             focus: cx.focus_handle(),
             theme,
+            remember: false,
         };
         palette.refilter();
         palette
@@ -115,6 +118,7 @@ impl Palette {
             // A held key must not confirm a choice that appeared while it was down.
             "enter" if event.is_held => {}
             "enter" => self.confirm(cx),
+            "tab" if self.kind == PaletteKind::Password => self.remember = !self.remember,
             "up" if count > 0 => self.selected = (self.selected + count - 1) % count,
             "down" if count > 0 => self.selected = (self.selected + 1) % count,
             "backspace" => {
@@ -241,7 +245,27 @@ impl Render for Palette {
                             .text_color(rgb(input_color))
                             .child(shown),
                     )
+                    .children(
+                        (self.kind == PaletteKind::Password).then(|| self.render_remember(cx)),
+                    )
                     .child(list),
             )
+    }
+}
+
+impl Palette {
+    fn render_remember(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mark = if self.remember { "[x]" } else { "[ ]" };
+        div()
+            .id("palette-remember")
+            .px_3()
+            .pb_2()
+            .cursor_pointer()
+            .text_color(rgb(self.theme.muted))
+            .child(format!("{mark} Remember (Tab)"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.remember = !this.remember;
+                cx.notify();
+            }))
     }
 }

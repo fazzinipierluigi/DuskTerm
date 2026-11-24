@@ -135,3 +135,14 @@ Format: decision, reason, alternative, cost to reverse.
 | A failed or cancelled connection shows its reason inside the tab, not in a popup | Tabby shows connection errors in the tab | Popup | Low |
 | **Differs from Tabby:** the password is asked in a popup, not inside the terminal, and is not remembered | Saved passwords need the vault wiring, which is the next step | In-terminal prompt | Low |
 | SSH is in the default build (32.63 MB, budget 35 MB). CI enforces 35 MB | Owner raised the budget so SSH can ship by default | Keep it optional | Low |
+
+## SSH saved passwords and auto sudo password (owner request, 2026-11-24)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| Remembered SSH passwords go to the system keychain through GPUI's credentials API: Secret Service on Linux, Keychain on macOS, Credential Manager on Windows. No new dependency | Owner decision. GPUI already ships `oo7` | `keyring` crate | Low |
+| One keychain entry per `ssh://user@host:port`, labeled `DuskTerm` (GPUI patch 5) | Tabby keys by host, port and user. One entry per account avoids picking the wrong user | Tabby's `ssh@host:port` service | Low |
+| "Remember" is off by default and toggled with Tab or a click in the password prompt | Tabby's prompt has an unticked "Remember" checkbox | On by default | Low |
+| A saved password logs in without a prompt. If the server rejects it, it is deleted and the password is asked again in the same tab | Tabby's behavior | Keep it and ask | Low |
+| The vault is not wired yet, so the keychain is the only store. Tabby prefers the vault when enabled | Vault wiring is the next step | — | — |
+| Test container runs gnome-keyring on a session bus and needs `--cap-add=IPC_LOCK` | gnome-keyring cannot drop capabilities otherwise | Mock keychain | Low |

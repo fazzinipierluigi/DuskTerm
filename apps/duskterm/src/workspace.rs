@@ -1098,7 +1098,8 @@ impl Workspace {
             (PaletteEvent::Chosen(id), PaletteKind::SshTrust) => self.on_ssh_trust(id, window, cx),
             #[cfg(feature = "ssh")]
             (PaletteEvent::Text(text), PaletteKind::Password) => {
-                self.on_ssh_password(text, window, cx);
+                let remember = palette.read(cx).remember;
+                self.on_ssh_password(text, remember, window, cx);
             }
             (PaletteEvent::Dismissed, PaletteKind::SshTrust | PaletteKind::Password) => {
                 #[cfg(feature = "ssh")]

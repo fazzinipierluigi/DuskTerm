@@ -5,10 +5,13 @@ use crate::pane::{CancelCheck, Connector, PaneOptions, TerminalPane};
 use crate::workspace::Workspace;
 use dt_config::config_dir;
 use dt_core::profiles::Profile;
+use dt_mod_ssh::SshError;
 use dt_mod_ssh::{
     HostKeyStatus, KnownHosts, SshAuth, SshConfig, SshSession, SshTarget, probe_host_key,
 };
 use dt_pty::{PtySink, TerminalBackend};
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{Context, WeakEntity, Window};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -20,9 +23,31 @@ const TRUST: &str = "trust";
 /// so they run one at a time. A pane is set when the connection reuses an existing tab.
 #[derive(Default)]
 pub(crate) struct SshQueue {
-    waiting: VecDeque<(Profile, Option<WeakEntity<TerminalPane>>)>,
+    waiting: VecDeque<SshRequest>,
     /// The pane the current connection goes to, if it is not a new tab.
     target: Option<WeakEntity<TerminalPane>>,
+    /// The current connection skips the saved password, because the server rejected it.
+    ask_password: bool,
+}
+
+struct SshRequest {
+    profile: Profile,
+    pane: Option<WeakEntity<TerminalPane>>,
+    ask_password: bool,
+}
+
+/// Where the password of a login comes from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PasswordSource {
+    /// Typed by the user. Saved after a successful login when `remember` is set.
+    Typed { remember: bool },
+    /// Loaded from the keychain. Deleted when the server rejects it, as Tabby does.
+    Saved,
+}
+
+/// Keychain entry of an SSH login: one per user, host and port.
+fn credential_url(target: &SshTarget) -> String {
+    format!("ssh://{}@{}:{}", target.user, target.host, target.port)
 }
 
 /// Ties a key check to the request that started it, so a late answer cannot be applied to another host.
@@ -80,6 +105,7 @@ fn connector(
     target: SshTarget,
     password: Option<Zeroizing<String>>,
     key_file: Option<String>,
+    outcome: Option<UnboundedSender<bool>>,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
@@ -101,9 +127,23 @@ fn connector(
                 cols,
                 rows,
             };
-            let session = SshSession::connect_cancellable(config, &known, sink, cancelled)
-                .map_err(|error| error.to_string())?;
-            Ok(Arc::new(session) as Arc<dyn TerminalBackend>)
+            let report = |accepted: bool| {
+                if let Some(outcome) = &outcome {
+                    let _ = outcome.unbounded_send(accepted);
+                }
+            };
+            match SshSession::connect_cancellable(config, &known, sink, cancelled) {
+                Ok(session) => {
+                    report(true);
+                    Ok(Arc::new(session) as Arc<dyn TerminalBackend>)
+                }
+                Err(error) => {
+                    if matches!(error, SshError::AuthFailed) {
+                        report(false);
+                    }
+                    Err(error.to_string())
+                }
+            }
         },
     )
 }
@@ -127,7 +167,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ssh_queue.waiting.push_back((profile, pane));
+        self.ssh_queue.waiting.push_back(SshRequest {
+            profile,
+            pane,
+            ask_password: false,
+        });
         if self.pending_ssh.is_none() {
             self.next_ssh(window, cx);
         }
@@ -135,12 +179,17 @@ impl Workspace {
 
     /// Starts the next queued connection whose pane still exists.
     pub(crate) fn next_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        while let Some((profile, pane)) = self.ssh_queue.waiting.pop_front() {
-            if pane.as_ref().is_some_and(|pane| pane.upgrade().is_none()) {
+        while let Some(request) = self.ssh_queue.waiting.pop_front() {
+            if request
+                .pane
+                .as_ref()
+                .is_some_and(|pane| pane.upgrade().is_none())
+            {
                 continue;
             }
-            self.ssh_queue.target = pane;
-            self.check_host_key(profile, window, cx);
+            self.ssh_queue.target = request.pane;
+            self.ssh_queue.ask_password = request.ask_password;
+            self.check_host_key(request.profile, window, cx);
             return;
         }
     }
@@ -262,51 +311,168 @@ impl Workspace {
             .and_then(|p| p.ssh.as_ref())
             .is_some_and(|s| s.key_file.is_some());
         if has_key {
-            self.open_ssh_pane(None, window, cx);
-        } else {
-            self.open_overlay(PaletteKind::Password, Vec::new(), String::new(), window, cx);
+            self.open_ssh_pane(None, PasswordSource::Typed { remember: false }, window, cx);
+            return;
         }
+        let Some(target) = self.pending_ssh.as_ref().and_then(pending_target) else {
+            return;
+        };
+        if std::mem::take(&mut self.ssh_queue.ask_password) {
+            self.open_overlay(PaletteKind::Password, Vec::new(), String::new(), window, cx);
+            return;
+        }
+        // A saved password logs in without a prompt, as Tabby does.
+        let ticket = self.ssh_probes.start();
+        let read = cx.read_credentials(&credential_url(&target));
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = read.await.ok().flatten().and_then(|(user, secret)| {
+                (user == target.user)
+                    .then(|| String::from_utf8(secret).ok())
+                    .flatten()
+                    .map(Zeroizing::new)
+            });
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !this.ssh_probes.is_current(ticket) {
+                    return;
+                }
+                match saved {
+                    Some(password) => {
+                        this.open_ssh_pane(Some(password), PasswordSource::Saved, window, cx);
+                    }
+                    None => this.open_overlay(
+                        PaletteKind::Password,
+                        Vec::new(),
+                        String::new(),
+                        window,
+                        cx,
+                    ),
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn on_ssh_password(
         &mut self,
         password: &str,
+        remember: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_ssh_pane(Some(Zeroizing::new(password.to_owned())), window, cx);
+        self.open_ssh_pane(
+            Some(Zeroizing::new(password.to_owned())),
+            PasswordSource::Typed { remember },
+            window,
+            cx,
+        );
     }
 
     fn open_ssh_pane(
         &mut self,
         password: Option<Zeroizing<String>>,
+        source: PasswordSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(profile) = self.pending_ssh.take() else {
             return;
         };
-        let Some(ssh) = profile.ssh else {
+        let (Some(target), Some(key_file)) = (
+            pending_target(&profile),
+            profile.ssh.as_ref().map(|ssh| ssh.key_file.clone()),
+        ) else {
             return;
         };
-        let target = SshTarget {
-            host: ssh.host,
-            port: ssh.port,
-            user: ssh.user,
-        };
-        let connector = connector(target, password, ssh.key_file);
-        if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade()) {
+        let watched = password.is_some() && source != PasswordSource::Typed { remember: false };
+        let (outcome, outcomes) = unbounded();
+        let connector = connector(
+            target.clone(),
+            password.clone(),
+            key_file,
+            watched.then_some(outcome),
+        );
+        let pane = if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade())
+        {
             pane.update(cx, |pane, cx| pane.connect(connector, cx));
+            Some(pane)
         } else {
             let options = PaneOptions {
                 connector: Some(connector),
-                profile_id: Some(profile.id),
+                profile_id: Some(profile.id.clone()),
                 reconnectable: true,
                 ..PaneOptions::default()
             };
             self.open_tab(options, window, cx);
+            self.active_pane()
+        };
+        if let (true, Some(password), Some(pane)) = (watched, password, pane) {
+            Self::watch_login(
+                profile,
+                target,
+                password,
+                source,
+                pane.downgrade(),
+                outcomes,
+                window,
+                cx,
+            );
         }
         self.next_ssh(window, cx);
+    }
+
+    /// Saves a remembered password once the server accepts it, or deletes a saved one it rejects
+    /// and asks again in the same tab.
+    #[allow(clippy::too_many_arguments, reason = "one login attempt")]
+    fn watch_login(
+        profile: Profile,
+        target: SshTarget,
+        password: Zeroizing<String>,
+        source: PasswordSource,
+        pane: WeakEntity<TerminalPane>,
+        mut outcomes: futures::channel::mpsc::UnboundedReceiver<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(accepted) = outcomes.next().await else {
+                return;
+            };
+            let url = credential_url(&target);
+            match (accepted, source) {
+                (true, PasswordSource::Typed { remember: true }) => {
+                    let write = this.update(cx, |_, cx| {
+                        cx.write_credentials(&url, &target.user, password.as_bytes())
+                    });
+                    if let Ok(write) = write
+                        && let Err(error) = write.await
+                    {
+                        tracing::warn!(%error, "could not save the SSH password in the keychain");
+                    }
+                }
+                (false, PasswordSource::Saved) => {
+                    if let Ok(delete) = this.update(cx, |_, cx| cx.delete_credentials(&url)) {
+                        let _ = delete.await;
+                    }
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        if let Some(pane) = pane.upgrade() {
+                            pane.update(cx, |pane, _| {
+                                pane.show_line("The saved password was rejected. Asking again...");
+                            });
+                        }
+                        this.ssh_queue.waiting.push_back(SshRequest {
+                            profile,
+                            pane: Some(pane),
+                            ask_password: true,
+                        });
+                        if this.pending_ssh.is_none() {
+                            this.next_ssh(window, cx);
+                        }
+                    });
+                }
+                _ => {}
+            }
+        })
+        .detach();
     }
 
     /// Reconnects a closed SSH pane with its profile, as Tabby does on a key press.
@@ -332,7 +498,7 @@ impl Workspace {
                 .ssh_queue
                 .waiting
                 .iter()
-                .any(|(_, pane)| pane.as_ref() == Some(&target));
+                .any(|request| request.pane.as_ref() == Some(&target));
         if !queued {
             pane.update(cx, |pane, _| pane.show_line("Reconnecting..."));
             self.queue_ssh(profile, Some(target), window, cx);
@@ -340,9 +506,27 @@ impl Workspace {
     }
 }
 
+fn pending_target(profile: &Profile) -> Option<SshTarget> {
+    profile.ssh.as_ref().map(|ssh| SshTarget {
+        host: ssh.host.clone(),
+        port: ssh.port,
+        user: ssh.user.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ProbeTracker;
+    use super::{ProbeTracker, SshTarget, credential_url};
+
+    #[test]
+    fn credentials_are_kept_per_user_host_and_port() {
+        let target = SshTarget {
+            host: "example.org".to_owned(),
+            port: 2222,
+            user: "dusk".to_owned(),
+        };
+        assert_eq!(credential_url(&target), "ssh://dusk@example.org:2222");
+    }
 
     #[test]
     fn only_the_latest_probe_is_accepted() {

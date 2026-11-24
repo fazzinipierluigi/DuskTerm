@@ -17,13 +17,13 @@
 
 ### Task 1: Sudo prompt matcher
 
-- [ ] Port Tabby's matcher tests (every byte split, one-byte fragments, current line only, 4096 limit, reset).
-- [ ] Implement `SudoPromptMatcher::{push, reset}` with the 20 patterns.
-- [ ] Commit `feat(modules): add sudo prompt matcher`.
+- [x] Port Tabby's matcher tests (every byte split, one-byte fragments, current line only, 4096 limit, reset).
+- [x] Implement `SudoPromptMatcher::{push, reset}` with the 20 patterns.
+- [x] Commit `feat(modules): add sudo prompt matcher`.
 
 ### Task 2: Keychain passwords for SSH
 
-- [ ] Patch the GPUI keychain label and record it in `DUSKTERM-PATCHES.md`.
+- [x] Patch the GPUI keychain label and record it in `DUSKTERM-PATCHES.md`.
 - [ ] Add "Remember" to the password prompt.
 - [ ] Use a saved password without prompting. Delete it on authentication failure and prompt again.
 - [ ] Save after a successful login when "Remember" is on.

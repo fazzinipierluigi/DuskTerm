@@ -5,5 +5,5 @@ RUN pacman -Syu --noconfirm --needed xorg-server-xvfb xdotool imagemagick openbo
     mkdir /tmp/v && curl -fsSL https://invisible-island.net/datafiles/release/vttest.tar.gz | tar -xz -C /tmp/v --strip-components=1 && \
     cd /tmp/v && ./configure --prefix=/usr/local >/dev/null && make -j8 >/dev/null && make install >/dev/null && \
     rm -rf /tmp/v && pacman -Scc --noconfirm
-# A compositor lets GPUI draw client-side decorations, as on GNOME. xprop reads window state.
-RUN pacman -S --noconfirm --needed xcompmgr xorg-xprop && pacman -Scc --noconfirm
+# A compositor lets GPUI draw client-side decorations, as on GNOME. xprop reads window state. gnome-keyring is a test keychain.
+RUN pacman -S --noconfirm --needed xcompmgr xorg-xprop gnome-keyring dbus && pacman -Scc --noconfirm
