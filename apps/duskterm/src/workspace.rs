@@ -1136,6 +1136,10 @@ impl Workspace {
     }
 
     /// Reconnects a closed connection pane with its profile, as Tabby does on a key press.
+    #[cfg_attr(
+        not(any(feature = "ssh", feature = "telnet", feature = "serial")),
+        allow(clippy::unused_self)
+    )]
     fn reconnect(
         &mut self,
         pane: &Entity<TerminalPane>,
@@ -1181,7 +1185,7 @@ impl Workspace {
         #[cfg(feature = "ssh")]
         self.reconnect_ssh(pane, window, cx);
         #[cfg(not(feature = "ssh"))]
-        let _ = window;
+        let _ = (pane, window, cx);
     }
 
     pub(crate) fn profiles(&self) -> Vec<Profile> {

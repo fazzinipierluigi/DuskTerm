@@ -172,7 +172,8 @@ palette() { key ctrl+shift+p; xdotool type --delay 15 "$1"; sleep 0.3; key Retur
 palette 'Open SFTP panel'
 grep -q '^sftp' /tmp/ssh6.log; check sftp_opens_on_the_connection "$?" 0
 check sftp_needs_no_second_login "$(grep -c '^auth' /tmp/ssh6.log)" 1
-key Return; sleep 0.8
+# The listing must be loaded before the arrow keys select a row.
+key Return; sleep 2
 key Down; key Down; key Return; sleep 1.5
 check sftp_downloads_a_file "$(cat /tmp/pick/hello.txt 2>/dev/null)" hello
 palette 'SFTP: Upload files'; sleep 1

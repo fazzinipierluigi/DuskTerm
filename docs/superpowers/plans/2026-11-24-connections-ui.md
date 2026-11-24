@@ -43,7 +43,7 @@
 
 ### Task 5: Serial profiles
 
-- [ ] Open serial profiles with their settings. Login scripts run on serial too.
+- [x] Open serial profiles with their settings. Login scripts run on serial too.
 
 ### Task 6: ZMODEM
 
