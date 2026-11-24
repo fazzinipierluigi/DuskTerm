@@ -1,21 +1,20 @@
-//! The settings overlay.
+//! The settings tab, as Tabby's: a sidebar of pages and the page's `form-line` rows.
 
-use crate::icons;
+mod sections;
+
 use crate::keys::to_chord;
-use crate::profile_editor::{ProfileEditor, ProfileEditorEvent};
-use crate::settings_model::{SECTIONS, Section, bindable_actions, binding_text, fields};
+use crate::profile_editor::ProfileEditor;
+use crate::settings_model::{Kind, SECTIONS, Section, bindable_actions, binding_text, fields};
 use dt_config::Config;
 use dt_core::commands::action;
 use dt_core::profile_form::{self, ProfileForm, ProfileKind};
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
-    AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window,
-    div, font, prelude::FluentBuilder, px, rgb, svg,
+    Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, font,
+    prelude::FluentBuilder, px, rgb, svg,
 };
-
-const VISIBLE_ROWS: usize = 15;
 
 /// What the settings overlay asks of the workspace.
 #[derive(Clone, Debug)]
@@ -39,7 +38,7 @@ pub struct ModuleRow {
     pub state: String,
 }
 
-/// Keyboard-driven settings.
+/// The settings tab.
 pub struct Settings {
     config: Config,
     theme: Theme,
@@ -55,6 +54,9 @@ pub struct Settings {
     editor: Option<(Entity<ProfileEditor>, Subscription)>,
     /// The profile whose Delete button was pressed once; a second press deletes it.
     confirm_delete: Option<String>,
+    /// The field whose dropdown is open, and the highlighted choice in it.
+    open_choice: Option<usize>,
+    menu_index: usize,
 }
 
 impl EventEmitter<SettingsEvent> for Settings {}
@@ -68,7 +70,7 @@ impl Settings {
         status: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self {
+        let settings = Self {
             config,
             theme,
             section: 0,
@@ -82,7 +84,11 @@ impl Settings {
             focus: cx.focus_handle(),
             editor: None,
             confirm_delete: None,
-        }
+            open_choice: None,
+            menu_index: 0,
+        };
+        settings.dump();
+        settings
     }
 
     /// Shows the current state of the vault.
@@ -99,8 +105,7 @@ impl Settings {
     /// Shows one section, as Tabby opens settings at a given tab.
     pub(crate) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
         if let Some(index) = SECTIONS.iter().position(|candidate| *candidate == section) {
-            self.section = index;
-            self.row = 0;
+            self.select_section(index);
             cx.notify();
         }
     }
@@ -125,10 +130,18 @@ impl Settings {
         cx.notify();
     }
 
+    fn select_section(&mut self, index: usize) {
+        self.section = index;
+        self.row = 0;
+        self.recording = None;
+        self.open_choice = None;
+    }
+
     fn current(&self) -> Section {
         SECTIONS[self.section.min(SECTIONS.len() - 1)]
     }
 
+    /// Rows of the pages that are plain lists; field pages and Profiles have their own.
     fn rows(&self) -> Vec<(String, String)> {
         match self.current() {
             Section::ColorScheme => vec![(
@@ -153,7 +166,7 @@ impl Settings {
                         .map(|profile| (profile.name.clone(), profile_form::describe(profile))),
                 )
                 .collect(),
-            Section::Modules => self
+            Section::Plugins => self
                 .modules
                 .iter()
                 .map(|module| (module.name.clone(), module.state.clone()))
@@ -167,9 +180,13 @@ impl Settings {
                 .collect(),
             section => fields(section)
                 .iter()
-                .map(|field| (field.label.to_owned(), (field.value)(&self.config)))
+                .map(|field| (field.title.to_owned(), String::new()))
                 .collect(),
         }
+    }
+
+    fn has_fields(&self) -> bool {
+        !fields(self.current()).is_empty()
     }
 
     fn change(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
@@ -186,7 +203,7 @@ impl Settings {
             }
             Section::ColorScheme => cx.emit(SettingsEvent::PickScheme),
             Section::ConfigFile => cx.emit(SettingsEvent::OpenConfig),
-            Section::Modules => {
+            Section::Plugins => {
                 if let Some(module) = self.modules.get(self.row) {
                     cx.emit(SettingsEvent::ToggleModule(module.id.clone()));
                 }
@@ -200,11 +217,9 @@ impl Settings {
             Section::Hotkeys => {
                 self.recording = bindable_actions().nth(self.row).map(|entry| entry.id);
             }
-            section => {
-                if let Some(field) = fields(section).get(self.row) {
-                    (field.change)(&mut self.config, step);
-                    cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
-                }
+            _ => {
+                let _ = window;
+                self.activate_field(self.row, step, cx);
             }
         }
     }
@@ -220,189 +235,22 @@ impl Settings {
         cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
     }
 
-    fn open_editor(&mut self, form: ProfileForm, window: &mut Window, cx: &mut Context<Self>) {
-        let (config, theme) = (self.config.clone(), self.theme);
-        let editor = cx.new(|cx| ProfileEditor::new(form, config, theme, window, cx));
-        let subscription = cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
-            if let ProfileEditorEvent::Saved(profile) = event {
-                let id = profile.id.clone();
-                profile_form::save(&mut this.config, (**profile).clone());
-                if let Some(index) = this.config.profiles.iter().position(|p| p.id == id) {
-                    this.row = index + 1;
-                }
-                cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
-            }
-            this.editor = None;
-            window.focus(&this.focus);
-            cx.notify();
-        });
-        self.editor = Some((editor, subscription));
-        cx.notify();
-    }
-
-    fn duplicate_profile(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(copy) = profile_form::duplicate(&mut self.config, id) {
-            if let Some(index) = self.config.profiles.iter().position(|p| p.id == copy) {
-                self.row = index + 1;
-            }
-            cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
+    /// Keys while a dropdown is open: Up and Down move, Enter picks, Escape closes.
+    fn on_menu_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let count = self
+            .open_choice
+            .and_then(|index| fields(self.current()).get(index))
+            .map_or(0, |field| match &field.kind {
+                Kind::Choice { options, .. } => options.len(),
+                _ => 0,
+            });
+        match key {
+            "up" if count > 0 => self.menu_index = (self.menu_index + count - 1) % count,
+            "down" if count > 0 => self.menu_index = (self.menu_index + 1) % count,
+            "enter" | "space" => self.pick_choice(self.menu_index, cx),
+            "escape" => self.open_choice = None,
+            _ => {}
         }
-        cx.notify();
-    }
-
-    /// The first press asks for confirmation, the second deletes.
-    fn delete_profile(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.confirm_delete.as_deref() != Some(id) {
-            self.confirm_delete = Some(id.to_owned());
-        } else if profile_form::delete(&mut self.config, id) {
-            self.confirm_delete = None;
-            self.row = self.row.min(self.config.profiles.len());
-            cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
-        }
-        cx.notify();
-    }
-
-    #[allow(clippy::too_many_lines, reason = "one declarative element tree")]
-    fn render_profiles(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = self.theme;
-        let icon_button = |id: (&'static str, usize), icon: &'static str, color: u32| {
-            div()
-                .id(id)
-                .flex_none()
-                .p(px(5.0))
-                .rounded(px(3.0))
-                .cursor_pointer()
-                .hover(|button| button.bg(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.1)))
-                .child(svg().path(icon).size(px(14.0)).text_color(rgb(color)))
-        };
-        let new_selected = self.row == 0;
-        let mut list = div().flex().flex_col().gap(px(2.0)).child(
-            div()
-                .id("profile-new")
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .rounded(px(3.0))
-                .cursor_pointer()
-                .when(new_selected, |row| row.bg(rgb(theme.selection_bg)))
-                .text_color(rgb(theme.accent))
-                .child(
-                    svg()
-                        .path(icons::PLUS)
-                        .size(px(14.0))
-                        .text_color(rgb(theme.accent)),
-                )
-                .child("New profile")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.row = 0;
-                    this.change(1, window, cx);
-                })),
-        );
-        // Grouped as in Tabby's list: each group under its name, ungrouped profiles last.
-        let mut order: Vec<usize> = (0..self.config.profiles.len()).collect();
-        order.sort_by_key(|&index| {
-            let group = self.config.profiles[index].group.clone();
-            (group.is_none(), group.unwrap_or_default())
-        });
-        let mut last_group: Option<Option<String>> = None;
-        for index in order {
-            let profile = &self.config.profiles[index];
-            if last_group.as_ref() != Some(&profile.group) {
-                last_group = Some(profile.group.clone());
-                list = list.child(
-                    div()
-                        .px_3()
-                        .pt_2()
-                        .text_size(px(11.0))
-                        .text_color(rgb(theme.muted))
-                        .child(
-                            profile
-                                .group
-                                .clone()
-                                .unwrap_or_else(|| "Ungrouped".to_owned())
-                                .to_uppercase(),
-                        ),
-                );
-            }
-            let row_index = index + 1;
-            let selected = self.row == row_index;
-            let id = profile.id.clone();
-            let (run, copy, remove) = (id.clone(), id.clone(), id);
-            let confirming = self.confirm_delete.as_deref() == Some(remove.as_str());
-            list = list.child(
-                div()
-                    .id(("profile-row", index))
-                    .group("profile-row")
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_1()
-                    .rounded(px(3.0))
-                    .cursor_pointer()
-                    .when(selected, |row| row.bg(rgb(theme.selection_bg)))
-                    .hover(|row| row.bg(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.05)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.row = row_index;
-                        this.change(1, window, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_color(rgb(theme.foreground))
-                                    .child(profile.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(rgb(theme.muted))
-                                    .child(profile_form::describe(profile)),
-                            ),
-                    )
-                    .child(
-                        icon_button(("profile-run", index), icons::RUN, theme.foreground).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.stop_propagation();
-                                cx.emit(SettingsEvent::RunProfile(run.clone()));
-                            }),
-                        ),
-                    )
-                    .child(
-                        icon_button(("profile-copy", index), icons::DUPLICATE, theme.foreground)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.duplicate_profile(&copy, cx);
-                            })),
-                    )
-                    .child(
-                        icon_button(("profile-delete", index), icons::DELETE, theme.ansi[1])
-                            .when(confirming, |button| {
-                                button
-                                    .bg(gpui::Hsla::from(rgb(theme.ansi[1])).opacity(0.2))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .text_color(rgb(theme.ansi[1]))
-                                            .child("Delete?"),
-                                    )
-                                    .flex()
-                                    .gap_1()
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.delete_profile(&remove, cx);
-                            })),
-                    ),
-            );
-        }
-        list
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -416,20 +264,28 @@ impl Settings {
             cx.notify();
             return;
         }
-        let count = self.rows().len();
+        let key = event.keystroke.key.as_str();
+        if self.open_choice.is_some() {
+            self.on_menu_key(key, cx);
+            self.dump();
+            cx.notify();
+            return;
+        }
+        let count = self.rows().len() + usize::from(self.current() == Section::Profiles);
         let shift = event.keystroke.modifiers.shift;
-        match event.keystroke.key.as_str() {
+        let fields_page = self.has_fields();
+        match key {
             "escape" => cx.emit(SettingsEvent::Close),
             "up" if count > 0 => self.row = (self.row + count - 1) % count,
             "down" if count > 0 => self.row = (self.row + 1) % count,
             "tab" => {
                 let len = SECTIONS.len();
-                self.section = if shift {
+                let next = if shift {
                     (self.section + len - 1) % len
                 } else {
                     (self.section + 1) % len
                 };
-                self.row = 0;
+                self.select_section(next);
             }
             "delete" if self.current() == Section::Profiles => {
                 if let Some(id) = self
@@ -441,103 +297,139 @@ impl Settings {
                     self.delete_profile(&id, cx);
                 }
             }
+            "enter" if fields_page => self.activate_field(self.row, 0, cx),
+            "space" if fields_page => self.activate_field(self.row, 1, cx),
             "enter" | "right" | "space" => self.change(1, window, cx),
             "left" => self.change(-1, window, cx),
             _ => {}
         }
+        self.dump();
         cx.notify();
     }
-}
 
-impl Render for Settings {
-    #[allow(clippy::too_many_lines, reason = "one declarative element tree")]
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Writes the sidebar, the page and the row to `DUSKTERM_TEST_DUMP` for real-key flows.
+    fn dump(&self) {
+        let Some(path) = std::env::var_os("DUSKTERM_TEST_DUMP") else {
+            return;
+        };
+        let mut lines = Vec::new();
+        let mut separated = false;
+        for section in SECTIONS {
+            if section != Section::Application && !section.prioritized() && !separated {
+                lines.push("|".to_owned());
+                separated = true;
+            }
+            lines.push(section.title().to_owned());
+        }
+        lines.push(format!("selected={}", self.current().title()));
+        let row = match fields(self.current()).get(self.row) {
+            Some(field) => field.title.to_owned(),
+            None => self
+                .rows()
+                .get(self.row)
+                .map_or_else(String::new, |row| row.0.clone()),
+        };
+        lines.push(format!("row={row}"));
+        let _ = std::fs::write(path, lines.join("\n"));
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
+        // Tabby's `.nav`: 222 px wide, 20 px by 10 px of padding, a gap after the prioritized pages.
         let mut nav = div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(210.0))
-            .py_2()
-            .bg(rgb(theme.background));
+            .w(px(222.0))
+            .px(px(10.0))
+            .py(px(20.0))
+            .gap(px(2.0));
+        let mut separated = false;
         for (index, section) in SECTIONS.iter().enumerate() {
-            let mut item = div()
-                .id(("settings-section", index))
-                .px_3()
-                .py_1()
-                .cursor_pointer()
-                .text_color(rgb(theme.muted))
-                .child(section.title())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.section = index;
-                    this.row = 0;
-                    this.recording = None;
-                    cx.notify();
-                }));
-            if index == self.section {
-                item = item
-                    .bg(rgb(theme.selection_bg))
-                    .text_color(rgb(theme.selection_fg));
+            if *section != Section::Application && !section.prioritized() && !separated {
+                nav = nav.child(div().h(px(16.0)));
+                separated = true;
             }
-            nav = nav.child(item);
+            let active = index == self.section;
+            nav = nav.child(
+                div()
+                    .id(("settings-section", index))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py(px(7.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .text_color(rgb(if active {
+                        theme.selection_fg
+                    } else {
+                        theme.foreground
+                    }))
+                    .when(active, |item| item.bg(rgb(theme.selection_bg)))
+                    .when(!active, |item| {
+                        item.hover(|item| {
+                            item.bg(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.06))
+                        })
+                    })
+                    .child(
+                        svg()
+                            .path(section.icon())
+                            .flex_none()
+                            .size(px(16.0))
+                            .text_color(rgb(if active {
+                                theme.selection_fg
+                            } else {
+                                theme.foreground
+                            })),
+                    )
+                    .child(section.title())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_section(index);
+                        this.dump();
+                        cx.notify();
+                    })),
+            );
         }
-        let rows = self.rows();
-        let first = self.row.saturating_sub(VISIBLE_ROWS - 1);
-        let mut list = div().flex().flex_col();
-        for (index, (label, value)) in rows.into_iter().enumerate().skip(first).take(VISIBLE_ROWS) {
-            let mut row = div()
-                .id(("settings-row", index))
-                .flex()
-                .justify_between()
-                .gap_4()
-                .px_3()
-                .py_1()
-                .cursor_pointer()
-                .text_color(rgb(theme.foreground))
-                .child(label)
-                .child(div().text_color(rgb(theme.accent)).child(value))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.row = index;
-                    this.change(1, window, cx);
-                    cx.notify();
-                }));
-            if index == self.row {
-                row = row
-                    .bg(rgb(theme.selection_bg))
-                    .text_color(rgb(theme.selection_fg));
-            }
-            list = list.child(row);
-        }
+        nav
+    }
+}
+
+impl Render for Settings {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
         let current = self.current();
+        let content = if current == Section::Profiles {
+            self.render_profiles(cx)
+        } else if self.has_fields() {
+            self.render_fields(current, cx)
+        } else {
+            let rows = self.rows();
+            self.render_list(rows, cx)
+        };
+        // Tabby's `.tab-content`: 20 px top padding, 30 px on the sides, scrolling.
         let body = div()
+            .id("settings-body")
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
-            .gap_2()
-            .p_3()
-            .child(
+            .overflow_y_scroll()
+            .py(px(20.0))
+            .px(px(30.0))
+            .child(crate::settings_ui::section_header(current.title(), theme).mt_0())
+            .children(current.note().map(|note| {
                 div()
-                    .text_size(px(18.0))
-                    .text_color(rgb(theme.foreground))
-                    .child(current.title()),
-            )
-            .children(
-                current
-                    .note()
-                    .map(|note| div().text_color(rgb(theme.muted)).child(note)),
-            )
+                    .mb_2()
+                    .text_color(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.5))
+                    .child(note)
+            }))
             .children(
                 self.status
                     .clone()
-                    .map(|status| div().text_color(rgb(theme.ansi[1])).child(status)),
+                    .map(|status| div().mb_2().text_color(rgb(theme.ansi[1])).child(status)),
             )
-            .child(if current == Section::Profiles {
-                self.render_profiles(cx)
-            } else {
-                list
-            });
-        // A tab page, as Tabby's settings tab: navigation on the left, the section on the right.
+            .child(crate::settings_ui::content_box(content));
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -548,7 +440,7 @@ impl Render for Settings {
             .bg(rgb(theme.background))
             .font(font(FONT_FAMILY))
             .text_size(px(14.0))
-            .child(nav.bg(rgb(theme.chrome)))
+            .child(self.render_sidebar(cx))
             .child(body)
             .children(self.editor.as_ref().map(|(editor, _)| editor.clone()))
     }

@@ -1,33 +1,64 @@
-//! Settings sections and fields, independent of the UI.
+//! Settings sections and fields, independent of the UI, in Tabby's order and wording.
 #![allow(clippy::semicolon_if_nothing_returned, reason = "compact field tables")]
 
+use crate::icons;
 use dt_config::{Config, RightClick, TabsLocation};
 use dt_core::commands::{Action, actions};
 
 /// A settings page.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Section {
+    Application,
     Appearance,
-    ColorScheme,
-    Terminal,
-    Hotkeys,
     Profiles,
-    Window,
+    Terminal,
+    ColorScheme,
+    ConfigSync,
+    Hotkeys,
+    Plugins,
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "Tabby shows Shell on Windows only")
+    )]
+    Shell,
+    Ssh,
     Vault,
-    Modules,
+    Window,
     ConfigFile,
 }
 
-/// All pages in display order.
-pub const SECTIONS: [Section; 9] = [
+/// Tabby's sidebar: Application, the prioritized pages, the other pages by title, Config file.
+/// Shell exists only on Windows, as in Tabby.
+#[cfg(not(windows))]
+pub const SECTIONS: [Section; 12] = [
+    Section::Application,
     Section::Appearance,
-    Section::ColorScheme,
-    Section::Terminal,
-    Section::Hotkeys,
     Section::Profiles,
-    Section::Window,
+    Section::Terminal,
+    Section::ColorScheme,
+    Section::ConfigSync,
+    Section::Hotkeys,
+    Section::Plugins,
+    Section::Ssh,
     Section::Vault,
-    Section::Modules,
+    Section::Window,
+    Section::ConfigFile,
+];
+
+#[cfg(windows)]
+pub const SECTIONS: [Section; 13] = [
+    Section::Application,
+    Section::Appearance,
+    Section::Profiles,
+    Section::Terminal,
+    Section::ColorScheme,
+    Section::ConfigSync,
+    Section::Hotkeys,
+    Section::Plugins,
+    Section::Shell,
+    Section::Ssh,
+    Section::Vault,
+    Section::Window,
     Section::ConfigFile,
 ];
 
@@ -35,54 +66,86 @@ impl Section {
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
+            Self::Application => "Application",
             Self::Appearance => "Appearance",
-            Self::ColorScheme => "Color scheme",
-            Self::Terminal => "Terminal",
-            Self::Hotkeys => "Hotkeys",
             Self::Profiles => "Profiles & connections",
-            Self::Window => "Window",
+            Self::Terminal => "Terminal",
+            Self::ColorScheme => "Color scheme",
+            Self::ConfigSync => "Config sync",
+            Self::Hotkeys => "Hotkeys",
+            Self::Plugins => "Plugins",
+            Self::Shell => "Shell",
+            Self::Ssh => "SSH",
             Self::Vault => "Vault",
-            Self::Modules => "Modules & plugins",
+            Self::Window => "Window",
             Self::ConfigFile => "Config file",
         }
+    }
+
+    /// Tabler counterparts of Tabby's sidebar icons.
+    #[must_use]
+    pub const fn icon(self) -> &'static str {
+        match self {
+            Self::Application | Self::Window => icons::APP_WINDOW,
+            Self::Appearance => icons::SWATCH,
+            Self::Profiles => icons::PROFILES,
+            Self::Terminal => icons::TERMINAL,
+            Self::ColorScheme => icons::PALETTE,
+            Self::ConfigSync => icons::CLOUD,
+            Self::Hotkeys => icons::KEYBOARD,
+            Self::Plugins => icons::PUZZLE,
+            Self::Shell => icons::LIST,
+            Self::Ssh => icons::WORLD,
+            Self::Vault => icons::KEY,
+            Self::ConfigFile => icons::CODE,
+        }
+    }
+
+    /// Prioritized pages come right after Application, before the gap, as Tabby.
+    #[must_use]
+    pub const fn prioritized(self) -> bool {
+        matches!(self, Self::Appearance | Self::Profiles | Self::Terminal)
     }
 
     /// Explanation shown above the rows.
     #[must_use]
     pub const fn note(self) -> Option<&'static str> {
         match self {
-            Self::ColorScheme => Some("Press Enter to choose from all bundled schemes."),
             Self::Hotkeys => Some("Press Enter, then the new keys. Escape cancels."),
             Self::Vault => {
                 Some("Vault is an always-encrypted container for secrets such as SSH passwords.")
             }
-            Self::Modules => Some("Press Enter to turn a module on or off. No restart is needed."),
+            Self::Plugins => Some("Press Enter to turn a module on or off. No restart is needed."),
             Self::ConfigFile => Some("Press Enter to open the file. Changes apply when saved."),
             _ => None,
         }
     }
 }
 
-/// An editable option.
+/// How a field is edited.
+pub enum Kind {
+    Toggle {
+        get: fn(&Config) -> bool,
+        set: fn(&mut Config, bool),
+    },
+    /// A dropdown of fixed choices.
+    Choice {
+        options: &'static [&'static str],
+        get: fn(&Config) -> usize,
+        set: fn(&mut Config, usize),
+    },
+    /// A number changed in steps.
+    Number {
+        get: fn(&Config) -> String,
+        step: fn(&mut Config, i32),
+    },
+}
+
+/// One `form-line` of a page.
 pub struct Field {
-    pub label: &'static str,
-    pub value: fn(&Config) -> String,
-    pub change: fn(&mut Config, i32),
-}
-
-fn on_off(value: bool) -> String {
-    if value { "On" } else { "Off" }.to_owned()
-}
-
-fn cycle<T: Copy + Eq>(list: &[T], current: T, step: i32) -> T {
-    let len = list.len();
-    let index = list.iter().position(|item| *item == current).unwrap_or(0);
-    let target = if step < 0 {
-        (index + len - 1) % len
-    } else {
-        (index + 1) % len
-    };
-    list[target]
+    pub title: &'static str,
+    pub description: Option<&'static str>,
+    pub kind: Kind,
 }
 
 const TABS: [TabsLocation; 4] = [
@@ -93,109 +156,164 @@ const TABS: [TabsLocation; 4] = [
 ];
 const RIGHT_CLICK: [RightClick; 3] = [RightClick::Menu, RightClick::Paste, RightClick::Off];
 
+const fn toggle(
+    title: &'static str,
+    description: Option<&'static str>,
+    get: fn(&Config) -> bool,
+    set: fn(&mut Config, bool),
+) -> Field {
+    Field {
+        title,
+        description,
+        kind: Kind::Toggle { get, set },
+    }
+}
+
 const APPEARANCE: &[Field] = &[
     Field {
-        label: "Tabs location",
-        value: |c| format!("{:?}", c.appearance.tabs_location),
-        change: |c, step| {
-            c.appearance.tabs_location = cycle(&TABS, c.appearance.tabs_location, step)
+        title: "Font size",
+        description: None,
+        kind: Kind::Number {
+            get: |c| format!("{}", c.terminal.font_size),
+            step: |c, step| {
+                c.terminal.font_size =
+                    (c.terminal.font_size + if step < 0 { -1.0 } else { 1.0 }).clamp(6.0, 48.0)
+            },
         },
     },
+    toggle(
+        "Enable font ligatures",
+        None,
+        |c| c.terminal.ligatures,
+        |c, on| c.terminal.ligatures = on,
+    ),
     Field {
-        label: "Flexible tabs",
-        value: |c| on_off(c.appearance.flex_tabs),
-        change: |c, _| c.appearance.flex_tabs ^= true,
-    },
-    Field {
-        label: "Cycle tabs",
-        value: |c| on_off(c.appearance.cycle_tabs),
-        change: |c, _| c.appearance.cycle_tabs ^= true,
+        title: "Line padding",
+        description: None,
+        kind: Kind::Number {
+            get: |c| format!("{}", c.terminal.line_padding),
+            step: |c, step| {
+                c.terminal.line_padding =
+                    (c.terminal.line_padding + if step < 0 { -1.0 } else { 1.0 }).clamp(0.0, 20.0);
+            },
+        },
     },
 ];
 
 const TERMINAL: &[Field] = &[
     Field {
-        label: "Font size",
-        value: |c| format!("{}", c.terminal.font_size),
-        change: |c, step| {
-            c.terminal.font_size =
-                (c.terminal.font_size + if step < 0 { -1.0 } else { 1.0 }).clamp(6.0, 48.0)
+        title: "Scrollback",
+        description: Some("Maximum number of lines of terminal output kept in memory"),
+        kind: Kind::Number {
+            get: |c| c.terminal.scrollback.to_string(),
+            step: |c, step| {
+                c.terminal.scrollback = if step < 0 {
+                    c.terminal.scrollback.saturating_sub(1000).max(1000)
+                } else {
+                    (c.terminal.scrollback + 1000).min(200_000)
+                };
+            },
         },
     },
+    toggle(
+        "Scroll on input",
+        Some("Scrolls the terminal to the bottom on user input"),
+        |c| c.terminal.scroll_on_input,
+        |c, on| c.terminal.scroll_on_input = on,
+    ),
     Field {
-        label: "Line padding",
-        value: |c| format!("{}", c.terminal.line_padding),
-        change: |c, step| {
-            c.terminal.line_padding =
-                (c.terminal.line_padding + if step < 0 { -1.0 } else { 1.0 }).clamp(0.0, 20.0);
+        title: "Right click",
+        description: None,
+        kind: Kind::Choice {
+            options: &["Context menu", "Paste", "Off"],
+            get: |c| {
+                RIGHT_CLICK
+                    .iter()
+                    .position(|v| *v == c.terminal.right_click)
+                    .unwrap_or(0)
+            },
+            set: |c, index| c.terminal.right_click = RIGHT_CLICK[index.min(2)],
         },
     },
-    Field {
-        label: "Ligatures",
-        value: |c| on_off(c.terminal.ligatures),
-        change: |c, _| c.terminal.ligatures ^= true,
-    },
-    Field {
-        label: "Scrollback lines (new panes)",
-        value: |c| c.terminal.scrollback.to_string(),
-        change: |c, step| {
-            c.terminal.scrollback = if step < 0 {
-                c.terminal.scrollback.saturating_sub(1000).max(1000)
-            } else {
-                (c.terminal.scrollback + 1000).min(200_000)
-            };
-        },
-    },
-    Field {
-        label: "Copy on select",
-        value: |c| on_off(c.terminal.copy_on_select),
-        change: |c, _| c.terminal.copy_on_select ^= true,
-    },
-    Field {
-        label: "Right click",
-        value: |c| format!("{:?}", c.terminal.right_click),
-        change: |c, step| {
-            c.terminal.right_click = cycle(&RIGHT_CLICK, c.terminal.right_click, step)
-        },
-    },
-    Field {
-        label: "Paste on middle click",
-        value: |c| on_off(c.terminal.paste_on_middle_click),
-        change: |c, _| c.terminal.paste_on_middle_click ^= true,
-    },
-    Field {
-        label: "Warn on multiline paste",
-        value: |c| on_off(c.terminal.warn_on_multiline_paste),
-        change: |c, _| c.terminal.warn_on_multiline_paste ^= true,
-    },
-    Field {
-        label: "Scroll to bottom on input",
-        value: |c| on_off(c.terminal.scroll_on_input),
-        change: |c, _| c.terminal.scroll_on_input ^= true,
-    },
-    Field {
-        label: "Shell integration (new panes)",
-        value: |c| on_off(c.terminal.shell_integration),
-        change: |c, _| c.terminal.shell_integration ^= true,
-    },
+    toggle(
+        "Paste on middle-click",
+        None,
+        |c| c.terminal.paste_on_middle_click,
+        |c, on| c.terminal.paste_on_middle_click = on,
+    ),
+    toggle(
+        "Copy on select",
+        None,
+        |c| c.terminal.copy_on_select,
+        |c, on| c.terminal.copy_on_select = on,
+    ),
+    toggle(
+        "Warn on multi-line paste",
+        Some("Show a confirmation box when pasting multiple lines"),
+        |c| c.terminal.warn_on_multiline_paste,
+        |c, on| c.terminal.warn_on_multiline_paste = on,
+    ),
+    toggle(
+        "Restore terminal tabs on app start",
+        None,
+        |c| c.general.recover_tabs,
+        |c, on| c.general.recover_tabs = on,
+    ),
+    toggle(
+        "Shell integration",
+        Some("DuskTerm: reports the directory and command marks of new panes"),
+        |c| c.terminal.shell_integration,
+        |c, on| c.terminal.shell_integration = on,
+    ),
 ];
 
 const WINDOW: &[Field] = &[
     Field {
-        label: "Last tab closes window",
-        value: |c| on_off(c.appearance.last_tab_closes_window),
-        change: |c, _| c.appearance.last_tab_closes_window ^= true,
+        title: "Tabs location",
+        description: None,
+        kind: Kind::Choice {
+            options: &["Top", "Bottom", "Left", "Right"],
+            get: |c| {
+                TABS.iter()
+                    .position(|v| *v == c.appearance.tabs_location)
+                    .unwrap_or(0)
+            },
+            set: |c, index| c.appearance.tabs_location = TABS[index.min(3)],
+        },
     },
     Field {
-        label: "Restore tabs at startup",
-        value: |c| on_off(c.general.recover_tabs),
-        change: |c, _| c.general.recover_tabs ^= true,
+        title: "Tabs width",
+        description: None,
+        kind: Kind::Choice {
+            options: &["Dynamic", "Fixed"],
+            get: |c| usize::from(!c.appearance.flex_tabs),
+            set: |c, index| c.appearance.flex_tabs = index == 0,
+        },
     },
-    Field {
-        label: "Show welcome tab",
-        value: |c| on_off(c.general.enable_welcome_tab),
-        change: |c, _| c.general.enable_welcome_tab ^= true,
-    },
+    toggle(
+        "Hide tab index",
+        None,
+        |c| c.terminal.hide_tab_index,
+        |c, on| c.terminal.hide_tab_index = on,
+    ),
+    toggle(
+        "Close the window after closing the last tab",
+        None,
+        |c| c.appearance.last_tab_closes_window,
+        |c, on| c.appearance.last_tab_closes_window = on,
+    ),
+    toggle(
+        "Cycle tabs",
+        Some("DuskTerm: moving past the last tab returns to the first"),
+        |c| c.appearance.cycle_tabs,
+        |c, on| c.appearance.cycle_tabs = on,
+    ),
+    toggle(
+        "Show welcome tab",
+        Some("DuskTerm: the welcome tab on first start"),
+        |c| c.general.enable_welcome_tab,
+        |c, on| c.general.enable_welcome_tab = on,
+    ),
 ];
 
 /// Editable fields of a page.
@@ -238,29 +356,57 @@ pub fn binding_text(config: &Config, action: &Action) -> String {
 mod tests {
     use super::*;
 
+    fn field(section: Section, title: &str) -> &'static Field {
+        fields(section)
+            .iter()
+            .find(|field| field.title == title)
+            .unwrap_or_else(|| panic!("{title} missing"))
+    }
+
     #[test]
-    fn location_cycles_both_ways() {
+    fn sidebar_order_is_tabbys() {
+        let titles: Vec<&str> = SECTIONS.iter().map(|s| s.title()).collect();
+        assert_eq!(titles[0], "Application");
+        assert_eq!(titles.last(), Some(&"Config file"));
+        let prioritized: Vec<&str> = SECTIONS
+            .iter()
+            .filter(|s| s.prioritized())
+            .map(|s| s.title())
+            .collect();
+        assert_eq!(
+            prioritized,
+            ["Appearance", "Profiles & connections", "Terminal"]
+        );
+        assert_eq!(cfg!(windows), titles.contains(&"Shell"));
+    }
+
+    #[test]
+    fn choices_set_by_index() {
         let mut config = Config::default();
-        (APPEARANCE[0].change)(&mut config, 1);
-        assert_eq!(config.appearance.tabs_location, TabsLocation::Bottom);
-        (APPEARANCE[0].change)(&mut config, -1);
-        (APPEARANCE[0].change)(&mut config, -1);
+        let Kind::Choice { get, set, options } = &field(Section::Window, "Tabs location").kind
+        else {
+            panic!("not a choice");
+        };
+        assert_eq!(options.len(), 4);
+        set(&mut config, 3);
         assert_eq!(config.appearance.tabs_location, TabsLocation::Right);
+        assert_eq!(get(&config), 3);
     }
 
     #[test]
     fn numbers_stay_in_range() {
         let mut config = Config::default();
         config.terminal.font_size = 48.0;
-        (TERMINAL[0].change)(&mut config, 1);
+        let Kind::Number { step, .. } = &field(Section::Appearance, "Font size").kind else {
+            panic!("not a number");
+        };
+        step(&mut config, 1);
         assert!((config.terminal.font_size - 48.0).abs() < f32::EPSILON);
         config.terminal.scrollback = 1000;
-        (TERMINAL[1].change)(&mut config, -1);
+        let Kind::Number { step, .. } = &field(Section::Terminal, "Scrollback").kind else {
+            panic!("not a number");
+        };
+        step(&mut config, -1);
         assert_eq!(config.terminal.scrollback, 1000);
-    }
-
-    #[test]
-    fn every_section_has_a_title() {
-        assert!(SECTIONS.iter().all(|section| !section.title().is_empty()));
     }
 }

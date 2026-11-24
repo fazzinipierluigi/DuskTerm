@@ -13,6 +13,8 @@ window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class du
 key() { xdotool key --clearmodifiers "$1"; sleep 0.5; }
 run() { xdotool type --delay 15 "$1"; xdotool key Return; sleep 0.4; }
 shells() { pgrep -P "$APP" -c bash; }
+# Window, Tabs location: Enter opens the dropdown, Down and Enter pick the next location.
+next_tabs_location() { for _ in 1 2 3 4 5 6 7 8 9 10; do xdotool key Tab; sleep 0.05; done; key Return; key Down; key Return; }
 threads() { ls "/proc/$APP/task" | wc -l; }
 
 duskterm >/tmp/app.log 2>&1 &
@@ -88,17 +90,17 @@ CONFIG=$DUSKTERM_CONFIG_DIR/config.toml
 duskterm >/tmp/app.log 2>&1 &
 APP=$!; window
 run 'stty size > /tmp/t/size1'
-key ctrl+comma; key Return; key Escape
+key ctrl+comma; next_tabs_location; key Escape
 grep -q 'tabs_location = "bottom"' "$CONFIG"; check settings_saves "$?" 0
 # A right click on the overlay must not move focus to the pane below.
-key ctrl+comma; xdotool mousemove --window "$W" 450 300 click 3; sleep 0.3; key Return; key Escape
+key ctrl+comma; xdotool mousemove --window "$W" 450 300 click 3; sleep 0.3; next_tabs_location; key Escape
 grep -q 'tabs_location = "left"' "$CONFIG"; check overlay_keeps_focus "$?" 0
 printf 'version = 1\n[appearance]\ntabs_location = "top"\n[terminal]\nfont_size = 30.0\n' > "$CONFIG"; sleep 1
 run 'stty size > /tmp/t/size2'
 [ -s /tmp/t/size2 ] && [ "$(cat /tmp/t/size1)" != "$(cat /tmp/t/size2)" ]; check hot_reload "$?" 0
 printf 'version = 1\n[terminal\nbroken' > "$CONFIG"; sleep 1
 kill -0 "$APP" 2>/dev/null; check invalid_config_keeps_running "$?" 0
-key ctrl+comma; key Return; key Escape
+key ctrl+comma; next_tabs_location; key Escape
 check invalid_config_not_overwritten "$(cat "$CONFIG")" "$(printf 'version = 1\n[terminal\nbroken')"
 printf 'version = 1\n[terminal]\nfont_size = 14.0\n' > "$CONFIG"; sleep 1
 run 'stty size > /tmp/t/size3'
@@ -170,7 +172,7 @@ click_at $((X + 100)) $((Y + 19))
 # On the label of the third tab, clear of its close button; tabs narrow below 200 px when the bar is full.
 click_at $((X + 430)) $((Y + 19))
 check settings_tab_reselects "$(xdotool getwindowname "$W")" Settings
-key Return; key Escape
+next_tabs_location; key Escape
 grep -q 'tabs_location = "bottom"' "$CONFIG"; check settings_button_opens_settings "$?" 0
 printf 'version = 1\n' > "$CONFIG"; sleep 1; geometry
 click_at $((X + WIDTH - 60)) $((Y + 19))

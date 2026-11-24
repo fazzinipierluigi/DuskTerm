@@ -28,9 +28,19 @@ pub const DESKTOP: &str = "icons/device-desktop.svg";
 pub const CPU: &str = "icons/cpu.svg";
 pub const TERMINAL: &str = "icons/terminal-2.svg";
 pub const PENCIL: &str = "icons/pencil.svg";
+pub const SWATCH: &str = "icons/color-swatch.svg";
+pub const PALETTE: &str = "icons/palette.svg";
+pub const CLOUD: &str = "icons/cloud.svg";
+pub const KEYBOARD: &str = "icons/keyboard.svg";
+pub const PUZZLE: &str = "icons/puzzle.svg";
+pub const LIST: &str = "icons/list.svg";
+pub const WORLD: &str = "icons/world.svg";
+pub const KEY: &str = "icons/key.svg";
+pub const CODE: &str = "icons/code.svg";
+pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
 
 /// Tabler icons (MIT), see `assets/icons/LICENSE`.
-const ICONS: [(&str, &str); 24] = [
+const ICONS: [(&str, &str); 34] = [
     (MINIMIZE, include_str!("../assets/icons/minus.svg")),
     (MAXIMIZE, include_str!("../assets/icons/square.svg")),
     (RESTORE, include_str!("../assets/icons/copy.svg")),
@@ -58,6 +68,19 @@ const ICONS: [(&str, &str); 24] = [
     (CPU, include_str!("../assets/icons/cpu.svg")),
     (TERMINAL, include_str!("../assets/icons/terminal-2.svg")),
     (PENCIL, include_str!("../assets/icons/pencil.svg")),
+    (SWATCH, include_str!("../assets/icons/color-swatch.svg")),
+    (PALETTE, include_str!("../assets/icons/palette.svg")),
+    (CLOUD, include_str!("../assets/icons/cloud.svg")),
+    (KEYBOARD, include_str!("../assets/icons/keyboard.svg")),
+    (PUZZLE, include_str!("../assets/icons/puzzle.svg")),
+    (LIST, include_str!("../assets/icons/list.svg")),
+    (WORLD, include_str!("../assets/icons/world.svg")),
+    (KEY, include_str!("../assets/icons/key.svg")),
+    (CODE, include_str!("../assets/icons/code.svg")),
+    (
+        CHEVRON_DOWN,
+        include_str!("../assets/icons/chevron-down.svg"),
+    ),
 ];
 
 /// The Tabler icon for one of Tabby's Font Awesome names (`fas fa-history`); a terminal otherwise.

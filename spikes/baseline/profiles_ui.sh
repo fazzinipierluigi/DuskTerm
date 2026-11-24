@@ -15,7 +15,7 @@ check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got '$2',
 window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done; xdotool windowfocus "$W" 2>/dev/null; sleep 0.5; }
 key() { xdotool key --clearmodifiers "$1"; sleep 0.5; }
 type_text() { xdotool type --delay 20 "$1"; sleep 0.3; }
-profiles_page() { key ctrl+comma; for _ in 1 2 3 4; do key Tab; done; }
+profiles_page() { key ctrl+comma; for _ in 1 2; do key Tab; done; }
 profiles() { grep -c '^\[\[profiles\]\]' "$CONFIG" 2>/dev/null; }
 printf 'version = 1\n' > "$CONFIG"
 test_server 2222 $T/ssh.log $T/hostkey & SRV=$!; sleep 0.5

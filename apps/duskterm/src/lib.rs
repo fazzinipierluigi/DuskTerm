@@ -30,6 +30,7 @@ mod selector;
 mod serial;
 mod settings;
 mod settings_model;
+mod settings_ui;
 #[cfg(feature = "sftp")]
 mod sftp;
 #[cfg(feature = "sftp")]
