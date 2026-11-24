@@ -119,6 +119,8 @@ Format: decision, reason, alternative, cost to reverse.
 | Night order | Finish the Tabby settings plan (Tasks 8 to 11), then AI chat with HTTP/TLS and providers, then the Gist transport, then Phase 7 |
 | AI testing | Only a local fake provider server. No real provider calls; the owner tests a real provider |
 | Network | Allowed for public reads only (Nerd Fonts release API and one font download). No accounts, no Gist created |
+| Localization | The owner uses Tabby in Italian. Add a string catalog with English and Italian and make Language work. Order: after the settings plan, before AI chat |
+| Owner's Tabby config | Read locally (never committed). Import gaps to close: `enableWelcomeTab`, `profileDefaults`, `language`, `toggle-window`, `insert-new-line` |
 
 ## Tabby window chrome (after the 2026-11-24 review)
 
