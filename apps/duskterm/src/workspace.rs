@@ -111,6 +111,8 @@ pub struct Workspace {
     pub(crate) pending_ssh: Option<Profile>,
     #[cfg(feature = "ssh")]
     pub(crate) ssh_probes: crate::ssh::ProbeTracker,
+    #[cfg(feature = "ssh")]
+    pub(crate) ssh_queue: crate::ssh::SshQueue,
 }
 
 fn acquire_session_lock(dir: &Path) -> Option<File> {
@@ -228,6 +230,8 @@ impl Workspace {
             pending_ssh: None,
             #[cfg(feature = "ssh")]
             ssh_probes: crate::ssh::ProbeTracker::default(),
+            #[cfg(feature = "ssh")]
+            ssh_queue: crate::ssh::SshQueue::default(),
         };
         let options = PaneOptions {
             command,
@@ -617,6 +621,10 @@ impl Workspace {
             PaneEvent::CloseRequested => self.close_pane(tab_id, pane_id, window, cx),
             PaneEvent::CwdChanged => self.schedule_save(cx),
             PaneEvent::Exited => {}
+            PaneEvent::ReconnectRequested => {
+                #[cfg(feature = "ssh")]
+                self.reconnect_ssh(pane, window, cx);
+            }
         }
     }
 
@@ -684,6 +692,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut profiles: Option<Vec<Profile>> = None;
+        let mut remote: Vec<(Profile, gpui::WeakEntity<TerminalPane>)> = Vec::new();
         let tree = SplitTree::from_layout(&state.layout, state.focused, |pane| {
             let cwd = pane.cwd.as_ref().map(PathBuf::from);
             let profile = pane.profile.as_ref().and_then(|id| {
@@ -692,8 +701,22 @@ impl Workspace {
                     .iter()
                     .find(|profile| profile.id == *id)
                     .cloned()
-                    .filter(|profile| profile.ssh.is_none())
             });
+            // An SSH tab reopens and reconnects, as Tabby restores it.
+            if let Some(profile) = profile.clone().filter(|_| cfg!(feature = "ssh"))
+                && let Some(ssh) = &profile.ssh
+            {
+                let options = PaneOptions {
+                    waiting: Some(format!("Reconnecting to {}@{}...", ssh.user, ssh.host)),
+                    profile_id: Some(profile.id.clone()),
+                    reconnectable: true,
+                    ..PaneOptions::default()
+                };
+                let slot = self.spawn_slot(options, window, cx);
+                remote.push((profile, slot.pane.downgrade()));
+                return slot;
+            }
+            let profile = profile.filter(|profile| profile.ssh.is_none());
             let options = profile.map_or_else(
                 || PaneOptions {
                     cwd: cwd.clone(),
@@ -711,6 +734,12 @@ impl Workspace {
             custom_title: state.title,
             color: state.color,
         });
+        #[cfg(feature = "ssh")]
+        for (profile, pane) in remote {
+            self.queue_ssh(profile, Some(pane), window, cx);
+        }
+        #[cfg(not(feature = "ssh"))]
+        drop(remote);
         true
     }
 
@@ -993,7 +1022,7 @@ impl Workspace {
         self.open_overlay(PaletteKind::Commands, items, String::new(), window, cx);
     }
 
-    fn profiles(&self) -> Vec<Profile> {
+    pub(crate) fn profiles(&self) -> Vec<Profile> {
         let mut profiles = all_profiles(&self.config, detect_shells(&system_probe()));
         // Imported Telnet and serial profiles have no command and cannot be opened yet.
         profiles.retain(|profile| {
@@ -1073,10 +1102,7 @@ impl Workspace {
             }
             (PaletteEvent::Dismissed, PaletteKind::SshTrust | PaletteKind::Password) => {
                 #[cfg(feature = "ssh")]
-                {
-                    self.pending_ssh = None;
-                    self.ssh_probes.cancel();
-                }
+                self.cancel_ssh(window, cx);
             }
             (PaletteEvent::Text(text), PaletteKind::Rename) => {
                 if let Some(tab) = self.tabs.active_mut() {

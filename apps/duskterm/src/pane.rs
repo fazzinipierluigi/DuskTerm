@@ -102,6 +102,10 @@ pub struct PaneOptions {
     pub settings: PaneSettings,
     /// Opens a remote stream instead of a local command.
     pub connector: Option<Connector>,
+    /// Starts with this message and no process, until [`TerminalPane::connect`] is called.
+    pub waiting: Option<String>,
+    /// A closed session offers to reconnect on any key, as Tabby's SSH tabs.
+    pub reconnectable: bool,
 }
 
 /// What a pane reports to its container.
@@ -112,6 +116,8 @@ pub enum PaneEvent {
     Focused,
     Exited,
     CloseRequested,
+    /// The user pressed a key in a closed reconnectable session.
+    ReconnectRequested,
 }
 
 impl EventEmitter<PaneEvent> for TerminalPane {}
@@ -143,6 +149,7 @@ pub struct TerminalPane {
     cwd: Option<String>,
     profile_id: Option<String>,
     settings: PaneSettings,
+    reconnectable: bool,
 }
 
 fn integration_dir() -> PathBuf {
@@ -196,6 +203,13 @@ fn start_remote(connector: Connector, bridge: &Arc<TerminalBridge>, backend: &Ar
         bridge.output(format!("Connection failed: {error}\r\n").as_bytes());
         bridge.exited(None);
     }
+}
+
+fn is_modifier_key(key: &str) -> bool {
+    matches!(
+        key,
+        "shift" | "control" | "alt" | "platform" | "function" | "capslock"
+    )
 }
 
 fn notify_desktop(note: &Notification) {
@@ -254,6 +268,8 @@ impl TerminalPane {
         let mut start_error = None;
         if let Some(connector) = options.connector {
             start_remote(connector, &bridge, &backend);
+        } else if let Some(message) = &options.waiting {
+            bridge.output(format!("{message}\r\n").as_bytes());
         } else {
             let spawn = SpawnConfig {
                 cols: INITIAL_COLS,
@@ -365,6 +381,7 @@ impl TerminalPane {
             cwd: start_cwd.map(|dir| dir.display().to_string()),
             profile_id: options.profile_id,
             settings,
+            reconnectable: options.reconnectable,
         }
     }
 
@@ -384,6 +401,27 @@ impl TerminalPane {
     #[must_use]
     pub fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
+    }
+
+    /// Opens a new remote stream in this pane, keeping its scrollback, as Tabby reconnects.
+    pub fn connect(&mut self, connector: Connector, cx: &mut Context<Self>) {
+        self.bridge.reset_exit();
+        self.exit = None;
+        start_remote(connector, &self.bridge, &self.backend);
+        cx.notify();
+    }
+
+    /// Writes a status line into the pane, as connection progress.
+    pub fn show_line(&self, line: &str) {
+        self.bridge.output(format!("\r\n{line}\r\n").as_bytes());
+    }
+
+    /// Ends a session that never connected, with a reason shown in the pane.
+    pub fn end_connection(&mut self, reason: &str) {
+        if self.exit.is_none() {
+            self.bridge.output(format!("{reason}\r\n").as_bytes());
+            self.bridge.exited(None);
+        }
     }
 
     /// The profile this pane started from.
@@ -673,6 +711,14 @@ impl TerminalPane {
             cx.stop_propagation();
             return;
         }
+        if self.exit.is_some() && self.reconnectable {
+            // Tabby reconnects a closed SSH tab on any key.
+            if !is_modifier_key(&event.keystroke.key) {
+                cx.emit(PaneEvent::ReconnectRequested);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.exit.is_some() || self.start_error.is_some() {
             if event.keystroke.key == "enter" {
                 cx.emit(PaneEvent::CloseRequested);
@@ -925,6 +971,9 @@ impl TerminalPane {
             return Some(format!(
                 "Could not start the shell: {error}. Press Enter to close."
             ));
+        }
+        if self.exit.is_some() && self.reconnectable {
+            return Some("Session closed. Press any key to reconnect.".to_owned());
         }
         self.exit.map(|code| match code {
             Some(code) => format!("Process exited with code {code}. Press Enter to close."),

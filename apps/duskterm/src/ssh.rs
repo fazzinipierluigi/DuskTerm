@@ -1,7 +1,7 @@
 //! SSH profile flow: verify the server key, ask for credentials, open a pane.
 
 use crate::palette::{PaletteItem, PaletteKind};
-use crate::pane::{CancelCheck, Connector, PaneOptions};
+use crate::pane::{CancelCheck, Connector, PaneOptions, TerminalPane};
 use crate::workspace::Workspace;
 use dt_config::config_dir;
 use dt_core::profiles::Profile;
@@ -9,11 +9,21 @@ use dt_mod_ssh::{
     HostKeyStatus, KnownHosts, SshAuth, SshConfig, SshSession, SshTarget, probe_host_key,
 };
 use dt_pty::{PtySink, TerminalBackend};
-use gpui::{Context, Window};
+use gpui::{Context, WeakEntity, Window};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
 const TRUST: &str = "trust";
+
+/// SSH connections waiting for their turn. Each may ask for a key decision or a password,
+/// so they run one at a time. A pane is set when the connection reuses an existing tab.
+#[derive(Default)]
+pub(crate) struct SshQueue {
+    waiting: VecDeque<(Profile, Option<WeakEntity<TerminalPane>>)>,
+    /// The pane the current connection goes to, if it is not a new tab.
+    target: Option<WeakEntity<TerminalPane>>,
+}
 
 /// Ties a key check to the request that started it, so a late answer cannot be applied to another host.
 #[derive(Default)]
@@ -47,6 +57,17 @@ fn notice(
     cx: &mut Context<Workspace>,
 ) {
     workspace.pending_ssh = None;
+    // A restored or reconnecting tab shows the reason itself, as Tabby does.
+    if let Some(pane) = workspace
+        .ssh_queue
+        .target
+        .take()
+        .and_then(|pane| pane.upgrade())
+    {
+        pane.update(cx, |pane, _| pane.end_connection(&message));
+        workspace.next_ssh(window, cx);
+        return;
+    }
     let items = vec![PaletteItem {
         id: String::new(),
         title: message,
@@ -88,15 +109,56 @@ fn connector(
 }
 
 impl Workspace {
-    /// Starts an SSH profile by checking the server key, without sending credentials.
+    /// Opens an SSH profile in a new tab once earlier connections are settled.
     pub(crate) fn begin_ssh(
         &mut self,
         profile: Profile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ssh) = profile.ssh.clone() else {
+        self.queue_ssh(profile, None, window, cx);
+    }
+
+    /// Queues a connection, into `pane` when it reuses a restored or closed tab.
+    pub(crate) fn queue_ssh(
+        &mut self,
+        profile: Profile,
+        pane: Option<WeakEntity<TerminalPane>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ssh_queue.waiting.push_back((profile, pane));
+        if self.pending_ssh.is_none() {
+            self.next_ssh(window, cx);
+        }
+    }
+
+    /// Starts the next queued connection whose pane still exists.
+    pub(crate) fn next_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some((profile, pane)) = self.ssh_queue.waiting.pop_front() {
+            if pane.as_ref().is_some_and(|pane| pane.upgrade().is_none()) {
+                continue;
+            }
+            self.ssh_queue.target = pane;
+            self.check_host_key(profile, window, cx);
             return;
+        }
+    }
+
+    /// Ends the current connection attempt without connecting, then starts the next one.
+    pub(crate) fn cancel_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_ssh = None;
+        self.ssh_probes.cancel();
+        if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade()) {
+            pane.update(cx, |pane, _| pane.end_connection("Connection cancelled."));
+        }
+        self.next_ssh(window, cx);
+    }
+
+    /// Checks the server key, without sending credentials.
+    fn check_host_key(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ssh) = profile.ssh.clone() else {
+            return self.next_ssh(window, cx);
         };
         self.pending_ssh = Some(profile);
         let ticket = self.ssh_probes.start();
@@ -171,8 +233,7 @@ impl Workspace {
             .strip_prefix(TRUST)
             .and_then(|rest| rest.strip_prefix(':'))
         else {
-            self.pending_ssh = None;
-            return;
+            return self.cancel_ssh(window, cx);
         };
         let Some(ssh) = self
             .pending_ssh
@@ -233,12 +294,49 @@ impl Workspace {
             port: ssh.port,
             user: ssh.user,
         };
-        let options = PaneOptions {
-            connector: Some(connector(target, password, ssh.key_file)),
-            profile_id: Some(profile.id),
-            ..PaneOptions::default()
+        let connector = connector(target, password, ssh.key_file);
+        if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade()) {
+            pane.update(cx, |pane, cx| pane.connect(connector, cx));
+        } else {
+            let options = PaneOptions {
+                connector: Some(connector),
+                profile_id: Some(profile.id),
+                reconnectable: true,
+                ..PaneOptions::default()
+            };
+            self.open_tab(options, window, cx);
+        }
+        self.next_ssh(window, cx);
+    }
+
+    /// Reconnects a closed SSH pane with its profile, as Tabby does on a key press.
+    pub(crate) fn reconnect_ssh(
+        &mut self,
+        pane: &gpui::Entity<TerminalPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = pane.read(cx).profile_id().map(str::to_owned) else {
+            return;
         };
-        self.open_tab(options, window, cx);
+        let Some(profile) = self
+            .profiles()
+            .into_iter()
+            .find(|profile| profile.id == id && profile.ssh.is_some())
+        else {
+            return;
+        };
+        let target = pane.downgrade();
+        let queued = self.ssh_queue.target.as_ref() == Some(&target)
+            || self
+                .ssh_queue
+                .waiting
+                .iter()
+                .any(|(_, pane)| pane.as_ref() == Some(&target));
+        if !queued {
+            pane.update(cx, |pane, _| pane.show_line("Reconnecting..."));
+            self.queue_ssh(profile, Some(target), window, cx);
+        }
     }
 }
 

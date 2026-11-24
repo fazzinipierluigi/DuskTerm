@@ -55,6 +55,13 @@ impl TerminalBridge {
     }
 
     /// The child's exit status once it has ended.
+    /// Clears the exit status before a new stream starts in the same pane.
+    pub fn reset_exit(&self) {
+        if let Ok(mut exit) = self.exit.lock() {
+            *exit = None;
+        }
+    }
+
     pub fn exit_status(&self) -> Option<Option<i32>> {
         self.exit.lock().ok().and_then(|exit| *exit)
     }

@@ -11,7 +11,7 @@ window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class du
 key() { xdotool key --clearmodifiers "$1"; sleep 0.6; }
 open_profile() { key ctrl+shift+e; xdotool type --delay 15 'lab'; sleep 0.3; key Return; sleep 0.8; }
 printf 'version = 1\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2222\nuser = "dusk"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
-test_server 2222 /tmp/ssh1.log & SRV=$!; sleep 0.5
+test_server 2222 /tmp/ssh1.log /tmp/hostkey & SRV=$!; sleep 0.5
 duskterm >/tmp/app.log 2>&1 & APP=$!; window
 open_profile
 check unknown_key_sends_no_credentials "$(grep -c '^auth' /tmp/ssh1.log)" 0
@@ -28,6 +28,18 @@ check password_authenticates "$(grep -c '^auth' /tmp/ssh1.log)" 1
 xdotool type --delay 15 'hello'; sleep 0.5
 grep -q '^data:o' /tmp/ssh1.log; check input_reaches_server "$?" 0
 grep -rqs 'pw' "$DUSKTERM_CONFIG_DIR/config.toml" "$DUSKTERM_CONFIG_DIR/known_hosts"; check password_not_stored "$?" 1
+# --- restore and reconnect, as Tabby ---
+sleep 1; kill "$APP"; sleep 0.8
+duskterm >/tmp/app.log 2>&1 & APP=$!; window; sleep 1.5
+# The key is known, so only the password is asked for the restored SSH tab.
+xdotool type --delay 15 'pw'; sleep 0.2; key Return; sleep 1
+check restore_reconnects_ssh "$(grep -c '^auth' /tmp/ssh1.log)" 2
+check restore_opens_no_extra_shell "$(pgrep -P "$APP" -c bash)" 1
+kill "$SRV"; sleep 1
+test_server 2222 /tmp/ssh1.log /tmp/hostkey & SRV=$!; sleep 0.5
+key space; sleep 1
+xdotool type --delay 15 'pw'; sleep 0.2; key Return; sleep 1
+check key_press_reconnects "$(grep -c '^auth' /tmp/ssh1.log)" 3
 kill "$SRV"; sleep 0.5
 test_server 2222 /tmp/ssh2.log & SRV=$!; sleep 0.5
 key ctrl+shift+t

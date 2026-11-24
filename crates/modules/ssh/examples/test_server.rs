@@ -1,5 +1,5 @@
 //! Local SSH server for UI tests. Accepts user `dusk`, password `pw`, and logs what it receives.
-//! Usage: `test_server <port> <log file>`.
+//! Usage: `test_server <port> <log file> [host key file]`. A key file keeps the host key across restarts.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -97,7 +97,20 @@ async fn main() {
         .open(args.next().expect("log"))
         .unwrap();
     let state = Arc::new(Mutex::new(file));
-    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let key = match args.next() {
+        Some(path) if std::path::Path::new(&path).exists() => {
+            PrivateKey::from_openssh(std::fs::read_to_string(&path).unwrap()).unwrap()
+        }
+        Some(path) => {
+            let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+            let pem = key
+                .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+                .unwrap();
+            std::fs::write(&path, pem.as_bytes()).unwrap();
+            key
+        }
+        None => PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap(),
+    };
     let config = Arc::new(russh::server::Config {
         keys: vec![key],
         auth_rejection_time: Duration::from_millis(1),

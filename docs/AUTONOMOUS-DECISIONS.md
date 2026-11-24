@@ -64,7 +64,7 @@ Format: decision, reason, alternative, cost to reverse.
 | With SSH enabled the binary is 31.73 MB, against 28.2 MB without | Measured. This is why the feature stays off until the owner decides | Trim GPUI or raise the budget to 35 MB | Low |
 | SSH passwords are asked at each connection and kept only for that attempt. They are not saved in the vault yet | The vault is not wired to the UI yet. **Known gap** | Unlock prompt and saved credentials | Medium |
 | Encrypted private key files are not supported yet | Needs a passphrase prompt. **Known gap** | Add the prompt | Low |
-| A restored SSH pane opens a local shell and never reconnects by itself | Avoids silent connections at startup. **Differs from Tabby** | Reconnect after a prompt | Low |
+| ~~A restored SSH pane opens a local shell~~ Replaced on 2026-11-24 by the owner: restored SSH tabs reconnect, as Tabby. The server key is still checked first, and a changed key is refused | Owner decision | — | — |
 | Use `serial2` (BSD-2-Clause or Apache-2.0) instead of `serialport` | `serialport` is MPL-2.0, and widening the license policy is the owner's call | Allow MPL-2.0 | Low |
 | Telnet and serial protocol cores exist but are not yet selectable as profiles | Pending wiring in the connection UI. **Known gap** | Wire them now | Low |
 | ZMODEM has framing, CRC, escaping and safe file names, but no complete `rz`/`sz` transfer yet | The transfer state machine is a separate piece of work. **Known gap** | Finish it in Phase 4 | Medium |
@@ -124,3 +124,13 @@ Format: decision, reason, alternative, cost to reverse.
 | Icons are drawn for DuskTerm. Tabby's toolbar icons come from Font Awesome, which needs attribution | Avoids a license obligation | Bundle Font Awesome with attribution | Low |
 | A window move starts on the first drag motion, not on press | Starting on press lets the window manager take the pointer and breaks double click to maximize | Start on press | Low |
 | Settings open as a tab after the terminal tabs, as Tabby. Escape still closes it, which Tabby does not. Not yet like Tabby: the settings page content and controls. There is no activity dot or progress bar on tabs, no tab context menu and no profile icon | Next steps | — | — |
+
+## SSH restore and reconnect (after the 2026-11-24 review)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| A restored SSH tab reopens at once with "Reconnecting to user@host..." and runs the normal key check and login | Tabby restores and reconnects SSH tabs | — | Low |
+| Restored and new connections run one at a time through a queue | Each may ask for a key decision or a password, and two prompts at once would mix up answers | Parallel connections with per-tab prompts | Low |
+| A closed SSH session shows "Press any key to reconnect" and reconnects in the same tab, keeping its scrollback | Tabby's SSH tab behavior | Enter closes the tab | Low |
+| A failed or cancelled connection shows its reason inside the tab, not in a popup | Tabby shows connection errors in the tab | Popup | Low |
+| **Differs from Tabby:** the password is asked in a popup, not inside the terminal, and is not remembered | Saved passwords need the vault wiring, which is the next step | In-terminal prompt | Low |
