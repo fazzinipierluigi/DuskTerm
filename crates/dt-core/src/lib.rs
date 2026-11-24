@@ -13,4 +13,5 @@ pub mod profile_form;
 pub mod profiles;
 pub mod schemes;
 mod schemes_data;
+pub mod selector;
 pub mod theme;
