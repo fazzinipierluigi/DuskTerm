@@ -206,6 +206,25 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(ok(id))
     }
 
+    async fn rename(&mut self, id: u32, from: String, to: String) -> Result<Status, Self::Error> {
+        let mut files = self.files.lock().unwrap();
+        if files.contains_key(&to) {
+            return Err(StatusCode::Failure);
+        }
+        let data = files.remove(&from).ok_or(StatusCode::NoSuchFile)?;
+        files.insert(to, data);
+        Ok(ok(id))
+    }
+
+    async fn remove(&mut self, id: u32, path: String) -> Result<Status, Self::Error> {
+        self.files
+            .lock()
+            .unwrap()
+            .remove(&path)
+            .ok_or(StatusCode::NoSuchFile)?;
+        Ok(ok(id))
+    }
+
     async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, Self::Error> {
         Ok(ok(id))
     }
@@ -393,4 +412,55 @@ fn unknown_host_key_is_refused() {
         result,
         Err(SftpError::Ssh(SshError::UnknownHostKey { .. }))
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn download_does_not_replace_a_dangling_symlink() {
+    let server = server();
+    let dir = temp_dir();
+    let outside = dir.join("outside-target");
+    std::os::unix::fs::symlink(&outside, dir.join("hello.txt")).unwrap();
+    let result = client(&server).download("/files/hello.txt", &dir);
+    assert!(matches!(result, Err(SftpError::Exists(_))), "{result:?}");
+    assert!(
+        fs::symlink_metadata(dir.join("hello.txt"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!outside.exists());
+    assert_eq!(
+        fs::read_dir(&dir).unwrap().count(),
+        1,
+        "partial file left behind"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn downloads_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = server();
+    let dir = temp_dir();
+    let saved = client(&server).download("/files/hello.txt", &dir).unwrap();
+    assert_eq!(
+        fs::metadata(saved).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn upload_never_replaces_a_remote_file() {
+    let server = server();
+    let dir = temp_dir();
+    let local = dir.join("hello.txt");
+    fs::write(&local, b"new content").unwrap();
+    assert!(matches!(
+        client(&server).upload(&local, "/files"),
+        Err(SftpError::RemoteExists(_))
+    ));
+    let files = server.files.lock().unwrap();
+    assert_eq!(files.get("/files/hello.txt").unwrap(), b"hello sftp");
+    assert_eq!(files.len(), 1, "temporary upload left behind");
 }

@@ -151,3 +151,24 @@ fn session_exchanges_data_and_ends() {
     assert!(*sink.exited.lock().unwrap());
     assert_eq!(sink.output.lock().unwrap().as_slice(), b"login: ");
 }
+
+#[test]
+fn flood_of_requests_from_a_server_that_never_reads_is_bounded() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = [IAC, SB, TTYPE, 1, IAC, SE].repeat(10_000);
+        while stream.write_all(&request).is_ok() {}
+    });
+    let sink = Arc::new(Recorder::default());
+    let _session = TelnetSession::connect("127.0.0.1", port, 80, 24, sink.clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !*sink.exited.lock().unwrap() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        *sink.exited.lock().unwrap(),
+        "the connection kept queueing replies"
+    );
+}

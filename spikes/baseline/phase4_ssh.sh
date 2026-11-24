@@ -18,7 +18,10 @@ check unknown_key_sends_no_credentials "$(grep -c '^auth' /tmp/ssh1.log)" 0
 key Escape; sleep 0.3
 [ -e "$DUSKTERM_CONFIG_DIR/known_hosts" ]; check cancel_does_not_trust "$?" 1
 open_profile
-key Return
+key Return; sleep 0.3
+[ -e "$DUSKTERM_CONFIG_DIR/known_hosts" ]; check enter_alone_does_not_trust "$?" 1
+open_profile
+key Down; key Return
 xdotool type --delay 15 'pw'; sleep 0.2; key Return; sleep 1
 grep -q ' SHA256:' "$DUSKTERM_CONFIG_DIR/known_hosts"; check key_trusted "$?" 0
 check password_authenticates "$(grep -c '^auth' /tmp/ssh1.log)" 1

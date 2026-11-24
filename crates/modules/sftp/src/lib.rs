@@ -4,12 +4,15 @@ use dt_core::files::safe_file_name;
 use dt_mod_ssh::{KnownHosts, SshConfig, SshConnection, SshError, open_subsystem};
 use russh_sftp::client::SftpSession;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const CHUNK: usize = 64 * 1024;
+
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Transfer failure.
 #[derive(Debug, Error)]
@@ -22,6 +25,8 @@ pub enum SftpError {
     Io(#[from] std::io::Error),
     #[error("{0} already exists")]
     Exists(PathBuf),
+    #[error("{0} already exists on the server")]
+    RemoteExists(String),
     #[error("the file name is not safe")]
     UnsafeName,
 }
@@ -48,6 +53,22 @@ pub struct SftpClient {
 
 fn join_remote(dir: &str, name: &str) -> String {
     format!("{}/{name}", dir.trim_end_matches('/'))
+}
+
+fn temporary_name(name: &str) -> String {
+    let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+    format!(".{name}.part{}-{serial}", std::process::id())
+}
+
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 impl SftpClient {
@@ -95,36 +116,36 @@ impl SftpClient {
         Ok(listed)
     }
 
-    /// Downloads into `dir` under the remote base name. Existing files are never overwritten.
+    /// Downloads into `dir` under the remote base name. Existing paths are never replaced.
     ///
     /// # Errors
     /// Returns an error for an unsafe name, an existing target or a failed transfer.
     pub fn download(&self, remote: &str, dir: &Path) -> Result<PathBuf, SftpError> {
         let name = safe_file_name(remote).ok_or(SftpError::UnsafeName)?;
         let target = dir.join(name);
-        if target.exists() {
+        // `symlink_metadata` also sees a dangling link, which `exists` reports as absent.
+        if fs::symlink_metadata(&target).is_ok() {
             return Err(SftpError::Exists(target));
         }
-        let partial = dir.join(format!(".{name}.part{}", std::process::id()));
-        let result = self.fetch(remote, &partial).and_then(|()| {
-            if target.exists() {
-                return Err(SftpError::Exists(target.clone()));
-            }
-            fs::rename(&partial, &target).map_err(SftpError::from)
+        let partial = dir.join(temporary_name(name));
+        let mut output = create_private(&partial)?;
+        // A hard link fails if the target appeared meanwhile, unlike a rename.
+        let result = self.fetch(remote, &mut output).and_then(|()| {
+            fs::hard_link(&partial, &target).map_err(|error| {
+                if error.kind() == ErrorKind::AlreadyExists {
+                    SftpError::Exists(target.clone())
+                } else {
+                    SftpError::Io(error)
+                }
+            })
         });
-        if result.is_err() {
-            let _ = fs::remove_file(&partial);
-        }
+        let _ = fs::remove_file(&partial);
         result.map(|()| target)
     }
 
-    fn fetch(&self, remote: &str, partial: &Path) -> Result<(), SftpError> {
+    fn fetch(&self, remote: &str, output: &mut fs::File) -> Result<(), SftpError> {
         self.runtime.block_on(async {
             let mut source = self.session.open(remote).await.map_err(protocol)?;
-            let mut output = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(partial)?;
             let mut buffer = vec![0; CHUNK];
             loop {
                 let count = source.read(&mut buffer).await?;
@@ -138,10 +159,10 @@ impl SftpClient {
         })
     }
 
-    /// Uploads a local file into a remote directory.
+    /// Uploads a local file into a remote directory. An existing remote file is never replaced.
     ///
     /// # Errors
-    /// Returns an error if the file has no safe name or the transfer fails.
+    /// Returns an error if the name is unsafe, the file exists or the transfer fails.
     pub fn upload(&self, local: &Path, remote_dir: &str) -> Result<(), SftpError> {
         let name = local
             .file_name()
@@ -149,19 +170,45 @@ impl SftpClient {
             .ok_or(SftpError::UnsafeName)?;
         let name = safe_file_name(name).ok_or(SftpError::UnsafeName)?;
         let remote = join_remote(remote_dir, name);
+        let temporary = join_remote(remote_dir, &temporary_name(name));
         let mut input = fs::File::open(local)?;
         self.runtime.block_on(async {
-            let mut target = self.session.create(remote).await.map_err(protocol)?;
-            let mut buffer = vec![0; CHUNK];
-            loop {
-                let count = input.read(&mut buffer)?;
-                if count == 0 {
-                    break;
-                }
-                target.write_all(&buffer[..count]).await?;
+            if self
+                .session
+                .try_exists(remote.clone())
+                .await
+                .map_err(protocol)?
+            {
+                return Err(SftpError::RemoteExists(remote));
             }
-            target.shutdown().await?;
-            Ok(())
+            let sent = self.send(&mut input, &temporary).await;
+            let published = match sent {
+                // SFTP version 3 rename fails when the target exists.
+                Ok(()) => self
+                    .session
+                    .rename(temporary.clone(), remote)
+                    .await
+                    .map_err(protocol),
+                Err(error) => Err(error),
+            };
+            if published.is_err() {
+                let _ = self.session.remove_file(temporary).await;
+            }
+            published
         })
+    }
+
+    async fn send(&self, input: &mut fs::File, remote: &str) -> Result<(), SftpError> {
+        let mut target = self.session.create(remote).await.map_err(protocol)?;
+        let mut buffer = vec![0; CHUNK];
+        loop {
+            let count = input.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            target.write_all(&buffer[..count]).await?;
+        }
+        target.shutdown().await?;
+        Ok(())
     }
 }

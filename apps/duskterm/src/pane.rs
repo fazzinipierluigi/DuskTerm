@@ -78,9 +78,14 @@ impl Default for PaneSettings {
     }
 }
 
+/// Returns true once the pane that asked for a connection is gone.
+pub type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Opens a remote stream on a background thread. Returns a message the user can read on failure.
 pub type Connector = Arc<
-    dyn Fn(u16, u16, Arc<dyn PtySink>) -> Result<Arc<dyn TerminalBackend>, String> + Send + Sync,
+    dyn Fn(u16, u16, Arc<dyn PtySink>, CancelCheck) -> Result<Arc<dyn TerminalBackend>, String>
+        + Send
+        + Sync,
 >;
 
 /// How to start a pane.
@@ -166,14 +171,21 @@ fn shell_command(command: Option<CommandSpec>, integrate: bool, enabled: bool) -
     }
 }
 
-fn start_remote(connector: Connector, bridge: &Arc<TerminalBridge>, backend: Arc<BackendSlot>) {
+fn start_remote(connector: Connector, bridge: &Arc<TerminalBridge>, backend: &Arc<BackendSlot>) {
+    let slot = Arc::downgrade(backend);
+    let watched = slot.clone();
+    let cancelled: CancelCheck = Arc::new(move || watched.strong_count() == 0);
     bridge.output(b"Connecting...\r\n");
     let spawned = std::thread::Builder::new()
         .name("dt-connect".into())
         .spawn({
             let bridge = bridge.clone();
-            move || match connector(INITIAL_COLS, INITIAL_ROWS, bridge.clone()) {
-                Ok(remote) => backend.attach(remote),
+            move || match connector(INITIAL_COLS, INITIAL_ROWS, bridge.clone(), cancelled) {
+                Ok(remote) => {
+                    if let Some(backend) = slot.upgrade() {
+                        backend.attach(remote);
+                    }
+                }
                 Err(message) => {
                     bridge.output(format!("\r\nConnection failed: {message}\r\n").as_bytes());
                     bridge.exited(None);
@@ -241,7 +253,7 @@ impl TerminalPane {
         let backend = Arc::new(BackendSlot::default());
         let mut start_error = None;
         if let Some(connector) = options.connector {
-            start_remote(connector, &bridge, backend.clone());
+            start_remote(connector, &bridge, &backend);
         } else {
             let spawn = SpawnConfig {
                 cols: INITIAL_COLS,

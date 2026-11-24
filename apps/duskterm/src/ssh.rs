@@ -1,7 +1,7 @@
 //! SSH profile flow: verify the server key, ask for credentials, open a pane.
 
 use crate::palette::{PaletteItem, PaletteKind};
-use crate::pane::{Connector, PaneOptions};
+use crate::pane::{CancelCheck, Connector, PaneOptions};
 use crate::workspace::Workspace;
 use dt_config::config_dir;
 use dt_core::profiles::Profile;
@@ -14,6 +14,27 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 const TRUST: &str = "trust";
+
+/// Ties a key check to the request that started it, so a late answer cannot be applied to another host.
+#[derive(Default)]
+pub(crate) struct ProbeTracker {
+    current: u64,
+}
+
+impl ProbeTracker {
+    pub(crate) const fn start(&mut self) -> u64 {
+        self.current += 1;
+        self.current
+    }
+
+    pub(crate) const fn is_current(&self, ticket: u64) -> bool {
+        self.current == ticket
+    }
+
+    pub(crate) const fn cancel(&mut self) {
+        self.current += 1;
+    }
+}
 
 fn known_hosts_path() -> std::path::PathBuf {
     config_dir().join("known_hosts")
@@ -39,29 +60,31 @@ fn connector(
     password: Option<Zeroizing<String>>,
     key_file: Option<String>,
 ) -> Connector {
-    Arc::new(move |cols, rows, sink: Arc<dyn PtySink>| {
-        let auth = if let Some(file) = &key_file {
-            let pem = std::fs::read_to_string(file)
-                .map_err(|_| "the private key file cannot be read".to_owned())?;
-            SshAuth::Key {
-                pem: Zeroizing::new(pem),
-                passphrase: None,
-            }
-        } else {
-            SshAuth::Password(password.clone().unwrap_or_default())
-        };
-        // The store is read again here, so a key changed since the first check is still refused.
-        let known = KnownHosts::load(&known_hosts_path()).map_err(|error| error.to_string())?;
-        let config = SshConfig {
-            target: target.clone(),
-            auth,
-            cols,
-            rows,
-        };
-        let session =
-            SshSession::connect(config, &known, sink).map_err(|error| error.to_string())?;
-        Ok(Arc::new(session) as Arc<dyn TerminalBackend>)
-    })
+    Arc::new(
+        move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
+            let auth = if let Some(file) = &key_file {
+                let pem = std::fs::read_to_string(file)
+                    .map_err(|_| "the private key file cannot be read".to_owned())?;
+                SshAuth::Key {
+                    pem: Zeroizing::new(pem),
+                    passphrase: None,
+                }
+            } else {
+                SshAuth::Password(password.clone().unwrap_or_default())
+            };
+            // The store is read again here, so a key changed since the first check is still refused.
+            let known = KnownHosts::load(&known_hosts_path()).map_err(|error| error.to_string())?;
+            let config = SshConfig {
+                target: target.clone(),
+                auth,
+                cols,
+                rows,
+            };
+            let session = SshSession::connect_cancellable(config, &known, sink, cancelled)
+                .map_err(|error| error.to_string())?;
+            Ok(Arc::new(session) as Arc<dyn TerminalBackend>)
+        },
+    )
 }
 
 impl Workspace {
@@ -76,15 +99,21 @@ impl Workspace {
             return;
         };
         self.pending_ssh = Some(profile);
+        let ticket = self.ssh_probes.start();
         cx.spawn_in(window, async move |this, cx| {
             let (host, port) = (ssh.host.clone(), ssh.port);
             let probed = cx
                 .background_executor()
                 .spawn(async move { probe_host_key(&host, port) })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| match probed {
-                Ok(fingerprint) => this.on_ssh_fingerprint(&fingerprint, window, cx),
-                Err(error) => notice(this, format!("SSH: {error}"), window, cx),
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !this.ssh_probes.is_current(ticket) {
+                    return;
+                }
+                match probed {
+                    Ok(fingerprint) => this.on_ssh_fingerprint(&fingerprint, window, cx),
+                    Err(error) => notice(this, format!("SSH: {error}"), window, cx),
+                }
             });
         })
         .detach();
@@ -119,16 +148,17 @@ impl Workspace {
                 cx,
             ),
             HostKeyStatus::Unknown => {
+                // Cancel comes first, so a stray Enter never trusts a key.
                 let items = vec![
-                    PaletteItem {
-                        id: format!("{TRUST}:{fingerprint}"),
-                        title: format!("Trust {}:{}", ssh.host, ssh.port),
-                        detail: Some(fingerprint.to_owned()),
-                    },
                     PaletteItem {
                         id: String::new(),
                         title: "Cancel".to_owned(),
                         detail: None,
+                    },
+                    PaletteItem {
+                        id: format!("{TRUST}:{fingerprint}"),
+                        title: format!("Trust {}:{}", ssh.host, ssh.port),
+                        detail: Some(fingerprint.to_owned()),
                     },
                 ];
                 self.open_overlay(PaletteKind::SshTrust, items, String::new(), window, cx);
@@ -209,5 +239,21 @@ impl Workspace {
             ..PaneOptions::default()
         };
         self.open_tab(options, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProbeTracker;
+
+    #[test]
+    fn only_the_latest_probe_is_accepted() {
+        let mut probes = ProbeTracker::default();
+        let first = probes.start();
+        let second = probes.start();
+        assert!(!probes.is_current(first));
+        assert!(probes.is_current(second));
+        probes.cancel();
+        assert!(!probes.is_current(second));
     }
 }

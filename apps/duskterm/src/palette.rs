@@ -112,6 +112,8 @@ impl Palette {
         let count = self.matches.len();
         match keystroke.key.as_str() {
             "escape" => cx.emit(PaletteEvent::Dismissed),
+            // A held key must not confirm a choice that appeared while it was down.
+            "enter" if event.is_held => {}
             "enter" => self.confirm(cx),
             "up" if count > 0 => self.selected = (self.selected + count - 1) % count,
             "down" if count > 0 => self.selected = (self.selected + 1) % count,

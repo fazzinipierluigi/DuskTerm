@@ -10,9 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+const CANCEL_POLL: Duration = Duration::from_millis(25);
 const TERM: &str = "xterm-256color";
 
 /// SSH failure. Messages never contain credentials.
@@ -26,11 +29,16 @@ pub enum SshError {
     AuthFailed,
     #[error("the private key could not be read")]
     BadKey,
+    #[error("the connection was cancelled")]
+    Cancelled,
     #[error("connection timed out")]
     Timeout,
     #[error("connection failed: {0}")]
     Connect(String),
 }
+
+/// Returns true once the connection attempt is no longer wanted.
+pub type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Where to connect.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,6 +113,8 @@ impl client::Handler for Client {
 /// A running remote shell. Dropping it closes the connection.
 pub struct SshSession {
     commands: UnboundedSender<Command>,
+    /// Dropping this stops the connection, even during a stalled write.
+    _closed: oneshot::Sender<()>,
 }
 
 async fn authenticate(
@@ -143,6 +153,7 @@ async fn authenticate(
 async fn authenticated(
     config: &SshConfig,
     expected: Option<String>,
+    cancelled: &CancelCheck,
 ) -> Result<Handle<Client>, SshError> {
     let rejection = Arc::new(Mutex::new(None));
     let handler = Client {
@@ -158,6 +169,10 @@ async fn authenticated(
             return Err(rejected.unwrap_or_else(|| SshError::Connect(error.to_string())));
         }
     };
+    // Last check before any credential leaves this machine.
+    if cancelled() {
+        return Err(SshError::Cancelled);
+    }
     authenticate(&mut handle, &config.target.user, &config.auth).await?;
     Ok(handle)
 }
@@ -165,8 +180,9 @@ async fn authenticated(
 async fn establish(
     config: &SshConfig,
     expected: Option<String>,
+    cancelled: &CancelCheck,
 ) -> Result<(Handle<Client>, russh::Channel<client::Msg>), SshError> {
-    let handle = authenticated(config, expected).await?;
+    let handle = authenticated(config, expected, cancelled).await?;
     let connect = |error: russh::Error| SshError::Connect(error.to_string());
     let channel = handle.channel_open_session().await.map_err(connect)?;
     channel
@@ -187,27 +203,38 @@ async fn establish(
 
 async fn pump(
     handle: Handle<Client>,
-    mut channel: russh::Channel<client::Msg>,
+    channel: russh::Channel<client::Msg>,
     sink: &dyn PtySink,
     mut commands: UnboundedReceiver<Command>,
+    mut closed: oneshot::Receiver<()>,
 ) {
-    let mut code = None;
-    loop {
-        tokio::select! {
-            command = commands.recv() => match command {
-                Some(Command::Write(bytes)) => {
-                    if channel.data(bytes.as_slice()).await.is_err() {
+    let (mut reader, writer) = channel.split();
+    // Writing runs apart from reading, so a server echoing a large paste cannot deadlock it.
+    let mut writing = tokio::spawn(async move {
+        while let Some(command) = commands.recv().await {
+            match command {
+                Command::Write(bytes) => {
+                    if writer.data(bytes.as_slice()).await.is_err() {
                         break;
                     }
                 }
-                Some(Command::Resize(cols, rows)) => {
-                    if let Err(error) = channel.window_change(u32::from(cols), u32::from(rows), 0, 0).await {
+                Command::Resize(cols, rows) => {
+                    if let Err(error) = writer
+                        .window_change(u32::from(cols), u32::from(rows), 0, 0)
+                        .await
+                    {
                         tracing::warn!(%error, "failed to resize the remote terminal");
                     }
                 }
-                None => break,
-            },
-            message = channel.wait() => match message {
+            }
+        }
+    });
+    let mut code = None;
+    loop {
+        tokio::select! {
+            _ = &mut closed => break,
+            _ = &mut writing => break,
+            message = reader.wait() => match message {
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => sink.output(&data),
                 Some(ChannelMsg::ExitStatus { exit_status }) => code = i32::try_from(exit_status).ok(),
                 Some(ChannelMsg::Close) | None => break,
@@ -215,7 +242,9 @@ async fn pump(
             },
         }
     }
-    let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+    writing.abort();
+    let goodbye = handle.disconnect(Disconnect::ByApplication, "", "en");
+    let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, goodbye).await;
     sink.exited(code);
 }
 
@@ -240,7 +269,8 @@ pub async fn open_subsystem(
         .fingerprint(&config.target.host, config.target.port)
         .map(str::to_owned);
     let opened = async {
-        let handle = authenticated(config, expected).await?;
+        let never: CancelCheck = Arc::new(|| false);
+        let handle = authenticated(config, expected, &never).await?;
         let connect = |error: russh::Error| SshError::Connect(error.to_string());
         let channel = handle.channel_open_session().await.map_err(connect)?;
         channel
@@ -303,11 +333,25 @@ impl SshSession {
         known: &KnownHosts,
         sink: impl PtySink,
     ) -> Result<Self, SshError> {
+        Self::connect_cancellable(config, known, sink, Arc::new(|| false))
+    }
+
+    /// Like [`SshSession::connect`], stopping as soon as `cancelled` returns true.
+    ///
+    /// # Errors
+    /// Also returns [`SshError::Cancelled`]. No credential is sent after cancellation is seen.
+    pub fn connect_cancellable(
+        config: SshConfig,
+        known: &KnownHosts,
+        sink: impl PtySink,
+        cancelled: CancelCheck,
+    ) -> Result<Self, SshError> {
         let expected = known
             .fingerprint(&config.target.host, config.target.port)
             .map(str::to_owned);
         let (commands, receiver) = unbounded_channel();
         let (ready, started) = std::sync::mpsc::channel();
+        let (closed, closed_rx) = oneshot::channel();
         std::thread::Builder::new()
             .name("dt-ssh".into())
             .spawn(move || {
@@ -322,13 +366,25 @@ impl SshSession {
                     }
                 };
                 runtime.block_on(async move {
-                    let opened =
-                        tokio::time::timeout(CONNECT_TIMEOUT, establish(&config, expected)).await;
+                    let attempt = establish(&config, expected, &cancelled);
+                    let watcher = async {
+                        while !cancelled() {
+                            tokio::time::sleep(CANCEL_POLL).await;
+                        }
+                    };
+                    let opened = tokio::time::timeout(CONNECT_TIMEOUT, async {
+                        tokio::select! {
+                            biased;
+                            () = watcher => Err(SshError::Cancelled),
+                            result = attempt => result,
+                        }
+                    })
+                    .await;
                     drop(config);
                     match opened {
                         Ok(Ok((handle, channel))) => {
                             if ready.send(Ok(())).is_ok() {
-                                pump(handle, channel, &sink, receiver).await;
+                                pump(handle, channel, &sink, receiver, closed_rx).await;
                             }
                         }
                         Ok(Err(error)) => {
@@ -344,7 +400,10 @@ impl SshSession {
         started
             .recv()
             .map_err(|_| SshError::Connect("the connection thread stopped".to_owned()))??;
-        Ok(Self { commands })
+        Ok(Self {
+            commands,
+            _closed: closed,
+        })
     }
 
     /// Queues input for the remote shell without blocking.

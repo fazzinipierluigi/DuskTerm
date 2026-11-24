@@ -4,6 +4,7 @@
     clippy::expect_used,
     clippy::too_many_lines,
     clippy::unused_async_trait_impl,
+    clippy::naive_bytecount,
     clippy::option_option,
     clippy::semicolon_if_nothing_returned
 )]
@@ -414,5 +415,56 @@ fn probe_reads_host_key_without_credentials() {
     let server = server();
     let fingerprint = dt_mod_ssh::probe_host_key("127.0.0.1", server.port).unwrap();
     assert_eq!(fingerprint, server.fingerprint);
+    assert_eq!(server.shared.auth_attempts.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn large_write_to_an_echoing_server_does_not_deadlock() {
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let session = SshSession::connect(
+        config(server.port, password("pw")),
+        &trusted(&server),
+        sink.clone(),
+    )
+    .unwrap();
+    assert!(sink.wait("ready"));
+    let size = 4 * 1024 * 1024;
+    session.write(vec![b'x'; size]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while sink
+        .output
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|byte| **byte == b'x')
+        .count()
+        < size
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        sink.output
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|byte| **byte == b'x')
+            .count(),
+        size
+    );
+}
+
+#[test]
+fn cancelled_connection_sends_no_credentials() {
+    let server = server();
+    let result = SshSession::connect_cancellable(
+        config(server.port, password("pw")),
+        &trusted(&server),
+        Arc::new(Recorder::default()),
+        Arc::new(|| true),
+    );
+    assert!(matches!(result, Err(SshError::Cancelled)));
+    std::thread::sleep(Duration::from_millis(100));
     assert_eq!(server.shared.auth_attempts.load(Ordering::SeqCst), 0);
 }

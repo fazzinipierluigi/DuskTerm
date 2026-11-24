@@ -107,6 +107,8 @@ pub struct Workspace {
     module_picks: Vec<String>,
     #[cfg(feature = "ssh")]
     pub(crate) pending_ssh: Option<Profile>,
+    #[cfg(feature = "ssh")]
+    pub(crate) ssh_probes: crate::ssh::ProbeTracker,
 }
 
 fn acquire_session_lock(dir: &Path) -> Option<File> {
@@ -221,6 +223,8 @@ impl Workspace {
             module_picks: Vec::new(),
             #[cfg(feature = "ssh")]
             pending_ssh: None,
+            #[cfg(feature = "ssh")]
+            ssh_probes: crate::ssh::ProbeTracker::default(),
         };
         let options = PaneOptions {
             command,
@@ -1032,6 +1036,7 @@ impl Workspace {
                 #[cfg(feature = "ssh")]
                 {
                     self.pending_ssh = None;
+                    self.ssh_probes.cancel();
                 }
             }
             (PaletteEvent::Text(text), PaletteKind::Rename) => {

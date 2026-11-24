@@ -4,6 +4,7 @@ use dt_pty::{PtySink, TerminalBackend};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -24,6 +25,9 @@ const TTYPE_SEND: u8 = 1;
 const TTYPE_IS: u8 = 0;
 const TERM: &[u8] = b"xterm-256color";
 const MAX_SUBNEGOTIATION: usize = 256;
+/// Protocol replies waiting for a server that does not read. Beyond this the connection is closed.
+const MAX_QUEUED_REPLIES: usize = 1024 * 1024;
+const MAX_QUEUED_INPUT: usize = 16 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Connection failure.
@@ -228,6 +232,7 @@ enum Command {
 /// A Telnet connection. Dropping it closes the socket.
 pub struct TelnetSession {
     commands: Sender<Command>,
+    queued: Arc<AtomicUsize>,
     stream: TcpStream,
 }
 
@@ -251,6 +256,9 @@ impl TelnetSession {
         stream.set_nodelay(true)?;
         let filter = Arc::new(Mutex::new(TelnetFilter::new(cols, rows)));
         let (commands, pending) = channel::<Command>();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let reply_queue = queued.clone();
+        let write_queue = queued.clone();
         let mut reader = stream.try_clone()?;
         let replies = commands.clone();
         let read_filter = filter.clone();
@@ -269,16 +277,23 @@ impl TelnetSession {
                     else {
                         break;
                     };
-                    if !filtered.replies.is_empty()
-                        && replies.send(Command::Write(filtered.replies)).is_err()
-                    {
-                        break;
+                    if !filtered.replies.is_empty() {
+                        let size = filtered.replies.len();
+                        if reply_queue.fetch_add(size, Ordering::AcqRel) + size > MAX_QUEUED_REPLIES
+                            || replies.send(Command::Write(filtered.replies)).is_err()
+                        {
+                            tracing::warn!(
+                                "closing a telnet server that does not read its replies"
+                            );
+                            break;
+                        }
                     }
                     if !filtered.data.is_empty() {
                         sink.output(&filtered.data);
                     }
                 }
                 drop(replies);
+                let _ = reader.shutdown(Shutdown::Both);
                 sink.exited(None);
             })?;
         let mut writer = stream.try_clone()?;
@@ -287,7 +302,10 @@ impl TelnetSession {
             .spawn(move || {
                 while let Ok(command) = pending.recv() {
                     let bytes = match command {
-                        Command::Write(bytes) => bytes,
+                        Command::Write(bytes) => {
+                            write_queue.fetch_sub(bytes.len(), Ordering::AcqRel);
+                            bytes
+                        }
                         Command::Resize(cols, rows) => match filter.lock() {
                             Ok(mut telnet) => telnet.resize(cols, rows),
                             Err(_) => break,
@@ -298,13 +316,29 @@ impl TelnetSession {
                     }
                 }
             })?;
-        Ok(Self { commands, stream })
+        Ok(Self {
+            commands,
+            queued,
+            stream,
+        })
     }
 
     /// Queues user input.
     #[allow(clippy::needless_pass_by_value, reason = "matches TerminalBackend")]
     pub fn write(&self, bytes: Vec<u8>) {
-        let _ = self.commands.send(Command::Write(escape_input(&bytes)));
+        let escaped = escape_input(&bytes);
+        let size = escaped.len();
+        if self.queued.fetch_add(size, Ordering::AcqRel) + size > MAX_QUEUED_INPUT {
+            self.queued.fetch_sub(size, Ordering::AcqRel);
+            tracing::warn!(
+                size,
+                "dropping telnet input because the server is not reading"
+            );
+            return;
+        }
+        if self.commands.send(Command::Write(escaped)).is_err() {
+            self.queued.fetch_sub(size, Ordering::AcqRel);
+        }
     }
 
     /// Reports a new window size.
