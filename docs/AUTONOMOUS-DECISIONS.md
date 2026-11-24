@@ -80,3 +80,6 @@ Format: decision, reason, alternative, cost to reverse.
 | Plain passwords and login scripts in Tabby profiles are not imported, and the report says so | They must not reach `config.toml` | Move them to the vault | Low |
 | Jump hosts, port forwarding, proxies, agent and X11 forwarding are reported as not imported | DuskTerm SSH does not support them yet. **Known gap** | Store them unused | Low |
 | Imported Telnet and serial profiles are stored but hidden until those connections are wired | Prevents opening an empty command | Skip them | Low |
+| Sync core uses Argon2id and AES-256-GCM, with three-way merge per section and a snapshot before local changes | Follows the kickoff. A conflict changes neither side | Merge per key | **Medium: remote format, not released** |
+| Module settings are never synchronized | They may hold API keys or other secrets | Opt-in per module | Low |
+| The GitHub Gist transport is **not implemented**. Sync runs only against a test backend | It needs an HTTP/TLS dependency and a real account, which only the owner can validate. **Owner decision needed** | Add `ureq` or reuse GPUI's HTTP stack | Medium |

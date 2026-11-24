@@ -1,0 +1,323 @@
+//! Three-way synchronization.
+
+use crate::bundle::{Manifest, SCHEMA, SECTIONS, Sections, apply, extract, sections_hash};
+use crate::crypto::SyncCrypto;
+use dt_config::Config;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use thiserror::Error;
+
+const BASE_FILE: &str = "sync-base.bin";
+const SNAPSHOT_DIR: &str = "sync-snapshots";
+
+static NEXT_SNAPSHOT: AtomicU64 = AtomicU64::new(0);
+
+/// Transport failure.
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum BackendError {
+    #[error("the remote changed during the sync")]
+    RevisionChanged,
+    #[error("remote storage failed: {0}")]
+    Transport(String),
+}
+
+/// Sync failure. Messages never contain settings or secrets.
+#[derive(Debug, Error)]
+pub enum SyncError {
+    #[error(transparent)]
+    Backend(#[from] BackendError),
+    #[error("wrong sync passphrase, or the data was modified")]
+    Decrypt,
+    #[error("the sync data is damaged: {0}")]
+    Corrupt(&'static str),
+    #[error("the remote was written by a newer version (schema {0})")]
+    NewerSchema(u32),
+    #[error("cryptographic operation failed")]
+    Crypto,
+    #[error("sync file error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("could not save local sync state")]
+    State,
+}
+
+/// The remote document and its revision.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Remote {
+    pub revision: String,
+    pub payload: Vec<u8>,
+}
+
+/// Remote storage. `push` must fail if the revision is no longer `expected`.
+pub trait SyncBackend {
+    /// Reads the current remote document.
+    ///
+    /// # Errors
+    /// Returns a transport failure.
+    fn fetch(&mut self) -> Result<Option<Remote>, BackendError>;
+
+    /// Replaces the remote document and returns its new revision.
+    ///
+    /// # Errors
+    /// Returns [`BackendError::RevisionChanged`] if another device pushed first.
+    fn push(&mut self, payload: &[u8], expected: Option<&str>) -> Result<String, BackendError>;
+}
+
+/// How to settle a section changed on both sides.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Resolution {
+    KeepLocal,
+    KeepRemote,
+}
+
+/// What a sync did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SyncOutcome {
+    UpToDate,
+    Pushed,
+    Pulled {
+        sections: Vec<String>,
+    },
+    Merged {
+        pulled: Vec<String>,
+        pushed: Vec<String>,
+    },
+    /// Nothing was changed. These sections need a [`Resolution`].
+    Conflicts(Vec<String>),
+}
+
+#[derive(Deserialize, Serialize)]
+struct BaseState {
+    revision: String,
+    sections: Sections,
+}
+
+/// Synchronizes one device.
+pub struct SyncEngine<B> {
+    backend: B,
+    crypto: SyncCrypto,
+    dir: PathBuf,
+    device: String,
+    excluded: BTreeSet<String>,
+}
+
+fn differs(a: Option<&String>, b: Option<&String>) -> bool {
+    a != b
+}
+
+impl<B: SyncBackend> SyncEngine<B> {
+    /// Creates an engine storing its state in `dir`. `excluded` sections stay local.
+    #[must_use]
+    pub fn new(
+        backend: B,
+        crypto: SyncCrypto,
+        dir: PathBuf,
+        device: &str,
+        excluded: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            backend,
+            crypto,
+            dir,
+            device: device.to_owned(),
+            excluded,
+        }
+    }
+
+    fn load_base(&self) -> Result<Option<BaseState>, SyncError> {
+        let bytes = match fs::read(self.dir.join(BASE_FILE)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let plain = self.crypto.open(&bytes)?;
+        serde_json::from_slice(&plain)
+            .map(Some)
+            .map_err(|_| SyncError::Corrupt("local sync state"))
+    }
+
+    fn save_base(&self, revision: &str, sections: &Sections) -> Result<(), SyncError> {
+        let state = BaseState {
+            revision: revision.to_owned(),
+            sections: sections.clone(),
+        };
+        let plain =
+            zeroize::Zeroizing::new(serde_json::to_vec(&state).map_err(|_| SyncError::State)?);
+        let sealed = self.crypto.seal(&plain)?;
+        let temp = self
+            .dir
+            .join(format!("{BASE_FILE}.tmp{}", std::process::id()));
+        write_private(&temp, &sealed)?;
+        fs::rename(&temp, self.dir.join(BASE_FILE)).map_err(SyncError::from)
+    }
+
+    fn read_remote(&self, remote: &Remote) -> Result<Sections, SyncError> {
+        let plain = self.crypto.open(&remote.payload)?;
+        let manifest: Manifest =
+            serde_json::from_slice(&plain).map_err(|_| SyncError::Corrupt("remote manifest"))?;
+        if manifest.schema > SCHEMA {
+            return Err(SyncError::NewerSchema(manifest.schema));
+        }
+        if sections_hash(&manifest.sections) != manifest.hash {
+            return Err(SyncError::Corrupt("remote hash mismatch"));
+        }
+        Ok(manifest.sections)
+    }
+
+    fn seal_sections(&self, sections: &Sections) -> Result<Vec<u8>, SyncError> {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let manifest = Manifest {
+            schema: SCHEMA,
+            device: self.device.clone(),
+            timestamp,
+            hash: sections_hash(sections),
+            sections: sections.clone(),
+        };
+        let plain =
+            zeroize::Zeroizing::new(serde_json::to_vec(&manifest).map_err(|_| SyncError::State)?);
+        self.crypto.seal(&plain)
+    }
+
+    fn snapshot(&self, config: &Config) -> Result<(), SyncError> {
+        let dir = self.dir.join(SNAPSHOT_DIR);
+        fs::create_dir_all(&dir)?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let serial = NEXT_SNAPSHOT.fetch_add(1, Ordering::Relaxed);
+        let text = toml::to_string(config).map_err(|_| SyncError::State)?;
+        write_private(
+            &dir.join(format!("{stamp:032}-{serial:06}.toml")),
+            text.as_bytes(),
+        )
+    }
+
+    /// Local snapshots, oldest first.
+    ///
+    /// # Errors
+    /// Returns an error if the folder cannot be read.
+    pub fn snapshots(&self) -> Result<Vec<PathBuf>, SyncError> {
+        let dir = self.dir.join(SNAPSHOT_DIR);
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut files: Vec<PathBuf> = fs::read_dir(dir)?
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        files.sort();
+        Ok(files)
+    }
+
+    /// Reads a snapshot back as a configuration.
+    ///
+    /// # Errors
+    /// Returns an error if the snapshot cannot be read.
+    pub fn restore(&self, snapshot: &Path) -> Result<Config, SyncError> {
+        let text = fs::read_to_string(snapshot)?;
+        toml::from_str(&text).map_err(|_| SyncError::Corrupt("snapshot"))
+    }
+
+    /// Runs one sync. On conflicts or errors neither side is changed.
+    ///
+    /// # Errors
+    /// Returns an error for a bad passphrase, damaged data or a transport failure.
+    pub fn sync(
+        &mut self,
+        config: &mut Config,
+        resolutions: &BTreeMap<String, Resolution>,
+    ) -> Result<SyncOutcome, SyncError> {
+        let local = extract(config)?;
+        let Some(remote) = self.backend.fetch()? else {
+            let shared: Sections = local
+                .iter()
+                .filter(|(name, _)| !self.excluded.contains(*name))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let payload = self.seal_sections(&shared)?;
+            self.snapshot(config)?;
+            let revision = self.backend.push(&payload, None)?;
+            self.save_base(&revision, &shared)?;
+            return Ok(SyncOutcome::Pushed);
+        };
+        let theirs = self.read_remote(&remote)?;
+        let base = self
+            .load_base()?
+            .map_or_else(Sections::new, |state| state.sections);
+        let mut merged = theirs.clone();
+        let (mut conflicts, mut pulled, mut pushed) = (Vec::new(), Vec::new(), Vec::new());
+        for name in SECTIONS {
+            if self.excluded.contains(name) {
+                continue;
+            }
+            let key = name.to_owned();
+            let (mine, other, old) = (local.get(name), theirs.get(name), base.get(name));
+            let take_mine = if !differs(mine, other) {
+                continue;
+            } else if !differs(other, old) {
+                true
+            } else if !differs(mine, old) {
+                false
+            } else {
+                match resolutions.get(name) {
+                    Some(Resolution::KeepLocal) => true,
+                    Some(Resolution::KeepRemote) => false,
+                    None => {
+                        conflicts.push(key);
+                        continue;
+                    }
+                }
+            };
+            if take_mine {
+                if let Some(text) = mine {
+                    merged.insert(key.clone(), text.clone());
+                }
+                pushed.push(key);
+            } else {
+                pulled.push(key);
+            }
+        }
+        if !conflicts.is_empty() {
+            return Ok(SyncOutcome::Conflicts(conflicts));
+        }
+        // Everything is validated on a copy before either side changes.
+        let mut next = config.clone();
+        apply(&mut next, &merged, |name| self.excluded.contains(name))?;
+        let revision = if pushed.is_empty() {
+            remote.revision
+        } else {
+            let payload = self.seal_sections(&merged)?;
+            self.backend.push(&payload, Some(&remote.revision))?
+        };
+        if !pulled.is_empty() {
+            self.snapshot(config)?;
+            *config = next;
+        }
+        self.save_base(&revision, &merged)?;
+        Ok(match (pulled.is_empty(), pushed.is_empty()) {
+            (true, true) => SyncOutcome::UpToDate,
+            (true, false) => SyncOutcome::Pushed,
+            (false, true) => SyncOutcome::Pulled { sections: pulled },
+            (false, false) => SyncOutcome::Merged { pulled, pushed },
+        })
+    }
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), SyncError> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
