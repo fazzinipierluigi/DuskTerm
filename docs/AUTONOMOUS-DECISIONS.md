@@ -109,6 +109,7 @@ Format: decision, reason, alternative, cost to reverse.
 | Binary budget | Raised to 35 MB. Every phase ends with an optimization round |
 | HTTP/TLS dependency | Approved. Choice of library is delegated |
 | WASM plugins | Keep them in the first release |
+| Config files | **Approved on 2026-11-24**: TOML `config.toml`, `local.toml` and `session.toml`, schema version 1. The owner considered JSON and kept TOML. Changes now need a migration |
 | Vault and sync formats | **Approved on 2026-11-24**: vault Argon2id + XChaCha20-Poly1305 v1, sync Argon2id + AES-256-GCM v1 with parallelism in the header like the vault. Changes now need a migration |
 
 ## Tabby window chrome (after the 2026-11-24 review)
