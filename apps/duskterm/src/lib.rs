@@ -5,6 +5,7 @@
 )]
 
 mod app;
+mod backend;
 pub mod bridge;
 pub mod gpu_check;
 mod ime;

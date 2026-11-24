@@ -408,3 +408,11 @@ fn dropping_session_releases_sink() {
     }
     assert_eq!(Arc::strong_count(&sink), 1);
 }
+
+#[test]
+fn probe_reads_host_key_without_credentials() {
+    let server = server();
+    let fingerprint = dt_mod_ssh::probe_host_key("127.0.0.1", server.port).unwrap();
+    assert_eq!(fingerprint, server.fingerprint);
+    assert_eq!(server.shared.auth_attempts.load(Ordering::SeqCst), 0);
+}

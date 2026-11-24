@@ -1,7 +1,7 @@
 //! SSH connection on its own thread with a single-threaded runtime.
 
 use crate::known_hosts::KnownHosts;
-use dt_pty::PtySink;
+use dt_pty::{PtySink, TerminalBackend};
 use russh::client::{self, Handle};
 use russh::keys::ssh_key::HashAlg;
 use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, decode_secret_key};
@@ -209,6 +209,44 @@ async fn pump(
     }
     let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
     sink.exited(code);
+}
+
+/// Reads a server's key fingerprint. No credentials are sent. Blocks, so call it off the UI thread.
+///
+/// # Errors
+/// Returns [`SshError`] if the server cannot be reached.
+pub fn probe_host_key(host: &str, port: u16) -> Result<String, SshError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| SshError::Connect(error.to_string()))?;
+    runtime.block_on(async {
+        let rejection = Arc::new(Mutex::new(None));
+        let handler = Client {
+            expected: None,
+            rejection: rejection.clone(),
+        };
+        let attempt = client::connect(Arc::new(client::Config::default()), (host, port), handler);
+        let outcome = tokio::time::timeout(CONNECT_TIMEOUT, attempt)
+            .await
+            .map_err(|_| SshError::Timeout)?;
+        let rejected = rejection.lock().ok().and_then(|mut slot| slot.take());
+        match (rejected, outcome) {
+            (Some(SshError::UnknownHostKey { fingerprint }), _) => Ok(fingerprint),
+            (_, Err(error)) => Err(SshError::Connect(error.to_string())),
+            (_, Ok(_)) => Err(SshError::Connect("the server sent no host key".to_owned())),
+        }
+    })
+}
+
+impl TerminalBackend for SshSession {
+    fn write(&self, bytes: Vec<u8>) {
+        Self::write(self, bytes);
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        Self::resize(self, cols, rows);
+    }
 }
 
 impl SshSession {

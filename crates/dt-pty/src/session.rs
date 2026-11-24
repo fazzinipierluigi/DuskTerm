@@ -45,6 +45,22 @@ impl<T: PtySink + ?Sized> PtySink for Arc<T> {
     }
 }
 
+/// A terminal byte stream: a local PTY or a remote connection.
+pub trait TerminalBackend: Send + Sync {
+    fn write(&self, bytes: Vec<u8>);
+    fn resize(&self, cols: u16, rows: u16);
+}
+
+impl TerminalBackend for PtySession {
+    fn write(&self, bytes: Vec<u8>) {
+        Self::write(self, bytes);
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        Self::resize(self, cols, rows);
+    }
+}
+
 /// How to start a session.
 #[derive(Clone, Debug)]
 pub struct SpawnConfig {

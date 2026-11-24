@@ -1,5 +1,6 @@
 //! One terminal pane: a PTY, its terminal state and its view.
 
+use crate::backend::BackendSlot;
 use crate::bridge::TerminalBridge;
 use crate::keys::{chord_input, mods, to_key_input};
 use dt_config::{RightClick, TerminalSettings};
@@ -11,7 +12,10 @@ use dt_core::mouse::{
 };
 use dt_core::paste::prepare_paste;
 use dt_core::theme::Theme;
-use dt_pty::{CommandSpec, PtySession, SpawnConfig, detect_default_shell, inject_integration};
+use dt_pty::{
+    CommandSpec, PtySession, PtySink, SpawnConfig, TerminalBackend, detect_default_shell,
+    inject_integration,
+};
 use dt_render::{FONT_FAMILY, Geometry, GridShaper, SharedTerminal, TerminalElement};
 use dt_term::{MouseMode, Selection, SelectionKind, TermEvent, Terminal, TerminalConfig};
 use futures::StreamExt;
@@ -74,8 +78,13 @@ impl Default for PaneSettings {
     }
 }
 
+/// Opens a remote stream on a background thread. Returns a message the user can read on failure.
+pub type Connector = Arc<
+    dyn Fn(u16, u16, Arc<dyn PtySink>) -> Result<Arc<dyn TerminalBackend>, String> + Send + Sync,
+>;
+
 /// How to start a pane.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct PaneOptions {
     /// Command to run. `None` starts the default shell with integration.
     pub command: Option<CommandSpec>,
@@ -86,6 +95,8 @@ pub struct PaneOptions {
     /// Installs shell integration into `command`, which must then be a shell.
     pub integrate: bool,
     pub settings: PaneSettings,
+    /// Opens a remote stream instead of a local command.
+    pub connector: Option<Connector>,
 }
 
 /// What a pane reports to its container.
@@ -106,7 +117,7 @@ pub struct TerminalPane {
     pub(crate) geometry: Rc<Cell<Option<Geometry>>>,
     pub(crate) preedit: Option<String>,
     bridge: Arc<TerminalBridge>,
-    session: Option<Arc<PtySession>>,
+    backend: Arc<BackendSlot>,
     start_error: Option<String>,
     theme: Theme,
     focus: FocusHandle,
@@ -152,6 +163,26 @@ fn shell_command(command: Option<CommandSpec>, integrate: bool, enabled: bool) -
             tracing::warn!(%error, "starting without shell integration");
             shell
         }
+    }
+}
+
+fn start_remote(connector: Connector, bridge: &Arc<TerminalBridge>, backend: Arc<BackendSlot>) {
+    bridge.output(b"Connecting...\r\n");
+    let spawned = std::thread::Builder::new()
+        .name("dt-connect".into())
+        .spawn({
+            let bridge = bridge.clone();
+            move || match connector(INITIAL_COLS, INITIAL_ROWS, bridge.clone()) {
+                Ok(remote) => backend.attach(remote),
+                Err(message) => {
+                    bridge.output(format!("\r\nConnection failed: {message}\r\n").as_bytes());
+                    bridge.exited(None);
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        bridge.output(format!("Connection failed: {error}\r\n").as_bytes());
+        bridge.exited(None);
     }
 }
 
@@ -207,30 +238,34 @@ impl TerminalPane {
         let bridge = Arc::new(TerminalBridge::new(terminal.clone(), move || {
             let _ = wake_tx.unbounded_send(());
         }));
-        let spawn = SpawnConfig {
-            cols: INITIAL_COLS,
-            rows: INITIAL_ROWS,
-            command: Some(shell_command(
-                options.command,
-                options.integrate,
-                settings.shell_integration,
-            )),
-            cwd: start_cwd.clone(),
-            env: options.env,
-        };
-        let (session, start_error) = match PtySession::spawn(spawn, bridge.clone()) {
-            Ok(session) => (Some(Arc::new(session)), None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-        crate::probe::mark("pty_spawned");
-        if let Some(session) = &session {
-            let weak = Arc::downgrade(session);
-            bridge.set_reply_writer(move |bytes| {
-                if let Some(session) = weak.upgrade() {
-                    session.write(bytes);
-                }
-            });
+        let backend = Arc::new(BackendSlot::default());
+        let mut start_error = None;
+        if let Some(connector) = options.connector {
+            start_remote(connector, &bridge, backend.clone());
+        } else {
+            let spawn = SpawnConfig {
+                cols: INITIAL_COLS,
+                rows: INITIAL_ROWS,
+                command: Some(shell_command(
+                    options.command,
+                    options.integrate,
+                    settings.shell_integration,
+                )),
+                cwd: start_cwd.clone(),
+                env: options.env,
+            };
+            match PtySession::spawn(spawn, bridge.clone()) {
+                Ok(session) => backend.attach(Arc::new(session)),
+                Err(error) => start_error = Some(error.to_string()),
+            }
         }
+        crate::probe::mark("pty_spawned");
+        let weak = Arc::downgrade(&backend);
+        bridge.set_reply_writer(move |bytes| {
+            if let Some(backend) = weak.upgrade() {
+                backend.write(bytes);
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             while wake_rx.next().await.is_some() {
                 if this.update_in(cx, TerminalPane::on_wake).is_err() {
@@ -241,8 +276,8 @@ impl TerminalPane {
         .detach();
         let selection_stale = Rc::new(Cell::new(false));
         let on_grid: Rc<dyn Fn(u16, u16)> = {
-            let (terminal, session, stale) =
-                (terminal.clone(), session.clone(), selection_stale.clone());
+            let (terminal, backend, stale) =
+                (terminal.clone(), backend.clone(), selection_stale.clone());
             Rc::new(move |cols, rows| {
                 let changed = terminal.lock().is_ok_and(|mut term| {
                     let changed = term.size() != (cols, rows);
@@ -253,9 +288,7 @@ impl TerminalPane {
                 });
                 if changed {
                     stale.set(true);
-                    if let Some(session) = &session {
-                        session.resize(cols, rows);
-                    }
+                    backend.resize(cols, rows);
                 }
             })
         };
@@ -299,7 +332,7 @@ impl TerminalPane {
             geometry: Rc::new(Cell::new(None)),
             preedit: None,
             bridge,
-            session,
+            backend,
             start_error,
             theme: settings.theme,
             focus,
@@ -507,9 +540,7 @@ impl TerminalPane {
     }
 
     fn write(&self, bytes: Vec<u8>) {
-        if let Some(session) = &self.session {
-            session.write(bytes);
-        }
+        self.backend.write(bytes);
     }
 
     pub(crate) fn send_user_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
