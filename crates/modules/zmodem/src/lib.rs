@@ -1,4 +1,13 @@
-//! `DuskTerm` zmodem module: protocol framing and file name safety.
+//! `DuskTerm` zmodem module: protocol framing, transfer state machines and file name safety.
+
+mod codec;
+mod transfer;
+
+pub use codec::{
+    FrameEnd, Parsed, Parser, at_position, cancel_sequence, encode_binary_header, encode_subpacket,
+    position,
+};
+pub use transfer::{CHUNK, Event, OutgoingFile, Receiver, Sender};
 
 pub use dt_core::files::safe_file_name;
 use thiserror::Error;
@@ -32,10 +41,18 @@ pub enum FrameType {
     ZRPos = 9,
     ZData = 10,
     ZEof = 11,
+    ZFErr = 12,
+    ZCrc = 13,
+    ZChallenge = 14,
+    ZCompl = 15,
+    ZCan = 16,
+    ZFreeCnt = 17,
+    ZCommand = 18,
+    ZStderr = 19,
 }
 
 impl FrameType {
-    const fn from_byte(byte: u8) -> Option<Self> {
+    pub(crate) const fn from_raw(byte: u8) -> Option<Self> {
         Some(match byte {
             0 => Self::ZRQInit,
             1 => Self::ZRInit,
@@ -49,6 +66,14 @@ impl FrameType {
             9 => Self::ZRPos,
             10 => Self::ZData,
             11 => Self::ZEof,
+            12 => Self::ZFErr,
+            13 => Self::ZCrc,
+            14 => Self::ZChallenge,
+            15 => Self::ZCompl,
+            16 => Self::ZCan,
+            17 => Self::ZFreeCnt,
+            18 => Self::ZCommand,
+            19 => Self::ZStderr,
             _ => return None,
         })
     }
@@ -164,7 +189,7 @@ pub fn decode_hex_header(bytes: &[u8]) -> Decoded {
     if crc16(&decoded[..5]).to_be_bytes() != decoded[5..7] {
         return Decoded::Invalid;
     }
-    let Some(frame) = FrameType::from_byte(decoded[0]) else {
+    let Some(frame) = FrameType::from_raw(decoded[0]) else {
         return Decoded::Invalid;
     };
     let mut used = HEX_PREFIX + HEX_BODY;

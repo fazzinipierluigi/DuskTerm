@@ -6,4 +6,4 @@ RUN pacman -Syu --noconfirm --needed xorg-server-xvfb xdotool imagemagick openbo
     cd /tmp/v && ./configure --prefix=/usr/local >/dev/null && make -j8 >/dev/null && make install >/dev/null && \
     rm -rf /tmp/v && pacman -Scc --noconfirm
 # A compositor lets GPUI draw client-side decorations, as on GNOME. xprop reads window state. gnome-keyring is a test keychain.
-RUN pacman -S --noconfirm --needed xcompmgr xorg-xprop gnome-keyring dbus && pacman -Scc --noconfirm
+RUN pacman -S --noconfirm --needed xcompmgr xorg-xprop gnome-keyring dbus lrzsz && pacman -Scc --noconfirm
