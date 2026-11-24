@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone)]
-struct Server(Arc<Mutex<std::fs::File>>);
+struct Server(Arc<Mutex<std::fs::File>>, Vec<u8>);
 
 impl Server {
     fn log(&self, line: &str) {
@@ -83,6 +83,14 @@ impl russh::server::Handler for Server {
             String::from_utf8_lossy(data).escape_default()
         ));
         session.data(channel, data.to_vec())?;
+        // Typing `sudo` and Enter shows a sudo password prompt.
+        self.1.extend_from_slice(data);
+        if self.1.ends_with(b"sudo\r") {
+            session.data(channel, b"\r\n[sudo] password for dusk: ".to_vec())?;
+        }
+        if data.contains(&b'\r') || data.contains(&b'\n') {
+            self.1.clear();
+        }
         Ok(())
     }
 }
@@ -122,7 +130,7 @@ async fn main() {
         .unwrap();
     loop {
         let (stream, _) = listener.accept().await.unwrap();
-        let (config, handler) = (config.clone(), Server(state.clone()));
+        let (config, handler) = (config.clone(), Server(state.clone(), Vec::new()));
         tokio::spawn(async move {
             if let Ok(session) = russh::server::run_stream(config, stream, handler).await {
                 let _ = session.await;

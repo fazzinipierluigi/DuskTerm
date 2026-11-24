@@ -318,6 +318,17 @@ impl Workspace {
         })
     }
 
+    /// Whether a compiled module is enabled in the current config.
+    #[cfg(feature = "auto-sudo")]
+    pub(crate) fn module_enabled(&self, id: &str) -> bool {
+        self.modules.as_ref().is_some_and(|registry| {
+            registry
+                .status()
+                .iter()
+                .any(|status| status.manifest.id == id && status.enabled)
+        })
+    }
+
     fn toggle_module(&mut self, id: &str, cx: &mut Context<Self>) {
         let enabled = self.modules.as_ref().is_some_and(|registry| {
             registry

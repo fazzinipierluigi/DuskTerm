@@ -1,8 +1,49 @@
 //! `DuskTerm` auto sudo password module: finds sudo password prompts in SSH output, as Tabby's
 //! `tabby-auto-sudo-password` (MIT). The prompt patterns follow that plugin.
 
-use regex::Regex;
+use dt_module_api::{
+    Activation, ActiveModule, CommandOutcome, Module, ModuleContext, ModuleManifest,
+};
+use regex_lite::Regex;
 use std::sync::OnceLock;
+
+/// Module id, also the key under `[modules]` in the config.
+pub const ID: &str = "auto-sudo-password";
+
+static MANIFEST: ModuleManifest = ModuleManifest {
+    id: ID,
+    name: "Auto sudo password",
+    description: "Offers the saved SSH password at sudo prompts in SSH tabs",
+    depends_on: &[],
+    activation: &[Activation::OnProfileType("ssh")],
+    commands: &[],
+    default_enabled: true,
+    estimated_kib: 24,
+};
+
+/// The module instance. The app watches SSH output only while it is enabled.
+pub static MODULE: AutoSudo = AutoSudo;
+
+/// Holds no state: each SSH tab owns its matcher.
+pub struct AutoSudo;
+
+struct Active;
+
+impl Module for AutoSudo {
+    fn manifest(&self) -> &ModuleManifest {
+        &MANIFEST
+    }
+
+    fn activate(&self, _: &mut ModuleContext) -> Result<Box<dyn ActiveModule>, String> {
+        Ok(Box::new(Active))
+    }
+}
+
+impl ActiveModule for Active {
+    fn run_command(&mut self, _: &str, _: &mut ModuleContext) -> Result<CommandOutcome, String> {
+        Err("auto sudo password has no commands".to_owned())
+    }
+}
 
 /// Lines longer than this are ignored until the next line break.
 const MAX_PROMPT_LENGTH: usize = 4096;

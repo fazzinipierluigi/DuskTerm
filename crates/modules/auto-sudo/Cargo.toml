@@ -8,7 +8,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
-regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+dt-module-api = { path = "../../dt-module-api" }
+regex-lite = "0.1"
 
 [lints]
 workspace = true

@@ -50,6 +50,14 @@ key space; sleep 1.5
 check key_press_reconnects "$(grep -c '^auth' /tmp/ssh1.log)" 3
 xdotool type --delay 15 'zq'; sleep 0.5
 grep -q '^data:z' /tmp/ssh1.log; check saved_password_skips_prompt "$?" 0
+# Auto sudo password: Enter pastes the saved password, any other key passes through.
+xdotool type --delay 15 'sudo'; key Return; sleep 1
+key Return; sleep 0.8
+grep -q '^data:pw\\n$' /tmp/ssh1.log; check sudo_enter_pastes_password "$?" 0
+xdotool type --delay 15 'sudo'; key Return; sleep 1
+xdotool type --delay 15 'k'; sleep 0.6
+check sudo_other_key_passes "$(grep -c '^data:pw' /tmp/ssh1.log)" 1
+grep -q '^data:k$' /tmp/ssh1.log; check sudo_other_key_reaches_server "$?" 0
 # A saved password the server rejects is deleted and asked again in the same tab.
 echo -n wrong | secret-tool store --label=DuskTerm url "$SECRET_URL" username dusk
 kill "$SRV"; sleep 1
@@ -65,6 +73,17 @@ open_profile
 key Return; sleep 0.5
 xdotool type --delay 15 'pw'; key Return; sleep 0.8
 check changed_key_sends_no_credentials "$(grep -c '^auth' /tmp/ssh2.log)" 0
+kill "$APP" "$SRV" 2>/dev/null; sleep 0.5
+# A disabled module offers nothing: Enter reaches the server as is.
+printf 'version = 1\n[modules]\nauto-sudo-password = false\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2222\nuser = "dusk"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+rm -f "$DUSKTERM_CONFIG_DIR/session.toml"
+echo -n pw | secret-tool store --label=DuskTerm url "$SECRET_URL" username dusk
+test_server 2222 /tmp/ssh3.log /tmp/hostkey & SRV=$!; sleep 0.5
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+open_profile; sleep 1
+xdotool type --delay 15 'sudo'; key Return; sleep 1
+key Return; sleep 0.8
+check disabled_module_sends_no_password "$(grep -c '^data:pw' /tmp/ssh3.log)" 0
 kill "$APP" "$SRV" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

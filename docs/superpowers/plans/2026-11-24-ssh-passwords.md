@@ -24,11 +24,11 @@
 ### Task 2: Keychain passwords for SSH
 
 - [x] Patch the GPUI keychain label and record it in `DUSKTERM-PATCHES.md`.
-- [ ] Add "Remember" to the password prompt.
-- [ ] Use a saved password without prompting. Delete it on authentication failure and prompt again.
-- [ ] Save after a successful login when "Remember" is on.
-- [ ] UI flows with a keychain in the test container.
-- [ ] Commit `feat(ssh): remember passwords in the system keychain`.
+- [x] Add "Remember" to the password prompt.
+- [x] Use a saved password without prompting. Delete it on authentication failure and prompt again.
+- [x] Save after a successful login when "Remember" is on.
+- [x] UI flows with a keychain in the test container.
+- [x] Commit `feat(ssh): remember passwords in the system keychain`.
 
 ### Task 3: Auto sudo password in SSH tabs
 

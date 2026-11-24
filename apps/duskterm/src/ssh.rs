@@ -45,8 +45,11 @@ enum PasswordSource {
     Saved,
 }
 
+/// Wraps the output sink of a connection, as the auto sudo password module does.
+pub(crate) type SinkWrap = Arc<dyn Fn(Arc<dyn PtySink>) -> Arc<dyn PtySink> + Send + Sync>;
+
 /// Keychain entry of an SSH login: one per user, host and port.
-fn credential_url(target: &SshTarget) -> String {
+pub(crate) fn credential_url(target: &SshTarget) -> String {
     format!("ssh://{}@{}:{}", target.user, target.host, target.port)
 }
 
@@ -106,9 +109,14 @@ fn connector(
     password: Option<Zeroizing<String>>,
     key_file: Option<String>,
     outcome: Option<UnboundedSender<bool>>,
+    wrap: Option<SinkWrap>,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
+            let sink = match &wrap {
+                Some(wrap) => wrap(sink),
+                None => sink,
+            };
             let auth = if let Some(file) = &key_file {
                 let pem = std::fs::read_to_string(file)
                     .map_err(|_| "the private key file cannot be read".to_owned())?;
@@ -385,11 +393,21 @@ impl Workspace {
         };
         let watched = password.is_some() && source != PasswordSource::Typed { remember: false };
         let (outcome, outcomes) = unbounded();
+        #[cfg(feature = "auto-sudo")]
+        let (sudo, wrap) = if self.module_enabled(dt_mod_auto_sudo::ID) {
+            let (watch, wrap) = crate::sudo::watch(target.clone());
+            (Some(watch), Some(wrap))
+        } else {
+            (None, None)
+        };
+        #[cfg(not(feature = "auto-sudo"))]
+        let wrap: Option<SinkWrap> = None;
         let connector = connector(
             target.clone(),
             password.clone(),
             key_file,
             watched.then_some(outcome),
+            wrap,
         );
         let pane = if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade())
         {
@@ -405,6 +423,10 @@ impl Workspace {
             self.open_tab(options, window, cx);
             self.active_pane()
         };
+        #[cfg(feature = "auto-sudo")]
+        if let (Some(watch), Some(pane)) = (sudo, &pane) {
+            pane.update(cx, |pane, cx| pane.watch_sudo(watch, cx));
+        }
         if let (true, Some(password), Some(pane)) = (watched, password, pane) {
             Self::watch_login(
                 profile,

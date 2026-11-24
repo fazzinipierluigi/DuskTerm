@@ -22,6 +22,8 @@ mod settings;
 mod settings_model;
 #[cfg(feature = "ssh")]
 mod ssh;
+#[cfg(feature = "auto-sudo")]
+mod sudo;
 mod tab_bar;
 mod welcome;
 pub mod workspace;

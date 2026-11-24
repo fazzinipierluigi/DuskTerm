@@ -150,6 +150,8 @@ pub struct TerminalPane {
     profile_id: Option<String>,
     settings: PaneSettings,
     reconnectable: bool,
+    #[cfg(feature = "auto-sudo")]
+    sudo: Option<crate::sudo::PaneSudo>,
 }
 
 fn integration_dir() -> PathBuf {
@@ -382,6 +384,8 @@ impl TerminalPane {
             profile_id: options.profile_id,
             settings,
             reconnectable: options.reconnectable,
+            #[cfg(feature = "auto-sudo")]
+            sudo: None,
         }
     }
 
@@ -414,6 +418,56 @@ impl TerminalPane {
     /// Writes a status line into the pane, as connection progress.
     pub fn show_line(&self, line: &str) {
         self.bridge.output(format!("\r\n{line}\r\n").as_bytes());
+    }
+
+    /// Offers saved passwords at sudo prompts of this pane's SSH session.
+    #[cfg(feature = "auto-sudo")]
+    pub(crate) fn watch_sudo(&mut self, watch: crate::sudo::SudoWatch, cx: &mut Context<Self>) {
+        let crate::sudo::SudoWatch {
+            state,
+            mut prompts,
+            target,
+        } = watch;
+        self.sudo = Some(state);
+        cx.spawn(async move |this, cx| {
+            while let Some(prompt) = prompts.next().await {
+                let user = if prompt.user.is_empty() {
+                    target.user.clone()
+                } else {
+                    prompt.user
+                };
+                let url = crate::ssh::credential_url(&dt_mod_ssh::SshTarget {
+                    user: user.clone(),
+                    ..target.clone()
+                });
+                let Ok(read) = this.update(cx, |_, cx| cx.read_credentials(&url)) else {
+                    break;
+                };
+                let Some(password) = read
+                    .await
+                    .ok()
+                    .flatten()
+                    .filter(|(saved_user, _)| *saved_user == user)
+                    .and_then(|(_, secret)| String::from_utf8(secret).ok())
+                    .map(zeroize::Zeroizing::new)
+                else {
+                    continue;
+                };
+                let shown = this.update(cx, |pane, _| {
+                    let hint = pane
+                        .sudo
+                        .as_mut()
+                        .and_then(|sudo| sudo.offer(password, prompt.generation));
+                    if let Some(hint) = hint {
+                        pane.bridge.output(&hint);
+                    }
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Ends a session that never connected, with a reason shown in the pane.
@@ -728,6 +782,24 @@ impl TerminalPane {
         }
         if self.preedit.is_some() {
             return;
+        }
+        #[cfg(feature = "auto-sudo")]
+        if let Some(sudo) = &mut self.sudo {
+            let held = event.keystroke.modifiers;
+            let plain_enter = event.keystroke.key == "enter"
+                && !held.control
+                && !held.alt
+                && !held.shift
+                && !held.platform;
+            match sudo.on_key(plain_enter) {
+                crate::sudo::SudoKey::Paste(bytes) => {
+                    self.backend.write(bytes.to_vec());
+                    cx.stop_propagation();
+                    return;
+                }
+                crate::sudo::SudoKey::Erase(bytes) => self.bridge.output(&bytes),
+                crate::sudo::SudoKey::Pass => {}
+            }
         }
         let Some(input) = to_key_input(&event.keystroke) else {
             return;

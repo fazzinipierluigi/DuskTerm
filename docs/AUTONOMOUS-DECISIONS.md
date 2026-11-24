@@ -146,3 +146,6 @@ Format: decision, reason, alternative, cost to reverse.
 | A saved password logs in without a prompt. If the server rejects it, it is deleted and the password is asked again in the same tab | Tabby's behavior | Keep it and ask | Low |
 | The vault is not wired yet, so the keychain is the only store. Tabby prefers the vault when enabled | Vault wiring is the next step | — | — |
 | Test container runs gnome-keyring on a session bus and needs `--cap-add=IPC_LOCK` | gnome-keyring cannot drop capabilities otherwise | Mock keychain | Low |
+| `auto-sudo-password` module, on by default, SSH tabs only: a sudo prompt shows Tabby's hint (with DuskTerm's name), Enter pastes the saved password and a line feed, any other key erases the hint and passes through | Tabby's built-in plugin, not blacklisted by default. Nothing is sent without Enter | Auto-type | Low |
+| The sudo user named in the prompt picks the keychain entry for the same host and port. sudo-rs prompts use the login user | Same lookup as Tabby | Login user only | Low |
+| The matcher uses `regex-lite` instead of `regex` | Saves 0.65 MB. Tabby's patterns need no Unicode classes. Tests cover every language | `regex` | Low |

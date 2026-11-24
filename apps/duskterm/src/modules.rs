@@ -15,6 +15,8 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     let mut modules: Vec<&'static dyn Module> = Vec::new();
     #[cfg(feature = "quick-cmds")]
     modules.push(&dt_mod_quick_cmds::MODULE);
+    #[cfg(feature = "auto-sudo")]
+    modules.push(&dt_mod_auto_sudo::MODULE);
     modules
 }
 
