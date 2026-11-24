@@ -1,21 +1,170 @@
-//! The profile editor of the settings page, as Tabby's: the kind of profile, then its fields.
-//! Passwords are not fields: they are asked at connection and kept in the vault or keychain.
+//! The profile editor, as Tabby's `editProfileModal`: the profile name as header, a left column
+//! with Name, Group, Icon, Color and the session options, a right column with the kind's tabs,
+//! and Save and Cancel. Options `DuskTerm` does not support yet are shown disabled.
+//!
+//! The keyboard moves through every control as a browser form does: Tab and Shift+Tab, Space or
+//! Enter to activate, Left and Right to change a choice.
 
+use crate::icons;
+use crate::settings_ui::{NOT_SUPPORTED, radio_button, radio_group, select_button, toggle};
 use crate::text_field::{TextField, TextFieldEvent};
-use dt_config::{Config, ProfileConfig};
+use dt_config::{Config, LoginScript, ProfileConfig, SessionEnd, SshAuth};
 use dt_core::profile_form::{FieldId, FormError, ProfileForm, ProfileKind, fields};
 use dt_core::theme::Theme;
-use gpui::{Context, Entity, EventEmitter, Render, Subscription, Window, div, prelude::*, px, rgb};
+use dt_render::FONT_FAMILY;
+use gpui::{
+    AnyElement, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, Render, SharedString, Subscription, Window, div, font, prelude::*, px, rgb, svg,
+};
+
+/// Where a password is saved: the SSH user, host and port.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PasswordTarget {
+    pub user: String,
+    pub host: String,
+    pub port: u16,
+}
 
 pub(crate) enum ProfileEditorEvent {
     Saved(Box<ProfileConfig>),
     Cancelled,
+    SetPassword(PasswordTarget),
+    ForgetPassword(PasswordTarget),
+    /// The focused control changed; the settings page writes its test dump.
+    Focused,
+}
+
+const SESSION_END: [(SessionEnd, &str); 4] = [
+    (SessionEnd::Auto, "Auto"),
+    (SessionEnd::Keep, "Keep"),
+    (SessionEnd::Reconnect, "Reconnect"),
+    (SessionEnd::Close, "Close"),
+];
+const AUTH: [(Option<SshAuth>, &str, &str, bool); 5] = [
+    (None, "Auto", icons::RUN, true),
+    (Some(SshAuth::Password), "Password", icons::KEYBOARD, true),
+    (Some(SshAuth::PublicKey), "Key", icons::KEY, true),
+    (Some(SshAuth::Agent), "Agent", icons::KEY, false),
+    (
+        Some(SshAuth::KeyboardInteractive),
+        "Interactive",
+        icons::KEYBOARD,
+        false,
+    ),
+];
+
+/// One stop of the focus ring.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Control {
+    Text(FieldId),
+    Icon,
+    Color,
+    Group,
+    DynamicTitle,
+    SessionEnd,
+    ClearOnConnect,
+    Tab(usize),
+    Auth,
+    SetPassword,
+    Forget,
+    RemoveKey(usize),
+    AddKey,
+    ScriptExpect(usize),
+    ScriptSend(usize),
+    ScriptRegex(usize),
+    ScriptOptional(usize),
+    RemoveScript(usize),
+    AddScript,
+    Save,
+    Cancel,
+}
+
+impl Control {
+    fn label(self) -> String {
+        match self {
+            Self::Text(id) => format!("{id:?}"),
+            Self::Icon => "Icon".to_owned(),
+            Self::Color => "Color".to_owned(),
+            Self::Group => "Group".to_owned(),
+            Self::DynamicTitle => "Disable dynamic tab title".to_owned(),
+            Self::SessionEnd => "When a session ends".to_owned(),
+            Self::ClearOnConnect => "Clear terminal after connection".to_owned(),
+            Self::Tab(index) => format!("tab:{index}"),
+            Self::Auth => "Authentication method".to_owned(),
+            Self::SetPassword => "Set password".to_owned(),
+            Self::Forget => "Forget".to_owned(),
+            Self::RemoveKey(index) => format!("remove-key:{index}"),
+            Self::AddKey => "Add a private key".to_owned(),
+            Self::ScriptExpect(index) => format!("expect:{index}"),
+            Self::ScriptSend(index) => format!("send:{index}"),
+            Self::ScriptRegex(index) => format!("regex:{index}"),
+            Self::ScriptOptional(index) => format!("optional:{index}"),
+            Self::RemoveScript(index) => format!("remove-script:{index}"),
+            Self::AddScript => "Add".to_owned(),
+            Self::Save => "Save".to_owned(),
+            Self::Cancel => "Cancel".to_owned(),
+        }
+    }
+}
+
+/// The kind's tabs, as Tabby's settings components name them.
+fn tabs(kind: ProfileKind) -> &'static [&'static str] {
+    match kind {
+        ProfileKind::Ssh => &[
+            "General",
+            "Ports",
+            "Advanced",
+            "Ciphers",
+            "Colors",
+            "Login scripts",
+            "Input",
+        ],
+        ProfileKind::Telnet | ProfileKind::Serial => &["General", "Login scripts", "Input"],
+        ProfileKind::Local => &["General"],
+    }
+}
+
+/// Tabby's titles on the tabs `DuskTerm` does not support yet.
+fn unsupported_items(tab: &str) -> &'static [&'static str] {
+    match tab {
+        "Ports" => &["Port forwarding"],
+        "Advanced" => &[
+            "X11 forwarding",
+            "Agent forwarding",
+            "Skip MoTD/banner",
+            "Reuse session for multiple tabs",
+            "Remember current directory",
+            "Terminal type",
+            "Keep Alive Interval (Milliseconds)",
+            "Max Keep Alive Count",
+            "Ready Timeout (Milliseconds)",
+        ],
+        "Ciphers" => &["Ciphers", "Key exchange", "Host key"],
+        "Colors" => &["Color scheme"],
+        "Input" => &["Backspace key mode", "Input mode", "Output mode"],
+        _ => &[],
+    }
+}
+
+fn cycle(current: usize, count: usize, step: i32) -> usize {
+    let count = count.max(1);
+    if step < 0 {
+        (current + count - 1) % count
+    } else {
+        (current + 1) % count
+    }
 }
 
 pub(crate) struct ProfileEditor {
     form: ProfileForm,
     config: Config,
     inputs: Vec<(FieldId, Entity<TextField>)>,
+    icon: Entity<TextField>,
+    color: Entity<TextField>,
+    scripts: Vec<(Entity<TextField>, Entity<TextField>)>,
+    tab: usize,
+    ring: usize,
+    focus: FocusHandle,
     error: Option<FormError>,
     theme: Theme,
     subscriptions: Vec<Subscription>,
@@ -31,71 +180,76 @@ impl ProfileEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let icon_text = form.options().icon.clone().unwrap_or_default();
+        let color_text = form.options().color.clone().unwrap_or_default();
+        let icon = cx.new(|cx| TextField::new(&icon_text, "fas fa-terminal", theme, cx));
+        let color = cx.new(|cx| TextField::new(&color_text, "#000000", theme, cx));
         let mut editor = Self {
             form,
             config,
             inputs: Vec::new(),
+            icon,
+            color,
+            scripts: Vec::new(),
+            tab: 0,
+            ring: 0,
+            focus: cx.focus_handle(),
             error: None,
             theme,
             subscriptions: Vec::new(),
         };
         editor.build_inputs(window, cx);
-        editor.focus_field(0, window, cx);
+        editor.focus_current(window, cx);
         editor
+    }
+
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// The focused control's label, for the real-key flows.
+    pub(crate) fn focused_label(&self) -> String {
+        self.controls()
+            .get(self.ring)
+            .map_or_else(String::new, |control| control.label())
     }
 
     fn build_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.subscriptions.clear();
+        let theme = self.theme;
         self.inputs = fields(self.form.kind())
             .iter()
+            .filter(|spec| spec.id != FieldId::Group)
             .map(|spec| {
                 let value = self.form.value(spec.id).to_owned();
-                let theme = self.theme;
                 let input = cx.new(|cx| TextField::new(&value, spec.placeholder, theme, cx));
                 (spec.id, input)
             })
             .collect();
-        for index in 0..self.inputs.len() {
-            let input = self.inputs[index].1.clone();
-            let subscription =
-                cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
-                    this.on_field(index, event, window, cx);
-                });
+        self.scripts = self
+            .form
+            .options()
+            .login_scripts
+            .iter()
+            .map(|script| {
+                let expect = cx.new(|cx| TextField::new(&script.expect, "Expect", theme, cx));
+                let send = cx.new(|cx| TextField::new(&script.send, "Send", theme, cx));
+                (expect, send)
+            })
+            .collect();
+        let mut text_fields: Vec<Entity<TextField>> =
+            self.inputs.iter().map(|(_, input)| input.clone()).collect();
+        text_fields.push(self.icon.clone());
+        text_fields.push(self.color.clone());
+        for (expect, send) in &self.scripts {
+            text_fields.push(expect.clone());
+            text_fields.push(send.clone());
+        }
+        for input in text_fields {
+            let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+                this.on_text_event(event, window, cx);
+            });
             self.subscriptions.push(subscription);
-        }
-    }
-
-    fn on_field(
-        &mut self,
-        index: usize,
-        event: &TextFieldEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            TextFieldEvent::Changed => {
-                if self.error.is_some() {
-                    self.error = None;
-                    cx.notify();
-                }
-            }
-            TextFieldEvent::Submit => self.save(window, cx),
-            TextFieldEvent::Cancel => cx.emit(ProfileEditorEvent::Cancelled),
-            TextFieldEvent::Next { back } => {
-                let count = self.inputs.len();
-                let next = if *back {
-                    (index + count - 1) % count
-                } else {
-                    (index + 1) % count
-                };
-                self.focus_field(next, window, cx);
-            }
-        }
-    }
-
-    fn focus_field(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, input)) = self.inputs.get(index) {
-            window.focus(&input.read(cx).focus_handle());
         }
     }
 
@@ -103,18 +257,323 @@ impl ProfileEditor {
         for (id, input) in &self.inputs {
             self.form.set(*id, input.read(cx).text());
         }
+        let text = |field: &Entity<TextField>| {
+            let value = field.read(cx).text().trim().to_owned();
+            (!value.is_empty()).then_some(value)
+        };
+        let (icon, color) = (text(&self.icon), text(&self.color));
+        let scripts: Vec<LoginScript> = self
+            .scripts
+            .iter()
+            .zip(self.form.options().login_scripts.clone())
+            .map(|((expect, send), script)| LoginScript {
+                expect: expect.read(cx).text().to_owned(),
+                send: send.read(cx).text().to_owned(),
+                ..script
+            })
+            .collect();
+        let options = self.form.options_mut();
+        options.icon = icon;
+        options.color = color;
+        options.login_scripts = scripts;
     }
 
-    fn set_kind(&mut self, kind: ProfileKind, window: &mut Window, cx: &mut Context<Self>) {
-        if kind == self.form.kind() {
-            return;
+    fn connectable(&self) -> bool {
+        self.form.kind() != ProfileKind::Local
+    }
+
+    fn password_shown(&self) -> bool {
+        self.form.kind() == ProfileKind::Ssh
+            && !self.form.value(FieldId::User).trim().is_empty()
+            && matches!(self.form.options().auth, None | Some(SshAuth::Password))
+    }
+
+    fn keys_shown(&self) -> bool {
+        self.form.kind() == ProfileKind::Ssh
+            && matches!(self.form.options().auth, None | Some(SshAuth::PublicKey))
+    }
+
+    fn tab_title(&self) -> &'static str {
+        tabs(self.form.kind())
+            .get(self.tab)
+            .copied()
+            .unwrap_or("General")
+    }
+
+    /// The focus ring, in visual order.
+    fn controls(&self) -> Vec<Control> {
+        let mut ring = vec![
+            Control::Text(FieldId::Name),
+            Control::Group,
+            Control::Icon,
+            Control::Color,
+            Control::DynamicTitle,
+            Control::SessionEnd,
+        ];
+        if self.connectable() {
+            ring.push(Control::ClearOnConnect);
         }
+        ring.extend((0..tabs(self.form.kind()).len()).map(Control::Tab));
+        match self.tab_title() {
+            "General" => {
+                for (id, _) in &self.inputs {
+                    if *id != FieldId::Name {
+                        ring.push(Control::Text(*id));
+                    }
+                }
+                if self.form.kind() == ProfileKind::Ssh {
+                    ring.push(Control::Auth);
+                    if self.password_shown() {
+                        ring.push(Control::SetPassword);
+                        ring.push(Control::Forget);
+                    }
+                    if self.keys_shown() {
+                        let keys = self.form.options().private_keys.len();
+                        ring.extend((0..keys).map(Control::RemoveKey));
+                        ring.push(Control::AddKey);
+                    }
+                }
+            }
+            "Login scripts" => {
+                for index in 0..self.scripts.len() {
+                    ring.extend([
+                        Control::ScriptExpect(index),
+                        Control::ScriptSend(index),
+                        Control::ScriptRegex(index),
+                        Control::ScriptOptional(index),
+                        Control::RemoveScript(index),
+                    ]);
+                }
+                ring.push(Control::AddScript);
+            }
+            _ => {}
+        }
+        ring.extend([Control::Save, Control::Cancel]);
+        ring
+    }
+
+    fn text_entity(&self, control: Control) -> Option<Entity<TextField>> {
+        match control {
+            Control::Text(id) => self
+                .inputs
+                .iter()
+                .find(|(i, _)| *i == id)
+                .map(|(_, e)| e.clone()),
+            Control::Icon => Some(self.icon.clone()),
+            Control::Color => Some(self.color.clone()),
+            Control::ScriptExpect(index) => self.scripts.get(index).map(|(e, _)| e.clone()),
+            Control::ScriptSend(index) => self.scripts.get(index).map(|(_, s)| s.clone()),
+            _ => None,
+        }
+    }
+
+    fn focus_current(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let control = self.controls().get(self.ring).copied();
+        match control.and_then(|c| self.text_entity(c)) {
+            Some(input) => window.focus(&input.read(cx).focus_handle()),
+            None => window.focus(&self.focus),
+        }
+        cx.emit(ProfileEditorEvent::Focused);
+    }
+
+    fn move_ring(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.sync(cx);
-        self.form.set_kind(kind);
-        self.error = None;
-        self.build_inputs(window, cx);
-        self.focus_field(0, window, cx);
+        let count = self.controls().len().max(1);
+        self.ring = if back {
+            (self.ring + count - 1) % count
+        } else {
+            (self.ring + 1) % count
+        };
+        self.focus_current(window, cx);
         cx.notify();
+    }
+
+    fn on_text_event(
+        &mut self,
+        event: &TextFieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TextFieldEvent::Changed => {
+                self.error = None;
+                self.sync(cx);
+                cx.notify();
+            }
+            TextFieldEvent::Submit => self.save(window, cx),
+            TextFieldEvent::Cancel => cx.emit(ProfileEditorEvent::Cancelled),
+            TextFieldEvent::Next { back } => self.move_ring(*back, window, cx),
+        }
+    }
+
+    fn target(&self) -> PasswordTarget {
+        PasswordTarget {
+            user: self.form.value(FieldId::User).trim().to_owned(),
+            host: self.form.value(FieldId::Host).trim().to_owned(),
+            port: self.form.value(FieldId::Port).trim().parse().unwrap_or(22),
+        }
+    }
+
+    fn groups(&self) -> Vec<String> {
+        self.config
+            .groups
+            .iter()
+            .map(|group| group.name.clone())
+            .collect()
+    }
+
+    /// Activates a control: Enter or Space, a click, or Left and Right on a choice.
+    #[allow(clippy::too_many_lines, reason = "one arm per control")]
+    fn activate(
+        &mut self,
+        control: Control,
+        step: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync(cx);
+        let kind = self.form.kind();
+        match control {
+            Control::DynamicTitle => {
+                let options = self.form.options_mut();
+                options.disable_dynamic_title = !options.disable_dynamic_title;
+            }
+            Control::ClearOnConnect => {
+                let options = self.form.options_mut();
+                options.clear_on_connect = !options.clear_on_connect;
+            }
+            Control::SessionEnd => {
+                let choices: Vec<SessionEnd> = SESSION_END
+                    .iter()
+                    .map(|(end, _)| *end)
+                    .filter(|end| *end != SessionEnd::Reconnect || kind != ProfileKind::Local)
+                    .collect();
+                let current = choices
+                    .iter()
+                    .position(|end| *end == self.form.options().session_end)
+                    .unwrap_or(0);
+                self.form.options_mut().session_end = choices[cycle(current, choices.len(), step)];
+            }
+            Control::Group => {
+                let groups = self.groups();
+                let current = self.form.value(FieldId::Group).to_owned();
+                let index = groups
+                    .iter()
+                    .position(|g| *g == current)
+                    .map_or(0, |i| i + 1);
+                let next = cycle(index, groups.len() + 1, step);
+                let name = next
+                    .checked_sub(1)
+                    .and_then(|i| groups.get(i))
+                    .cloned()
+                    .unwrap_or_default();
+                self.form.set(FieldId::Group, &name);
+            }
+            Control::Tab(index) => self.tab = index,
+            Control::Auth => {
+                let enabled: Vec<Option<SshAuth>> =
+                    AUTH.iter().filter(|a| a.3).map(|a| a.0).collect();
+                let current = enabled
+                    .iter()
+                    .position(|a| *a == self.form.options().auth)
+                    .unwrap_or(0);
+                self.form.options_mut().auth = enabled[cycle(current, enabled.len(), step)];
+            }
+            Control::SetPassword => cx.emit(ProfileEditorEvent::SetPassword(self.target())),
+            Control::Forget => cx.emit(ProfileEditorEvent::ForgetPassword(self.target())),
+            Control::RemoveKey(index) => {
+                let keys = &mut self.form.options_mut().private_keys;
+                if index < keys.len() {
+                    keys.remove(index);
+                }
+            }
+            Control::AddKey => Self::add_key(window, cx),
+            Control::ScriptRegex(index) | Control::ScriptOptional(index) => {
+                if let Some(script) = self.form.options_mut().login_scripts.get_mut(index) {
+                    if matches!(control, Control::ScriptRegex(_)) {
+                        script.regex = !script.regex;
+                    } else {
+                        script.optional = !script.optional;
+                    }
+                }
+            }
+            Control::RemoveScript(index) => {
+                let scripts = &mut self.form.options_mut().login_scripts;
+                if index < scripts.len() {
+                    scripts.remove(index);
+                    self.build_inputs(window, cx);
+                }
+            }
+            Control::AddScript => {
+                self.form
+                    .options_mut()
+                    .login_scripts
+                    .push(LoginScript::default());
+                self.build_inputs(window, cx);
+            }
+            Control::Save => return self.save(window, cx),
+            Control::Cancel => return cx.emit(ProfileEditorEvent::Cancelled),
+            Control::Text(_)
+            | Control::Icon
+            | Control::Color
+            | Control::ScriptExpect(_)
+            | Control::ScriptSend(_) => {}
+        }
+        let count = self.controls().len().max(1);
+        self.ring = self.ring.min(count - 1);
+        cx.emit(ProfileEditorEvent::Focused);
+        cx.notify();
+    }
+
+    fn add_key(window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Add a private key".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                for path in paths {
+                    this.form
+                        .options_mut()
+                        .private_keys
+                        .push(path.display().to_string());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let Some(control) = self.controls().get(self.ring).copied() else {
+            return;
+        };
+        let choice = matches!(
+            control,
+            Control::SessionEnd | Control::Group | Control::Auth
+        );
+        match event.keystroke.key.as_str() {
+            "tab" => self.move_ring(event.keystroke.modifiers.shift, window, cx),
+            "escape" => cx.emit(ProfileEditorEvent::Cancelled),
+            "enter" | "space" if !event.is_held => self.activate(control, 1, window, cx),
+            "right" | "down" if choice => self.activate(control, 1, window, cx),
+            "left" | "up" if choice => self.activate(control, -1, window, cx),
+            "right" if matches!(control, Control::Tab(_)) => {
+                if let Control::Tab(index) = control {
+                    let next = (index + 1) % tabs(self.form.kind()).len();
+                    self.ring += 1;
+                    self.ring = self.ring.min(self.controls().len() - 1);
+                    self.activate(Control::Tab(next), 1, window, cx);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -123,112 +582,523 @@ impl ProfileEditor {
             Ok(profile) => cx.emit(ProfileEditorEvent::Saved(Box::new(profile))),
             Err(error) => {
                 self.error = Some(error);
-                if let Some(index) = self.inputs.iter().position(|(id, _)| *id == error.field()) {
-                    self.focus_field(index, window, cx);
+                self.tab = 0;
+                if let Some(index) = self
+                    .controls()
+                    .iter()
+                    .position(|c| *c == Control::Text(error.field()))
+                {
+                    self.ring = index;
+                    self.focus_current(window, cx);
                 }
                 cx.notify();
             }
         }
     }
 
-    fn button(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        primary: bool,
-    ) -> gpui::Stateful<gpui::Div> {
-        let theme = self.theme;
+    // --- rendering -----------------------------------------------------------------------
+
+    fn focused(&self, control: Control) -> bool {
+        self.controls().get(self.ring) == Some(&control)
+    }
+
+    fn ring_mark(&self, element: gpui::Stateful<Div>, control: Control) -> gpui::Stateful<Div> {
+        let accent = self.theme.accent;
+        element.when(self.focused(control), |e| {
+            e.border_2().border_color(rgb(accent))
+        })
+    }
+
+    fn label(&self, text: &str) -> Div {
         div()
-            .id(id)
-            .px_3()
-            .py_1()
-            .rounded(px(3.0))
-            .cursor_pointer()
-            .when(primary, |button| {
-                button
-                    .bg(rgb(theme.accent))
-                    .text_color(rgb(theme.background))
+            .mb_1()
+            .text_color(Hsla::from(rgb(self.theme.foreground)).opacity(0.8))
+            .child(SharedString::from(text.to_owned()))
+    }
+
+    fn form_line(&self, title: &str, description: Option<&str>, control: impl IntoElement) -> Div {
+        crate::settings_ui::form_line(
+            SharedString::from(title.to_owned()),
+            description.map(|d| SharedString::from(d.to_owned())),
+            control,
+            false,
+            self.theme,
+        )
+    }
+
+    fn clickable(
+        &self,
+        control: Control,
+        element: gpui::Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        self.ring_mark(element, control)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(index) = this.controls().iter().position(|c| *c == control) {
+                    this.ring = index;
+                }
+                this.activate(control, 1, window, cx);
+            }))
+    }
+
+    fn render_left(&self, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme;
+        let group = self.form.value(FieldId::Group);
+        let group_label = if group.is_empty() {
+            "Ungrouped".to_owned()
+        } else {
+            group.to_owned()
+        };
+        let end = self.form.options().session_end;
+        let end_label = SESSION_END
+            .iter()
+            .find(|(e, _)| *e == end)
+            .map_or("Auto", |(_, label)| *label);
+        let name = self.text_entity(Control::Text(FieldId::Name));
+        div()
+            .flex()
+            .flex_col()
+            .w(px(260.0))
+            .flex_none()
+            .gap_3()
+            .child(div().child(self.label("Name")).children(name))
+            .child(div().child(self.label("Group")).child(self.clickable(
+                Control::Group,
+                select_button("editor-group", group_label, true, theme),
+                cx,
+            )))
+            .child(
+                div().child(self.label("Icon")).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().child(self.icon.clone()))
+                        .child(
+                            svg()
+                                .path(icons::for_font_awesome(self.form.options().icon.as_deref()))
+                                .size(px(16.0))
+                                .text_color(rgb(theme.foreground)),
+                        ),
+                ),
+            )
+            .child(div().child(self.label("Color")).child(self.color.clone()))
+            .child(self.form_line(
+                "Disable dynamic tab title",
+                Some("Connection name will be used instead"),
+                self.clickable(
+                    Control::DynamicTitle,
+                    toggle(
+                        "editor-dynamic",
+                        self.form.options().disable_dynamic_title,
+                        true,
+                        theme,
+                    ),
+                    cx,
+                ),
+            ))
+            .child(
+                self.form_line(
+                    "When a session ends",
+                    (end == SessionEnd::Auto)
+                        .then_some("Only close the tab when session is explicitly terminated"),
+                    self.clickable(
+                        Control::SessionEnd,
+                        select_button("editor-end", end_label, true, theme).min_w(px(110.0)),
+                        cx,
+                    ),
+                ),
+            )
+            .when(self.connectable(), |column| {
+                column.child(self.form_line(
+                    "Clear terminal after connection",
+                    None,
+                    self.clickable(
+                        Control::ClearOnConnect,
+                        toggle(
+                            "editor-clear",
+                            self.form.options().clear_on_connect,
+                            true,
+                            theme,
+                        ),
+                        cx,
+                    ),
+                ))
             })
-            .when(!primary, |button| {
-                button
-                    .border_1()
-                    .border_color(gpui::Hsla::from(rgb(theme.muted)).opacity(0.4))
-                    .text_color(rgb(theme.foreground))
+    }
+
+    fn disabled_line(&self, index: usize, title: &str) -> Div {
+        self.form_line(
+            title,
+            Some(NOT_SUPPORTED),
+            toggle(("unsupported-option", index), false, false, self.theme),
+        )
+    }
+
+    fn small_button(
+        &self,
+        control: Control,
+        id: impl Into<gpui::ElementId>,
+        text: &'static str,
+        color: u32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let theme = self.theme;
+        self.clickable(
+            control,
+            div()
+                .id(id.into())
+                .ml_2()
+                .px_3()
+                .py_1()
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .bg(rgb(color))
+                .text_color(rgb(theme.background))
+                .child(text),
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one declarative element tree")]
+    fn render_ssh_general(&self, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme;
+        let input = |id: FieldId| self.text_entity(Control::Text(id));
+        let mut column = div().flex().flex_col().gap_3().child(
+            div()
+                .flex()
+                .gap_2()
+                .child(div().flex_none().child(self.label("Connection")).child(
+                    select_button("editor-connection", "Direct", false, theme).min_w(px(110.0)),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(self.label("Host"))
+                        .children(input(FieldId::Host)),
+                )
+                .child(
+                    div()
+                        .w(px(90.0))
+                        .child(self.label("Port"))
+                        .children(input(FieldId::Port)),
+                ),
+        );
+        column = column.child(
+            div()
+                .child(self.label("Username"))
+                .children(input(FieldId::User)),
+        );
+        let auth = self.form.options().auth;
+        let buttons = AUTH
+            .iter()
+            .enumerate()
+            .map(|(index, (value, label, icon, enabled))| {
+                let button = radio_button(
+                    ("editor-auth", index),
+                    *label,
+                    Some(*icon),
+                    *value == auth,
+                    *enabled,
+                    theme,
+                );
+                if *enabled {
+                    let value = *value;
+                    button.on_click(cx.listener(move |this, _, _, cx| {
+                        this.form.options_mut().auth = value;
+                        cx.notify();
+                    }))
+                } else {
+                    button
+                }
             })
-            .child(label)
+            .collect();
+        column = column.child(
+            div().child(self.label("Authentication method")).child(
+                self.ring_mark(
+                    div()
+                        .id("auth-group")
+                        .rounded(px(4.0))
+                        .child(radio_group(buttons)),
+                    Control::Auth,
+                ),
+            ),
+        );
+        if self.password_shown() {
+            column = column.child(
+                self.form_line(
+                    "Password",
+                    Some("Save a password in the keychain"),
+                    div()
+                        .flex()
+                        .child(self.small_button(
+                            Control::SetPassword,
+                            "editor-set-password",
+                            "Set password",
+                            theme.ansi[2],
+                            cx,
+                        ))
+                        .child(self.small_button(
+                            Control::Forget,
+                            "editor-forget",
+                            "Forget",
+                            theme.ansi[1],
+                            cx,
+                        )),
+                ),
+            );
+        }
+        if self.keys_shown() {
+            let mut keys = div().flex().flex_col().gap_1();
+            for (index, path) in self.form.options().private_keys.iter().enumerate() {
+                keys = keys.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .p_1()
+                        .pl_3()
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.1))
+                        .child(
+                            svg()
+                                .path(icons::KEY)
+                                .size(px(14.0))
+                                .text_color(rgb(theme.foreground)),
+                        )
+                        .child(div().flex_1().child(path.clone()))
+                        .child(
+                            self.clickable(
+                                Control::RemoveKey(index),
+                                div()
+                                    .id(("editor-remove-key", index))
+                                    .p_1()
+                                    .cursor_pointer()
+                                    .child(
+                                        svg()
+                                            .path(icons::DELETE)
+                                            .size(px(14.0))
+                                            .text_color(rgb(theme.ansi[1])),
+                                    ),
+                                cx,
+                            ),
+                        ),
+                );
+            }
+            column = column.child(
+                div().child(self.label("Private keys")).child(keys).child(
+                    self.clickable(
+                        Control::AddKey,
+                        div()
+                            .id("editor-add-key")
+                            .mt_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .py_1()
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(rgb(theme.chrome))
+                            .child(
+                                svg()
+                                    .path(icons::FOLDER_OPEN)
+                                    .size(px(14.0))
+                                    .text_color(rgb(theme.foreground)),
+                            )
+                            .child("Add a private key"),
+                        cx,
+                    ),
+                ),
+            );
+        }
+        column
+    }
+
+    fn render_general(&self, cx: &mut Context<Self>) -> Div {
+        if self.form.kind() == ProfileKind::Ssh {
+            return self.render_ssh_general(cx);
+        }
+        let mut column = div().flex().flex_col().gap_3();
+        for spec in fields(self.form.kind()) {
+            if matches!(spec.id, FieldId::Name | FieldId::Group) {
+                continue;
+            }
+            column = column.child(
+                div()
+                    .child(self.label(spec.label))
+                    .children(self.text_entity(Control::Text(spec.id))),
+            );
+        }
+        if self.form.kind() == ProfileKind::Serial {
+            for (index, title) in [
+                "Data bits",
+                "Stop bits",
+                "Parity",
+                "RTS / CTS",
+                "XON / XOFF",
+            ]
+            .iter()
+            .enumerate()
+            {
+                column = column.child(self.disabled_line(index, title));
+            }
+        }
+        column
+    }
+
+    fn render_scripts(&self, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme;
+        let mut column = div().flex().flex_col().gap_2();
+        for (index, ((expect, send), script)) in self
+            .scripts
+            .iter()
+            .zip(&self.form.options().login_scripts)
+            .enumerate()
+        {
+            column = column.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child(expect.clone()))
+                    .child(div().flex_1().child(send.clone()))
+                    .child(self.clickable(
+                        Control::ScriptRegex(index),
+                        toggle(("script-regex", index), script.regex, true, theme),
+                        cx,
+                    ))
+                    .child(self.clickable(
+                        Control::ScriptOptional(index),
+                        toggle(("script-optional", index), script.optional, true, theme),
+                        cx,
+                    ))
+                    .child(
+                        self.clickable(
+                            Control::RemoveScript(index),
+                            div()
+                                .id(("script-remove", index))
+                                .p_1()
+                                .cursor_pointer()
+                                .child(
+                                    svg()
+                                        .path(icons::DELETE)
+                                        .size(px(14.0))
+                                        .text_color(rgb(theme.ansi[1])),
+                                ),
+                            cx,
+                        ),
+                    ),
+            );
+        }
+        column.child(
+            self.clickable(
+                Control::AddScript,
+                div()
+                    .id("script-add")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .bg(rgb(theme.chrome))
+                    .child(
+                        svg()
+                            .path(icons::PLUS)
+                            .size(px(14.0))
+                            .text_color(rgb(theme.foreground)),
+                    )
+                    .child("Add"),
+                cx,
+            ),
+        )
+    }
+
+    fn render_right(&self, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme;
+        let titles = tabs(self.form.kind());
+        let nav = crate::settings_ui::nav_tabs(
+            titles
+                .iter()
+                .enumerate()
+                .map(|(index, title)| {
+                    let tab = crate::settings_ui::nav_tab(
+                        ("editor-tab", index),
+                        title,
+                        index == self.tab,
+                        theme,
+                    );
+                    self.clickable(Control::Tab(index), tab, cx)
+                })
+                .collect(),
+        );
+        let content: AnyElement = match self.tab_title() {
+            "General" => self.render_general(cx).into_any_element(),
+            "Login scripts" => self.render_scripts(cx).into_any_element(),
+            other => {
+                let mut list = div().flex().flex_col();
+                for (index, title) in unsupported_items(other).iter().enumerate() {
+                    list = list.child(self.disabled_line(index, title));
+                }
+                list.into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(nav)
+            .child(content)
     }
 }
 
 impl Render for ProfileEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let title = if self.form.is_new() {
-            "New profile"
-        } else {
-            "Edit profile"
+        let title = {
+            let name = self.form.value(FieldId::Name).trim().to_owned();
+            if name.is_empty() {
+                "New profile".to_owned()
+            } else {
+                name
+            }
         };
-        let mut kinds = div().flex().gap_1();
-        for (index, kind) in ProfileKind::ALL.into_iter().enumerate() {
-            let selected = kind == self.form.kind();
-            kinds = kinds.child(
-                div()
-                    .id(("profile-kind", index))
-                    .px_2()
-                    .py_1()
-                    .rounded(px(3.0))
-                    .cursor_pointer()
-                    .text_size(px(12.0))
-                    .when(selected, |item| {
-                        item.bg(rgb(theme.selection_bg))
-                            .text_color(rgb(theme.selection_fg))
-                    })
-                    .when(!selected, |item| item.text_color(rgb(theme.muted)))
-                    .child(kind.label())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_kind(kind, window, cx);
-                    })),
-            );
-        }
-        let mut form = div().flex().flex_col().gap_2();
-        for (spec, (_, input)) in fields(self.form.kind()).iter().zip(&self.inputs) {
-            form = form.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(rgb(theme.muted))
-                            .child(spec.label),
-                    )
-                    .child(input.clone()),
-            );
-        }
         let card = div()
             .id("profile-editor")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
             .occlude()
-            .w(px(540.0))
+            .w(px(920.0))
             .max_h_full()
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .bg(rgb(theme.panel))
-            .border_1()
-            .border_color(gpui::Hsla::from(rgb(theme.muted)).opacity(0.25))
             .child(
                 div()
-                    .text_size(px(16.0))
-                    .text_color(rgb(theme.foreground))
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.1))
+                    .text_size(px(20.0))
                     .child(title),
             )
-            .child(kinds)
-            .child(form)
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .p_4()
+                    .child(self.render_left(cx))
+                    .child(self.render_right(cx)),
+            )
             .children(self.error.map(|error| {
                 div()
+                    .px_4()
                     .text_color(rgb(theme.ansi[1]))
                     .child(error.to_string())
             }))
@@ -237,18 +1107,26 @@ impl Render for ProfileEditor {
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(
-                        self.button("profile-cancel", "Cancel", false)
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(ProfileEditorEvent::Cancelled);
-                            })),
-                    )
-                    .child(
-                        self.button("profile-save", "Save", true)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                    ),
+                    .px_4()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.1))
+                    .child(self.small_button(
+                        Control::Save,
+                        "profile-save",
+                        "Save",
+                        theme.accent,
+                        cx,
+                    ))
+                    .child(self.small_button(
+                        Control::Cancel,
+                        "profile-cancel",
+                        "Cancel",
+                        theme.ansi[1],
+                        cx,
+                    )),
             );
-        // A modal over the settings page, as Tabby's profile editor dialog.
+        // A modal over the settings page, as Tabby's dialog.
         div()
             .absolute()
             .inset_0()
@@ -256,7 +1134,11 @@ impl Render for ProfileEditor {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(gpui::Hsla::from(rgb(0x00_00_00)).opacity(0.5))
+            .bg(Hsla::from(rgb(0x00_00_00)).opacity(0.5))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .font(font(FONT_FAMILY))
+            .text_size(px(14.0))
+            .text_color(rgb(theme.foreground))
             .child(card)
     }
 }

@@ -94,6 +94,7 @@ pub type Connector = Arc<
 
 /// How to start a pane.
 #[derive(Clone, Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent pane options")]
 pub struct PaneOptions {
     /// Command to run. `None` starts the default shell with integration.
     pub command: Option<CommandSpec>,
@@ -112,6 +113,10 @@ pub struct PaneOptions {
     pub reconnectable: bool,
     /// Title until the program sets one: a connection's profile name, as Tabby.
     pub title: Option<String>,
+    /// The program cannot change the title, as Tabby's "Disable dynamic tab title".
+    pub fixed_title: bool,
+    /// Clears the screen once connected, as Tabby's "Clear terminal after connection".
+    pub clear_on_connect: bool,
 }
 
 /// What a pane reports to its container.
@@ -135,6 +140,7 @@ pub enum PaneEvent {
 impl EventEmitter<PaneEvent> for TerminalPane {}
 
 /// A terminal with its own PTY.
+#[allow(clippy::struct_excessive_bools, reason = "independent pane state")]
 pub struct TerminalPane {
     pub(crate) terminal: SharedTerminal,
     pub(crate) geometry: Rc<Cell<Option<Geometry>>>,
@@ -166,6 +172,8 @@ pub struct TerminalPane {
     profile_id: Option<String>,
     settings: PaneSettings,
     reconnectable: bool,
+    fixed_title: bool,
+    clear_on_connect: bool,
     #[cfg(feature = "auto-sudo")]
     sudo: Option<crate::sudo::PaneSudo>,
     /// The SSH session behind this pane, for the SFTP panel.
@@ -223,7 +231,12 @@ pub fn local_connector(options: &PaneOptions) -> Connector {
     })
 }
 
-fn start_remote(connector: Connector, sink: &Arc<dyn PtySink>, backend: &Arc<BackendSlot>) {
+fn start_remote(
+    connector: Connector,
+    sink: &Arc<dyn PtySink>,
+    backend: &Arc<BackendSlot>,
+    clear_on_connect: bool,
+) {
     let slot = Arc::downgrade(backend);
     let watched = slot.clone();
     let cancelled: CancelCheck = Arc::new(move || watched.strong_count() == 0);
@@ -235,6 +248,9 @@ fn start_remote(connector: Connector, sink: &Arc<dyn PtySink>, backend: &Arc<Bac
                 Ok(remote) => {
                     if let Some(backend) = slot.upgrade() {
                         backend.attach(remote);
+                        if clear_on_connect {
+                            bridge.output(b"\x1b[H\x1b[2J");
+                        }
                     }
                 }
                 Err(message) => {
@@ -322,7 +338,7 @@ impl TerminalPane {
         let mut start_error = None;
         if let Some(connector) = options.connector {
             bridge.output(b"Connecting...\r\n");
-            start_remote(connector, &sink, &backend);
+            start_remote(connector, &sink, &backend, options.clear_on_connect);
         } else if let Some(message) = &options.waiting {
             bridge.output(format!("{message}\r\n").as_bytes());
         } else {
@@ -440,6 +456,8 @@ impl TerminalPane {
             profile_id: options.profile_id,
             settings,
             reconnectable: options.reconnectable,
+            fixed_title: options.fixed_title,
+            clear_on_connect: options.clear_on_connect,
             #[cfg(feature = "auto-sudo")]
             sudo: None,
             #[cfg(feature = "ssh")]
@@ -472,7 +490,7 @@ impl TerminalPane {
         if self.reconnectable {
             self.bridge.output(b"Connecting...\r\n");
         }
-        start_remote(connector, &self.sink, &self.backend);
+        start_remote(connector, &self.sink, &self.backend, self.clear_on_connect);
         cx.notify();
     }
 
@@ -540,6 +558,12 @@ impl TerminalPane {
     }
 
     /// The profile this pane started from.
+    #[must_use]
+    /// How the session ended: `None` while it runs, `Some(None)` without an exit code.
+    pub const fn exit_status(&self) -> Option<Option<i32>> {
+        self.exit
+    }
+
     #[must_use]
     pub fn profile_id(&self) -> Option<&str> {
         self.profile_id.as_deref()
@@ -634,6 +658,7 @@ impl TerminalPane {
         let mut notes: Vec<Notification> = activity.into_iter().collect();
         for event in events {
             match event {
+                TermEvent::Title(_) if self.fixed_title => {}
                 TermEvent::Title(title) => {
                     let title = if title.is_empty() {
                         "DuskTerm".to_owned()

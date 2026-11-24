@@ -3,7 +3,7 @@
 # Needs the duskterm-smoke image, the ssh test server, and --cap-add=IPC_LOCK.
 T=/tmp
 export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=$T/run
-export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=$T/dt-prof DUSKTERM_NO_SHELL_INTEGRATION=1 DUSKTERM_TEST_DUMP=$T/dump.txt
+export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=$T/dt-prof DUSKTERM_NO_SHELL_INTEGRATION=1 DUSKTERM_TEST_DUMP=$T/dump.txt DUSKTERM_TEST_TABS=$T/tabs.txt
 mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1
 echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/o.xml; openbox --config-file /tmp/o.xml >/dev/null 2>&1 & sleep 1
@@ -20,6 +20,8 @@ profiles() { grep -c '^\[\[profiles\]\]' "$CONFIG" 2>/dev/null; }
 row() { sed -n 's/^row=//p' $T/dump.txt; }
 goto_row() { for _ in $(seq 1 40); do [ "$(row)" = "$1" ] && return; key Down; done; }
 count() { grep -c "$1" "$CONFIG"; }
+focus() { sed -n 's/^editor_focus=//p' $T/dump.txt; }
+editor_to() { for _ in $(seq 1 60); do [ "$(focus)" = "$1" ] && return; xdotool key --clearmodifiers Tab; sleep 0.15; done; }
 # New, New profile, then the base profile chosen in Tabby's selector.
 new_from() { goto_row New; key Return; key Return; sleep 0.3; type_text "$1"; key Return; sleep 0.5; }
 printf 'version = 1\n' > "$CONFIG"
@@ -28,8 +30,8 @@ duskterm >$T/app.log 2>&1 & APP=$!; window
 
 # --- create ---
 profiles_page; new_from 'SSH connection'
-type_text 'lab server'; key Tab; key Tab
-type_text '127.0.0.1'; key Tab; type_text '2222'; key Tab; type_text 'dusk'; key Return; sleep 0.5
+type_text 'lab server'; editor_to Host
+type_text '127.0.0.1'; editor_to Port; type_text '2222'; editor_to User; type_text 'dusk'; key Return; sleep 0.5
 check new_profile_saved "$(profiles)" 1
 grep -q 'host = "127.0.0.1"' "$CONFIG"; check host_saved "$?" 0
 grep -q 'port = 2222' "$CONFIG"; check port_saved "$?" 0
@@ -72,7 +74,7 @@ key Escape
 
 # --- Tabby's profiles page ---
 profiles_page; new_from 'SSH connection'
-key Tab; key Tab; type_text '127.0.0.1'; key Tab; type_text '2222'; key Tab; type_text 'dusk'; key Return; sleep 0.5
+editor_to Host; type_text '127.0.0.1'; editor_to Port; type_text '2222'; editor_to User; type_text 'dusk'; key Return; sleep 0.5
 grep -q 'name = "dusk@127.0.0.1:2222"' "$CONFIG"; check new_profile_from_template "$?" 0
 goto_row 'profile:dusk@127.0.0.1:2222'; key Right; key Return; sleep 0.3; key Return; sleep 0.5
 grep -q 'name = "dusk@127.0.0.1:2222 copy"' "$CONFIG"; check duplicate_names_copy "$?" 0
@@ -88,7 +90,7 @@ goto_row New; key Return; key Down; key Return; sleep 0.3; type_text 'Servers'; 
 goto_row New; key Return; key Down; key Return; sleep 0.3; type_text 'Web'; key Tab; key Down; key Return; sleep 0.5
 SERVERS=$(grep -B1 'name = "Servers"' "$CONFIG" | sed -n 's/^id = "\(.*\)"/\1/p')
 grep -A3 'name = "Web"' "$CONFIG" | grep -q "parent = \"$SERVERS\""; check group_editor_sets_parent "$?" 0
-goto_row 'profile:dusk@127.0.0.1:2222'; key Return; sleep 0.3; key Tab; type_text 'Servers'; key Return; sleep 0.5
+goto_row 'profile:dusk@127.0.0.1:2222'; key Return; sleep 0.3; editor_to Group; key Right; editor_to Save; key Return; sleep 0.5
 goto_row 'group:Servers'; key Delete; key Left; key Return; sleep 0.3; key Return; sleep 0.5
 check group_delete_moves_profiles "$(count '^group = ')" 0
 check group_delete_keeps_profiles "$(count '^\[\[profiles\]\]')" 1
@@ -96,6 +98,30 @@ goto_row 'Default profile for new tabs'; key Return; key Return; sleep 0.5
 grep -q '^default_profile = ' "$CONFIG"; check default_profile_saved "$?" 0
 key Escape; key ctrl+shift+t; sleep 1; type_text 'pw'; key Return; sleep 1.2
 check default_profile_opens_on_new_tab "$(grep -c '^auth' $T/ssh.log)" 3
+
+# --- Tabby's editor: saved password, session end, dynamic title ---
+SECRET_URL=ssh://dusk@127.0.0.1:2222
+profiles_page; goto_row 'profile:dusk@127.0.0.1:2222'; key Return; sleep 0.3
+editor_to 'Set password'; key Return; sleep 0.3; type_text 'pw'; key Return; sleep 0.5
+check password_saved_in_keychain "$(secret-tool lookup url $SECRET_URL)" pw
+editor_to 'When a session ends'; key Right; key Right; key Right
+editor_to 'Disable dynamic tab title'; key space
+editor_to 'Save'; key Return; sleep 0.5
+grep -q 'behavior_on_session_end = "close"' "$CONFIG"; check session_end_saved "$?" 0
+grep -q 'disable_dynamic_title = true' "$CONFIG"; check dynamic_title_saved "$?" 0
+key Escape
+key ctrl+shift+e; type_text 'dusk@127'; key Return; sleep 1.5
+check ssh_set_password_then_connects_without_prompt "$(grep -c '^auth' $T/ssh.log)" 4
+# The test server echoes input: an OSC title typed here comes back as output.
+key Escape; type_text ']0;remote-title'; key ctrl+g; sleep 0.5
+check disable_dynamic_title_keeps_name "$(xdotool getwindowname "$W")" "dusk@127.0.0.1:2222"
+BEFORE=$(cat $T/tabs.txt)
+kill "$SRV"; sleep 2
+# Both tabs of the profile close: the one just opened and the default profile's tab.
+check session_end_close_closes_tab "$(cat $T/tabs.txt)" "$((BEFORE - 2))"
+profiles_page; goto_row 'profile:dusk@127.0.0.1:2222'; key Return; sleep 0.3
+editor_to 'Forget'; key Return; sleep 0.3; editor_to 'Save'; key Return; sleep 0.5
+check forget_removes_saved_password "$(secret-tool lookup url $SECRET_URL)" ""
 
 kill "$APP" "$SRV" 2>/dev/null
 exit $FAILED

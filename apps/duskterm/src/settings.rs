@@ -34,6 +34,11 @@ pub enum SettingsEvent {
     RunProfile(String),
     /// Groups collapsed in the profiles page, kept in the local state.
     Collapsed(Vec<String>),
+    /// The profile editor's Set password and Forget.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    SetSshPassword(crate::profile_editor::PasswordTarget),
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    ForgetSshPassword(crate::profile_editor::PasswordTarget),
     #[cfg(feature = "vault")]
     Vault(crate::vault::VaultAction),
 }
@@ -145,8 +150,12 @@ impl Settings {
         }
     }
 
-    pub(crate) fn focus_handle(&self) -> FocusHandle {
-        self.focus.clone()
+    /// The open editor keeps the focus when the settings tab gets it back.
+    pub(crate) fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.editor.as_ref().map_or_else(
+            || self.focus.clone(),
+            |(editor, _)| editor.read(cx).focus_handle(),
+        )
     }
 
     /// Shows a configuration that changed elsewhere.
@@ -394,6 +403,9 @@ impl Settings {
                 .map_or_else(String::new, |row| row.0.clone()),
         };
         lines.push(format!("row={row}"));
+        if let Some((editor, _)) = &self.editor {
+            lines.push(format!("editor_focus={}", editor.read(cx).focused_label()));
+        }
         let _ = std::fs::write(path, lines.join("\n"));
     }
 

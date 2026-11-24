@@ -38,6 +38,11 @@ pub enum PaletteKind {
     SftpNewDirectory,
     #[cfg_attr(not(feature = "sftp"), allow(dead_code))]
     Transfers,
+    /// A password to save for an SSH profile, from the profile editor's Set password.
+    SavePassword,
+    /// The username of an SSH profile set to ask every time.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    SshUser,
     /// Password for `sudo` in the SFTP panel.
     #[cfg_attr(not(feature = "sftp"), allow(dead_code))]
     SudoPassword,
@@ -48,12 +53,16 @@ impl PaletteKind {
     const fn is_secret(self) -> bool {
         matches!(
             self,
-            Self::Password | Self::VaultUnlock | Self::VaultNew | Self::SudoPassword
+            Self::Password
+                | Self::VaultUnlock
+                | Self::VaultNew
+                | Self::SudoPassword
+                | Self::SavePassword
         )
     }
 
     const fn is_text(self) -> bool {
-        self.is_secret() || matches!(self, Self::Rename | Self::SftpNewDirectory)
+        self.is_secret() || matches!(self, Self::Rename | Self::SftpNewDirectory | Self::SshUser)
     }
 }
 
@@ -198,6 +207,8 @@ impl Palette {
             PaletteKind::SftpNewDirectory => "Directory name",
             PaletteKind::Transfers => "Transfers",
             PaletteKind::SudoPassword => "Password for sudo",
+            PaletteKind::SavePassword => "Password to save in the keychain",
+            PaletteKind::SshUser => "Username",
         }
     }
 }

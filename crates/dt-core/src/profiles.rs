@@ -29,6 +29,10 @@ pub struct Profile {
     pub serial: Option<SerialProfile>,
     /// Detected automatically rather than defined by the user.
     pub builtin: bool,
+    /// Keeps the profile name as tab title.
+    pub disable_dynamic_title: bool,
+    pub behavior_on_session_end: dt_config::SessionEnd,
+    pub clear_on_connect: bool,
 }
 
 /// System facts used for detection, injectable for tests.
@@ -99,6 +103,9 @@ fn from_config(profile: &ProfileConfig) -> Profile {
         telnet: profile.telnet.clone(),
         serial: profile.serial.clone(),
         builtin: false,
+        disable_dynamic_title: profile.disable_dynamic_title,
+        behavior_on_session_end: profile.behavior_on_session_end,
+        clear_on_connect: profile.clear_on_connect,
     }
 }
 

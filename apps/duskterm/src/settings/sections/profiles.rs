@@ -130,6 +130,21 @@ impl Settings {
         let (config, theme) = (self.config.clone(), self.theme);
         let editor = cx.new(|cx| ProfileEditor::new(form, config, theme, window, cx));
         let subscription = cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
+            match event {
+                ProfileEditorEvent::Focused => {
+                    this.dump(cx);
+                    return;
+                }
+                ProfileEditorEvent::SetPassword(target) => {
+                    cx.emit(SettingsEvent::SetSshPassword(target.clone()));
+                    return;
+                }
+                ProfileEditorEvent::ForgetPassword(target) => {
+                    cx.emit(SettingsEvent::ForgetSshPassword(target.clone()));
+                    return;
+                }
+                _ => {}
+            }
             if let ProfileEditorEvent::Saved(profile) = event {
                 let mut profile = (**profile).clone();
                 if let Some(name) = profile.group.clone()

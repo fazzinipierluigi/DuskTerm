@@ -101,6 +101,11 @@ pub struct Workspace {
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
     pub(crate) overlay: Option<(Entity<Palette>, Subscription)>,
+    /// The SSH target whose password the editor's Set password asks for.
+    pub(crate) password_to_save: Option<crate::profile_editor::PasswordTarget>,
+    /// The SSH profile waiting for its username ("Ask every time").
+    #[cfg(feature = "ssh")]
+    pub(crate) user_for: Option<Profile>,
     /// Tabby's selector modal, for profiles.
     pub(crate) selector: Option<(Entity<crate::selector::Selector>, Subscription)>,
     /// `None` when a one-off command runs, so it never replaces the saved session.
@@ -249,6 +254,9 @@ impl Workspace {
             divider: None,
             overlay: None,
             selector: None,
+            password_to_save: None,
+            #[cfg(feature = "ssh")]
+            user_for: None,
             session_path,
             _session_lock: session_lock,
             save_task: None,
@@ -596,6 +604,24 @@ impl Workspace {
             SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
             SettingsEvent::RunProfile(id) => self.open_profile(id, window, cx),
+            #[cfg(feature = "ssh")]
+            SettingsEvent::SetSshPassword(target) => {
+                self.password_to_save = Some(target.clone());
+                self.open_overlay(
+                    PaletteKind::SavePassword,
+                    Vec::new(),
+                    String::new(),
+                    window,
+                    cx,
+                );
+            }
+            #[cfg(feature = "ssh")]
+            SettingsEvent::ForgetSshPassword(target) => {
+                let target = crate::ssh::editor_target(target);
+                self.forget_password(&target, window, cx);
+            }
+            #[cfg(not(feature = "ssh"))]
+            SettingsEvent::SetSshPassword(_) | SettingsEvent::ForgetSshPassword(_) => {}
             SettingsEvent::Collapsed(groups) => {
                 if let Some(store) = &mut self.store {
                     store.local_mut().collapsed_groups.clone_from(groups);
@@ -650,6 +676,10 @@ impl Workspace {
 
     /// Focuses the active pane and syncs the window title.
     pub(crate) fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Real-key flows count tabs through this file.
+        if let Some(path) = std::env::var_os("DUSKTERM_TEST_TABS") {
+            let _ = std::fs::write(path, self.tabs.len().to_string());
+        }
         self.hotkeys.flush();
         self.schedule_save(cx);
         if let Some(pane) = self.active_pane() {
@@ -678,7 +708,7 @@ impl Workspace {
             if let Some((palette, _)) = &self.overlay {
                 window.focus(&palette.read(cx).focus_handle());
             } else if let Some(settings) = settings {
-                window.focus(&settings.read(cx).focus_handle());
+                window.focus(&settings.read(cx).focus_handle(cx));
             } else if let Some(sftp) = sftp {
                 window.focus(&sftp);
             } else {
@@ -733,7 +763,7 @@ impl Workspace {
             }
             PaneEvent::CloseRequested => self.close_pane(tab_id, pane_id, window, cx),
             PaneEvent::CwdChanged => self.schedule_save(cx),
-            PaneEvent::Exited => {}
+            PaneEvent::Exited => self.on_session_end(pane, tab_id, pane_id, window, cx),
             PaneEvent::ReconnectRequested => self.reconnect(pane, window, cx),
             #[cfg(feature = "auto-sudo")]
             PaneEvent::SudoPrompt { target, generation } => {
@@ -771,6 +801,33 @@ impl Workspace {
             }
         }
         self.after_change(window, cx);
+    }
+
+    /// Tabby's "When a session ends": Close closes, Reconnect reconnects, Auto closes after a
+    /// clean exit only, Keep leaves the tab with its end message.
+    fn on_session_end(
+        &mut self,
+        pane: &Entity<TerminalPane>,
+        tab_id: TabId,
+        pane_id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (profile_id, status) = {
+            let pane = pane.read(cx);
+            (pane.profile_id().map(str::to_owned), pane.exit_status())
+        };
+        let behavior = profile_id
+            .and_then(|id| self.config.profiles.iter().find(|p| p.id == id))
+            .map_or(dt_config::SessionEnd::Keep, |p| p.behavior_on_session_end);
+        match behavior {
+            dt_config::SessionEnd::Close => self.close_pane(tab_id, pane_id, window, cx),
+            dt_config::SessionEnd::Auto if status == Some(Some(0)) => {
+                self.close_pane(tab_id, pane_id, window, cx);
+            }
+            dt_config::SessionEnd::Reconnect => self.reconnect(pane, window, cx),
+            _ => {}
+        }
     }
 
     pub(crate) fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
@@ -843,6 +900,8 @@ impl Workspace {
                 let options = PaneOptions {
                     waiting: Some(format!("Reconnecting to {}@{}...", ssh.user, ssh.host)),
                     title: Some(profile.name.clone()),
+                    fixed_title: profile.disable_dynamic_title,
+                    clear_on_connect: profile.clear_on_connect,
                     profile_id: Some(profile.id.clone()),
                     reconnectable: true,
                     ..PaneOptions::default()
@@ -1290,6 +1349,7 @@ impl Workspace {
         self.open_tab(options, window, cx);
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm per palette kind")]
     fn on_palette_event(
         &mut self,
         palette: &Entity<Palette>,
@@ -1324,6 +1384,23 @@ impl Workspace {
             }
             #[cfg(feature = "ssh")]
             (PaletteEvent::Chosen(id), PaletteKind::SshTrust) => self.on_ssh_trust(id, window, cx),
+            #[cfg(feature = "ssh")]
+            (PaletteEvent::Text(text), PaletteKind::SavePassword) => {
+                if let Some(target) = self.password_to_save.take() {
+                    let target = crate::ssh::editor_target(&target);
+                    self.remember_password(
+                        &target,
+                        zeroize::Zeroizing::new(text.clone()),
+                        window,
+                        cx,
+                    );
+                }
+            }
+            (PaletteEvent::Dismissed, PaletteKind::SavePassword) => self.password_to_save = None,
+            #[cfg(feature = "ssh")]
+            (PaletteEvent::Text(text), PaletteKind::SshUser) => self.on_ssh_user(text, window, cx),
+            #[cfg(feature = "ssh")]
+            (PaletteEvent::Dismissed, PaletteKind::SshUser) => self.user_for = None,
             #[cfg(feature = "ssh")]
             (PaletteEvent::Text(text), PaletteKind::Password) => {
                 let remember = palette.read(cx).remember;

@@ -48,9 +48,9 @@
   - `SshAuth { Password, PublicKey, Agent, KeyboardInteractive }`; `SshProfile.auth: Option<SshAuth>` (None is Auto), `SshProfile.private_keys: Vec<String>`; `SshProfile.user` may be empty ("Ask every time").
   - `LocalState.recent_profiles: Vec<String>` (ids, newest first) and `LocalState.collapsed_groups: Vec<String>`.
 
-- [ ] **Step 1:** Tests `tabby_profile_defaults` (the defaults above), `key_file_becomes_first_private_key` (`key_file = "~/.ssh/a"` loads as `private_keys == ["~/.ssh/a"]` and saves only `private_keys`), `groups_round_trip`, and in the import tests `imports_groups_blacklist_and_profile_options` (Tabby `groups`, `profileBlacklist`, `terminal.showRecentProfiles`, `behaviorOnSessionEnd`, `disableDynamicTitle`, `options.auth`, `options.privateKeys`). Run `cargo test -p dt-config -p dt-mod-tabby-import`: FAIL to compile.
-- [ ] **Step 2:** Implement the fields and the import mapping.
-- [ ] **Step 3:** Run the same command: PASS. Commit `feat(config): Tabby's profile, group and selector settings`.
+- [x] **Step 1:** Tests `tabby_profile_defaults` (the defaults above), `key_file_becomes_first_private_key` (`key_file = "~/.ssh/a"` loads as `private_keys == ["~/.ssh/a"]` and saves only `private_keys`), `groups_round_trip`, and in the import tests `imports_groups_blacklist_and_profile_options` (Tabby `groups`, `profileBlacklist`, `terminal.showRecentProfiles`, `behaviorOnSessionEnd`, `disableDynamicTitle`, `options.auth`, `options.privateKeys`). Run `cargo test -p dt-config -p dt-mod-tabby-import`: FAIL to compile.
+- [x] **Step 2:** Implement the fields and the import mapping.
+- [x] **Step 3:** Run the same command: PASS. Commit `feat(config): Tabby's profile, group and selector settings`.
 
 ### Task 2: Selector model
 
@@ -61,8 +61,8 @@
 - Produces: `SelectorOption { id: String, name: String, group: Option<String>, description: Option<String>, icon: Option<String>, color: Option<String>, weight: i32, free_input_pattern: Option<String>, free_input_equivalent: Option<String> }`; `filter(options: &[SelectorOption], query: &str) -> Vec<usize>`; `option_text(option, query) -> String` (pattern with `%s` replaced).
 - `filter` is Tabby's `onFilterChange`: empty (trimmed) query: all options without a free-input pattern, sorted by weight, then group, then name. Otherwise: fuzzy matches on name, group and description, best first, then the free-input options sorted by weight. Fuzzy match (ruling, as the `fuzzy-search` package): query characters appear in order, case-insensitive; score 1 exact, 2 prefix, 3 substring, 4 subsequence; ties keep input order.
 
-- [ ] **Step 1:** Tests `empty_query_sorts_by_weight_group_name_and_hides_free_input`, `query_matches_in_order_and_ranks_exact_first`, `free_input_options_always_follow_matches`, `no_match_leaves_only_free_input`, `option_text_fills_the_pattern`.
-- [ ] **Step 2:** `cargo test -p dt-core --test selector`: FAIL. Implement. PASS. Commit `feat(core): Tabby's selector filtering`.
+- [x] **Step 1:** Tests `empty_query_sorts_by_weight_group_name_and_hides_free_input`, `query_matches_in_order_and_ranks_exact_first`, `free_input_options_always_follow_matches`, `no_match_leaves_only_free_input`, `option_text_fills_the_pattern`.
+- [x] **Step 2:** `cargo test -p dt-core --test selector`: FAIL. Implement. PASS. Commit `feat(core): Tabby's selector filtering`.
 
 ### Task 3: Profile options, quick connect and descriptions
 
@@ -79,8 +79,8 @@
   - `group_path(config, group_id) -> Vec<String>` (parent chain; unknown id resolves to itself as a name).
   - `profile_options(config, builtin: &[Profile], recent: &[String]) -> Vec<SelectorOption>`: Recent (icon history, weight `i - (len + 1)`, plus "Clear recent profiles" weight -1), profiles (group path joined by ` 🡒 `, weight 1, built-in ones weight 2 in group "Built-in" when `show_builtin_profiles`, default icon network), templates and blacklisted removed, "Manage profiles" weight 10, and "Quick connect" for SSH and Telnet with pattern `Connect to "%s"...`, description `(SSH)` / `(TELNET)`, weight 0 for `default_quick_connect` else 1. Option ids: `profile:<id>`, `recent:<id>`, `clear-recent`, `manage-profiles`, `quick:ssh`, `quick:telnet`.
   - `base_profile_options(config, builtin) -> Vec<SelectorOption>`: templates "SSH connection", "Telnet session", "Serial connection" in group "Template" (weight 0), existing profiles in group "Duplicate an existing profile" (weight 1), named `{group} / {name}`.
-- [ ] **Step 1:** Tests for each function, with the Review Focus inputs (`[::1]:2222`, `a@b@host`, `host:abc`).
-- [ ] **Step 2:** FAIL, implement, PASS. Commit `feat(core): Tabby's profile selector options and quick connect`.
+- [x] **Step 1:** Tests for each function, with the Review Focus inputs (`[::1]:2222`, `a@b@host`, `host:abc`).
+- [x] **Step 2:** FAIL, implement, PASS. Commit `feat(core): Tabby's profile selector options and quick connect`.
 
 ### Task 4: Selector modal view
 
@@ -93,9 +93,9 @@
 - Produces: `Selector` entity, `Selector::new(placeholder: &str, options: Vec<SelectorOption>, theme, window, cx)`, event `SelectorEvent::{Chosen { id: String, query: String }, Dismissed}`.
 - Layout from `selectorModal.component.{pug,scss}`: top input (large, borderless) with the placeholder, list with padding 10/15 px, bold group headers when the group changes, rows with icon (14 px), title, muted description (hidden when equal to the title), and on the selected row the badges `BACKSPACE ✎` (when `free_input_equivalent` exists, the query is empty and free input exists) and `ENTER →`. Keys: Escape, Up, Down (wrap), PageUp/PageDown (10), Enter, Backspace on an empty query fills the selected option's `free_input_equivalent`.
 - Profile selector placeholder `Select profile or enter an address`; choosing records the profile id at the front of `LocalState.recent_profiles` (no duplicates).
-- [ ] **Step 1:** Unit tests for the key handling on the model (`selected index wraps`, `page keys move 10`, `backspace fills the equivalent`) in `selector.rs` `#[cfg(test)]`.
-- [ ] **Step 2:** Extend `spikes/baseline/profiles_ui.sh`: `quick_connect_opens_ssh` (type `dusk@127.0.0.1:2222`, Enter on the "Connect to" option, auth reaches the test server), `recent_profile_listed_first`, `manage_profiles_opens_settings`.
-- [ ] **Step 3:** Implement; unit tests and the flow pass in Docker. Commit `feat(app): Tabby's profile selector`.
+- [x] **Step 1:** Unit tests for the key handling on the model (`selected index wraps`, `page keys move 10`, `backspace fills the equivalent`) in `selector.rs` `#[cfg(test)]`.
+- [x] **Step 2:** Extend `spikes/baseline/profiles_ui.sh`: `quick_connect_opens_ssh` (type `dusk@127.0.0.1:2222`, Enter on the "Connect to" option, auth reaches the test server), `recent_profile_listed_first`, `manage_profiles_opens_settings`.
+- [x] **Step 3:** Implement; unit tests and the flow pass in Docker. Commit `feat(app): Tabby's profile selector`.
 
 ### Task 5: Profiles settings page
 
@@ -110,8 +110,8 @@
 - Advanced: "Show recent profiles in selector" (number), "Show built-in profiles in selector" (toggle), "Default "Connect to" type" (SSH, Telnet), "Default profile settings" list (one row per kind; editing per-kind defaults is out of scope for this plan and shown disabled with "Not supported yet").
 - Group editor from `editProfileGroupModal.component.pug`: header with the group name; Name, Parent Group (typeahead, placeholder "Ungrouped", no loops), Icon; footer Save / Cancel. A new group starts with an empty name and the folder icon.
 - New profile: the base selector of Task 3 ("Select a base profile to use as a template"); a template gives an empty name, a custom base gives `{name} copy`; an empty name on save becomes Tabby's suggested name (SSH `user@host:port`).
-- [ ] **Step 1:** Flow checks in `profiles_ui.sh`: `new_profile_from_template`, `duplicate_names_copy`, `hide_removes_from_selector`, `delete_asks_delete_or_keep`, `group_delete_moves_profiles`, `group_editor_sets_parent`, `default_profile_opens_on_new_tab`.
-- [ ] **Step 2:** Implement until the flow passes. Commit `feat(app): Tabby's profiles settings page`.
+- [x] **Step 1:** Flow checks in `profiles_ui.sh`: `new_profile_from_template`, `duplicate_names_copy`, `hide_removes_from_selector`, `delete_asks_delete_or_keep`, `group_delete_moves_profiles`, `group_editor_sets_parent`, `default_profile_opens_on_new_tab`.
+- [x] **Step 2:** Implement until the flow passes. Commit `feat(app): Tabby's profiles settings page`.
 
 ### Task 6: Edit profile modal and per-kind settings
 
@@ -125,7 +125,7 @@
 - SSH tabs from `sshProfileSettings.component.pug`: General (Connection dropdown Direct / Proxy command / Jump host / SOCKS proxy / HTTP proxy with their descriptions; Host; Port placeholder 22; Username placeholder "Ask every time"; Authentication method Auto / Password / Key / Agent / Interactive; Password row "Save a password in the keychain" / "There is a saved password for this connection" with "Set password" / "Forget"; Private keys list with "Add a private key"), Ports, Advanced, Ciphers, Colors, Login scripts, Input. Unsupported controls disabled per Global Constraints. Login scripts edit `login_scripts` (expect, send, regex, optional).
 - Local, Telnet and Serial tabs copied the same way from their `*ProfileSettings.component.pug`.
 - Behavior: `disable_dynamic_title` keeps the profile name as tab title; `behavior_on_session_end` (Keep shows the end message, Close closes the tab, Reconnect reconnects at once, Auto closes only on a clean exit); `clear_on_connect` clears the screen once connected; `auth` restricts methods (Password: password only; Key: keys only); empty user asks for it at connect.
-- [ ] **Step 1:** `profile_form` tests for the new fields round-trip and validation (empty user allowed for SSH; private keys list).
+- [x] **Step 1:** `profile_form` tests for the new fields round-trip and validation (empty user allowed for SSH; private keys list).
 - [ ] **Step 2:** Flow checks: `ssh_set_password_then_connects_without_prompt`, `forget_removes_saved_password`, `session_end_close_closes_tab`, `disable_dynamic_title_keeps_name`.
 - [ ] **Step 3:** Implement until tests and flows pass. Commit `feat(app): Tabby's edit profile modal`.
 
@@ -140,8 +140,8 @@
 - Produces `SettingsSection { id, title, icon, prioritized, weight }` and the sidebar: vertical pills with icon and title; "Application" first; prioritized sections (Appearance, Profiles & connections, Terminal) sorted by weight then title; a gap; the other sections (Color scheme, Config sync, Hotkeys, Plugins, Shell (Windows only), SSH, Vault, Window) sorted the same way; "Config file" last. Tabby's Font Awesome icons map to Tabler: window-maximize, swatchbook, window-restore, terminal, palette, cloud, keyboard, puzzle, list, world, key, code.
 - Keyboard: Tab and Shift+Tab move between controls, Space toggles, arrows change selects and radios, Escape closes the settings tab, as browser forms do in Tabby.
 
-- [ ] **Step 1:** Flow `spikes/baseline/settings_ui.sh`: `sidebar_order_matches_tabby` (section titles read through a test hook `DUSKTERM_TEST_DUMP=/tmp/settings.txt` that writes the sidebar titles in order), `toggle_saves_on_click`, `select_saves_choice`, screenshots of each section into `/out`.
-- [ ] **Step 2:** Implement the widgets and the sidebar; replace the keyboard row list. Flow passes. Commit `feat(app): Tabby's settings tab layout and form widgets`.
+- [x] **Step 1:** Flow `spikes/baseline/settings_ui.sh`: `sidebar_order_matches_tabby` (section titles read through a test hook `DUSKTERM_TEST_DUMP=/tmp/settings.txt` that writes the sidebar titles in order), `toggle_saves_on_click`, `select_saves_choice`, screenshots of each section into `/out`.
+- [x] **Step 2:** Implement the widgets and the sidebar; replace the keyboard row list. Flow passes. Commit `feat(app): Tabby's settings tab layout and form widgets`.
 
 ### Task 8: Application, Window, Appearance and Color scheme sections
 

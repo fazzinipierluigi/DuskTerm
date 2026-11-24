@@ -61,6 +61,15 @@ pub(crate) type PasswordDone = Box<
 pub(crate) type SinkWrap = Arc<dyn Fn(Arc<dyn PtySink>) -> Arc<dyn PtySink> + Send + Sync>;
 
 /// Keychain entry of an SSH login: one per user, host and port.
+/// The SSH target of the profile editor's password buttons.
+pub(crate) fn editor_target(target: &crate::profile_editor::PasswordTarget) -> SshTarget {
+    SshTarget {
+        host: target.host.clone(),
+        port: target.port,
+        user: target.user.clone(),
+    }
+}
+
 pub(crate) fn credential_url(target: &SshTarget) -> String {
     format!("ssh://{}@{}:{}", target.user, target.host, target.port)
 }
@@ -188,6 +197,30 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An empty username is Tabby's "Ask every time".
+        if profile
+            .ssh
+            .as_ref()
+            .is_some_and(|ssh| ssh.user.trim().is_empty())
+        {
+            self.user_for = Some(profile);
+            self.open_overlay(PaletteKind::SshUser, Vec::new(), String::new(), window, cx);
+            return;
+        }
+        self.queue_ssh(profile, None, window, cx);
+    }
+
+    /// The username typed for an "Ask every time" profile.
+    pub(crate) fn on_ssh_user(&mut self, user: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut profile) = self.user_for.take() else {
+            return;
+        };
+        if user.trim().is_empty() {
+            return;
+        }
+        if let Some(ssh) = profile.ssh.as_mut() {
+            user.trim().clone_into(&mut ssh.user);
+        }
         self.queue_ssh(profile, None, window, cx);
     }
 
@@ -337,11 +370,16 @@ impl Workspace {
     }
 
     fn ask_ssh_credentials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Tabby's authentication method: Key never asks a password, Password ignores keys.
         let has_key = self
             .pending_ssh
             .as_ref()
             .and_then(|p| p.ssh.as_ref())
-            .is_some_and(|s| !s.private_keys.is_empty());
+            .is_some_and(|s| match s.auth {
+                Some(dt_config::SshAuth::PublicKey) => true,
+                Some(dt_config::SshAuth::Password) => false,
+                _ => !s.private_keys.is_empty(),
+            });
         if has_key {
             self.open_ssh_pane(None, PasswordSource::Typed { remember: false }, window, cx);
             return;
@@ -447,6 +485,27 @@ impl Workspace {
         .detach();
     }
 
+    /// Saves a password from the profile editor's Set password.
+    pub(crate) fn remember_password(
+        &mut self,
+        target: &SshTarget,
+        password: Zeroizing<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_password(target, password, window, cx);
+    }
+
+    /// Removes a saved password, as the profile editor's Forget.
+    pub(crate) fn forget_password(
+        &mut self,
+        target: &SshTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.delete_password(target, window, cx);
+    }
+
     fn delete_password(&mut self, target: &SshTarget, window: &mut Window, cx: &mut Context<Self>) {
         if self.vault.exists() {
             let key = ssh_password_key(&target.user, &target.host, target.port);
@@ -538,10 +597,13 @@ impl Workspace {
     ) {
         let (Some(target), Some(key_file)) = (
             pending_target(&profile),
-            profile
-                .ssh
-                .as_ref()
-                .map(|ssh| ssh.private_keys.first().cloned()),
+            profile.ssh.as_ref().map(|ssh| {
+                if ssh.auth == Some(dt_config::SshAuth::Password) {
+                    None
+                } else {
+                    ssh.private_keys.first().cloned()
+                }
+            }),
         ) else {
             return;
         };
@@ -574,6 +636,8 @@ impl Workspace {
                 connector: Some(connector),
                 profile_id: Some(profile.id.clone()),
                 title: Some(profile.name.clone()),
+                fixed_title: profile.disable_dynamic_title,
+                clear_on_connect: profile.clear_on_connect,
                 reconnectable: true,
                 ..PaneOptions::default()
             };

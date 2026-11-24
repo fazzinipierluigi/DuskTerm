@@ -88,7 +88,7 @@ kill "$APP" "$SRV" 2>/dev/null; sleep 0.5
 
 # --- vault, as Tabby: secrets go to the vault once it is set up ---
 VAULT=$DUSKTERM_CONFIG_DIR/vault.bin
-vault_page() { key ctrl+comma; for _ in 1 2 3 4 5 6; do xdotool key Tab; sleep 0.05; done; sleep 0.3; }
+vault_page() { key ctrl+comma; for _ in 1 2 3 4 5 6 7 8 9; do xdotool key Tab; sleep 0.05; done; sleep 0.3; }
 auths() { grep -c '^auth' /tmp/ssh4.log; }
 printf 'version = 1\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2222\nuser = "dusk"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
 rm -f "$DUSKTERM_CONFIG_DIR/session.toml" "$VAULT"; secret-tool clear url "$SECRET_URL"
