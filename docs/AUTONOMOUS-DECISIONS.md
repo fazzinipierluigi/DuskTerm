@@ -35,4 +35,8 @@ Format: decision, reason, alternative, cost to reverse.
 | The first-run card is non-modal, not a welcome tab | It never takes keyboard focus from the shell | A Tabby-style tab | Low |
 | "Config file" opens the file in the system editor | A multi-line editor widget is a large separate piece | Build a raw editor in the app. **The spec asks for it, so this is a known gap** | Medium |
 | Closing a tab does not ask for confirmation, even with a running process | Not implemented yet. **Known gap** | Warn as other terminals do | Low |
+| Only the first running instance restores and saves the session, through a lock file | Two windows would overwrite each other's tabs | One session per window | Medium |
+| Add `toml_edit`, already in the dependency tree | Saving from Settings keeps the user's comments and unknown keys | Rewrite the file | Low |
+| A child that ignores hangup keeps running after its tab closes, while the terminal memory is freed | Same as `nohup`. One reader thread remains until that process ends. **Known limit** | Force-kill the process | Low |
+| `font_family`, `ligatures`, `opacity`, `blur`, `cursor`, `cursor_blink`, `word_separator`, `bell`, `focus_follows_mouse` are parsed but not applied yet | Not wired in Phase 2. **Known gap against the spec for font, ligatures and opacity** | Wire them now | Low |
 | Right click "Menu" has no context menu yet | Not implemented yet. **Known gap** | Build the menu | Low |

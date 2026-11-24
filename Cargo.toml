@@ -23,6 +23,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 unicode-width = "0.2"
 swash = "0.2"
 toml = "0.9"
+toml_edit = "0.25"
 vte = "0.15"
 
 dt-core = { path = "crates/dt-core" }

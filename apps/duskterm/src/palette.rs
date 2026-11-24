@@ -189,6 +189,7 @@ impl Render for Palette {
             .top_0()
             .left_0()
             .size_full()
+            .occlude()
             .flex()
             .justify_center()
             .items_start()

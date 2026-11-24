@@ -1,5 +1,5 @@
 //! Configuration persistence.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use dt_config::{CURRENT_VERSION, Config, ConfigStore, LoadStatus, LocalState, TabsLocation};
 use std::fs;
@@ -152,4 +152,74 @@ fn local_state_is_separate() {
     assert!(local.contains("window_width"));
     let (again, _) = ConfigStore::open(&path).unwrap();
     assert!(again.local().maximized);
+}
+
+#[test]
+fn unreadable_reload_blocks_save() {
+    let path = dir();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    store.save().unwrap();
+    let bytes = b"version = 1\n# caf\xe8\n".to_vec();
+    fs::write(path.join("config.toml"), &bytes).unwrap();
+    assert!(store.reload().is_err());
+    assert!(store.save().is_err());
+    assert_eq!(fs::read(path.join("config.toml")).unwrap(), bytes);
+}
+
+#[test]
+fn save_keeps_comments_and_unknown_profile_keys() {
+    let path = dir();
+    let text = "# my settings\nversion = 1\n\n[terminal]\n# big font\nfont_size = 18.0\n\n[[profiles]]\nid = \"dev\"\nname = \"Dev\"\ncommand = \"bash\"\nfuture = 1\n";
+    fs::write(path.join("config.toml"), text).unwrap();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    store.config_mut().appearance.flex_tabs = true;
+    store.config_mut().profiles[0].name = "Work".to_owned();
+    store.save().unwrap();
+    let saved = fs::read_to_string(path.join("config.toml")).unwrap();
+    for wanted in [
+        "# my settings",
+        "# big font",
+        "future = 1",
+        "name = \"Work\"",
+        "flex_tabs = true",
+    ] {
+        assert!(saved.contains(wanted), "{wanted} missing in:\n{saved}");
+    }
+}
+
+#[test]
+fn removed_entries_stay_removed() {
+    let path = dir();
+    let text = "version = 1\n[hotkeys]\nnew-tab = [\"Ctrl-N\"]\n\n[[profiles]]\nid = \"a\"\nname = \"A\"\ncommand = \"sh\"\n";
+    fs::write(path.join("config.toml"), text).unwrap();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    store.config_mut().hotkeys.clear();
+    store.config_mut().profiles.clear();
+    store.save().unwrap();
+    let (again, _) = ConfigStore::open(&path).unwrap();
+    assert!(again.config().hotkeys.is_empty());
+    assert!(again.config().profiles.is_empty());
+}
+
+#[test]
+fn out_of_range_values_are_clamped() {
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[terminal]\nfont_size = 0.001\nscrollback = 0\n",
+    )
+    .unwrap();
+    let (store, _) = ConfigStore::open(&path).unwrap();
+    assert!((store.config().terminal.font_size - 6.0).abs() < f32::EPSILON);
+    assert!(store.config().terminal.scrollback >= 100);
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[terminal]\nfont_size = nan\n",
+    )
+    .unwrap();
+    let (store, _) = ConfigStore::open(&path).unwrap();
+    assert!(
+        (store.config().terminal.font_size - Config::default().terminal.font_size).abs()
+            < f32::EPSILON
+    );
 }

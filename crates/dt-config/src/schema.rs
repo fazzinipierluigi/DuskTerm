@@ -32,6 +32,32 @@ impl Default for Config {
     }
 }
 
+impl Config {
+    /// Brings out-of-range values back to what the application can run with.
+    pub(crate) fn sanitize(&mut self) {
+        let defaults = Self::default();
+        let bounded = |value: f32, fallback: f32, min: f32, max: f32| {
+            if value.is_finite() {
+                value.clamp(min, max)
+            } else {
+                fallback
+            }
+        };
+        let terminal = &mut self.terminal;
+        terminal.font_size = bounded(terminal.font_size, defaults.terminal.font_size, 6.0, 48.0);
+        terminal.pane_resize_step = bounded(
+            terminal.pane_resize_step,
+            defaults.terminal.pane_resize_step,
+            0.01,
+            0.5,
+        );
+        terminal.scrollback = terminal.scrollback.clamp(100, 200_000);
+        let appearance = &mut self.appearance;
+        appearance.opacity = bounded(appearance.opacity, 1.0, 0.1, 1.0);
+        appearance.spaciness = bounded(appearance.spaciness, 1.0, 0.5, 2.0);
+    }
+}
+
 /// Application behavior.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]

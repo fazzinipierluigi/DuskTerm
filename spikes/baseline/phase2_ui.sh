@@ -86,6 +86,9 @@ APP=$!; window
 run 'stty size > /tmp/t/size1'
 key ctrl+comma; key Return; key Escape
 grep -q 'tabs_location = "bottom"' "$CONFIG"; check settings_saves "$?" 0
+# A right click on the overlay must not move focus to the pane below.
+key ctrl+comma; xdotool mousemove --window "$W" 450 300 click 3; sleep 0.3; key Return; key Escape
+grep -q 'tabs_location = "left"' "$CONFIG"; check overlay_keeps_focus "$?" 0
 printf 'version = 1\n[appearance]\ntabs_location = "top"\n[terminal]\nfont_size = 30.0\n' > "$CONFIG"; sleep 1
 run 'stty size > /tmp/t/size2'
 [ -s /tmp/t/size2 ] && [ "$(cat /tmp/t/size1)" != "$(cat /tmp/t/size2)" ]; check hot_reload "$?" 0
@@ -118,6 +121,12 @@ check restore_cwd_active "$(cat /tmp/t/restored_b)" /tmp/t/dirB
 key alt+1
 run 'pwd > /tmp/t/restored_a'
 check restore_cwd_other_tab "$(cat /tmp/t/restored_a)" /tmp/t/dirA
+BEFORE_SECOND=$(cat "$SESSION")
+duskterm >/tmp/app2.log 2>&1 &
+APP2=$!; sleep 1.5
+check second_instance_no_restore "$(pgrep -P "$APP2" -c bash)" 1
+kill "$APP2"; sleep 0.8
+check second_instance_keeps_session "$(cat "$SESSION")" "$BEFORE_SECOND"
 kill "$APP"; sleep 0.6
 BEFORE=$(cat "$SESSION")
 duskterm -e sleep 30 >/tmp/app.log 2>&1 &

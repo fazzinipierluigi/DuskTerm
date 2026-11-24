@@ -55,6 +55,39 @@ pub struct SpawnConfig {
     pub env: Vec<(String, String)>,
 }
 
+/// Forwards to the real sink until the session is dropped.
+///
+/// A descendant can keep the PTY open after the session ends, which leaves the reader blocked.
+/// Detaching lets the terminal and its scrollback be freed in that case.
+struct DetachableSink {
+    sink: Mutex<Option<Arc<dyn PtySink>>>,
+}
+
+impl DetachableSink {
+    fn current(&self) -> Option<Arc<dyn PtySink>> {
+        self.sink.lock().ok().and_then(|sink| sink.clone())
+    }
+
+    fn detach(&self) {
+        let released = self.sink.lock().ok().and_then(|mut sink| sink.take());
+        drop(released);
+    }
+}
+
+impl PtySink for DetachableSink {
+    fn output(&self, bytes: &[u8]) {
+        if let Some(sink) = self.current() {
+            sink.output(bytes);
+        }
+    }
+
+    fn exited(&self, code: Option<i32>) {
+        if let Some(sink) = self.current() {
+            sink.exited(code);
+        }
+    }
+}
+
 /// Signals the child once when the session ends.
 ///
 /// The reader thread keeps a duplicate of the PTY master, so closing the master alone never hangs up.
@@ -62,6 +95,7 @@ struct ChildGuard {
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// Set once the child was reaped or signaled, so a reused process id is never signaled.
     finished: Arc<AtomicBool>,
+    sink: Arc<DetachableSink>,
 }
 
 impl ChildGuard {
@@ -77,6 +111,7 @@ impl ChildGuard {
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         self.hang_up();
+        self.sink.detach();
     }
 }
 
@@ -202,7 +237,11 @@ impl PtySession {
             .take_writer()
             .map_err(|error| PtyError::Open(error.to_string()))?;
 
-        let sink: Arc<dyn PtySink> = Arc::new(sink);
+        let inner: Arc<dyn PtySink> = Arc::new(sink);
+        let detachable = Arc::new(DetachableSink {
+            sink: Mutex::new(Some(inner)),
+        });
+        let sink: Arc<dyn PtySink> = detachable.clone();
         let reader_done = Arc::new(AtomicBool::new(false));
         let (reader_sink, done) = (sink.clone(), reader_done.clone());
         let reader = std::thread::Builder::new()
@@ -231,6 +270,7 @@ impl PtySession {
             child: ChildGuard {
                 killer: Mutex::new(killer),
                 finished,
+                sink: detachable,
             },
             reader,
             writer,

@@ -6,7 +6,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use toml::{Table, Value};
+use toml::Table;
+use toml_edit::{ArrayOfTables, DocumentMut, Item, TableLike, Value};
 
 const CONFIG_FILE: &str = "config.toml";
 const LOCAL_FILE: &str = "local.toml";
@@ -46,7 +47,10 @@ pub struct ConfigStore {
     dir: PathBuf,
     config: Config,
     local: LocalState,
-    raw: Table,
+    /// The file as written by the user, with comments and unknown keys.
+    raw: DocumentMut,
+    /// Known settings as last loaded or saved, used to detect removals.
+    known: DocumentMut,
     protected: Option<String>,
 }
 
@@ -68,19 +72,100 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
     result.map_err(ConfigError::from)
 }
 
-/// Overlays known values on the raw table, so unknown keys survive a save.
-fn merge(target: &mut Table, source: Table) {
-    for (key, value) in source {
-        match (target.get_mut(&key), value) {
-            (Some(Value::Table(existing)), Value::Table(incoming)) => merge(existing, incoming),
-            (_, value) => {
-                target.insert(key, value);
+fn known_document(config: &Config) -> Result<DocumentMut, ConfigError> {
+    toml::to_string(config)
+        .map_err(|error| ConfigError::Serialize(error.to_string()))?
+        .parse()
+        .map_err(|error: toml_edit::TomlError| ConfigError::Serialize(error.to_string()))
+}
+
+fn plain(value: &Value) -> String {
+    let mut value = value.clone();
+    value.decor_mut().clear();
+    value.to_string()
+}
+
+fn table_id(table: &toml_edit::Table) -> Option<&str> {
+    table.get("id").and_then(Item::as_str)
+}
+
+fn merge_arrays(target: &mut ArrayOfTables, before: Option<&ArrayOfTables>, after: &ArrayOfTables) {
+    let mut merged = ArrayOfTables::new();
+    for table in after {
+        let id = table_id(table);
+        let find = |list: &'_ ArrayOfTables| -> Option<toml_edit::Table> {
+            id.and_then(|id| {
+                list.iter()
+                    .find(|entry| table_id(entry) == Some(id))
+                    .cloned()
+            })
+        };
+        let entry = match find(target) {
+            Some(mut existing) => {
+                let previous = before.and_then(find);
+                merge_tables(
+                    &mut existing,
+                    previous.as_ref().map(|t| t as &dyn TableLike),
+                    table,
+                );
+                existing
             }
+            None => table.clone(),
+        };
+        merged.push(entry);
+    }
+    *target = merged;
+}
+
+fn merge_item(target: &mut Item, before: Option<&Item>, after: &Item) {
+    if let (Some(list), Some(incoming)) =
+        (target.as_array_of_tables_mut(), after.as_array_of_tables())
+    {
+        merge_arrays(list, before.and_then(Item::as_array_of_tables), incoming);
+        return;
+    }
+    if let (Some(table), Some(incoming)) = (target.as_table_like_mut(), after.as_table_like()) {
+        merge_tables(table, before.and_then(Item::as_table_like), incoming);
+        return;
+    }
+    match (target.as_value_mut(), after.as_value()) {
+        (Some(current), Some(incoming)) => {
+            if plain(current) != plain(incoming) {
+                let decor = current.decor().clone();
+                *current = incoming.clone();
+                *current.decor_mut() = decor;
+            }
+        }
+        _ => *target = after.clone(),
+    }
+}
+
+/// Applies known settings to the user's document, keeping comments and unknown keys.
+fn merge_tables(target: &mut dyn TableLike, before: Option<&dyn TableLike>, after: &dyn TableLike) {
+    if let Some(before) = before {
+        let removed: Vec<String> = before
+            .iter()
+            .map(|(key, _)| key.to_owned())
+            .filter(|key| !after.contains_key(key))
+            .collect();
+        for key in removed {
+            target.remove(&key);
+        }
+    }
+    for (key, item) in after.iter() {
+        let previous = before.and_then(|table| table.get(key));
+        if let Some(existing) = target.get_mut(key) {
+            merge_item(existing, previous, item);
+        } else {
+            target.insert(key, item.clone());
         }
     }
 }
 
-fn parse_config(text: &str) -> Result<(Config, Table, u32), String> {
+fn parse_config(text: &str) -> Result<(Config, DocumentMut, u32), String> {
+    let raw: DocumentMut = text
+        .parse()
+        .map_err(|error: toml_edit::TomlError| error.to_string())?;
     let mut table: Table = text
         .parse()
         .map_err(|error: toml::de::Error| error.to_string())?;
@@ -88,11 +173,11 @@ fn parse_config(text: &str) -> Result<(Config, Table, u32), String> {
     if version < CURRENT_VERSION {
         migrate(&mut table, version);
     }
-    let config: Config = table
-        .clone()
+    let mut config: Config = table
         .try_into()
         .map_err(|error: toml::de::Error| error.to_string())?;
-    Ok((config, table, version))
+    config.sanitize();
+    Ok((config, raw, version))
 }
 
 impl ConfigStore {
@@ -106,7 +191,8 @@ impl ConfigStore {
             dir: dir.to_path_buf(),
             config: Config::default(),
             local: LocalState::default(),
-            raw: Table::new(),
+            raw: DocumentMut::new(),
+            known: DocumentMut::new(),
             protected: None,
         };
         let config = store.load_config()?;
@@ -129,6 +215,7 @@ impl ConfigStore {
         };
         match parse_config(&text) {
             Ok((config, raw, version)) => {
+                self.known = known_document(&config)?;
                 self.config = config;
                 self.raw = raw;
                 if version > CURRENT_VERSION {
@@ -207,12 +294,14 @@ impl ConfigStore {
         if let Some(reason) = &self.protected {
             return Err(ConfigError::ReadOnly(reason.clone()));
         }
-        let known = Table::try_from(&self.config)
-            .map_err(|error| ConfigError::Serialize(error.to_string()))?;
-        merge(&mut self.raw, known);
-        let text = toml::to_string_pretty(&self.raw)
-            .map_err(|error| ConfigError::Serialize(error.to_string()))?;
-        write_atomic(&self.config_path(), &text)?;
+        let after = known_document(&self.config)?;
+        merge_tables(
+            self.raw.as_table_mut(),
+            Some(self.known.as_table()),
+            after.as_table(),
+        );
+        write_atomic(&self.config_path(), &self.raw.to_string())?;
+        self.known = after;
         let local = toml::to_string_pretty(&self.local)
             .map_err(|error| ConfigError::Serialize(error.to_string()))?;
         write_atomic(&self.dir.join(LOCAL_FILE), &local)
@@ -223,9 +312,18 @@ impl ConfigStore {
     /// # Errors
     /// Returns [`ConfigError::Invalid`] if the file cannot be parsed.
     pub fn reload(&mut self) -> Result<(), ConfigError> {
-        let text = fs::read_to_string(self.config_path())?;
+        let text = match fs::read_to_string(self.config_path()) {
+            Ok(text) => text,
+            Err(error) => {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    self.protected = Some(format!("it cannot be read: {error}"));
+                }
+                return Err(error.into());
+            }
+        };
         match parse_config(&text) {
             Ok((config, raw, version)) => {
+                self.known = known_document(&config)?;
                 self.config = config;
                 self.raw = raw;
                 self.protected = (version > CURRENT_VERSION)

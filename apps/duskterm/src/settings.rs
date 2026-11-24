@@ -254,6 +254,7 @@ impl Render for Settings {
             .top_0()
             .left_0()
             .size_full()
+            .occlude()
             .flex()
             .justify_center()
             .items_center()

@@ -188,33 +188,62 @@ fn default_cwd_is_the_launch_directory() {
     assert!(session.shutdown());
 }
 
-#[test]
-fn dropping_session_hangs_up_child_and_releases_sink() {
-    let recorder = Arc::new(Recorder::default());
-    let config = SpawnConfig {
-        cols: 80,
-        rows: 24,
-        command: Some(CommandSpec::new(
-            "sh",
-            ["-c", "echo ready; exec sleep 30"].map(str::to_owned),
-        )),
-        cwd: None,
-        env: Vec::new(),
-    };
-    let session = PtySession::spawn(config, recorder.clone()).unwrap();
-    assert!(recorder.wait_output("ready"));
-    drop(session);
-    assert!(
-        recorder.wait_exit().is_some(),
-        "child survived the closed PTY"
-    );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Arc::strong_count(&recorder) > 1 && Instant::now() < deadline {
+fn wait_released(recorder: &Arc<Recorder>) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Arc::strong_count(recorder) > 1 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(
-        Arc::strong_count(&recorder),
+        Arc::strong_count(recorder),
         1,
-        "PTY threads still hold the sink"
+        "the session still holds the sink"
     );
+}
+
+fn sh_config(script: &str) -> SpawnConfig {
+    SpawnConfig {
+        cols: 80,
+        rows: 24,
+        command: Some(CommandSpec::new("sh", ["-c".to_owned(), script.to_owned()])),
+        cwd: None,
+        env: Vec::new(),
+    }
+}
+
+#[test]
+fn dropping_session_hangs_up_child_and_releases_sink() {
+    let recorder = Arc::new(Recorder::default());
+    let session =
+        PtySession::spawn(sh_config("echo ready:$$:; exec sleep 30"), recorder.clone()).unwrap();
+    assert!(recorder.wait_output("ready:"));
+    let output = String::from_utf8_lossy(&recorder.output.lock().unwrap()).into_owned();
+    let pid = output.split(':').nth(1).unwrap().to_owned();
+    drop(session);
+    wait_released(&recorder);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let state = format!("/proc/{pid}/stat");
+    let alive = || {
+        std::fs::read_to_string(&state).is_ok_and(|stat| {
+            stat.rsplit(')')
+                .next()
+                .is_some_and(|rest| !rest.trim_start().starts_with('Z'))
+        })
+    };
+    while alive() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!alive(), "child survived the closed session");
+}
+
+#[test]
+fn dropping_session_releases_sink_when_child_ignores_hangup() {
+    let recorder = Arc::new(Recorder::default());
+    let session = PtySession::spawn(
+        sh_config("trap '' HUP; echo ready; sleep 6"),
+        recorder.clone(),
+    )
+    .unwrap();
+    assert!(recorder.wait_output("ready"));
+    drop(session);
+    wait_released(&recorder);
 }

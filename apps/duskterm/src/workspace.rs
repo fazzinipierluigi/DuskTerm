@@ -23,7 +23,8 @@ use gpui::{
 };
 use notify::{RecursiveMode, Watcher};
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -96,8 +97,21 @@ pub struct Workspace {
     overlay: Option<(Entity<Palette>, Subscription)>,
     /// `None` when a one-off command runs, so it never replaces the saved session.
     session_path: Option<PathBuf>,
+    /// Held for the process lifetime. Only its owner restores and saves the session.
+    _session_lock: Option<File>,
     save_task: Option<Task<()>>,
     welcome: bool,
+}
+
+fn acquire_session_lock(dir: &Path) -> Option<File> {
+    let file = File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join("session.lock"))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
 }
 
 fn protected_message(reason: &str) -> String {
@@ -150,7 +164,12 @@ impl Workspace {
                 (None, false)
             }
         };
-        let session_path = (!command_mode && store.is_some()).then(|| dir.join(SESSION_FILE));
+        let session_lock = if command_mode || store.is_none() {
+            None
+        } else {
+            acquire_session_lock(&dir)
+        };
+        let session_path = session_lock.is_some().then(|| dir.join(SESSION_FILE));
         let config = store
             .as_ref()
             .map_or_else(Config::default, |store| store.config().clone());
@@ -176,6 +195,7 @@ impl Workspace {
             divider: None,
             overlay: None,
             session_path,
+            _session_lock: session_lock,
             save_task: None,
             welcome,
         };
