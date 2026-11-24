@@ -3,5 +3,8 @@
 mod client;
 mod known_hosts;
 
-pub use client::{SshAuth, SshConfig, SshError, SshSession, SshTarget, probe_host_key};
+pub use client::{
+    SshAuth, SshConfig, SshConnection, SshError, SshSession, SshStream, SshTarget, open_subsystem,
+    probe_host_key,
+};
 pub use known_hosts::{HostKeyStatus, KnownHosts};

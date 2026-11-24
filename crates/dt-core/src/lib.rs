@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod commands;
 mod default_hotkeys;
+pub mod files;
 pub mod hotkeys;
 pub mod input;
 pub mod mouse;

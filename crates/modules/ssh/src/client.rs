@@ -140,10 +140,10 @@ async fn authenticate(
     }
 }
 
-async fn establish(
+async fn authenticated(
     config: &SshConfig,
     expected: Option<String>,
-) -> Result<(Handle<Client>, russh::Channel<client::Msg>), SshError> {
+) -> Result<Handle<Client>, SshError> {
     let rejection = Arc::new(Mutex::new(None));
     let handler = Client {
         expected,
@@ -159,6 +159,14 @@ async fn establish(
         }
     };
     authenticate(&mut handle, &config.target.user, &config.auth).await?;
+    Ok(handle)
+}
+
+async fn establish(
+    config: &SshConfig,
+    expected: Option<String>,
+) -> Result<(Handle<Client>, russh::Channel<client::Msg>), SshError> {
+    let handle = authenticated(config, expected).await?;
     let connect = |error: russh::Error| SshError::Connect(error.to_string());
     let channel = handle.channel_open_session().await.map_err(connect)?;
     channel
@@ -209,6 +217,41 @@ async fn pump(
     }
     let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
     sink.exited(code);
+}
+
+/// Keeps an authenticated connection open.
+pub struct SshConnection {
+    _handle: Handle<Client>,
+}
+
+/// A byte stream over an SSH channel.
+pub type SshStream = russh::ChannelStream<client::Msg>;
+
+/// Opens a subsystem such as `sftp`, after the same host key and credential checks as a shell.
+///
+/// # Errors
+/// Returns [`SshError`] for an untrusted key, failed authentication or a refused subsystem.
+pub async fn open_subsystem(
+    config: &SshConfig,
+    known: &KnownHosts,
+    name: &str,
+) -> Result<(SshConnection, SshStream), SshError> {
+    let expected = known
+        .fingerprint(&config.target.host, config.target.port)
+        .map(str::to_owned);
+    let opened = async {
+        let handle = authenticated(config, expected).await?;
+        let connect = |error: russh::Error| SshError::Connect(error.to_string());
+        let channel = handle.channel_open_session().await.map_err(connect)?;
+        channel
+            .request_subsystem(true, name)
+            .await
+            .map_err(connect)?;
+        Ok::<_, SshError>((SshConnection { _handle: handle }, channel.into_stream()))
+    };
+    tokio::time::timeout(CONNECT_TIMEOUT, opened)
+        .await
+        .map_err(|_| SshError::Timeout)?
 }
 
 /// Reads a server's key fingerprint. No credentials are sent. Blocks, so call it off the UI thread.

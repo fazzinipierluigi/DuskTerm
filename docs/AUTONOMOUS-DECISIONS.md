@@ -68,4 +68,5 @@ Format: decision, reason, alternative, cost to reverse.
 | Use `serial2` (BSD-2-Clause or Apache-2.0) instead of `serialport` | `serialport` is MPL-2.0, and widening the license policy is the owner's call | Allow MPL-2.0 | Low |
 | Telnet and serial protocol cores exist but are not yet selectable as profiles | Pending wiring in the connection UI. **Known gap** | Wire them now | Low |
 | ZMODEM has framing, CRC, escaping and safe file names, but no complete `rz`/`sz` transfer yet | The transfer state machine is a separate piece of work. **Known gap** | Finish it in Phase 4 | Medium |
+| SFTP has a tested client (list, upload, download) but no file browser tab yet. Downloads never overwrite and unsafe remote names are refused | The browser UI is a separate piece of work. **Known gap** | Build the tab now | Medium |
 | A vault file with unacceptable key-derivation settings is rejected before any work | A damaged or hostile file cannot exhaust memory | Trust the header | Low |

@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dt-core.workspace = true
 thiserror.workspace = true
 
 [lints]

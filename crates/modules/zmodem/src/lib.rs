@@ -1,5 +1,6 @@
 //! `DuskTerm` zmodem module: protocol framing and file name safety.
 
+pub use dt_core::files::safe_file_name;
 use thiserror::Error;
 
 const ZPAD: u8 = b'*';
@@ -226,16 +227,4 @@ pub fn detect_start(bytes: &[u8]) -> Option<usize> {
     bytes
         .windows(4)
         .position(|window| window == [ZPAD, ZPAD, ZDLE, ZHEX])
-}
-
-/// Reduces a name sent by the remote side to a safe base name.
-#[must_use]
-pub fn safe_file_name(name: &str) -> Option<&str> {
-    if name.ends_with(['/', '\\']) {
-        return None;
-    }
-    let base = name.rsplit(['/', '\\']).next()?;
-    let valid =
-        !base.is_empty() && base != "." && base != ".." && !base.chars().any(char::is_control);
-    valid.then_some(base)
 }
