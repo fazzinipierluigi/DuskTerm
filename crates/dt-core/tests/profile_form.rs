@@ -1,0 +1,178 @@
+//! Creating, editing, duplicating and deleting profiles from the settings form.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use dt_config::{Config, LoginScript, ProfileConfig, SshProfile};
+use dt_core::profile_form::{
+    FieldId, FormError, ProfileForm, ProfileKind, delete, describe, duplicate, fields, save,
+};
+
+fn ssh_form(name: &str) -> ProfileForm {
+    let mut form = ProfileForm::new(ProfileKind::Ssh);
+    form.set(FieldId::Name, name);
+    form.set(FieldId::Host, "example.org");
+    form.set(FieldId::User, "admin");
+    form
+}
+
+#[test]
+fn every_kind_starts_with_name_and_group() {
+    for kind in [
+        ProfileKind::Local,
+        ProfileKind::Ssh,
+        ProfileKind::Telnet,
+        ProfileKind::Serial,
+    ] {
+        let ids: Vec<FieldId> = fields(kind).iter().map(|field| field.id).collect();
+        assert_eq!(&ids[..2], &[FieldId::Name, FieldId::Group], "{kind:?}");
+    }
+    let ssh: Vec<FieldId> = fields(ProfileKind::Ssh).iter().map(|f| f.id).collect();
+    assert_eq!(
+        ssh,
+        [
+            FieldId::Name,
+            FieldId::Group,
+            FieldId::Host,
+            FieldId::Port,
+            FieldId::User,
+            FieldId::KeyFile
+        ]
+    );
+}
+
+#[test]
+fn new_ssh_profile_gets_defaults_and_a_unique_id() {
+    let mut config = Config::default();
+    let form = ssh_form("Server");
+    let first = form.build(&config).unwrap();
+    assert_eq!(first.name, "Server");
+    let ssh = first.ssh.clone().unwrap();
+    assert_eq!(
+        (ssh.host.as_str(), ssh.port, ssh.user.as_str()),
+        ("example.org", 22, "admin")
+    );
+    assert_eq!(ssh.key_file, None);
+    save(&mut config, first.clone());
+    let second = ssh_form("Server").build(&config).unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!(describe(&first), "admin@example.org");
+}
+
+#[test]
+fn validation_names_the_missing_field() {
+    let config = Config::default();
+    let mut form = ssh_form("");
+    assert_eq!(form.build(&config), Err(FormError::MissingName));
+    form.set(FieldId::Name, "Server");
+    form.set(FieldId::Host, "  ");
+    assert_eq!(form.build(&config), Err(FormError::MissingHost));
+    form.set(FieldId::Host, "example.org");
+    form.set(FieldId::User, "");
+    assert_eq!(form.build(&config), Err(FormError::MissingUser));
+    form.set(FieldId::User, "admin");
+    for bad in ["0", "65536", "ssh"] {
+        form.set(FieldId::Port, bad);
+        assert_eq!(form.build(&config), Err(FormError::BadPort), "{bad}");
+    }
+    let mut serial = ProfileForm::new(ProfileKind::Serial);
+    serial.set(FieldId::Name, "Board");
+    assert_eq!(serial.build(&config), Err(FormError::MissingSerialPort));
+    serial.set(FieldId::SerialPort, "/dev/ttyUSB0");
+    serial.set(FieldId::Baud, "fast");
+    assert_eq!(serial.build(&config), Err(FormError::BadBaud));
+    let mut local = ProfileForm::new(ProfileKind::Local);
+    local.set(FieldId::Name, "Shell");
+    assert_eq!(local.build(&config), Err(FormError::MissingCommand));
+}
+
+#[test]
+fn editing_keeps_what_the_form_does_not_show() {
+    let mut config = Config::default();
+    let original = ProfileConfig {
+        id: "tabby:abc".to_owned(),
+        name: "Old".to_owned(),
+        color: Some("#ff0000".to_owned()),
+        ssh: Some(SshProfile {
+            host: "old.example".to_owned(),
+            port: 2222,
+            user: "root".to_owned(),
+            key_file: Some("~/.ssh/id_ed25519".to_owned()),
+            login_scripts: vec![LoginScript {
+                expect: "$".to_owned(),
+                send: "uptime\n".to_owned(),
+                ..LoginScript::default()
+            }],
+        }),
+        ..ProfileConfig::default()
+    };
+    save(&mut config, original.clone());
+    let mut form = ProfileForm::edit(&original);
+    assert_eq!(form.kind(), ProfileKind::Ssh);
+    assert_eq!(form.value(FieldId::Port), "2222");
+    assert_eq!(form.value(FieldId::KeyFile), "~/.ssh/id_ed25519");
+    form.set(FieldId::Name, "New");
+    form.set(FieldId::KeyFile, "");
+    let edited = form.build(&config).unwrap();
+    save(&mut config, edited);
+    assert_eq!(config.profiles.len(), 1);
+    let saved = &config.profiles[0];
+    assert_eq!(
+        (saved.id.as_str(), saved.name.as_str()),
+        ("tabby:abc", "New")
+    );
+    assert_eq!(saved.color.as_deref(), Some("#ff0000"));
+    let ssh = saved.ssh.as_ref().unwrap();
+    assert_eq!(ssh.key_file, None);
+    assert_eq!(ssh.login_scripts.len(), 1);
+}
+
+#[test]
+fn changing_the_kind_replaces_the_connection() {
+    let config = Config::default();
+    let mut form = ssh_form("Router");
+    form.set_kind(ProfileKind::Telnet);
+    form.set(FieldId::Port, "");
+    let profile = form.build(&config).unwrap();
+    assert!(profile.ssh.is_none());
+    let telnet = profile.telnet.clone().unwrap();
+    assert_eq!((telnet.host.as_str(), telnet.port), ("example.org", 23));
+    assert_eq!(describe(&profile), "telnet example.org:23");
+}
+
+#[test]
+fn local_and_serial_profiles_round_trip() {
+    let config = Config::default();
+    let mut local = ProfileForm::new(ProfileKind::Local);
+    local.set(FieldId::Name, "Fish");
+    local.set(FieldId::Command, "/usr/bin/fish");
+    local.set(FieldId::Args, "-l  --private");
+    local.set(FieldId::Cwd, "/tmp");
+    let built = local.build(&config).unwrap();
+    assert_eq!(built.args, ["-l", "--private"]);
+    assert_eq!(built.cwd.as_deref(), Some("/tmp"));
+    assert_eq!(
+        ProfileForm::edit(&built).value(FieldId::Args),
+        "-l --private"
+    );
+    let mut serial = ProfileForm::new(ProfileKind::Serial);
+    serial.set(FieldId::Name, "Board");
+    serial.set(FieldId::SerialPort, "/dev/ttyUSB0");
+    let board = serial.build(&config).unwrap();
+    assert_eq!(board.serial.as_ref().unwrap().baud, 9600);
+    assert_eq!(describe(&board), "serial /dev/ttyUSB0 9600");
+}
+
+#[test]
+fn duplicate_and_delete() {
+    let mut config = Config::default();
+    let profile = ssh_form("Server").build(&config).unwrap();
+    let id = profile.id.clone();
+    save(&mut config, profile);
+    let copy = duplicate(&mut config, &id).unwrap();
+    assert_eq!(config.profiles.len(), 2);
+    assert_ne!(copy, id);
+    assert_eq!(config.profiles[1].name, "Server (copy)");
+    assert!(delete(&mut config, &id));
+    assert!(!delete(&mut config, &id));
+    assert_eq!(config.profiles.len(), 1);
+    assert_eq!(duplicate(&mut config, "missing"), None);
+}
