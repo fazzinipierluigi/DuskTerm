@@ -1798,6 +1798,9 @@ dependencies = [
 [[package]]
 name = "dt-mod-auto-sudo"
 version = "0.0.0"
+dependencies = [
+ "regex",
+]
 
 [[package]]
 name = "dt-mod-background"
