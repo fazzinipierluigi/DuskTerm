@@ -1,0 +1,146 @@
+//! Split tree behavior.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::float_cmp,
+    clippy::assert_is_empty
+)]
+
+use dt_ui::split::{Direction, Rect, SplitTree};
+
+fn rect(tree: &SplitTree<u32>, id: u64) -> Rect {
+    tree.layout()
+        .into_iter()
+        .find(|(pane, _)| *pane == id)
+        .unwrap()
+        .1
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.001
+}
+
+#[test]
+fn split_nests_without_limit() {
+    let mut tree = SplitTree::new(0);
+    for n in 1..=40 {
+        let target = tree.focused().unwrap();
+        let direction = if n % 2 == 0 {
+            Direction::Down
+        } else {
+            Direction::Right
+        };
+        tree.split(target, direction, n).unwrap();
+    }
+    assert_eq!(tree.len(), 41);
+    let area: f32 = tree.layout().iter().map(|(_, r)| r.w * r.h).sum();
+    assert!(near(area, 1.0), "{area}");
+}
+
+#[test]
+fn split_left_goes_before_target() {
+    let mut tree = SplitTree::new(1);
+    let first = tree.focused().unwrap();
+    let left = tree.split(first, Direction::Left, 2).unwrap();
+    assert!(rect(&tree, left).x < rect(&tree, first).x);
+    assert_eq!(tree.focused(), Some(left));
+}
+
+#[test]
+fn same_axis_split_adds_sibling() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    let c = tree.split(b, Direction::Right, 3).unwrap();
+    assert!(near(rect(&tree, a).w, 0.5));
+    assert!(near(rect(&tree, b).w, 0.25));
+    assert!(near(rect(&tree, c).w, 0.25));
+}
+
+#[test]
+fn close_collapses_parent() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    let c = tree.split(b, Direction::Down, 3).unwrap();
+    assert_eq!(tree.close(c), Some(3));
+    assert_eq!(tree.len(), 2);
+    assert!(near(rect(&tree, b).h, 1.0));
+    assert_eq!(tree.focused(), Some(b));
+}
+
+#[test]
+fn close_unknown_pane_changes_nothing() {
+    let mut tree = SplitTree::new(1);
+    assert_eq!(tree.close(999), None);
+    assert_eq!(tree.len(), 1);
+}
+
+#[test]
+fn close_last_returns_empty() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    assert_eq!(tree.close(a), Some(1));
+    assert!(tree.is_empty());
+    assert_eq!(tree.focused(), None);
+    assert!(tree.layout().is_empty());
+}
+
+#[test]
+fn directional_focus() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    let c = tree.split(b, Direction::Down, 3).unwrap();
+    assert!(tree.focus_direction(Direction::Up));
+    assert_eq!(tree.focused(), Some(b));
+    assert!(tree.focus_direction(Direction::Left));
+    assert_eq!(tree.focused(), Some(a));
+    assert!(!tree.focus_direction(Direction::Left));
+    assert_eq!(tree.focused(), Some(a));
+    tree.focus(c);
+    assert!(tree.focus_direction(Direction::Left));
+    assert_eq!(tree.focused(), Some(a));
+}
+
+#[test]
+fn focus_cycles_in_order() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    tree.focus_next();
+    assert_eq!(tree.focused(), Some(a));
+    tree.focus_previous();
+    assert_eq!(tree.focused(), Some(b));
+}
+
+#[test]
+fn resize_clamps() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    assert!(tree.resize(a, Direction::Right, 0.1));
+    assert!(near(rect(&tree, a).w, 0.6));
+    assert!(near(rect(&tree, b).w, 0.4));
+    tree.resize(a, Direction::Right, 5.0);
+    assert!(rect(&tree, b).w >= 0.049);
+    assert!(near(rect(&tree, a).w + rect(&tree, b).w, 1.0));
+    assert!(!tree.resize(a, Direction::Down, 0.1));
+}
+
+#[test]
+fn maximize_toggle() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    tree.toggle_maximize();
+    assert_eq!(tree.maximized(), Some(b));
+    assert_eq!(tree.visible_layout().len(), 1);
+    assert!(near(tree.visible_layout()[0].1.w, 1.0));
+    tree.toggle_maximize();
+    assert_eq!(tree.maximized(), None);
+    tree.toggle_maximize();
+    tree.close(b);
+    assert_eq!(tree.maximized(), None);
+    assert_eq!(tree.visible_layout().len(), 1);
+}

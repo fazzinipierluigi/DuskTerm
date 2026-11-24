@@ -1550,6 +1550,11 @@ dependencies = [
 [[package]]
 name = "dt-ui"
 version = "0.0.0"
+dependencies = [
+ "dt-config",
+ "serde",
+ "toml 0.9.12+spec-1.1.0",
+]
 
 [[package]]
 name = "dtor"

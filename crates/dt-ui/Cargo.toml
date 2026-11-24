@@ -1,11 +1,16 @@
 [package]
 name = "dt-ui"
-description = "UI components: tab bar, split tree, settings, palette and dialogs."
+description = "UI models: tabs, split tree, session snapshot and fuzzy search."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+
+[dependencies]
+dt-config = { path = "../dt-config" }
+serde.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,587 @@
+//! Nested split layout.
+
+use crate::session::{LayoutNode, PaneState};
+use serde::{Deserialize, Serialize};
+
+/// Stable pane identifier.
+pub type PaneId = u64;
+
+const MIN_RATIO: f32 = 0.05;
+const EDGE_EPSILON: f32 = 0.0005;
+
+/// Layout axis. `Horizontal` places children side by side.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+/// Direction of a split, focus move or resize.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Direction {
+    const fn axis(self) -> Axis {
+        match self {
+            Self::Left | Self::Right => Axis::Horizontal,
+            Self::Up | Self::Down => Axis::Vertical,
+        }
+    }
+
+    const fn is_before(self) -> bool {
+        matches!(self, Self::Left | Self::Up)
+    }
+}
+
+/// A normalized rectangle inside the tab area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    const FULL: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    };
+}
+
+/// A layout node.
+#[derive(Clone, Debug)]
+pub enum Node<T> {
+    Leaf {
+        id: PaneId,
+        value: T,
+    },
+    Split {
+        axis: Axis,
+        ratios: Vec<f32>,
+        children: Vec<Self>,
+    },
+}
+
+impl<T> Node<T> {
+    fn contains(&self, target: PaneId) -> bool {
+        match self {
+            Self::Leaf { id, .. } => *id == target,
+            Self::Split { children, .. } => children.iter().any(|child| child.contains(target)),
+        }
+    }
+
+    fn collect(&self, area: Rect, out: &mut Vec<(PaneId, Rect)>) {
+        match self {
+            Self::Leaf { id, .. } => out.push((*id, area)),
+            Self::Split {
+                axis,
+                ratios,
+                children,
+            } => {
+                let mut offset = 0.0;
+                for (child, ratio) in children.iter().zip(ratios) {
+                    let part = match axis {
+                        Axis::Horizontal => Rect {
+                            x: area.x + offset * area.w,
+                            w: area.w * ratio,
+                            ..area
+                        },
+                        Axis::Vertical => Rect {
+                            y: area.y + offset * area.h,
+                            h: area.h * ratio,
+                            ..area
+                        },
+                    };
+                    child.collect(part, out);
+                    offset += ratio;
+                }
+            }
+        }
+    }
+
+    fn find(&self, target: PaneId) -> Option<&T> {
+        match self {
+            Self::Leaf { id, value } => (*id == target).then_some(value),
+            Self::Split { children, .. } => children.iter().find_map(|child| child.find(target)),
+        }
+    }
+
+    fn find_mut(&mut self, target: PaneId) -> Option<&mut T> {
+        match self {
+            Self::Leaf { id, value } => (*id == target).then_some(value),
+            Self::Split { children, .. } => {
+                children.iter_mut().find_map(|child| child.find_mut(target))
+            }
+        }
+    }
+}
+
+fn insert<T>(
+    node: &mut Node<T>,
+    target: PaneId,
+    axis: Axis,
+    before: bool,
+    leaf: &mut Option<Node<T>>,
+) -> bool {
+    match node {
+        Node::Leaf { id, .. } => {
+            if *id != target {
+                return false;
+            }
+            let Some(new) = leaf.take() else { return false };
+            let old = std::mem::replace(
+                node,
+                Node::Split {
+                    axis,
+                    ratios: vec![0.5, 0.5],
+                    children: Vec::new(),
+                },
+            );
+            if let Node::Split { children, .. } = node {
+                if before {
+                    children.extend([new, old]);
+                } else {
+                    children.extend([old, new]);
+                }
+            }
+            true
+        }
+        Node::Split {
+            axis: own,
+            ratios,
+            children,
+        } => {
+            let Some(index) = children.iter().position(|child| child.contains(target)) else {
+                return false;
+            };
+            if *own == axis && matches!(children[index], Node::Leaf { .. }) {
+                let Some(new) = leaf.take() else { return false };
+                let half = ratios[index] / 2.0;
+                ratios[index] = half;
+                let at = if before { index } else { index + 1 };
+                ratios.insert(at, half);
+                children.insert(at, new);
+                true
+            } else {
+                insert(&mut children[index], target, axis, before, leaf)
+            }
+        }
+    }
+}
+
+fn remove<T>(node: Node<T>, target: PaneId) -> (Option<Node<T>>, Option<T>) {
+    match node {
+        Node::Leaf { id, value } if id == target => (None, Some(value)),
+        leaf @ Node::Leaf { .. } => (Some(leaf), None),
+        Node::Split {
+            axis,
+            mut ratios,
+            mut children,
+        } => {
+            let Some(index) = children.iter().position(|child| child.contains(target)) else {
+                return (
+                    Some(Node::Split {
+                        axis,
+                        ratios,
+                        children,
+                    }),
+                    None,
+                );
+            };
+            let child = children.remove(index);
+            let ratio = ratios.remove(index);
+            let (kept, value) = remove(child, target);
+            if let Some(kept) = kept {
+                children.insert(index, kept);
+                ratios.insert(index, ratio);
+            } else if let Some(neighbor) =
+                ratios.get_mut(index.min(children.len().saturating_sub(1)))
+            {
+                *neighbor += ratio;
+            }
+            if children.len() == 1 {
+                (children.pop(), value)
+            } else {
+                (
+                    Some(Node::Split {
+                        axis,
+                        ratios,
+                        children,
+                    }),
+                    value,
+                )
+            }
+        }
+    }
+}
+
+enum Resize {
+    NotFound,
+    Pending,
+    Done(bool),
+}
+
+fn resize_node<T>(node: &mut Node<T>, target: PaneId, direction: Direction, delta: f32) -> Resize {
+    match node {
+        Node::Leaf { id, .. } => {
+            if *id == target {
+                Resize::Pending
+            } else {
+                Resize::NotFound
+            }
+        }
+        Node::Split {
+            axis,
+            ratios,
+            children,
+        } => {
+            for index in 0..children.len() {
+                match resize_node(&mut children[index], target, direction, delta) {
+                    Resize::NotFound => {}
+                    Resize::Done(changed) => return Resize::Done(changed),
+                    Resize::Pending => {
+                        if *axis != direction.axis() {
+                            return Resize::Pending;
+                        }
+                        let neighbor = if direction.is_before() {
+                            index.checked_sub(1)
+                        } else {
+                            Some(index + 1)
+                        };
+                        let Some(neighbor) = neighbor.filter(|&other| other < ratios.len()) else {
+                            return Resize::Pending;
+                        };
+                        let amount = delta
+                            .min(ratios[neighbor] - MIN_RATIO)
+                            .max(MIN_RATIO - ratios[index]);
+                        ratios[index] += amount;
+                        ratios[neighbor] -= amount;
+                        return Resize::Done(amount.abs() > f32::EPSILON);
+                    }
+                }
+            }
+            Resize::NotFound
+        }
+    }
+}
+
+#[allow(clippy::cast_precision_loss, reason = "split child counts are small")]
+fn clean_ratios(ratios: &[f32], count: usize) -> Vec<f32> {
+    let valid =
+        ratios.len() == count && ratios.iter().all(|ratio| ratio.is_finite() && *ratio > 0.0);
+    if !valid {
+        return vec![1.0 / count as f32; count];
+    }
+    let total: f32 = ratios.iter().sum();
+    ratios.iter().map(|ratio| ratio / total).collect()
+}
+
+/// A tree of panes with one focused pane.
+#[derive(Clone, Debug)]
+pub struct SplitTree<T> {
+    root: Option<Node<T>>,
+    focused: Option<PaneId>,
+    maximized: Option<PaneId>,
+    next_id: PaneId,
+}
+
+impl<T> SplitTree<T> {
+    /// Creates a tree with one focused pane.
+    pub fn new(value: T) -> Self {
+        Self {
+            root: Some(Node::Leaf { id: 1, value }),
+            focused: Some(1),
+            maximized: None,
+            next_id: 2,
+        }
+    }
+
+    #[must_use]
+    pub const fn root(&self) -> Option<&Node<T>> {
+        self.root.as_ref()
+    }
+
+    #[must_use]
+    pub const fn focused(&self) -> Option<PaneId> {
+        self.focused
+    }
+
+    #[must_use]
+    pub const fn maximized(&self) -> Option<PaneId> {
+        self.maximized
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.root.is_none()
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ids().len()
+    }
+
+    /// Pane ids in layout order.
+    #[must_use]
+    pub fn ids(&self) -> Vec<PaneId> {
+        self.layout().into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Position of the focused pane in layout order.
+    #[must_use]
+    pub fn focused_index(&self) -> usize {
+        self.focused
+            .and_then(|focused| self.ids().iter().position(|id| *id == focused))
+            .unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn get(&self, id: PaneId) -> Option<&T> {
+        self.root.as_ref()?.find(id)
+    }
+
+    pub fn get_mut(&mut self, id: PaneId) -> Option<&mut T> {
+        self.root.as_mut()?.find_mut(id)
+    }
+
+    /// Rectangles of all panes.
+    #[must_use]
+    pub fn layout(&self) -> Vec<(PaneId, Rect)> {
+        let mut out = Vec::new();
+        if let Some(root) = &self.root {
+            root.collect(Rect::FULL, &mut out);
+        }
+        out
+    }
+
+    /// Rectangles to draw, honoring a maximized pane.
+    #[must_use]
+    pub fn visible_layout(&self) -> Vec<(PaneId, Rect)> {
+        match self.maximized {
+            Some(id) => vec![(id, Rect::FULL)],
+            None => self.layout(),
+        }
+    }
+
+    /// Splits `target`, focusing the new pane.
+    pub fn split(&mut self, target: PaneId, direction: Direction, value: T) -> Option<PaneId> {
+        let id = self.next_id;
+        let mut leaf = Some(Node::Leaf { id, value });
+        if !insert(
+            self.root.as_mut()?,
+            target,
+            direction.axis(),
+            direction.is_before(),
+            &mut leaf,
+        ) {
+            return None;
+        }
+        self.next_id += 1;
+        self.focused = Some(id);
+        self.maximized = None;
+        Some(id)
+    }
+
+    /// Closes a pane and moves focus to its neighbor when needed.
+    pub fn close(&mut self, id: PaneId) -> Option<T> {
+        let order = self.ids();
+        let position = order.iter().position(|pane| *pane == id)?;
+        let (root, value) = remove(self.root.take()?, id);
+        self.root = root;
+        if self.maximized == Some(id) {
+            self.maximized = None;
+        }
+        if self.focused == Some(id) {
+            let neighbor = position.checked_sub(1).or(Some(position + 1));
+            self.focused = neighbor.and_then(|index| order.get(index)).copied();
+        }
+        value
+    }
+
+    /// Focuses a pane if it exists.
+    pub fn focus(&mut self, id: PaneId) -> bool {
+        if self.get(id).is_none() {
+            return false;
+        }
+        self.focused = Some(id);
+        if self.maximized.is_some() {
+            self.maximized = Some(id);
+        }
+        true
+    }
+
+    fn focus_offset(&mut self, forward: bool) {
+        let order = self.ids();
+        if order.is_empty() {
+            return;
+        }
+        let index = self.focused_index();
+        let target = if forward {
+            (index + 1) % order.len()
+        } else {
+            (index + order.len() - 1) % order.len()
+        };
+        self.focus(order[target]);
+    }
+
+    pub fn focus_next(&mut self) {
+        self.focus_offset(true);
+    }
+
+    pub fn focus_previous(&mut self) {
+        self.focus_offset(false);
+    }
+
+    /// Moves focus to the adjacent pane in a direction.
+    pub fn focus_direction(&mut self, direction: Direction) -> bool {
+        let layout = self.layout();
+        let Some(from) = self
+            .focused
+            .and_then(|id| layout.iter().find(|(pane, _)| *pane == id))
+            .map(|(_, r)| *r)
+        else {
+            return false;
+        };
+        let measure = |rect: &Rect| -> Option<(f32, f32)> {
+            let (gap, overlap) = match direction {
+                Direction::Left => (
+                    from.x - (rect.x + rect.w),
+                    span(from.y, from.h, rect.y, rect.h),
+                ),
+                Direction::Right => (
+                    rect.x - (from.x + from.w),
+                    span(from.y, from.h, rect.y, rect.h),
+                ),
+                Direction::Up => (
+                    from.y - (rect.y + rect.h),
+                    span(from.x, from.w, rect.x, rect.w),
+                ),
+                Direction::Down => (
+                    rect.y - (from.y + from.h),
+                    span(from.x, from.w, rect.x, rect.w),
+                ),
+            };
+            (gap >= -EDGE_EPSILON && overlap > EDGE_EPSILON).then_some((gap, overlap))
+        };
+        let mut best: Option<(PaneId, f32, f32)> = None;
+        for (id, rect) in &layout {
+            if Some(*id) == self.focused {
+                continue;
+            }
+            if let Some((gap, overlap)) = measure(rect) {
+                let better = best.is_none_or(|(_, best_gap, best_overlap)| {
+                    gap < best_gap - EDGE_EPSILON
+                        || ((gap - best_gap).abs() <= EDGE_EPSILON && overlap > best_overlap)
+                });
+                if better {
+                    best = Some((*id, gap, overlap));
+                }
+            }
+        }
+        best.is_some_and(|(id, _, _)| self.focus(id))
+    }
+
+    /// Moves the pane edge in `direction` by `delta`. Returns whether the layout changed.
+    pub fn resize(&mut self, id: PaneId, direction: Direction, delta: f32) -> bool {
+        self.root.as_mut().is_some_and(|root| {
+            matches!(resize_node(root, id, direction, delta), Resize::Done(true))
+        })
+    }
+
+    /// Maximizes the focused pane, or restores the layout.
+    pub fn toggle_maximize(&mut self) {
+        self.maximized = if self.maximized.is_some() {
+            None
+        } else {
+            self.focused
+        };
+    }
+
+    /// Exports the layout for session storage.
+    pub fn to_layout(&self, mut state: impl FnMut(&T) -> PaneState) -> Option<LayoutNode> {
+        fn export<T>(node: &Node<T>, state: &mut impl FnMut(&T) -> PaneState) -> LayoutNode {
+            match node {
+                Node::Leaf { value, .. } => LayoutNode::Pane { pane: state(value) },
+                Node::Split {
+                    axis,
+                    ratios,
+                    children,
+                } => LayoutNode::Split {
+                    axis: *axis,
+                    ratios: ratios.clone(),
+                    children: children.iter().map(|child| export(child, state)).collect(),
+                },
+            }
+        }
+        self.root.as_ref().map(|root| export(root, &mut state))
+    }
+
+    /// Rebuilds a tree from a stored layout. Returns `None` for an invalid layout.
+    pub fn from_layout(
+        layout: &LayoutNode,
+        focused: usize,
+        mut value: impl FnMut(&PaneState) -> T,
+    ) -> Option<Self> {
+        fn build<T>(
+            node: &LayoutNode,
+            next: &mut PaneId,
+            value: &mut impl FnMut(&PaneState) -> T,
+        ) -> Option<Node<T>> {
+            match node {
+                LayoutNode::Pane { pane } => {
+                    let id = *next;
+                    *next += 1;
+                    Some(Node::Leaf {
+                        id,
+                        value: value(pane),
+                    })
+                }
+                LayoutNode::Split {
+                    axis,
+                    ratios,
+                    children,
+                } => {
+                    if children.len() < 2 {
+                        return None;
+                    }
+                    let built: Option<Vec<_>> = children
+                        .iter()
+                        .map(|child| build(child, next, value))
+                        .collect();
+                    Some(Node::Split {
+                        axis: *axis,
+                        ratios: clean_ratios(ratios, children.len()),
+                        children: built?,
+                    })
+                }
+            }
+        }
+        if !layout.is_valid() {
+            return None;
+        }
+        let mut next = 1;
+        let root = build(layout, &mut next, &mut value)?;
+        let mut tree = Self {
+            root: Some(root),
+            focused: None,
+            maximized: None,
+            next_id: next,
+        };
+        let order = tree.ids();
+        tree.focused = order.get(focused).or_else(|| order.first()).copied();
+        Some(tree)
+    }
+}
+
+fn span(a: f32, a_len: f32, b: f32, b_len: f32) -> f32 {
+    (a + a_len).min(b + b_len) - a.max(b)
+}

@@ -15,4 +15,4 @@ pub use schema::{
     Appearance, Bell, Config, CursorStyle, General, GroupConfig, LocalState, ProfileConfig,
     RightClick, TabsLocation, TerminalSettings,
 };
-pub use store::{ConfigError, ConfigStore, LoadReport, LoadStatus};
+pub use store::{ConfigError, ConfigStore, LoadReport, LoadStatus, write_atomic};

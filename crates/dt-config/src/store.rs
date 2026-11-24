@@ -50,7 +50,11 @@ pub struct ConfigStore {
     protected: Option<String>,
 }
 
-fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
+/// Writes a file through a synced temporary file and a rename.
+///
+/// # Errors
+/// Returns an error if any file operation fails.
+pub fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
     let temp = path.with_extension(format!("tmp{}", std::process::id()));
     let result = (|| {
         let mut file = fs::File::create(&temp)?;
