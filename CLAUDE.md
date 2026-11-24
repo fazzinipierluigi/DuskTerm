@@ -1,14 +1,15 @@
 # DuskTerm project rules
 
 - Code, identifiers, commits and technical docs are in English. Talk to the owner in Italian.
-- Current state: Phases 2 to 6 implemented on `develop` during autonomous work, pending owner review. SSH is a non-default cargo feature until the owner decides on the 30 MB binary budget. Gist transport and AI providers are not implemented. Autonomous choices: `docs/AUTONOMOUS-DECISIONS.md`. Phase 0 design and owner decisions: `docs/superpowers/specs/2026-11-21-phase-0-design.md`.
+- Current state: Phases 2 to 6 implemented on `develop` during autonomous work, pending owner review. Owner review of 2026-11-24 is recorded in `docs/AUTONOMOUS-DECISIONS.md` under "Owner decisions". Gist transport and AI providers are not implemented yet. Autonomous choices: `docs/AUTONOMOUS-DECISIONS.md`. Phase 0 design and owner decisions: `docs/superpowers/specs/2026-11-21-phase-0-design.md`.
 - Priority: a working, fluid product first, written efficiently. Full memory optimization comes after.
 - The project is DuskTerm and its raccoon mascot is named Dusk.
 - License: MIT. Never copy or translate kitty or iTerm2 code (GPL).
 - Work on `develop`. `main` receives only stable merges. Release tags are exactly `X.Y.Z`, with no `v`.
 - No remote or push until the owner creates the official public repository. History must contain no secrets or personal data.
 - Ask before: irreversible on-disk formats, product dependencies over 1 MB or with their own runtime, budget changes.
-- Budgets: idle **private memory** target ≤ 35 MB (the owner accepts raising it if needed), per-tab ≤ 6 MB, disabled module ~0, cold start ≤ 150 ms, latency ≤ 8 ms, idle CPU ~0%, 500 MB `cat` within 1.5× Alacritty, binary ≤ 30 MB.
+- Budgets: idle **private memory** target ≤ 35 MB (the owner accepts raising it if needed), per-tab ≤ 6 MB, disabled module ~0, cold start ≤ 150 ms, latency ≤ 8 ms, idle CPU ~0%, 500 MB `cat` within 1.5× Alacritty, binary ≤ 35 MB (raised by the owner on 2026-11-24).
+- Before closing every development phase, run an optimization round that looks for bottlenecks with large performance gains, such as the earlier GPU driver issue.
 - Retained code: `clippy::pedantic`, no `unwrap`/`expect` outside tests, `thiserror` in libraries, `anyhow` in apps, `tracing`, no telemetry.
 - `dt-term` uses its own grid and scrollback on `vte`. Spikes live in `spikes/`, are throwaway and never become product code.
 - Disabled modules must cost no threads, allocations or UI.

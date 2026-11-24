@@ -98,3 +98,15 @@ Format: decision, reason, alternative, cost to reverse.
 | Terminal content reaches the model only for panes the user shared in the current request | Kickoff: no automatic scrollback sending | Ask at each read | Low |
 | A command does not run if its audit entry cannot be written | The audit log must be complete | Warn and continue | Low |
 | Real providers (Anthropic, OpenAI, compatible endpoints, Gemini) and the chat panel are **not implemented** | They need an HTTP/TLS dependency and a real key, which only the owner can provide. **Owner decision needed** | Add them with `ureq` | Medium |
+
+## Owner decisions (2026-11-24 review)
+
+| Topic | Decision |
+|---|---|
+| AI auto-run | Keep default-deny with a closed read-only list. Revisit later, cautiously |
+| SSH session restore | Must match Tabby 1:1: restored SSH tabs reconnect, not reopen as local shells |
+| Tabby import | Owner asked why passwords, login scripts and environment variables are skipped. Goal: import them through the vault and implement login scripts |
+| Binary budget | Raised to 35 MB. Every phase ends with an optimization round |
+| HTTP/TLS dependency | Approved. Choice of library is delegated |
+| WASM plugins | Keep them in the first release |
+| Vault and sync formats | Not yet approved: the owner wants to try them first |
