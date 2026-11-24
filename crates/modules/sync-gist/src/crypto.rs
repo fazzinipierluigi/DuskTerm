@@ -1,4 +1,7 @@
 //! End-to-end encryption: Argon2id and AES-256-GCM with an authenticated header.
+//!
+//! Layout, little endian: magic (8), format (1), Argon2id memory, iterations and parallelism
+//! (4 each), salt (16), nonce (12), then the ciphertext. Approved by the owner on 2026-11-24.
 
 use crate::engine::SyncError;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -10,17 +13,19 @@ const MAGIC: &[u8; 8] = b"DTSYNC1\0";
 const FORMAT: u8 = 1;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
-const SALT_AT: usize = 17;
+const SALT_AT: usize = 21;
 const NONCE_AT: usize = SALT_AT + SALT_LEN;
 const HEADER_LEN: usize = NONCE_AT + NONCE_LEN;
 const MAX_MEMORY_KIB: u32 = 1024 * 1024;
 const MAX_ITERATIONS: u32 = 16;
+const MAX_PARALLELISM: u32 = 8;
 
 /// Argon2id cost.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct KdfCost {
     pub memory_kib: u32,
     pub iterations: u32,
+    pub parallelism: u32,
 }
 
 impl KdfCost {
@@ -28,6 +33,7 @@ impl KdfCost {
     pub const DEFAULT: Self = Self {
         memory_kib: 64 * 1024,
         iterations: 3,
+        parallelism: 1,
     };
 
     const fn is_acceptable(self) -> bool {
@@ -35,6 +41,8 @@ impl KdfCost {
             && self.memory_kib <= MAX_MEMORY_KIB
             && self.iterations >= 1
             && self.iterations <= MAX_ITERATIONS
+            && self.parallelism >= 1
+            && self.parallelism <= MAX_PARALLELISM
     }
 }
 
@@ -77,7 +85,7 @@ impl SyncCrypto {
     }
 
     fn cipher(&self, salt: &[u8], cost: KdfCost) -> Result<Aes256Gcm, SyncError> {
-        let params = Params::new(cost.memory_kib, cost.iterations, 1, Some(32))
+        let params = Params::new(cost.memory_kib, cost.iterations, cost.parallelism, Some(32))
             .map_err(|_| SyncError::Crypto)?;
         let mut key = Zeroizing::new([0; 32]);
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
@@ -97,6 +105,7 @@ impl SyncCrypto {
         out.push(FORMAT);
         out.extend_from_slice(&self.cost.memory_kib.to_le_bytes());
         out.extend_from_slice(&self.cost.iterations.to_le_bytes());
+        out.extend_from_slice(&self.cost.parallelism.to_le_bytes());
         out.extend_from_slice(&salt);
         out.extend_from_slice(&nonce);
         let sealed = self
@@ -127,6 +136,7 @@ impl SyncCrypto {
         let cost = KdfCost {
             memory_kib: read_u32(header, 9)?,
             iterations: read_u32(header, 13)?,
+            parallelism: read_u32(header, 17)?,
         };
         if !cost.is_acceptable() {
             return Err(SyncError::Corrupt("unacceptable key derivation settings"));

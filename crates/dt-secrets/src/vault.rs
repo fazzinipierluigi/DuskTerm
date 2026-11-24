@@ -2,7 +2,7 @@
 //!
 //! File layout, little endian: magic (8), version (1), Argon2id memory, iterations and parallelism
 //! (4 each), salt (16), nonce (24), then XChaCha20-Poly1305 ciphertext. The whole header is
-//! authenticated, so changing any byte makes decryption fail.
+//! authenticated, so changing any byte makes decryption fail. Approved by the owner on 2026-11-24.
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};

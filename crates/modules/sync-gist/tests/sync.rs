@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const CHEAP: KdfCost = KdfCost {
     memory_kib: 256,
     iterations: 1,
+    parallelism: 1,
 };
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -160,6 +161,31 @@ fn hostile_kdf_is_rejected() {
     let mut sealed = crypto.seal(b"payload").unwrap();
     sealed[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(matches!(crypto.open(&sealed), Err(SyncError::Corrupt(_))));
+}
+
+#[test]
+fn hostile_parallelism_is_rejected() {
+    let crypto = SyncCrypto::new("phrase", CHEAP);
+    let mut sealed = crypto.seal(b"payload").unwrap();
+    sealed[17..21].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(crypto.open(&sealed), Err(SyncError::Corrupt(_))));
+}
+
+#[test]
+fn header_carries_parallelism_like_the_vault() {
+    let cost = KdfCost {
+        parallelism: 2,
+        ..CHEAP
+    };
+    let sealed = SyncCrypto::new("phrase", cost).seal(b"payload").unwrap();
+    assert_eq!(&sealed[17..21], &2u32.to_le_bytes());
+    assert_eq!(
+        SyncCrypto::new("phrase", CHEAP)
+            .open(&sealed)
+            .unwrap()
+            .as_slice(),
+        b"payload"
+    );
 }
 
 #[test]
