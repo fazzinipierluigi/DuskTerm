@@ -76,6 +76,15 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 - **Import edge cases:** preview can migrate an old DuskTerm config, deeply nested YAML parses slowly, and edits made during a passphrase prompt are replaced (the backup keeps them).
 - **Binary:** 28.68 MB with the import included.
 
+## Phase 6 open issues
+
+- **The AI module is not usable yet:** no real provider, chat panel or terminal host, and nothing in the app calls it.
+- **The blocklist is best effort.** It catches common destructive forms, but shell syntax cannot be fully analyzed. Human approval and the read-only auto list are the real controls.
+- **Prompt injection is reduced, not solved.** A model can still propose a harmful command after reading hostile output, and the user must read each approval.
+- **`send_keys`:** a command split across several approved calls is not checked as a whole.
+- **Redaction is best effort:** a token pattern wrapped across terminal lines is matched only when it is a known secret.
+- **False blocks:** some safe commands are refused, such as `curl ... | python3 -m json.tool` and `find /etc -name x -exec cat {} +`.
+
 ## Tabby vault format
 
 Verified from `tabby-core/src/services/vault.service.ts` at commit `467ce8e`:

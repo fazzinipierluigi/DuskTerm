@@ -66,7 +66,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `docker` | plugin | README, `tabby-docker` | 7 | todo |
 | `search-web` | plugin | README, `tabby-search-in-browser` | 7 | todo |
 | `mcp-server` | plugin | README, `tabby-mcp-server` | 7 | todo |
-| `ai` | new | Inspired by iTerm2 AI Chat, no code reuse | 6 | todo |
+| `ai` | new | Inspired by iTerm2 AI Chat, no code reuse | 6 | in-progress (safety core and agent loop, no provider or chat UI) |
 | `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | in-progress (encrypted core with merge, no GitHub transport or UI) |
 | `tabby-import` | new | Vault format in `docs/RISKS.md` | 5 | in-progress (CLI preview and apply with vault, no wizard) |
 | `updater` | new | none | 8 | todo |

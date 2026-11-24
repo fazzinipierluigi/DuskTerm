@@ -6,14 +6,29 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-const WRAPPERS: [&str; 11] = [
-    "sudo", "doas", "env", "nice", "nohup", "command", "exec", "time", "ionice", "stdbuf",
-    "busybox",
+const WRAPPERS: [&str; 14] = [
+    "sudo", "doas", "pkexec", "env", "nice", "nohup", "command", "exec", "time", "timeout",
+    "setsid", "ionice", "stdbuf", "busybox",
+];
+/// Programs that may name a disk without writing to it.
+const DISK_READERS: [&str; 7] = ["ls", "lsblk", "stat", "file", "blkid", "df", "echo"];
+const DISK_PREFIXES: [&str; 8] = [
+    "/dev/sd",
+    "/dev/hd",
+    "/dev/vd",
+    "/dev/xvd",
+    "/dev/nvme",
+    "/dev/mmcblk",
+    "/dev/disk",
+    "/dev/loop",
 ];
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "fish", "ash"];
 const INTERPRETERS: [&str; 8] = [
     "python", "python2", "python3", "perl", "ruby", "node", "php", "lua",
 ];
+/// Programs that may run without approval when every argument is plain.
+const FLAGS_ONLY: [&str; 7] = ["pwd", "whoami", "uname", "df", "free", "uptime", "id"];
+const GIT_STATUS_FLAGS: [&str; 5] = ["--short", "-s", "--branch", "-b", "--porcelain"];
 const FETCHERS: [&str; 4] = ["curl", "wget", "fetch", "aria2c"];
 const PROTECTED: [&str; 19] = [
     "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/opt", "/proc", "/root",
@@ -121,6 +136,11 @@ fn parse(text: &str) -> Parsed {
                     }
                 }
             }
+            '#' if word.is_none() => {
+                while chars.peek().is_some_and(|next| *next != '\n') {
+                    chars.next();
+                }
+            }
             ' ' | '\t' => end_word(&mut words, &mut word),
             '|' => {
                 end_word(&mut words, &mut word);
@@ -202,7 +222,12 @@ fn effective(words: &[String]) -> &[String] {
                             | ("doas", "-u")
                     );
                     index += if takes_value { 2 } else { 1 };
-                } else if wrapper == "nice" && option.parse::<i32>().is_ok() {
+                } else if matches!(wrapper, "nice" | "timeout")
+                    && option
+                        .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                        .parse::<f64>()
+                        .is_ok()
+                {
                     index += 1;
                 } else {
                     break;
@@ -216,22 +241,45 @@ fn effective(words: &[String]) -> &[String] {
 }
 
 fn normalize_path(path: &str) -> String {
-    let mut text = path.trim_end_matches('*').to_owned();
-    while text.ends_with("/.") {
-        text.truncate(text.len() - 1);
+    let trimmed = path.trim_end_matches(['*', '/']);
+    if !path.starts_with('/') {
+        return if trimmed.is_empty() {
+            path.to_owned()
+        } else {
+            trimmed.to_owned()
+        };
     }
-    while text.contains("//") {
-        text = text.replace("//", "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in trimmed.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
     }
-    if text.len() > 1 {
-        text.truncate(text.trim_end_matches('/').len().max(1));
+    format!("/{}", parts.join("/"))
+}
+
+fn names_disk(argument: &str) -> bool {
+    let value = argument
+        .split_once('=')
+        .map_or(argument, |(_, value)| value);
+    if !value.starts_with('/') {
+        return false;
     }
-    text
+    let path = normalize_path(value);
+    DISK_PREFIXES.iter().any(|prefix| path.starts_with(prefix))
 }
 
 fn is_protected(path: &str) -> bool {
     let normalized = normalize_path(path);
-    PROTECTED.contains(&normalized.as_str())
+    // A glob near the root can expand to a system folder.
+    let shallow_glob = normalized.starts_with('/')
+        && normalized.matches('/').count() == 1
+        && normalized.contains(['*', '?', '[']);
+    shallow_glob || PROTECTED.contains(&normalized.as_str())
 }
 
 fn has_short_flag(args: &[String], flag: char) -> bool {
@@ -246,10 +294,23 @@ fn is_recursive(args: &[String]) -> bool {
 }
 
 fn blocked_simple(words: &[String], piped_input: bool, depth: usize) -> Option<String> {
+    if words.first().is_some_and(|word| base(word) == "env")
+        && let Some(index) = words
+            .iter()
+            .position(|word| word == "-S" || word == "--split-string")
+        && let Some(reason) = words
+            .get(index + 1)
+            .and_then(|text| blocked_text(text, depth + 1))
+    {
+        return Some(reason);
+    }
     let words = effective(words);
     let (program, args) = words.split_first()?;
     let name = base(program);
     let targets = || args.iter().filter(|arg| !arg.starts_with('-'));
+    if !DISK_READERS.contains(&name) && args.iter().any(|arg| names_disk(arg)) {
+        return Some("names a disk device".to_owned());
+    }
     match name {
         "rm" if is_recursive(args) => {
             if args.iter().any(|arg| arg == "--no-preserve-root")
@@ -286,20 +347,30 @@ fn blocked_simple(words: &[String], piped_input: bool, depth: usize) -> Option<S
         }
         "eval" => blocked_text(&args.join(" "), depth + 1),
         shell if SHELLS.contains(&shell) => {
+            let script = args.iter().position(|arg| {
+                arg.starts_with('-') && !arg.starts_with("--") && arg.contains('c')
+            });
+            script
+                .and_then(|index| args.get(index + 1))
+                .and_then(|text| blocked_text(text, depth + 1))
+        }
+        "su" => {
             let script = args
                 .iter()
-                .position(|arg| arg.starts_with('-') && arg.contains('c'));
+                .position(|arg| arg == "-c" || arg == "--command");
             script
                 .and_then(|index| args.get(index + 1))
                 .and_then(|text| blocked_text(text, depth + 1))
         }
         "xargs" => {
-            let inner: Vec<String> = args
-                .iter()
-                .skip_while(|arg| arg.starts_with('-'))
-                .cloned()
-                .collect();
-            if piped_input
+            let mut start = 0;
+            while let Some(arg) = args.get(start).filter(|arg| arg.starts_with('-')) {
+                let takes_value =
+                    matches!(arg.as_str(), "-n" | "-I" | "-L" | "-P" | "-d" | "-E" | "-s");
+                start += if takes_value { 2 } else { 1 };
+            }
+            let inner: Vec<String> = args.get(start..).unwrap_or(&[]).to_vec();
+            if (piped_input || !inner.is_empty())
                 && effective(&inner)
                     .first()
                     .is_some_and(|tool| base(tool) == "rm")
@@ -319,6 +390,14 @@ const fn null_devices() -> [&'static str; 3] {
 
 fn is_null_device(path: &str) -> bool {
     null_devices().contains(&path)
+}
+
+fn is_interpreter(program: &str) -> bool {
+    let family = program
+        .split(|c: char| c == '.' || c.is_ascii_digit())
+        .next()
+        .unwrap_or(program);
+    INTERPRETERS.contains(&program) || INTERPRETERS.contains(&family)
 }
 
 fn raw_patterns() -> &'static [(Regex, &'static str)] {
@@ -350,9 +429,111 @@ fn strip_quoted(text: &str) -> String {
     out
 }
 
+/// Expands the forms a shell resolves before running anything.
+fn expand_tricks(text: &str) -> String {
+    let spaced = text.replace("${IFS}", " ").replace("$IFS", " ");
+    let mut out = String::with_capacity(spaced.len());
+    let mut chars = spaced.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character != '$' || chars.peek() != Some(&'\'') {
+            out.push(character);
+            continue;
+        }
+        chars.next();
+        out.push('\'');
+        while let Some(inner) = chars.next() {
+            match inner {
+                '\'' => break,
+                '\\' => match chars.next() {
+                    Some('x') => {
+                        let hex: String = chars.by_ref().take(2).collect();
+                        if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                            out.push(char::from(byte));
+                        }
+                    }
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => out.push(other),
+                    None => {}
+                },
+                other => out.push(other),
+            }
+        }
+        out.push('\'');
+    }
+    out
+}
+
+/// Why a text must never run, if any.
+#[must_use]
+pub fn blocked_reason(text: &str) -> Option<String> {
+    blocked_text(text, 0)
+}
+
+/// Applies what a shell line editor would do with these keys, then checks the result.
+#[must_use]
+pub fn blocked_keys(keys: &str) -> Option<String> {
+    let mut line = String::new();
+    let mut chars = keys.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '\u{7f}' | '\u{8}' => {
+                line.pop();
+            }
+            '\u{15}' => line.clear(),
+            '\u{17}' => {
+                let kept = line
+                    .trim_end()
+                    .rfind(char::is_whitespace)
+                    .map_or(0, |index| index + 1);
+                line.truncate(kept);
+            }
+            '\u{1b}' => {
+                if chars.next_if_eq(&'[').is_some() {
+                    while chars
+                        .next()
+                        .is_some_and(|next| !next.is_ascii_alphabetic() && next != '~')
+                    {
+                    }
+                } else {
+                    chars.next();
+                }
+            }
+            '\r' | '\n' => {
+                if let Some(reason) = blocked_text(&line, 0) {
+                    return Some(reason);
+                }
+                line.clear();
+            }
+            other if other.is_control() => {}
+            other => line.push(other),
+        }
+    }
+    blocked_text(&line, 0)
+}
+
+fn has_hidden_characters(text: &str) -> bool {
+    text.chars().any(|character| {
+        (character.is_control() && !matches!(character, '\n' | '\t'))
+            || matches!(character, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    })
+}
+
 fn blocked_text(text: &str, depth: usize) -> Option<String> {
     if depth > MAX_NESTING {
         return Some("too many nested shells to check".to_owned());
+    }
+    let expanded = expand_tricks(text);
+    let text = expanded.as_str();
+    if let Some((_, script)) = text.split_once("<<<")
+        && let Some(reason) = parse(script)
+            .pipelines
+            .iter()
+            .flatten()
+            .flatten()
+            .find_map(|word| blocked_text(word, depth + 1))
+    {
+        return Some(reason);
     }
     let visible = strip_quoted(text);
     for (pattern, reason) in raw_patterns() {
@@ -368,7 +549,7 @@ fn blocked_text(text: &str, depth: usize) -> Option<String> {
             }
             let inner = effective(words);
             if let Some(program) = inner.first().map(|word| base(word)) {
-                if fetched && (SHELLS.contains(&program) || INTERPRETERS.contains(&program)) {
+                if fetched && (SHELLS.contains(&program) || is_interpreter(program)) {
                     return Some("runs code downloaded from the network".to_owned());
                 }
                 fetched = fetched || FETCHERS.contains(&program);
@@ -378,63 +559,49 @@ fn blocked_text(text: &str, depth: usize) -> Option<String> {
     None
 }
 
-fn complexity(parsed: &Parsed) -> Option<&'static str> {
-    if parsed.unterminated {
-        return Some("the quoting could not be understood");
-    }
-    if parsed.complex {
-        return Some("it uses shell substitution or redirection");
-    }
-    for pipeline in &parsed.pipelines {
-        for words in pipeline {
-            let inner = effective(words);
-            if inner.len() != words.len() {
-                return Some("it changes user or environment");
-            }
-            let Some(program) = inner.first().map(|word| base(word)) else {
-                continue;
-            };
-            if SHELLS.contains(&program)
-                || program == "eval"
-                || program == "source"
-                || program == "."
-            {
-                return Some("it starts another shell");
-            }
-            if INTERPRETERS.contains(&program)
-                && inner.iter().any(|arg| arg.starts_with("-c") || arg == "-e")
-            {
-                return Some("it runs inline code");
-            }
-            if program == "xargs" {
-                return Some("it builds commands from input");
-            }
-        }
-    }
-    None
+/// Accepts only plain words, so nothing can expand, chain or redirect.
+fn plain_words(command: &str) -> Option<Vec<&str>> {
+    let plain = command
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || " -_./=:,@+%".contains(c));
+    let words: Vec<&str> = command.split(' ').filter(|word| !word.is_empty()).collect();
+    (plain && !words.is_empty()).then_some(words)
 }
 
-fn allowlisted(parsed: &Parsed, allowlist: &[String]) -> bool {
-    let [pipeline] = parsed.pipelines.as_slice() else {
+/// A closed list of read-only programs. Everything else asks.
+fn is_read_only(words: &[&str]) -> bool {
+    let Some((program, args)) = words.split_first() else {
         return false;
     };
-    let [words] = pipeline.as_slice() else {
-        return false;
-    };
+    match *program {
+        "ls" => true,
+        "date" | "hostname" => args.is_empty(),
+        "git" => {
+            args.first() == Some(&"status")
+                && args[1..].iter().all(|arg| GIT_STATUS_FLAGS.contains(arg))
+        }
+        name if FLAGS_ONLY.contains(&name) => args.iter().all(|arg| arg.starts_with('-')),
+        _ => false,
+    }
+}
+
+fn allowlisted(words: &[&str], command: &str, allowlist: &[String]) -> bool {
     allowlist.iter().any(|entry| {
         let wanted: Vec<&str> = entry.split_whitespace().collect();
-        !wanted.is_empty()
+        let exact = entry.trim() == command.trim();
+        let prefix = !wanted.is_empty()
             && words.len() >= wanted.len()
-            && words
-                .iter()
-                .zip(&wanted)
-                .all(|(word, expected)| word == expected)
+            && words[..wanted.len()] == wanted[..];
+        exact || (prefix && is_read_only(words))
     })
 }
 
 /// Classifies a command. The blocklist applies in every mode.
 #[must_use]
 pub fn evaluate(command: &str, context: &CommandContext) -> Decision {
+    if has_hidden_characters(command) {
+        return Decision::Blocked("it contains control or invisible characters".to_owned());
+    }
     if let Some(reason) = blocked_text(command, 0) {
         return Decision::Blocked(reason);
     }
@@ -444,14 +611,16 @@ pub fn evaluate(command: &str, context: &CommandContext) -> Decision {
     if context.production {
         return Decision::Ask("this host is marked as production".to_owned());
     }
-    let parsed = parse(command);
-    if let Some(reason) = complexity(&parsed) {
-        return Decision::Ask(format!("needs approval because {reason}"));
-    }
-    match context.mode {
-        ApprovalMode::Allowlist if allowlisted(&parsed, &context.allowlist) => Decision::Allow,
-        ApprovalMode::Allowlist => Decision::Ask("not on the allowlist".to_owned()),
-        _ if parsed.pipelines.is_empty() => Decision::Ask("empty command".to_owned()),
-        _ => Decision::Allow,
+    let Some(words) = plain_words(command) else {
+        return Decision::Ask("it uses shell syntax".to_owned());
+    };
+    let allowed = match context.mode {
+        ApprovalMode::Allowlist => allowlisted(&words, command, &context.allowlist),
+        _ => is_read_only(&words),
+    };
+    if allowed {
+        Decision::Allow
+    } else {
+        Decision::Ask("not on the read-only list".to_owned())
     }
 }

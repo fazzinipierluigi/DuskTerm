@@ -157,3 +157,47 @@ fn every_built_in_pattern_compiles() {
         dt_mod_ai::redact::PATTERN_COUNT
     );
 }
+
+#[test]
+fn removes_more_credential_forms() {
+    let redactor = Redactor::new(
+        &[],
+        &[
+            ("MYSQL_PWD".to_owned(), "mysql-env-value".to_owned()),
+            ("DB_PASS".to_owned(), "db-env-value".to_owned()),
+        ],
+    );
+    for (text, secret) in [
+        ("mysql-env-value", "mysql-env-value"),
+        ("db-env-value", "db-env-value"),
+        ("tool --password hunter2x", "hunter2x"),
+        ("mysql -u root -phunter3x db", "hunter3x"),
+        ("Cookie: session=abcdef123456", "abcdef123456"),
+        ("password=\"my long phrase\"", "long phrase"),
+        ("password=ab,cd;ef", "cd;ef"),
+    ] {
+        let out = redactor.redact(text);
+        assert!(!out.contains(secret), "{out}");
+    }
+    let pgp = format!(
+        "-----BEGIN PGP {} KEY BLOCK-----\nabc123\n-----END PGP {} KEY BLOCK-----",
+        "PRIVATE", "PRIVATE"
+    );
+    assert!(!redactor.redact(&pgp).contains("abc123"));
+}
+
+#[test]
+fn secrets_split_by_wrapping_or_color_are_removed() {
+    let redactor = Redactor::new(&["wrapped-secret-value".to_owned()], &[]);
+    for text in [
+        "wrapped-sec\nret-value",
+        "wrapped-sec\r\nret-value",
+        "wrapped\u{1b}[31m-secret\u{1b}[0m-value",
+    ] {
+        let out = redactor.redact(text);
+        assert!(
+            !out.contains("ret-value") && !out.contains("-value"),
+            "{out:?}"
+        );
+    }
+}

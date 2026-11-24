@@ -1,10 +1,14 @@
 //! Tool calls. Every call passes through policy, approval, redaction and audit here.
 
 use crate::audit::{AuditEntry, AuditLog};
-use crate::policy::{ApprovalMode, CommandContext, Decision, evaluate};
+use crate::policy::{ApprovalMode, CommandContext, Decision, blocked_keys, evaluate};
 use crate::redact::Redactor;
+use regex::Regex;
+use std::collections::HashSet;
+use std::sync::OnceLock;
 
 const MAX_OUTPUT_CHARS: usize = 16_000;
+const MAX_SCROLLBACK_LINES: usize = 2_000;
 const OPEN_TAG: &str = "<untrusted-terminal-output>";
 const CLOSE_TAG: &str = "</untrusted-terminal-output>";
 
@@ -96,6 +100,8 @@ pub struct ApprovalRequest {
     pub production: bool,
     /// The exact text, editable by the user.
     pub text: String,
+    /// `text` with control and invisible characters shown as escapes. Dialogs must show this.
+    pub display: String,
     /// The model's stated reason. It is not trusted.
     pub rationale: String,
     pub policy_reason: String,
@@ -129,6 +135,25 @@ pub struct ToolRunner<H, A> {
     allowlist: Vec<String>,
     redactor: Redactor,
     audit: AuditLog,
+    /// Panes the user shared for the current turn.
+    shared: HashSet<String>,
+}
+
+fn visible(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let hidden = c.is_control()
+                || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+            if hidden { c.escape_unicode().to_string() } else { c.to_string() }
+        })
+        .collect()
+}
+
+fn fence_tags() -> Option<&'static Regex> {
+    static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();
+    PATTERN
+        .get_or_init(|| Regex::new(r"(?i)<\s*/?\s*untrusted-terminal-output[^>]*>").ok())
+        .as_ref()
 }
 
 fn tail(text: &str, limit: usize) -> String {
@@ -148,7 +173,7 @@ fn refused(text: impl Into<String>) -> ToolResult {
 }
 
 impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
-    pub const fn new(
+    pub fn new(
         host: H,
         approver: A,
         mode: ApprovalMode,
@@ -163,10 +188,22 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
             allowlist,
             redactor,
             audit,
+            shared: HashSet::new(),
         }
     }
 
-    fn log(&mut self, tool: &str, pane: Option<&PaneInfo>, decision: &str, detail: &str) {
+    /// Lets the model read a pane until [`ToolRunner::end_turn`]. Call it on a user action only.
+    pub fn share_pane(&mut self, pane: &str) {
+        self.shared.insert(pane.to_owned());
+    }
+
+    /// Ends the sharing of the current turn.
+    pub fn end_turn(&mut self) {
+        self.shared.clear();
+    }
+
+    /// Records a call. Returns false if it could not be written.
+    fn log(&mut self, tool: &str, pane: Option<&PaneInfo>, decision: &str, detail: &str) -> bool {
         let entry = AuditEntry {
             tool: tool.to_owned(),
             pane: pane.map(|info| info.id.clone()),
@@ -174,8 +211,12 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
             decision: decision.to_owned(),
             detail: detail.to_owned(),
         };
-        if let Err(error) = self.audit.record(&entry) {
-            eprintln!("DuskTerm could not write the AI audit log: {error}");
+        match self.audit.record(&entry) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::error!(%error, "could not write the AI audit log");
+                false
+            }
         }
     }
 
@@ -185,11 +226,11 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
 
     /// Wraps terminal text as data, so the model can tell it from instructions.
     fn fence(&self, text: &str) -> String {
-        let clean = self
-            .redactor
-            .redact(text)
-            .replace(CLOSE_TAG, "[tag removed]")
-            .replace(OPEN_TAG, "[tag removed]");
+        let redacted = self.redactor.redact(text);
+        let clean = fence_tags().map_or_else(
+            || redacted.replace('<', "[lt]"),
+            |tags| tags.replace_all(&redacted, "[tag removed]").into_owned(),
+        );
         format!(
             "{OPEN_TAG}\n{}\n{CLOSE_TAG}",
             tail(&clean, MAX_OUTPUT_CHARS)
@@ -204,6 +245,17 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
         }
     }
 
+    /// Keys are checked after line editing, because control keys are their normal content.
+    fn classify(&self, text: &str, pane: &PaneInfo, keys: bool) -> Decision {
+        if keys {
+            return blocked_keys(text).map_or_else(
+                || Decision::Ask("typing into a terminal always needs approval".to_owned()),
+                Decision::Blocked,
+            );
+        }
+        evaluate(text, &self.context(pane))
+    }
+
     /// Applies policy and approval. Returns the exact text to run.
     fn authorize(
         &mut self,
@@ -211,19 +263,19 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
         pane: &PaneInfo,
         text: &str,
         rationale: &str,
-        always_ask: bool,
+        keys: bool,
     ) -> Result<String, ToolResult> {
-        let context = self.context(pane);
-        let reason = match evaluate(text, &context) {
+        let reason = match self.classify(text, pane, keys) {
             Decision::Blocked(reason) => {
                 self.log(tool, Some(pane), "blocked", text);
                 return Err(refused(format!("Blocked by the safety policy: {reason}")));
             }
-            Decision::Allow if !always_ask => {
-                self.log(tool, Some(pane), "allowed", text);
+            Decision::Allow => {
+                if !self.log(tool, Some(pane), "allowed", text) {
+                    return Err(refused("Not run: the audit log cannot be written."));
+                }
                 return Ok(text.to_owned());
             }
-            Decision::Allow => "this action always needs approval".to_owned(),
             Decision::Ask(reason) => reason,
         };
         let request = ApprovalRequest {
@@ -232,7 +284,8 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
             host: pane.host.clone(),
             production: pane.production,
             text: text.to_owned(),
-            rationale: self.redactor.redact(rationale),
+            display: visible(text),
+            rationale: visible(&self.redactor.redact(rationale)),
             policy_reason: reason,
         };
         match self.approver.approve(&request) {
@@ -242,11 +295,13 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
             }
             Approval::Approve(edited) => {
                 // The user may have changed the text, and the blocklist has no override.
-                if let Decision::Blocked(reason) = evaluate(&edited, &context) {
+                if let Decision::Blocked(reason) = self.classify(&edited, pane, keys) {
                     self.log(tool, Some(pane), "blocked", &edited);
                     return Err(refused(format!("Blocked by the safety policy: {reason}")));
                 }
-                self.log(tool, Some(pane), "approved", &edited);
+                if !self.log(tool, Some(pane), "approved", &edited) {
+                    return Err(refused("Not run: the audit log cannot be written."));
+                }
                 Ok(edited)
             }
         }
@@ -269,13 +324,30 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
             Ok(pane) => pane,
             Err(result) => return result,
         };
-        self.log(tool, Some(&pane), "read", "");
+        if let Err(result) = self.check_shared(tool, &pane) {
+            return result;
+        }
         match read(&self.host) {
             Ok(text) => ToolResult {
                 text: self.fence(&text),
                 is_error: false,
             },
             Err(error) => refused(self.redactor.redact(&error)),
+        }
+    }
+
+    /// Terminal content leaves the machine only after a user action.
+    fn check_shared(&mut self, tool: &str, pane: &PaneInfo) -> Result<(), ToolResult> {
+        if !self.shared.contains(&pane.id) {
+            self.log(tool, Some(pane), "refused", "pane not shared");
+            return Err(refused(
+                "The user has not shared this pane in this request.",
+            ));
+        }
+        if self.log(tool, Some(pane), "read", "") {
+            Ok(())
+        } else {
+            Err(refused("Not read: the audit log cannot be written."))
         }
     }
 
@@ -297,24 +369,25 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
         match call {
             ToolCall::ListPanes => {
                 self.log("list_panes", None, "read", "");
-                let lines: Vec<String> = self
+                // JSON escaping keeps a crafted title from forging another row.
+                let rows: Vec<serde_json::Value> = self
                     .host
                     .panes()
                     .iter()
                     .map(|pane| {
-                        format!(
-                            "{} title={} type={} host={} cwd={} shell={}",
-                            pane.id,
-                            pane.title,
-                            pane.kind,
-                            pane.host.as_deref().unwrap_or("local"),
-                            pane.cwd.as_deref().unwrap_or("unknown"),
-                            pane.shell.as_deref().unwrap_or("unknown"),
-                        )
+                        serde_json::json!({
+                            "id": pane.id,
+                            "title": pane.title,
+                            "type": pane.kind,
+                            "host": pane.host.as_deref().unwrap_or("local"),
+                            "cwd": pane.cwd,
+                            "shell": pane.shell,
+                        })
                     })
                     .collect();
+                let text = serde_json::to_string(&rows).unwrap_or_default();
                 ToolResult {
-                    text: self.fence(&lines.join("\n")),
+                    text: self.fence(&text),
                     is_error: false,
                 }
             }
@@ -323,7 +396,7 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
                 self.read("read_screen", pane, move |host| host.read_screen(&id))
             }
             ToolCall::ReadScrollback { pane, start, count } => {
-                let (id, start, count) = (pane.clone(), *start, *count);
+                let (id, start, count) = (pane.clone(), *start, (*count).min(MAX_SCROLLBACK_LINES));
                 self.read("read_scrollback", pane, move |host| {
                     host.read_scrollback(&id, start, count)
                 })
@@ -333,7 +406,9 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
                     Ok(info) => info,
                     Err(result) => return result,
                 };
-                self.log("read_last_command_output", Some(&info), "read", "");
+                if let Err(result) = self.check_shared("read_last_command_output", &info) {
+                    return result;
+                }
                 match self.host.read_last_output(pane) {
                     Ok(result) => ToolResult {
                         text: self.describe(&result),
@@ -387,7 +462,8 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
                     host: None,
                     production: false,
                     text: profile.clone(),
-                    rationale: self.redactor.redact(rationale),
+                    display: visible(profile),
+                    rationale: visible(&self.redactor.redact(rationale)),
                     policy_reason: "opening a tab starts a profile".to_owned(),
                 };
                 match self.approver.approve(&request) {
@@ -396,7 +472,9 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
                         refused("The user denied this action.")
                     }
                     Approval::Approve(chosen) => {
-                        self.log("open_tab", None, "approved", &chosen);
+                        if !self.log("open_tab", None, "approved", &chosen) {
+                            return refused("Not opened: the audit log cannot be written.");
+                        }
                         match self.host.open_tab(&chosen) {
                             Ok(id) => ToolResult {
                                 text: format!("Opened pane {id}."),
