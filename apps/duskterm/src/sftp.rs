@@ -40,6 +40,18 @@ impl TransferItem {
     }
 }
 
+/// A remote file open in an editor. Dropping it stops the upload on save and deletes the copy.
+pub(crate) struct EditCopy {
+    dir: PathBuf,
+    _watcher: notify::RecommendedWatcher,
+}
+
+impl Drop for EditCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 /// What a pending SFTP prompt is about.
 #[derive(Clone)]
 pub(crate) enum SftpPrompt {
@@ -98,6 +110,8 @@ impl Workspace {
 
     pub(crate) fn close_sftp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sftp = None;
+        // Local copies and their watchers end with the panel.
+        self.edits.clear();
         self.after_change(window, cx);
     }
 
@@ -124,6 +138,11 @@ impl Workspace {
             "sftp-upload-folder" => self.upload(true, window, cx),
             "sftp-create-directory" => self.ask_directory_name(window, cx),
             "sftp-elevate" => self.elevate_sftp(window, cx),
+            "sftp-edit" => {
+                if let Some((path, false)) = panel.read(cx).selected_entry() {
+                    self.edit_remote(path, window, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -150,6 +169,13 @@ impl Workspace {
                     title: "Create directory".to_owned(),
                     detail: None,
                 }];
+                if let Some((_, false)) = entry {
+                    items.push(PaletteItem {
+                        id: "edit".to_owned(),
+                        title: "Edit".to_owned(),
+                        detail: None,
+                    });
+                }
                 if let Some((_, is_dir)) = entry {
                     let title = if *is_dir {
                         "Download directory"
@@ -200,6 +226,9 @@ impl Workspace {
                 self.download(path, is_dir, window, cx);
             }
             (Some(SftpPrompt::Menu(_)), "mkdir") => self.ask_directory_name(window, cx),
+            (Some(SftpPrompt::Menu(Some((path, false)))), "edit") => {
+                self.edit_remote(path, window, cx);
+            }
             _ => {}
         }
     }
@@ -458,6 +487,169 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Edits a remote file: a private copy opens in the user's editor, and each save that changes
+    /// it is uploaded back with [`dt_mod_sftp::SftpClient::replace`].
+    pub(crate) fn edit_remote(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self.sftp_panel() else {
+            return;
+        };
+        let Some(client) = panel.read(cx).client() else {
+            return;
+        };
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let dir = match crate::sftp_edit::private_dir(runtime) {
+            Ok(dir) => dir,
+            Err(error) => return self.sftp_error(&error.to_string(), cx),
+        };
+        let name = path.rsplit('/').next().unwrap_or("file").to_owned();
+        let local = dir.join(&name);
+        cx.spawn_in(window, async move |this, cx| {
+            let fetched = {
+                let (client, path, local) = (client.clone(), path.clone(), local.clone());
+                cx.background_executor()
+                    .spawn(async move {
+                        let client = client
+                            .lock()
+                            .map_err(|_| "the SFTP client failed".to_owned())?;
+                        client
+                            .download_as(&path, &local, &Transfer::default())
+                            .map_err(|error| error.to_string())?;
+                        std::fs::read(&local).map_err(|error| error.to_string())
+                    })
+                    .await
+            };
+            let _ = this.update_in(cx, |this, window, cx| match fetched {
+                Ok(content) => this.watch_edit(path, &local, dir, &content, client, window, cx),
+                Err(error) => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    this.sftp_error(&error, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "one edited file")]
+    fn watch_edit(
+        &mut self,
+        remote: String,
+        local: &std::path::Path,
+        dir: PathBuf,
+        content: &[u8],
+        client: SharedClient,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use futures::StreamExt as _;
+        use notify::Watcher as _;
+        let mut saved = crate::sftp_edit::Saved::default();
+        saved.changed(content);
+        let (changed, mut events) = futures::channel::mpsc::unbounded::<()>();
+        let name = local.file_name().map(std::ffi::OsStr::to_os_string);
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if let Ok(event) = event
+                && event
+                    .paths
+                    .iter()
+                    .any(|file| file.file_name() == name.as_deref())
+            {
+                let _ = changed.unbounded_send(());
+            }
+        });
+        let mut watcher = match watcher {
+            Ok(watcher) => watcher,
+            Err(error) => return self.sftp_error(&error.to_string(), cx),
+        };
+        if let Err(error) = watcher.watch(&dir, notify::RecursiveMode::NonRecursive) {
+            return self.sftp_error(&error.to_string(), cx);
+        }
+        self.edits.push(EditCopy {
+            dir,
+            _watcher: watcher,
+        });
+        let copy_path = local.to_path_buf();
+        cx.spawn_in(window, async move |this, cx| {
+            while events.next().await.is_some() {
+                // Editors write in several steps: wait for them to settle.
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(300))
+                    .await;
+                while events.try_recv().is_ok() {}
+                let Ok(content) = std::fs::read(&copy_path) else {
+                    continue;
+                };
+                if !saved.changed(&content) {
+                    continue;
+                }
+                let (client, remote, copy_path) =
+                    (client.clone(), remote.clone(), copy_path.clone());
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let client = client
+                            .lock()
+                            .map_err(|_| "the SFTP client failed".to_owned())?;
+                        client
+                            .replace(&copy_path, &remote, &Transfer::default())
+                            .map_err(|error| error.to_string())
+                    })
+                    .await;
+                let alive = this.update(cx, |this, cx| {
+                    if let Some(panel) = this.sftp_panel() {
+                        panel.update(cx, |panel, cx| match &result {
+                            Ok(()) => panel.refresh(cx),
+                            Err(error) => panel.show_error(error, cx),
+                        });
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        self.open_in_editor(local, window, cx);
+    }
+
+    /// Opens a local copy in `$VISUAL` or `$EDITOR` in a new tab, else in the desktop's default
+    /// application.
+    fn open_in_editor(
+        &mut self,
+        local: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let editor = crate::sftp_edit::editor(|name| std::env::var(name).ok());
+        match editor {
+            crate::sftp_edit::Editor::Terminal(mut words) => {
+                let program = words.remove(0);
+                words.push(local.display().to_string());
+                let options = crate::pane::PaneOptions {
+                    command: Some(dt_pty::CommandSpec::new(program, words)),
+                    ..crate::pane::PaneOptions::default()
+                };
+                self.open_tab(options, window, cx);
+            }
+            crate::sftp_edit::Editor::Desktop => {
+                let (program, args): (&str, Vec<&std::ffi::OsStr>) = if cfg!(target_os = "macos") {
+                    ("open", vec![local.as_os_str()])
+                } else if cfg!(windows) {
+                    ("explorer", vec![local.as_os_str()])
+                } else {
+                    ("xdg-open", vec![local.as_os_str()])
+                };
+                if let Err(error) = std::process::Command::new(program).args(args).spawn() {
+                    self.sftp_error(&format!("could not open an editor: {error}"), cx);
+                }
+            }
+        }
     }
 
     /// Reopens SFTP as root through `sudo`. The saved login password is tried first, as it is

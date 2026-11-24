@@ -165,7 +165,8 @@ printf 'version = 1\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ss
 rm -f "$DUSKTERM_CONFIG_DIR/session.toml"
 echo -n pw | secret-tool store --label=DuskTerm url "$SECRET_URL" username dusk
 test_server 2222 /tmp/ssh6.log /tmp/hostkey & SRV=$!; sleep 0.5
-DUSKTERM_TEST_PICK=/tmp/pick duskterm >/tmp/app.log 2>&1 & APP=$!; window
+printf '#!/bin/sh\necho edited >> "$1"\n' > /tmp/edit.sh; chmod +x /tmp/edit.sh
+EDITOR=/tmp/edit.sh DUSKTERM_TEST_PICK=/tmp/pick duskterm >/tmp/app.log 2>&1 & APP=$!; window
 open_profile; sleep 1
 palette() { key ctrl+shift+p; xdotool type --delay 15 "$1"; sleep 0.3; key Return; sleep 1; }
 palette 'Open SFTP panel'
@@ -184,6 +185,11 @@ key Down; key Delete; key Return; sleep 0.5
 [ -d /tmp/sftp-root/files/folder ]; check sftp_delete_defaults_to_cancel "$?" 0
 key Delete; key Down; key Return; sleep 1
 [ -d /tmp/sftp-root/files/folder ]; check sftp_deletes_a_directory "$?" 1
+# Editing: the copy opens in $EDITOR in a new tab, and each save is uploaded back.
+key Down; key Down; key Down
+palette 'SFTP: Edit file'; sleep 2
+check sftp_edit_uploads_saves "$(tail -1 /tmp/sftp-root/files/hello.txt)" edited
+key alt+2; sleep 0.5
 # Elevation: the saved login password is tried first, then sudo's password is asked.
 palette 'SFTP: Elevate to superuser'; sleep 2
 xdotool type --delay 15 'rootpw'; key Return; sleep 2

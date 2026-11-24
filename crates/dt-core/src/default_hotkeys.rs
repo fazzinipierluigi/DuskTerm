@@ -501,6 +501,11 @@ pub const ACTIONS: &[Action] = &[
         keys: &[],
     },
     Action {
+        id: "sftp-edit",
+        title: "SFTP: Edit file",
+        keys: &[],
+    },
+    Action {
         id: "sftp-elevate",
         title: "SFTP: Elevate to superuser",
         keys: &[],

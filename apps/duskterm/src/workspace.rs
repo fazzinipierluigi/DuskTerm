@@ -123,6 +123,9 @@ pub struct Workspace {
     pub(crate) sftp_prompt: Option<crate::sftp::SftpPrompt>,
     #[cfg(feature = "sftp")]
     pub(crate) transfers: Vec<crate::sftp::TransferItem>,
+    /// Remote files open in an editor, uploaded on each save.
+    #[cfg(feature = "sftp")]
+    pub(crate) edits: Vec<crate::sftp::EditCopy>,
     /// The session waiting for a typed `sudo` password.
     #[cfg(feature = "sftp")]
     pub(crate) sudo_session: Option<std::sync::Arc<dt_mod_ssh::SshSession>>,
@@ -265,6 +268,8 @@ impl Workspace {
             transfers: Vec::new(),
             #[cfg(feature = "sftp")]
             sudo_session: None,
+            #[cfg(feature = "sftp")]
+            edits: Vec::new(),
         };
         let options = PaneOptions {
             command,
@@ -956,7 +961,8 @@ impl Workspace {
             | "sftp-upload-files"
             | "sftp-upload-folder"
             | "sftp-create-directory"
-            | "sftp-elevate" => {
+            | "sftp-elevate"
+            | "sftp-edit" => {
                 #[cfg(feature = "sftp")]
                 self.run_sftp_action(id, window, cx);
             }

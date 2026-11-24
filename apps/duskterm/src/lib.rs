@@ -26,6 +26,8 @@ mod settings_model;
 #[cfg(feature = "sftp")]
 mod sftp;
 #[cfg(feature = "sftp")]
+mod sftp_edit;
+#[cfg(feature = "sftp")]
 mod sftp_format;
 #[cfg(feature = "sftp")]
 mod sftp_panel;
