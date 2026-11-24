@@ -91,14 +91,20 @@ fn table_id(table: &toml_edit::Table) -> Option<&str> {
 
 fn merge_arrays(target: &mut ArrayOfTables, before: Option<&ArrayOfTables>, after: &ArrayOfTables) {
     let mut merged = ArrayOfTables::new();
-    for table in after {
+    for (position, table) in after.iter().enumerate() {
         let id = table_id(table);
+        // Entries without an id, such as quick commands, are matched by position.
         let find = |list: &'_ ArrayOfTables| -> Option<toml_edit::Table> {
-            id.and_then(|id| {
-                list.iter()
+            match id {
+                Some(id) => list
+                    .iter()
                     .find(|entry| table_id(entry) == Some(id))
-                    .cloned()
-            })
+                    .cloned(),
+                None => list
+                    .get(position)
+                    .filter(|entry| table_id(entry).is_none())
+                    .cloned(),
+            }
         };
         let entry = match find(target) {
             Some(mut existing) => {

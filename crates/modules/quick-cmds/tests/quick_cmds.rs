@@ -47,3 +47,25 @@ fn invalid_settings_explain_the_problem() {
         matches!(run("commands = 3\n"), CommandOutcome::Message(text) if text.contains("Invalid"))
     );
 }
+
+#[test]
+fn trailing_newline_does_not_run_the_snippet() {
+    let outcome = run("[[commands]]\nname = \"N\"\ntext = '''\ntouch marker\n'''\n");
+    let CommandOutcome::Pick(items) = outcome else {
+        panic!("expected a picker")
+    };
+    assert_eq!(items[0].text, "touch marker");
+}
+
+#[test]
+fn control_characters_are_rejected() {
+    for text in ["one\\ntwo", "a\\u001b[31m", "a\\u0003b", "a\\rb"] {
+        let outcome = run(&format!(
+            "[[commands]]\nname = \"Bad\"\ntext = \"{text}\"\n"
+        ));
+        assert!(
+            matches!(&outcome, CommandOutcome::Message(message) if message.contains("Bad")),
+            "{text}: {outcome:?}"
+        );
+    }
+}

@@ -72,19 +72,29 @@ impl ActiveModule for Active {
                     .to_owned(),
             ));
         }
-        let items = settings
-            .commands
-            .into_iter()
-            .map(|entry| PickItem {
-                detail: Some(entry.text.clone()),
+        let mut items = Vec::with_capacity(settings.commands.len());
+        for entry in settings.commands {
+            let text = entry.text.trim_end_matches(['\r', '\n']);
+            // A newline or escape in the text could run a command without the user pressing Enter.
+            if text
+                .chars()
+                .any(|character| character.is_control() && character != '\t')
+            {
+                return Ok(CommandOutcome::Message(format!(
+                    "Quick command \"{}\" contains control characters. Use one line of plain text.",
+                    entry.name
+                )));
+            }
+            items.push(PickItem {
+                detail: Some(text.to_owned()),
                 text: if entry.run {
-                    format!("{}\r", entry.text)
+                    format!("{text}\r")
                 } else {
-                    entry.text
+                    text.to_owned()
                 },
                 label: entry.name,
-            })
-            .collect();
+            });
+        }
         Ok(CommandOutcome::Pick(items))
     }
 }

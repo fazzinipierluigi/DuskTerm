@@ -294,19 +294,10 @@ impl Workspace {
             registry
                 .status()
                 .iter()
-                .map(|status| {
-                    let state = if status.active {
-                        format!("Active, about {} KB", status.manifest.estimated_kib)
-                    } else if status.enabled {
-                        "On, idle".to_owned()
-                    } else {
-                        "Off".to_owned()
-                    };
-                    ModuleRow {
-                        id: status.manifest.id.to_owned(),
-                        name: status.manifest.name.to_owned(),
-                        state,
-                    }
+                .map(|status| ModuleRow {
+                    id: status.manifest.id.to_owned(),
+                    name: status.manifest.name.to_owned(),
+                    state: crate::modules::state_text(status),
                 })
                 .collect()
         })

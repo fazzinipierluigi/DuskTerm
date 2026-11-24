@@ -223,3 +223,20 @@ fn out_of_range_values_are_clamped() {
             < f32::EPSILON
     );
 }
+
+#[test]
+fn save_keeps_comments_in_entries_without_id() {
+    let path = dir();
+    let text = "version = 1\n\n# my snippets\n[[module_settings.quick-cmds.commands]]\n# deploy, careful\nname = \"Deploy\"\ntext = \"make\" # inline note\n";
+    fs::write(path.join("config.toml"), text).unwrap();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    store
+        .config_mut()
+        .modules
+        .insert("quick-cmds".to_owned(), false);
+    store.save().unwrap();
+    let saved = fs::read_to_string(path.join("config.toml")).unwrap();
+    for wanted in ["# my snippets", "# deploy, careful", "# inline note"] {
+        assert!(saved.contains(wanted), "{wanted} missing in:\n{saved}");
+    }
+}

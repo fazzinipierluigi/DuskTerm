@@ -40,3 +40,14 @@ Format: decision, reason, alternative, cost to reverse.
 | A child that ignores hangup keeps running after its tab closes, while the terminal memory is freed | Same as `nohup`. One reader thread remains until that process ends. **Known limit** | Force-kill the process | Low |
 | `font_family`, `ligatures`, `opacity`, `blur`, `cursor`, `cursor_blink`, `word_separator`, `bell`, `focus_follows_mouse` are parsed but not applied yet | Not wired in Phase 2. **Known gap against the spec for font, ligatures and opacity** | Wire them now | Low |
 | Right click "Menu" has no context menu yet | Not implemented yet. **Known gap** | Build the menu | Low |
+
+## Phase 3: Module system
+
+| Decision | Reason | Alternative | Cost to reverse |
+|---|---|---|---|
+| Modules are static crates behind cargo features, with command titles in the manifest | Listing commands in the palette never activates a module | Register commands at activation | Low |
+| Module state lives in `[modules]` and module settings in `[module_settings.<id>]` in `config.toml` | Both sync with the rest of the settings | A separate file | **Medium: on-disk format** |
+| `quick-cmds` is the first real module and is on by default | It costs nothing until used | A sample module | Low |
+| Quick commands accept one line of plain text. Control characters are rejected and Enter is pressed only with `run = true` | A newline or escape in a snippet could run a command without the user's intent | Multi-line snippets with a confirmation | Low |
+| RAM per module is a static estimate | A per-module tracking allocator is not built. **Known gap against the kickoff** | Tracking allocator in debug builds | Medium |
+| UI contribution points are limited to commands, pickers and profile entries | The other extension points will be added by the phases that need them | Design them all now | Low |
