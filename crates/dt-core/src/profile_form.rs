@@ -125,7 +125,6 @@ pub const fn fields(kind: ProfileKind) -> &'static [FieldSpec] {
 /// Why a form cannot be saved.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FormError {
-    MissingName,
     MissingCommand,
     MissingHost,
     MissingUser,
@@ -139,7 +138,6 @@ impl FormError {
     #[must_use]
     pub const fn field(self) -> FieldId {
         match self {
-            Self::MissingName => FieldId::Name,
             Self::MissingCommand => FieldId::Command,
             Self::MissingHost => FieldId::Host,
             Self::MissingUser => FieldId::User,
@@ -153,7 +151,6 @@ impl FormError {
 impl fmt::Display for FormError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::MissingName => "Enter a name",
             Self::MissingCommand => "Enter the command to run",
             Self::MissingHost => "Enter the host",
             Self::MissingUser => "Enter the username",
@@ -214,6 +211,16 @@ impl ProfileForm {
         form
     }
 
+    /// A new profile with the settings of `profile`, as Tabby's Duplicate and base profiles.
+    #[must_use]
+    pub fn copy_of(profile: &ProfileConfig, name: &str) -> Self {
+        let mut copy = profile.clone();
+        copy.id.clear();
+        let mut form = Self::edit(&copy);
+        form.set(FieldId::Name, name);
+        form
+    }
+
     #[must_use]
     pub const fn kind(&self) -> ProfileKind {
         self.kind
@@ -236,7 +243,9 @@ impl ProfileForm {
     /// Whether this form edits an existing profile.
     #[must_use]
     pub fn is_new(&self) -> bool {
-        self.original.is_none()
+        self.original
+            .as_ref()
+            .is_none_or(|profile| profile.id.is_empty())
     }
 
     #[must_use]
@@ -267,12 +276,8 @@ impl ProfileForm {
     /// # Errors
     /// Returns the first field that is missing or invalid.
     pub fn build(&self, config: &Config) -> Result<ProfileConfig, FormError> {
-        let name = self.text(FieldId::Name).ok_or(FormError::MissingName)?;
+        let name = self.text(FieldId::Name);
         let mut profile = self.original.clone().unwrap_or_default();
-        if profile.id.is_empty() {
-            profile.id = unique_id(config, &name);
-        }
-        profile.name = name;
         profile.group = self.text(FieldId::Group);
         profile.ssh = None;
         profile.telnet = None;
@@ -328,6 +333,11 @@ impl ProfileForm {
                 });
             }
         }
+        // As Tabby's getSuggestedName for a profile saved without a name.
+        profile.name = name.unwrap_or_else(|| suggested_name(&profile));
+        if profile.id.is_empty() {
+            profile.id = unique_id(config, &profile.name);
+        }
         Ok(profile)
     }
 
@@ -363,6 +373,21 @@ impl ProfileForm {
         .cloned()
         .unwrap_or_default()
     }
+}
+
+/// Tabby's suggested name: `user@host:port` for SSH, `host:port` for Telnet, the serial port,
+/// or the local command.
+fn suggested_name(profile: &ProfileConfig) -> String {
+    if let Some(ssh) = &profile.ssh {
+        return format!("{}@{}:{}", ssh.user, ssh.host, ssh.port);
+    }
+    if let Some(telnet) = &profile.telnet {
+        return format!("{}:{}", telnet.host, telnet.port);
+    }
+    if let Some(serial) = &profile.serial {
+        return serial.port.clone();
+    }
+    profile.command.clone()
 }
 
 fn unique_id(config: &Config, name: &str) -> String {

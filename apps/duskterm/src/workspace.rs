@@ -533,7 +533,22 @@ impl Workspace {
             .as_ref()
             .map_or_else(String::new, |store| store.path().display().to_string());
         let rows = self.module_rows();
-        let settings = cx.new(|cx| Settings::new(config, theme, path, rows, status, cx));
+        let builtin = self
+            .profiles()
+            .into_iter()
+            .filter(|profile| profile.builtin)
+            .map(|profile| crate::profiles_page::BuiltinProfile {
+                id: profile.id,
+                name: profile.name,
+                command: profile.command,
+            })
+            .collect();
+        let collapsed = self
+            .store
+            .as_ref()
+            .map_or_else(Vec::new, |store| store.local().collapsed_groups.clone());
+        let settings =
+            cx.new(|cx| Settings::new(config, theme, path, rows, status, builtin, collapsed, cx));
         let events = cx.subscribe_in(&settings, window, Self::on_settings_event);
         self.settings = Some((settings, events));
         self.refresh_vault_rows(cx);
@@ -581,6 +596,12 @@ impl Workspace {
             SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
             SettingsEvent::RunProfile(id) => self.open_profile(id, window, cx),
+            SettingsEvent::Collapsed(groups) => {
+                if let Some(store) = &mut self.store {
+                    store.local_mut().collapsed_groups.clone_from(groups);
+                    let _ = store.save();
+                }
+            }
             #[cfg(feature = "vault")]
             SettingsEvent::Vault(action) => self.on_vault_action(action, window, cx),
             SettingsEvent::PickScheme => {
@@ -990,6 +1011,19 @@ impl Workspace {
             | "sftp-edit" => {
                 #[cfg(feature = "sftp")]
                 self.run_sftp_action(id, window, cx);
+            }
+            "new-tab"
+                if self
+                    .config
+                    .terminal
+                    .default_profile
+                    .as_ref()
+                    .is_some_and(|id| self.profiles().iter().any(|p| &p.id == id)) =>
+            {
+                // Tabby opens new tabs with the default profile.
+                if let Some(id) = self.config.terminal.default_profile.clone() {
+                    self.open_profile(&id, window, cx);
+                }
             }
             "new-tab" | "duplicate-tab" => {
                 let cwd = self.active_cwd(cx);

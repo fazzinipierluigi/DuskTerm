@@ -1,9 +1,9 @@
 //! Pages made of typed fields (switches, dropdowns, numbers) and pages made of plain rows.
 
 use super::super::{Settings, SettingsEvent};
-use crate::settings_model::{Kind, Section, fields};
+use crate::settings_model::{Field, Kind};
 use crate::settings_ui::{
-    MenuEntry, any, form_line, number_input, select_button, select_menu, toggle,
+    MenuEntry, any, form_line, number_input, select_button, select_menu, toggle, unsupported,
 };
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, ParentElement, SharedString,
@@ -18,7 +18,7 @@ impl Settings {
         step: i32,
         cx: &mut Context<Self>,
     ) {
-        let Some(field) = fields(self.current()).get(index) else {
+        let Some(field) = self.current_fields().get(index) else {
             return;
         };
         match &field.kind {
@@ -27,6 +27,7 @@ impl Settings {
                 set(&mut self.config, !on);
             }
             Kind::Number { step: change, .. } => change(&mut self.config, step),
+            Kind::Unsupported => return,
             Kind::Choice { options, get, set } => {
                 if step == 0 {
                     // Enter or a click opens the dropdown, as a select does.
@@ -54,7 +55,7 @@ impl Settings {
         let Some(index) = self.open_choice.take() else {
             return;
         };
-        if let Some(Kind::Choice { set, .. }) = fields(self.current()).get(index).map(|f| &f.kind) {
+        if let Some(Kind::Choice { set, .. }) = self.current_fields().get(index).map(|f| &f.kind) {
             set(&mut self.config, choice);
             cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
         }
@@ -63,18 +64,25 @@ impl Settings {
 
     pub(in crate::settings) fn render_fields(
         &self,
-        section: Section,
+        fields: &'static [Field],
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = self.theme;
         let mut list = div().flex().flex_col();
-        for (index, field) in fields(section).iter().enumerate() {
+        for (index, field) in fields.iter().enumerate() {
+            // Rows before the fields (such as Tabby's nav tabs) shift the keyboard row.
+            let selected = index + self.fields_offset() == self.row;
+            let description = match &field.kind {
+                Kind::Unsupported => Some(unsupported(field.description)),
+                _ => field.description.map(SharedString::from),
+            };
             let control: AnyElement = match &field.kind {
+                Kind::Unsupported => any(select_button(("unsupported", index), "—", false, theme)),
                 Kind::Toggle { get, .. } => {
                     any(
                         toggle(("toggle", index), get(&self.config), true, theme).on_click(
                             cx.listener(move |this, _, _, cx| {
-                                this.row = index;
+                                this.row = index + this.fields_offset();
                                 this.activate_field(index, 1, cx);
                             }),
                         ),
@@ -87,13 +95,13 @@ impl Settings {
                     div()
                         .id(("minus", index))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.row = index;
+                            this.row = index + this.fields_offset();
                             this.activate_field(index, -1, cx);
                         })),
                     div()
                         .id(("plus", index))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.row = index;
+                            this.row = index + this.fields_offset();
                             this.activate_field(index, 1, cx);
                         })),
                 )),
@@ -102,7 +110,7 @@ impl Settings {
                     let label = options.get(current).copied().unwrap_or_default();
                     let button = select_button(("select", index), label, true, theme).on_click(
                         cx.listener(move |this, _, _, cx| {
-                            this.row = index;
+                            this.row = index + this.fields_offset();
                             if this.open_choice == Some(index) {
                                 this.open_choice = None;
                                 cx.notify();
@@ -142,9 +150,9 @@ impl Settings {
             };
             list = list.child(form_line(
                 field.title,
-                field.description.map(SharedString::from),
+                description,
                 control,
-                index == self.row,
+                selected,
                 theme,
             ));
         }

@@ -38,9 +38,14 @@ pub const WORLD: &str = "icons/world.svg";
 pub const KEY: &str = "icons/key.svg";
 pub const CODE: &str = "icons/code.svg";
 pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
+pub const FOLDER_OPEN: &str = "icons/folder-open.svg";
+pub const EYE_OFF: &str = "icons/eye-off.svg";
+pub const EYE: &str = "icons/eye.svg";
+pub const DOTS: &str = "icons/dots-vertical.svg";
+pub const SEARCH: &str = "icons/search.svg";
 
 /// Tabler icons (MIT), see `assets/icons/LICENSE`.
-const ICONS: [(&str, &str); 34] = [
+const ICONS: &[(&str, &str)] = &[
     (MINIMIZE, include_str!("../assets/icons/minus.svg")),
     (MAXIMIZE, include_str!("../assets/icons/square.svg")),
     (RESTORE, include_str!("../assets/icons/copy.svg")),
@@ -81,6 +86,11 @@ const ICONS: [(&str, &str); 34] = [
         CHEVRON_DOWN,
         include_str!("../assets/icons/chevron-down.svg"),
     ),
+    (FOLDER_OPEN, include_str!("../assets/icons/folder-open.svg")),
+    (EYE_OFF, include_str!("../assets/icons/eye-off.svg")),
+    (EYE, include_str!("../assets/icons/eye.svg")),
+    (DOTS, include_str!("../assets/icons/dots-vertical.svg")),
+    (SEARCH, include_str!("../assets/icons/search.svg")),
 ];
 
 /// The Tabler icon for one of Tabby's Font Awesome names (`fas fa-history`); a terminal otherwise.

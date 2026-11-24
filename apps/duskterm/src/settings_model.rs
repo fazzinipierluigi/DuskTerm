@@ -82,6 +82,15 @@ impl Section {
         }
     }
 
+    /// The page's own heading: Tabby titles Profiles & connections "Profiles".
+    #[must_use]
+    pub const fn page_title(self) -> &'static str {
+        match self {
+            Self::Profiles => "Profiles",
+            other => other.title(),
+        }
+    }
+
     /// Tabler counterparts of Tabby's sidebar icons.
     #[must_use]
     pub const fn icon(self) -> &'static str {
@@ -139,6 +148,8 @@ pub enum Kind {
         get: fn(&Config) -> String,
         step: fn(&mut Config, i32),
     },
+    /// Shown as in Tabby but disabled: `DuskTerm` does not support it yet.
+    Unsupported,
 }
 
 /// One `form-line` of a page.
@@ -314,6 +325,48 @@ const WINDOW: &[Field] = &[
         |c| c.general.enable_welcome_tab,
         |c, on| c.general.enable_welcome_tab = on,
     ),
+];
+
+/// The Advanced tab of Profiles & connections.
+pub const PROFILES_ADVANCED: &[Field] = &[
+    Field {
+        title: "Show recent profiles in selector",
+        description: Some("Set to 0 to disable recent profiles"),
+        kind: Kind::Number {
+            get: |c| c.terminal.show_recent_profiles.to_string(),
+            step: |c, step| {
+                c.terminal.show_recent_profiles = if step < 0 {
+                    c.terminal.show_recent_profiles.saturating_sub(1)
+                } else {
+                    (c.terminal.show_recent_profiles + 1).min(20)
+                };
+            },
+        },
+    },
+    toggle(
+        "Show built-in profiles in selector",
+        Some("If disabled, only custom profiles will show up in the profile selector"),
+        |c| c.terminal.show_builtin_profiles,
+        |c, on| c.terminal.show_builtin_profiles = on,
+    ),
+    Field {
+        title: "Default \"Connect to\" type",
+        description: Some(
+            "Default connection type used by quick connect feature (ex. SSH, Telnet)",
+        ),
+        kind: Kind::Choice {
+            options: &["SSH", "Telnet"],
+            get: |c| usize::from(c.default_quick_connect == "telnet"),
+            set: |c, index| {
+                if index == 1 { "telnet" } else { "ssh" }.clone_into(&mut c.default_quick_connect);
+            },
+        },
+    },
+    Field {
+        title: "Default profile settings",
+        description: Some("These apply to all profiles of a given type"),
+        kind: Kind::Unsupported,
+    },
 ];
 
 /// Editable fields of a page.

@@ -61,7 +61,8 @@ fn new_ssh_profile_gets_defaults_and_a_unique_id() {
 fn validation_names_the_missing_field() {
     let config = Config::default();
     let mut form = ssh_form("");
-    assert_eq!(form.build(&config), Err(FormError::MissingName));
+    // As Tabby's getSuggestedName: an empty name becomes user@host:port.
+    assert_eq!(form.build(&config).unwrap().name, "admin@example.org:22");
     form.set(FieldId::Name, "Server");
     form.set(FieldId::Host, "  ");
     assert_eq!(form.build(&config), Err(FormError::MissingHost));
@@ -177,4 +178,31 @@ fn duplicate_and_delete() {
     assert!(!delete(&mut config, &id));
     assert_eq!(config.profiles.len(), 1);
     assert_eq!(duplicate(&mut config, "missing"), None);
+}
+
+#[test]
+fn empty_names_follow_tabby_suggestions() {
+    let config = Config::default();
+    let mut telnet = ProfileForm::new(ProfileKind::Telnet);
+    telnet.set(FieldId::Host, "sw.test");
+    assert_eq!(telnet.build(&config).unwrap().name, "sw.test:23");
+    let mut serial = ProfileForm::new(ProfileKind::Serial);
+    serial.set(FieldId::SerialPort, "/dev/ttyUSB0");
+    assert_eq!(serial.build(&config).unwrap().name, "/dev/ttyUSB0");
+    let mut local = ProfileForm::new(ProfileKind::Local);
+    local.set(FieldId::Command, "/usr/bin/fish");
+    assert_eq!(local.build(&config).unwrap().name, "/usr/bin/fish");
+}
+
+#[test]
+fn copy_of_keeps_settings_with_a_new_id_and_name() {
+    let mut config = Config::default();
+    let original = ssh_form("Server").build(&config).unwrap();
+    save(&mut config, original.clone());
+    let form = ProfileForm::copy_of(&original, "Server copy");
+    assert!(form.is_new());
+    assert_eq!(form.value(FieldId::Name), "Server copy");
+    let copy = form.build(&config).unwrap();
+    assert_ne!(copy.id, original.id);
+    assert_eq!(copy.ssh, original.ssh);
 }

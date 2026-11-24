@@ -9,6 +9,7 @@ mod backend;
 pub mod bridge;
 mod chrome;
 pub mod gpu_check;
+mod group_editor;
 mod icons;
 mod ime;
 #[cfg(feature = "tabby-import")]
@@ -18,12 +19,14 @@ mod import_keychain;
 mod keys;
 #[cfg(any(feature = "ssh", feature = "telnet", feature = "serial"))]
 mod login_tee;
+mod message_box;
 pub mod modules;
 mod palette;
 pub mod pane;
 mod probe;
 mod profile_editor;
 mod profile_launcher;
+mod profiles_page;
 mod secret_env;
 mod selector;
 #[cfg(feature = "serial")]

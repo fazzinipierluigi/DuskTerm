@@ -2,18 +2,24 @@
 
 mod sections;
 
+use crate::group_editor::GroupEditor;
 use crate::keys::to_chord;
+use crate::message_box::MessageBox;
 use crate::profile_editor::ProfileEditor;
-use crate::settings_model::{Kind, SECTIONS, Section, bindable_actions, binding_text, fields};
+use crate::profiles_page::BuiltinProfile;
+use crate::selector::Selector;
+use crate::settings_model::{
+    Field, Kind, PROFILES_ADVANCED, SECTIONS, Section, bindable_actions, binding_text, fields,
+};
+use crate::text_field::TextField;
 use dt_config::Config;
 use dt_core::commands::action;
-use dt_core::profile_form::{self, ProfileForm, ProfileKind};
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, font,
-    prelude::FluentBuilder, px, rgb, svg,
+    AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window,
+    div, font, prelude::FluentBuilder, px, rgb, svg,
 };
 
 /// What the settings overlay asks of the workspace.
@@ -26,6 +32,8 @@ pub enum SettingsEvent {
     ToggleModule(String),
     /// Opens a tab with this profile, as the Run button of Tabby's profile list.
     RunProfile(String),
+    /// Groups collapsed in the profiles page, kept in the local state.
+    Collapsed(Vec<String>),
     #[cfg(feature = "vault")]
     Vault(crate::vault::VaultAction),
 }
@@ -52,8 +60,16 @@ pub struct Settings {
     vault: Vec<crate::vault::VaultRow>,
     focus: FocusHandle,
     editor: Option<(Entity<ProfileEditor>, Subscription)>,
-    /// The profile whose Delete button was pressed once; a second press deletes it.
-    confirm_delete: Option<String>,
+    /// Profiles & connections: the Profiles (0) or Advanced (1) tab.
+    profiles_tab: usize,
+    filter: Entity<TextField>,
+    _filter_events: Subscription,
+    builtin: Vec<BuiltinProfile>,
+    collapsed: Vec<String>,
+    page_menu: Option<sections::PageMenu>,
+    message: Option<(Entity<MessageBox>, Subscription)>,
+    group_editor: Option<(Entity<GroupEditor>, Subscription)>,
+    base_selector: Option<(Entity<Selector>, Subscription)>,
     /// The field whose dropdown is open, and the highlighted choice in it.
     open_choice: Option<usize>,
     menu_index: usize,
@@ -62,14 +78,25 @@ pub struct Settings {
 impl EventEmitter<SettingsEvent> for Settings {}
 
 impl Settings {
-    pub fn new(
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the workspace state the page shows"
+    )]
+    pub(crate) fn new(
         config: Config,
         theme: Theme,
         path: String,
         modules: Vec<ModuleRow>,
         status: Option<String>,
+        builtin: Vec<BuiltinProfile>,
+        collapsed: Vec<String>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let filter = cx.new(|cx| TextField::new("", "Filter", theme, cx));
+        let filter_events = cx.subscribe(&filter, |this: &mut Self, _, _, cx| {
+            this.dump(cx);
+            cx.notify();
+        });
         let settings = Self {
             config,
             theme,
@@ -83,11 +110,19 @@ impl Settings {
             vault: Vec::new(),
             focus: cx.focus_handle(),
             editor: None,
-            confirm_delete: None,
+            profiles_tab: 0,
+            filter,
+            _filter_events: filter_events,
+            builtin,
+            collapsed,
+            page_menu: None,
+            message: None,
+            group_editor: None,
+            base_selector: None,
             open_choice: None,
             menu_index: 0,
         };
-        settings.dump();
+        settings.dump(cx);
         settings
     }
 
@@ -135,6 +170,26 @@ impl Settings {
         self.row = 0;
         self.recording = None;
         self.open_choice = None;
+        self.page_menu = None;
+        self.profiles_tab = 0;
+    }
+
+    /// The typed fields of the current page, including the Advanced tab of profiles.
+    fn current_fields(&self) -> &'static [Field] {
+        if self.current() == Section::Profiles {
+            if self.profiles_tab == 1 {
+                PROFILES_ADVANCED
+            } else {
+                &[]
+            }
+        } else {
+            fields(self.current())
+        }
+    }
+
+    /// Keyboard rows before the fields: Tabby's nav tabs on Profiles & connections.
+    fn fields_offset(&self) -> usize {
+        usize::from(self.current() == Section::Profiles)
     }
 
     fn current(&self) -> Section {
@@ -158,14 +213,6 @@ impl Settings {
                     (entry.title.to_owned(), value)
                 })
                 .collect(),
-            Section::Profiles => std::iter::once(("New profile".to_owned(), String::new()))
-                .chain(
-                    self.config
-                        .profiles
-                        .iter()
-                        .map(|profile| (profile.name.clone(), profile_form::describe(profile))),
-                )
-                .collect(),
             Section::Plugins => self
                 .modules
                 .iter()
@@ -186,21 +233,11 @@ impl Settings {
     }
 
     fn has_fields(&self) -> bool {
-        !fields(self.current()).is_empty()
+        !self.current_fields().is_empty()
     }
 
     fn change(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
         match self.current() {
-            Section::Profiles => {
-                let form = match self.row.checked_sub(1) {
-                    None => ProfileForm::new(ProfileKind::Ssh),
-                    Some(index) => match self.config.profiles.get(index) {
-                        Some(profile) => ProfileForm::edit(profile),
-                        None => return,
-                    },
-                };
-                self.open_editor(form, window, cx);
-            }
             Section::ColorScheme => cx.emit(SettingsEvent::PickScheme),
             Section::ConfigFile => cx.emit(SettingsEvent::OpenConfig),
             Section::Plugins => {
@@ -219,7 +256,9 @@ impl Settings {
             }
             _ => {
                 let _ = window;
-                self.activate_field(self.row, step, cx);
+                if let Some(index) = self.row.checked_sub(self.fields_offset()) {
+                    self.activate_field(index, step, cx);
+                }
             }
         }
     }
@@ -239,7 +278,7 @@ impl Settings {
     fn on_menu_key(&mut self, key: &str, cx: &mut Context<Self>) {
         let count = self
             .open_choice
-            .and_then(|index| fields(self.current()).get(index))
+            .and_then(|index| self.current_fields().get(index))
             .map_or(0, |field| match &field.kind {
                 Kind::Choice { options, .. } => options.len(),
                 _ => 0,
@@ -254,8 +293,12 @@ impl Settings {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Keys the editor's fields did not use stay in the editor.
-        if self.editor.is_some() {
+        // Keys the editors and boxes did not use stay with them.
+        if self.editor.is_some()
+            || self.message.is_some()
+            || self.group_editor.is_some()
+            || self.base_selector.is_some()
+        {
             return;
         }
         cx.stop_propagation();
@@ -267,11 +310,24 @@ impl Settings {
         let key = event.keystroke.key.as_str();
         if self.open_choice.is_some() {
             self.on_menu_key(key, cx);
-            self.dump();
+            self.dump(cx);
             cx.notify();
             return;
         }
-        let count = self.rows().len() + usize::from(self.current() == Section::Profiles);
+        if self.current() == Section::Profiles && self.on_profiles_key(key, window, cx) {
+            self.dump(cx);
+            cx.notify();
+            return;
+        }
+        let count = if self.current() == Section::Profiles {
+            if self.profiles_tab == 1 {
+                1 + PROFILES_ADVANCED.len()
+            } else {
+                self.page_rows(cx).len()
+            }
+        } else {
+            self.rows().len()
+        };
         let shift = event.keystroke.modifiers.shift;
         let fields_page = self.has_fields();
         match key {
@@ -287,28 +343,24 @@ impl Settings {
                 };
                 self.select_section(next);
             }
-            "delete" if self.current() == Section::Profiles => {
-                if let Some(id) = self
-                    .row
-                    .checked_sub(1)
-                    .and_then(|index| self.config.profiles.get(index))
-                    .map(|profile| profile.id.clone())
-                {
-                    self.delete_profile(&id, cx);
-                }
+            "enter" | "space" if fields_page && self.row >= self.fields_offset() => {
+                let step = i32::from(key == "space");
+                self.activate_field(self.row - self.fields_offset(), step, cx);
             }
-            "enter" if fields_page => self.activate_field(self.row, 0, cx),
-            "space" if fields_page => self.activate_field(self.row, 1, cx),
+            "right" | "left" if fields_page && self.row >= self.fields_offset() => {
+                let step = if key == "left" { -1 } else { 1 };
+                self.activate_field(self.row - self.fields_offset(), step, cx);
+            }
             "enter" | "right" | "space" => self.change(1, window, cx),
             "left" => self.change(-1, window, cx),
             _ => {}
         }
-        self.dump();
+        self.dump(cx);
         cx.notify();
     }
 
     /// Writes the sidebar, the page and the row to `DUSKTERM_TEST_DUMP` for real-key flows.
-    fn dump(&self) {
+    fn dump(&self, cx: &gpui::App) {
         let Some(path) = std::env::var_os("DUSKTERM_TEST_DUMP") else {
             return;
         };
@@ -322,9 +374,21 @@ impl Settings {
             lines.push(section.title().to_owned());
         }
         lines.push(format!("selected={}", self.current().title()));
-        let row = match fields(self.current()).get(self.row) {
-            Some(field) => field.title.to_owned(),
-            None => self
+        let field = self
+            .row
+            .checked_sub(self.fields_offset())
+            .and_then(|index| self.current_fields().get(index));
+        let page_row = (self.current() == Section::Profiles && self.profiles_tab == 0)
+            .then(|| {
+                self.page_rows(cx)
+                    .get(self.row)
+                    .map(|row| self.page_row_label(row))
+            })
+            .flatten();
+        let row = match (page_row, field) {
+            (Some(label), _) => label,
+            (None, Some(field)) => field.title.to_owned(),
+            (None, None) => self
                 .rows()
                 .get(self.row)
                 .map_or_else(String::new, |row| row.0.clone()),
@@ -386,7 +450,7 @@ impl Settings {
                     .child(section.title())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_section(index);
-                        this.dump();
+                        this.dump(cx);
                         cx.notify();
                     })),
             );
@@ -402,7 +466,7 @@ impl Render for Settings {
         let content = if current == Section::Profiles {
             self.render_profiles(cx)
         } else if self.has_fields() {
-            self.render_fields(current, cx)
+            self.render_fields(self.current_fields(), cx)
         } else {
             let rows = self.rows();
             self.render_list(rows, cx)
@@ -417,7 +481,7 @@ impl Render for Settings {
             .overflow_y_scroll()
             .py(px(20.0))
             .px(px(30.0))
-            .child(crate::settings_ui::section_header(current.title(), theme).mt_0())
+            .child(crate::settings_ui::section_header(current.page_title(), theme).mt_0())
             .children(current.note().map(|note| {
                 div()
                     .mb_2()
@@ -443,5 +507,6 @@ impl Render for Settings {
             .child(self.render_sidebar(cx))
             .child(body)
             .children(self.editor.as_ref().map(|(editor, _)| editor.clone()))
+            .children(self.profile_overlays())
     }
 }

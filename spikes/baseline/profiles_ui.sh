@@ -17,12 +17,17 @@ key() { xdotool key --clearmodifiers "$1"; sleep 0.5; }
 type_text() { xdotool type --delay 20 "$1"; sleep 0.3; }
 profiles_page() { key ctrl+comma; for _ in 1 2; do key Tab; done; }
 profiles() { grep -c '^\[\[profiles\]\]' "$CONFIG" 2>/dev/null; }
+row() { sed -n 's/^row=//p' $T/dump.txt; }
+goto_row() { for _ in $(seq 1 40); do [ "$(row)" = "$1" ] && return; key Down; done; }
+count() { grep -c "$1" "$CONFIG"; }
+# New, New profile, then the base profile chosen in Tabby's selector.
+new_from() { goto_row New; key Return; key Return; sleep 0.3; type_text "$1"; key Return; sleep 0.5; }
 printf 'version = 1\n' > "$CONFIG"
 test_server 2222 $T/ssh.log $T/hostkey & SRV=$!; sleep 0.5
 duskterm >$T/app.log 2>&1 & APP=$!; window
 
 # --- create ---
-profiles_page; key Return
+profiles_page; new_from 'SSH connection'
 type_text 'lab server'; key Tab; key Tab
 type_text '127.0.0.1'; key Tab; type_text '2222'; key Tab; type_text 'dusk'; key Return; sleep 0.5
 check new_profile_saved "$(profiles)" 1
@@ -30,8 +35,8 @@ grep -q 'host = "127.0.0.1"' "$CONFIG"; check host_saved "$?" 0
 grep -q 'port = 2222' "$CONFIG"; check port_saved "$?" 0
 grep -q 'user = "dusk"' "$CONFIG"; check user_saved "$?" 0
 grep -q 'name = "lab server"' "$CONFIG"; check name_saved "$?" 0
-# --- validation: an empty form is not saved; Escape closes the editor ---
-key Up; key Return; key Return; sleep 0.3
+# --- validation: a form without a host is not saved; Escape closes the editor ---
+new_from 'SSH connection'; key Return; sleep 0.3
 check empty_form_not_saved "$(profiles)" 1
 key Escape; key Escape
 
@@ -54,16 +59,43 @@ check manage_profiles_opens_settings "$(xdotool getwindowname "$W")" Settings
 key Escape
 
 # --- edit, delete with confirmation ---
-profiles_page; key Down; key Return
+profiles_page; goto_row 'profile:lab server'; key Return
 key BackSpace; key BackSpace; key BackSpace; key BackSpace; key BackSpace; key BackSpace
 type_text 'box'; key Return; sleep 0.5
 grep -q 'name = "lab box"' "$CONFIG"; check edit_renames "$?" 0
 check edit_keeps_one_profile "$(profiles)" 1
-key Delete; sleep 0.3
+key Delete; sleep 0.3; key Return; sleep 0.3
 check first_delete_only_asks "$(profiles)" 1
-key Delete; sleep 0.5
+key Delete; key Left; key Return; sleep 0.5
 check second_delete_removes "$(profiles)" 0
 key Escape
+
+# --- Tabby's profiles page ---
+profiles_page; new_from 'SSH connection'
+key Tab; key Tab; type_text '127.0.0.1'; key Tab; type_text '2222'; key Tab; type_text 'dusk'; key Return; sleep 0.5
+grep -q 'name = "dusk@127.0.0.1:2222"' "$CONFIG"; check new_profile_from_template "$?" 0
+goto_row 'profile:dusk@127.0.0.1:2222'; key Right; key Return; sleep 0.3; key Return; sleep 0.5
+grep -q 'name = "dusk@127.0.0.1:2222 copy"' "$CONFIG"; check duplicate_names_copy "$?" 0
+goto_row 'profile:dusk@127.0.0.1:2222 copy'; key Right; key Down; key Return; sleep 0.5
+key Escape; key ctrl+shift+e; sleep 0.3
+check hide_removes_from_selector "$(grep -c 'copy' $T/dump.txt)" 0
+key Escape
+profiles_page; goto_row 'profile:dusk@127.0.0.1:2222 copy'; key Delete; key Return; sleep 0.3
+check delete_keep_is_default "$(count '^\[\[profiles\]\]')" 2
+key Delete; key Left; key Return; sleep 0.5
+check delete_asks_delete_or_keep "$(count '^\[\[profiles\]\]')" 1
+goto_row New; key Return; key Down; key Return; sleep 0.3; type_text 'Servers'; key Return; sleep 0.3
+goto_row New; key Return; key Down; key Return; sleep 0.3; type_text 'Web'; key Tab; key Down; key Return; sleep 0.5
+SERVERS=$(grep -B1 'name = "Servers"' "$CONFIG" | sed -n 's/^id = "\(.*\)"/\1/p')
+grep -A3 'name = "Web"' "$CONFIG" | grep -q "parent = \"$SERVERS\""; check group_editor_sets_parent "$?" 0
+goto_row 'profile:dusk@127.0.0.1:2222'; key Return; sleep 0.3; key Tab; type_text 'Servers'; key Return; sleep 0.5
+goto_row 'group:Servers'; key Delete; key Left; key Return; sleep 0.3; key Return; sleep 0.5
+check group_delete_moves_profiles "$(count '^group = ')" 0
+check group_delete_keeps_profiles "$(count '^\[\[profiles\]\]')" 1
+goto_row 'Default profile for new tabs'; key Return; key Return; sleep 0.5
+grep -q '^default_profile = ' "$CONFIG"; check default_profile_saved "$?" 0
+key Escape; key ctrl+shift+t; sleep 1; type_text 'pw'; key Return; sleep 1.2
+check default_profile_opens_on_new_tab "$(grep -c '^auth' $T/ssh.log)" 3
 
 kill "$APP" "$SRV" 2>/dev/null
 exit $FAILED

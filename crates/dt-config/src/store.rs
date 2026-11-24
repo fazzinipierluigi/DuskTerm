@@ -128,21 +128,18 @@ fn merge_arrays(target: &mut ArrayOfTables, before: Option<&ArrayOfTables>, afte
                     .cloned(),
             }
         };
-        let entry = match find(target) {
-            Some(mut existing) => {
-                let previous = before.and_then(find);
-                merge_tables(
-                    &mut existing,
-                    previous.as_ref().map(|t| t as &dyn TableLike),
-                    table,
-                );
-                existing
-            }
-            None => {
-                let mut fresh = table.clone();
-                clear_table_positions(&mut fresh);
-                fresh
-            }
+        let entry = if let Some(mut existing) = find(target) {
+            let previous = before.and_then(find);
+            merge_tables(
+                &mut existing,
+                previous.as_ref().map(|t| t as &dyn TableLike),
+                table,
+            );
+            existing
+        } else {
+            let mut fresh = table.clone();
+            clear_table_positions(&mut fresh);
+            fresh
         };
         merged.push(entry);
     }

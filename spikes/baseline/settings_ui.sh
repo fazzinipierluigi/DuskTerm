@@ -29,13 +29,13 @@ check reached_window_section "$SECTION" Window
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   [ "$(sed -n 's/^row=//p' $T/dump.txt)" = "Hide tab index" ] && break; key Down
 done
-key space; sleep 0.5
+key space; sleep 1
 grep -q 'hide_tab_index = true' "$CONFIG"; check toggle_saves "$?" 0
 # Tabs location is a choice: Enter opens the menu, Down and Enter pick the next entry.
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   [ "$(sed -n 's/^row=//p' $T/dump.txt)" = "Tabs location" ] && break; key Up
 done
-key Return; key Down; key Return; sleep 0.5
+key Return; sleep 0.3; key Down; key Return; sleep 1
 grep -q 'tabs_location = "bottom"' "$CONFIG"; check select_saves_choice "$?" 0
 kill "$APP" 2>/dev/null
 exit $FAILED

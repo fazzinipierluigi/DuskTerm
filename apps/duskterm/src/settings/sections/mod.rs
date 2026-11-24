@@ -2,3 +2,5 @@
 
 mod fields;
 mod profiles;
+
+pub(in crate::settings) use profiles::PageMenu;
