@@ -122,5 +122,16 @@ vault_page; key Down; key Return; key Return; sleep 0.5; key Escape
 vault_page; key Down; key Return; key Down; key Return; sleep 0.5
 [ -e "$VAULT" ]; check erase_vault "$?" 1
 kill "$APP" "$SRV" 2>/dev/null
+
+# --- Tabby import copies keychain passwords and never changes Tabby's entry ---
+mkdir -p /tmp/tabby; export DUSKTERM_CONFIG_DIR=/tmp/dt-import; mkdir -p "$DUSKTERM_CONFIG_DIR"
+printf 'version: 1\nprofiles:\n  - id: lab\n    type: ssh\n    name: lab server\n    options:\n      host: 127.0.0.1\n      port: 2222\n      user: dusk\n' > /tmp/tabby/config.yaml
+echo -n tabbypw | secret-tool store --label='ssh@127.0.0.1:2222' service ssh@127.0.0.1:2222 account dusk
+duskterm --import-tabby /tmp/tabby/config.yaml --apply > /tmp/import.log 2>&1
+check import_copies_keychain_password "$(secret-tool lookup url "$SECRET_URL")" tabbypw
+check import_keeps_tabby_entry "$(secret-tool lookup service ssh@127.0.0.1:2222 account dusk)" tabbypw
+grep -q 'copied in the system keychain: 1' /tmp/import.log; check import_reports_copy "$?" 0
+duskterm --import-tabby /tmp/tabby/config.yaml --apply > /tmp/import2.log 2>&1
+grep -q 'Already present and kept: 1' /tmp/import2.log; check import_never_overwrites "$?" 0
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

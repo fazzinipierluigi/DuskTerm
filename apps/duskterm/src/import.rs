@@ -2,7 +2,9 @@
 
 use anyhow::{Context as _, bail};
 use dt_config::{ConfigStore, config_dir};
-use dt_mod_tabby_import::{Report, TabbyVault, decrypt_vault, move_secrets, plan_import};
+use dt_mod_tabby_import::{
+    Report, TabbyVault, decrypt_vault, keychain_lookups, move_secrets, plan_import,
+};
 use dt_secrets::{KdfParams, Vault};
 use std::fs;
 use std::io::{IsTerminal, Write};
@@ -142,6 +144,7 @@ fn execute(options: Options) -> anyhow::Result<()> {
     }
     if !options.apply {
         println!("Preview only. Nothing was written. Add --apply to import.");
+        println!("SSH passwords Tabby saved in the system keychain are copied with --apply.");
         return Ok(());
     }
     let secrets: Option<TabbyVault> = match (&plan.vault, options.vault) {
@@ -156,19 +159,94 @@ fn execute(options: Options) -> anyhow::Result<()> {
         (None, _) => None,
     };
     // Secrets are stored first, so a failure leaves the configuration untouched.
+    let vault_path = dir.join("vault.bin");
+    let mut target = None;
     if let Some(secrets) = &secrets {
-        let mut target = open_target_vault(&dir.join("vault.bin"))?;
-        let moved = move_secrets(secrets, &mut target);
-        target.save().context("could not save the DuskTerm vault")?;
+        let mut vault = open_target_vault(&vault_path)?;
+        let moved = move_secrets(secrets, &mut vault);
+        vault.save().context("could not save the DuskTerm vault")?;
         println!(
             "Secrets moved to the encrypted vault: {}. Already present and kept: {}",
             moved.moved, moved.kept
         );
+        target = Some(vault);
     }
+    copy_keychain_passwords(&plan.config, &vault_path, &mut target)?;
     backup(&store.path())?;
     *store.config_mut() = plan.config;
     store.save()?;
     println!("Import complete. Tabby's files were not changed.");
+    Ok(())
+}
+
+/// Copies SSH passwords Tabby saved in the system keychain. They go to the DuskTerm vault
+/// when it exists, as DuskTerm then reads passwords there, else to DuskTerm's keychain entry.
+#[cfg(target_os = "linux")]
+fn copy_keychain_passwords(
+    config: &dt_config::Config,
+    vault_path: &Path,
+    target: &mut Option<Vault>,
+) -> anyhow::Result<()> {
+    use crate::import_keychain::{read_tabby, store_duskterm};
+    let mut found = Vec::new();
+    for lookup in keychain_lookups(config) {
+        match read_tabby(&lookup.services, &lookup.account) {
+            Ok(Some(password)) => found.push((lookup, password)),
+            Ok(None) => {}
+            Err(error) => {
+                println!(
+                    "The system keychain could not be read, passwords were left there: {error}"
+                );
+                return Ok(());
+            }
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    let (mut copied, mut kept) = (0, 0);
+    if target.is_some() || vault_path.exists() {
+        if target.is_none() {
+            *target = Some(open_target_vault(vault_path)?);
+        }
+        if let Some(vault) = target.as_mut() {
+            for (lookup, password) in &found {
+                let key = format!("ssh/{}@{}:{}", lookup.account, lookup.host, lookup.port);
+                if vault.get(&key).is_some() {
+                    kept += 1;
+                } else {
+                    vault.set(&key, password);
+                    copied += 1;
+                }
+            }
+            vault.save().context("could not save the DuskTerm vault")?;
+        }
+        println!(
+            "Passwords copied from the system keychain to the vault: {copied}. Already present and kept: {kept}"
+        );
+    } else {
+        for (lookup, password) in &found {
+            let url = format!("ssh://{}@{}:{}", lookup.account, lookup.host, lookup.port);
+            if store_duskterm(&url, &lookup.account, password)? {
+                copied += 1;
+            } else {
+                kept += 1;
+            }
+        }
+        println!(
+            "Passwords copied in the system keychain: {copied}. Already present and kept: {kept}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn copy_keychain_passwords(
+    _: &dt_config::Config,
+    _: &Path,
+    _: &mut Option<Vault>,
+) -> anyhow::Result<()> {
+    println!("Passwords in the system keychain are imported on Linux only for now.");
     Ok(())
 }
 

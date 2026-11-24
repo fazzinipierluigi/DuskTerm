@@ -13,6 +13,8 @@ mod icons;
 mod ime;
 #[cfg(feature = "tabby-import")]
 mod import;
+#[cfg(all(feature = "tabby-import", target_os = "linux"))]
+mod import_keychain;
 mod keys;
 pub mod modules;
 mod palette;

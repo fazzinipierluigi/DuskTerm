@@ -21,7 +21,7 @@ quick-cmds = ["dep:dt-mod-quick-cmds"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
 ssh = ["dep:dt-mod-ssh", "dep:zeroize", "vault"]
 vault = ["dep:dt-secrets", "dep:zeroize"]
-tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword", "dep:zeroize"]
+tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword", "dep:zeroize", "dep:oo7"]
 bench-probe = []
 
 [dependencies]
@@ -53,6 +53,10 @@ base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = { version = "0.10", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Same version and features as GPUI's, so it adds nothing to the binary.
+oo7 = { version = "0.5", default-features = false, features = ["async-std", "native_crypto"], optional = true }
 
 [lints]
 workspace = true
