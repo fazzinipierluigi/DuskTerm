@@ -963,7 +963,14 @@ impl Workspace {
 
     fn profiles(&self) -> Vec<Profile> {
         let mut profiles = all_profiles(&self.config, detect_shells(&system_probe()));
-        profiles.retain(|profile| cfg!(feature = "ssh") || profile.ssh.is_none());
+        // Imported Telnet and serial profiles have no command and cannot be opened yet.
+        profiles.retain(|profile| {
+            if profile.ssh.is_some() {
+                cfg!(feature = "ssh")
+            } else {
+                !profile.command.is_empty()
+            }
+        });
         profiles
     }
 

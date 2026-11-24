@@ -40,7 +40,7 @@ impl Default for Config {
 
 impl Config {
     /// Brings out-of-range values back to what the application can run with.
-    pub(crate) fn sanitize(&mut self) {
+    pub fn sanitize(&mut self) {
         let defaults = Self::default();
         let bounded = |value: f32, fallback: f32, min: f32, max: f32| {
             if value.is_finite() {
@@ -214,6 +214,34 @@ pub struct ProfileConfig {
     pub group: Option<String>,
     /// Makes this an SSH connection. Secrets are never stored here.
     pub ssh: Option<SshProfile>,
+    /// Makes this a Telnet connection.
+    pub telnet: Option<TelnetProfile>,
+    /// Makes this a serial connection.
+    pub serial: Option<SerialProfile>,
+}
+
+/// Where a Telnet profile connects.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TelnetProfile {
+    pub host: String,
+    #[serde(default = "default_telnet_port")]
+    pub port: u16,
+}
+
+const fn default_telnet_port() -> u16 {
+    23
+}
+
+/// Which port a serial profile opens.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SerialProfile {
+    pub port: String,
+    #[serde(default = "default_baud")]
+    pub baud: u32,
+}
+
+const fn default_baud() -> u32 {
+    9600
 }
 
 /// Where an SSH profile connects.

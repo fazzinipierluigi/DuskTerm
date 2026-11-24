@@ -1,0 +1,381 @@
+//! Turns a Tabby configuration into a `DuskTerm` configuration and a report.
+
+use crate::vault::{ImportError, StoredVault};
+use dt_config::{
+    Config, GroupConfig, ProfileConfig, RightClick, SerialProfile, SshProfile, TabsLocation,
+    TelnetProfile,
+};
+use dt_core::commands::action;
+use dt_core::hotkeys::parse_sequence;
+use dt_core::schemes::find_scheme;
+use serde_json::Value;
+
+const MAX_CONFIG: usize = 16 * 1024 * 1024;
+
+/// What an import did or would do. It never contains secret values.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Report {
+    pub imported: Vec<String>,
+    pub adapted: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+/// The result of planning an import. Nothing has been written yet.
+pub struct ImportPlan {
+    pub config: Config,
+    pub report: Report,
+    /// The encrypted Tabby vault, if the configuration has one.
+    pub vault: Option<StoredVault>,
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+}
+
+fn owned(value: &Value, key: &str) -> Option<String> {
+    text(value, key).map(str::to_owned)
+}
+
+fn flag(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn non_empty_list(value: &Value, key: &str) -> bool {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .is_some_and(|list| !list.is_empty())
+}
+
+fn port(value: &Value, key: &str, default: u16) -> u16 {
+    value
+        .get(key)
+        .and_then(Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .unwrap_or(default)
+}
+
+fn strings(value: &Value, key: &str) -> Vec<String> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+}
+
+fn key_path(entry: &str) -> String {
+    entry.strip_prefix("file://").unwrap_or(entry).to_owned()
+}
+
+fn ssh_profile(name: &str, options: &Value, report: &mut Report) -> Option<SshProfile> {
+    let host = owned(options, "host")?;
+    let keys = strings(options, "privateKeys");
+    let mut lost = Vec::new();
+    for (present, feature) in [
+        (
+            text(options, "password").is_some(),
+            "saved password (import the vault instead)",
+        ),
+        (keys.len() > 1, "extra private keys"),
+        (text(options, "jumpHost").is_some(), "jump host"),
+        (non_empty_list(options, "forwardedPorts"), "port forwarding"),
+        (non_empty_list(options, "scripts"), "login scripts"),
+        (flag(options, "agentForward"), "agent forwarding"),
+        (flag(options, "x11"), "X11 forwarding"),
+        (text(options, "proxyCommand").is_some(), "proxy command"),
+        (text(options, "socksProxyHost").is_some(), "SOCKS proxy"),
+        (text(options, "httpProxyHost").is_some(), "HTTP proxy"),
+    ] {
+        if present {
+            lost.push(feature);
+        }
+    }
+    if !lost.is_empty() {
+        report
+            .adapted
+            .push(format!("{name}: not imported: {}", lost.join(", ")));
+    }
+    Some(SshProfile {
+        host,
+        port: port(options, "port", 22),
+        user: owned(options, "user").unwrap_or_default(),
+        key_file: keys.first().map(|entry| key_path(entry)),
+    })
+}
+
+fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> {
+    if flag(entry, "isBuiltin") || flag(entry, "isTemplate") {
+        return None;
+    }
+    let kind = text(entry, "type").unwrap_or("unknown");
+    let name = text(entry, "name").unwrap_or("Unnamed");
+    let options = entry.get("options").unwrap_or(&Value::Null);
+    let id = text(entry, "id").map_or_else(
+        || format!("tabby:{kind}:{name}"),
+        |id| format!("tabby:{id}"),
+    );
+    let mut profile = ProfileConfig {
+        id,
+        name: name.to_owned(),
+        color: owned(entry, "color"),
+        group: text(entry, "group").map(|group| format!("tabby:{group}")),
+        ..ProfileConfig::default()
+    };
+    let converted = match kind {
+        "local" => {
+            profile.command = owned(options, "command").unwrap_or_default();
+            profile.args = strings(options, "args");
+            profile.cwd = owned(options, "cwd");
+            if let Some(env) = options.get("env").and_then(Value::as_object) {
+                profile.env = env
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        value.as_str().map(|text| (key.clone(), text.to_owned()))
+                    })
+                    .collect();
+            }
+            !profile.command.is_empty()
+        }
+        "ssh" => {
+            profile.ssh = ssh_profile(name, options, report);
+            profile.ssh.is_some()
+        }
+        "telnet" => {
+            profile.telnet = owned(options, "host").map(|host| TelnetProfile {
+                host,
+                port: port(options, "port", 23),
+            });
+            profile.telnet.is_some()
+        }
+        "serial" => {
+            let baud = options
+                .get("baudrate")
+                .and_then(Value::as_u64)
+                .and_then(|baud| u32::try_from(baud).ok());
+            profile.serial = owned(options, "port").map(|port| SerialProfile {
+                port,
+                baud: baud.unwrap_or(9600),
+            });
+            profile.serial.is_some()
+        }
+        other => {
+            report
+                .skipped
+                .push(format!("{name}: profile type {other} is not supported"));
+            return None;
+        }
+    };
+    if !converted {
+        report
+            .skipped
+            .push(format!("{name}: required connection details are missing"));
+        return None;
+    }
+    report.imported.push(format!("Profile {name} ({kind})"));
+    Some(profile)
+}
+
+fn upsert<T>(list: &mut Vec<T>, item: T, same: impl Fn(&T, &T) -> bool) {
+    if let Some(existing) = list.iter_mut().find(|existing| same(existing, &item)) {
+        *existing = item;
+    } else {
+        list.push(item);
+    }
+}
+
+fn import_profiles(root: &Value, config: &mut Config, report: &mut Report) {
+    for group in root
+        .get("groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = text(group, "id") {
+            let name = text(group, "name").unwrap_or(id).to_owned();
+            let item = GroupConfig {
+                id: format!("tabby:{id}"),
+                name,
+            };
+            upsert(&mut config.groups, item, |a, b| a.id == b.id);
+        }
+    }
+    for entry in root
+        .get("profiles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(profile) = convert_profile(entry, report) {
+            upsert(&mut config.profiles, profile, |a, b| a.id == b.id);
+        }
+    }
+}
+
+fn chord_text(entry: &Value) -> Option<String> {
+    match entry {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(parts) => {
+            let parts: Option<Vec<&str>> = parts.iter().map(Value::as_str).collect();
+            parts.map(|parts| parts.join(" "))
+        }
+        _ => None,
+    }
+}
+
+fn import_hotkeys(root: &Value, config: &mut Config, report: &mut Report) {
+    let Some(hotkeys) = root.get("hotkeys").and_then(Value::as_object) else {
+        return;
+    };
+    for (id, value) in hotkeys {
+        let entries = match value {
+            Value::String(_) => std::slice::from_ref(value),
+            Value::Array(list) => list.as_slice(),
+            _ => {
+                report.skipped.push(format!(
+                    "Hotkeys for {id}: per-profile hotkeys are not supported"
+                ));
+                continue;
+            }
+        };
+        if action(id).is_none() {
+            report
+                .skipped
+                .push(format!("Hotkey {id}: no matching action"));
+            continue;
+        }
+        let keys: Vec<String> = entries.iter().filter_map(chord_text).collect();
+        if keys.len() != entries.len() || keys.iter().any(|key| parse_sequence(key).is_none()) {
+            report
+                .skipped
+                .push(format!("Hotkey {id}: keys could not be read"));
+            continue;
+        }
+        config.hotkeys.insert(id.clone(), keys);
+        report.imported.push(format!("Hotkey {id}"));
+    }
+}
+
+fn set_flag(section: &Value, key: &str, target: &mut bool) {
+    if let Some(value) = section.get(key).and_then(Value::as_bool) {
+        *target = value;
+    }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "font sizes are small and clamped afterwards"
+)]
+fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
+    let empty = Value::Null;
+    let appearance = root.get("appearance").unwrap_or(&empty);
+    match text(appearance, "tabsLocation") {
+        Some("top") => config.appearance.tabs_location = TabsLocation::Top,
+        Some("bottom") => config.appearance.tabs_location = TabsLocation::Bottom,
+        Some("left") => config.appearance.tabs_location = TabsLocation::Left,
+        Some("right") => config.appearance.tabs_location = TabsLocation::Right,
+        _ => {}
+    }
+    set_flag(appearance, "flexTabs", &mut config.appearance.flex_tabs);
+    set_flag(appearance, "cycleTabs", &mut config.appearance.cycle_tabs);
+    set_flag(
+        appearance,
+        "lastTabClosesWindow",
+        &mut config.appearance.last_tab_closes_window,
+    );
+    let terminal = root.get("terminal").unwrap_or(&empty);
+    if let Some(size) = terminal.get("fontSize").and_then(Value::as_f64) {
+        config.terminal.font_size = size as f32;
+    }
+    if let Some(lines) = terminal.get("scrollbackLines").and_then(Value::as_u64) {
+        config.terminal.scrollback = usize::try_from(lines).unwrap_or(usize::MAX);
+    }
+    set_flag(terminal, "ligatures", &mut config.terminal.ligatures);
+    set_flag(
+        terminal,
+        "copyOnSelect",
+        &mut config.terminal.copy_on_select,
+    );
+    set_flag(
+        terminal,
+        "pasteOnMiddleClick",
+        &mut config.terminal.paste_on_middle_click,
+    );
+    set_flag(
+        terminal,
+        "warnOnMultilinePaste",
+        &mut config.terminal.warn_on_multiline_paste,
+    );
+    set_flag(
+        terminal,
+        "scrollOnInput",
+        &mut config.terminal.scroll_on_input,
+    );
+    match text(terminal, "rightClick") {
+        Some("paste") => config.terminal.right_click = RightClick::Paste,
+        Some("menu") => config.terminal.right_click = RightClick::Menu,
+        Some("off") => config.terminal.right_click = RightClick::Off,
+        _ => {}
+    }
+    if let Some(separator) = owned(terminal, "wordSeparator") {
+        config.terminal.word_separator = separator;
+    }
+    if let Some(name) = terminal
+        .get("colorScheme")
+        .and_then(|scheme| text(scheme, "name"))
+    {
+        if find_scheme(name).is_some() {
+            name.clone_into(&mut config.appearance.color_scheme);
+        } else {
+            report.adapted.push(format!(
+                "Color scheme {name} is not bundled, the current one stays"
+            ));
+        }
+    }
+    config.sanitize();
+}
+
+/// Plans an import on top of `existing`. Nothing is written.
+///
+/// # Errors
+/// Returns [`ImportError::Config`] if the text is not a valid Tabby configuration.
+pub fn plan_import(yaml: &str, existing: &Config) -> Result<ImportPlan, ImportError> {
+    if yaml.len() > MAX_CONFIG {
+        return Err(ImportError::Config("the file is too large".to_owned()));
+    }
+    let root: Value =
+        serde_norway::from_str(yaml).map_err(|error| ImportError::Config(error.to_string()))?;
+    if !root.is_object() {
+        return Err(ImportError::Config(
+            "expected a mapping at the top level".to_owned(),
+        ));
+    }
+    let mut config = existing.clone();
+    let mut report = Report::default();
+    import_profiles(&root, &mut config, &mut report);
+    import_hotkeys(&root, &mut config, &mut report);
+    import_settings(&root, &mut config, &mut report);
+    let vault = root
+        .get("vault")
+        .filter(|vault| !vault.is_null())
+        .and_then(|vault| {
+            let parsed = serde_json::from_value::<StoredVault>(vault.clone());
+            if parsed.is_err() {
+                report
+                    .skipped
+                    .push("Vault: its format was not recognized".to_owned());
+            }
+            parsed.ok()
+        });
+    Ok(ImportPlan {
+        config,
+        report,
+        vault,
+    })
+}
