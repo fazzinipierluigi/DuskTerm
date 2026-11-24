@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use dt_config::{Config, LoginScript, ProfileConfig, SshProfile};
+use dt_config::{SessionEnd, SshAuth};
 use dt_core::profile_form::{
     FieldId, FormError, ProfileForm, ProfileKind, delete, describe, duplicate, fields, save,
 };
@@ -34,7 +35,6 @@ fn every_kind_starts_with_name_and_group() {
             FieldId::Host,
             FieldId::Port,
             FieldId::User,
-            FieldId::KeyFile
         ]
     );
 }
@@ -67,8 +67,9 @@ fn validation_names_the_missing_field() {
     form.set(FieldId::Host, "  ");
     assert_eq!(form.build(&config), Err(FormError::MissingHost));
     form.set(FieldId::Host, "example.org");
+    // An empty user is Tabby's "Ask every time".
     form.set(FieldId::User, "");
-    assert_eq!(form.build(&config), Err(FormError::MissingUser));
+    assert_eq!(form.build(&config).unwrap().ssh.unwrap().user, "");
     form.set(FieldId::User, "admin");
     for bad in ["0", "65536", "ssh"] {
         form.set(FieldId::Port, bad);
@@ -111,9 +112,9 @@ fn editing_keeps_what_the_form_does_not_show() {
     let mut form = ProfileForm::edit(&original);
     assert_eq!(form.kind(), ProfileKind::Ssh);
     assert_eq!(form.value(FieldId::Port), "2222");
-    assert_eq!(form.value(FieldId::KeyFile), "~/.ssh/id_ed25519");
+    assert_eq!(form.options().private_keys, ["~/.ssh/id_ed25519"]);
     form.set(FieldId::Name, "New");
-    form.set(FieldId::KeyFile, "");
+    form.options_mut().private_keys.clear();
     let edited = form.build(&config).unwrap();
     save(&mut config, edited);
     assert_eq!(config.profiles.len(), 1);
@@ -205,4 +206,41 @@ fn copy_of_keeps_settings_with_a_new_id_and_name() {
     let copy = form.build(&config).unwrap();
     assert_ne!(copy.id, original.id);
     assert_eq!(copy.ssh, original.ssh);
+}
+
+#[test]
+fn editor_options_round_trip() {
+    let config = Config::default();
+    let mut form = ssh_form("Server");
+    form.options_mut().color = Some("#00ff00".to_owned());
+    form.options_mut().icon = Some("fas fa-server".to_owned());
+    form.options_mut().disable_dynamic_title = true;
+    form.options_mut().session_end = SessionEnd::Close;
+    form.options_mut().clear_on_connect = true;
+    form.options_mut().auth = Some(SshAuth::PublicKey);
+    form.options_mut().private_keys = vec!["~/.ssh/a".to_owned(), "~/.ssh/b".to_owned()];
+    let profile = form.build(&config).unwrap();
+    assert_eq!(profile.color.as_deref(), Some("#00ff00"));
+    assert_eq!(profile.icon.as_deref(), Some("fas fa-server"));
+    assert!(profile.disable_dynamic_title && profile.clear_on_connect);
+    assert_eq!(profile.behavior_on_session_end, SessionEnd::Close);
+    let ssh = profile.ssh.clone().unwrap();
+    assert_eq!(ssh.auth, Some(SshAuth::PublicKey));
+    assert_eq!(ssh.private_keys, ["~/.ssh/a", "~/.ssh/b"]);
+    let again = ProfileForm::edit(&profile);
+    assert_eq!(again.options(), form.options());
+}
+
+#[test]
+fn private_keys_keep_their_order_when_edited() {
+    let config = Config::default();
+    let mut form = ssh_form("Server");
+    form.options_mut().private_keys = vec!["b".to_owned(), "a".to_owned()];
+    let profile = form.build(&config).unwrap();
+    let mut edit = ProfileForm::edit(&profile);
+    edit.options_mut().private_keys.remove(0);
+    assert_eq!(
+        edit.build(&config).unwrap().ssh.unwrap().private_keys,
+        ["a"]
+    );
 }

@@ -1,7 +1,10 @@
 //! The profile form of the settings page: which fields each kind of profile shows, how a form
 //! becomes a profile, and the list operations on profiles, as in Tabby's profile editor.
 
-use dt_config::{Config, ProfileConfig, SerialProfile, SshProfile, TelnetProfile};
+use dt_config::{
+    Config, LoginScript, ProfileConfig, SerialProfile, SessionEnd, SshAuth, SshProfile,
+    TelnetProfile,
+};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -56,7 +59,6 @@ pub enum FieldId {
     Host,
     Port,
     User,
-    KeyFile,
     SerialPort,
     Baud,
 }
@@ -86,17 +88,12 @@ const LOCAL: [FieldSpec; 5] = [
     spec(FieldId::Args, "Arguments", "Separated by spaces"),
     spec(FieldId::Cwd, "Working directory", "Home directory"),
 ];
-const SSH: [FieldSpec; 6] = [
+const SSH: [FieldSpec; 5] = [
     NAME,
     GROUP,
-    spec(FieldId::Host, "Host", "example.org"),
+    spec(FieldId::Host, "Host", ""),
     spec(FieldId::Port, "Port", "22"),
-    spec(FieldId::User, "Username", "root"),
-    spec(
-        FieldId::KeyFile,
-        "Private key",
-        "None: the password is asked and kept in the vault or keychain",
-    ),
+    spec(FieldId::User, "Username", "Ask every time"),
 ];
 const TELNET: [FieldSpec; 4] = [
     NAME,
@@ -127,7 +124,6 @@ pub const fn fields(kind: ProfileKind) -> &'static [FieldSpec] {
 pub enum FormError {
     MissingCommand,
     MissingHost,
-    MissingUser,
     BadPort,
     MissingSerialPort,
     BadBaud,
@@ -140,7 +136,6 @@ impl FormError {
         match self {
             Self::MissingCommand => FieldId::Command,
             Self::MissingHost => FieldId::Host,
-            Self::MissingUser => FieldId::User,
             Self::BadPort => FieldId::Port,
             Self::MissingSerialPort => FieldId::SerialPort,
             Self::BadBaud => FieldId::Baud,
@@ -153,7 +148,6 @@ impl fmt::Display for FormError {
         formatter.write_str(match self {
             Self::MissingCommand => "Enter the command to run",
             Self::MissingHost => "Enter the host",
-            Self::MissingUser => "Enter the username",
             Self::BadPort => "The port must be a number from 1 to 65535",
             Self::MissingSerialPort => "Enter the serial device",
             Self::BadBaud => "The baud rate must be a number",
@@ -163,11 +157,26 @@ impl fmt::Display for FormError {
 
 impl std::error::Error for FormError {}
 
+/// The editor's options that are not text fields, as Tabby's editor shows them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FormOptions {
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub disable_dynamic_title: bool,
+    pub session_end: SessionEnd,
+    pub clear_on_connect: bool,
+    /// SSH authentication; `None` is Tabby's Auto.
+    pub auth: Option<SshAuth>,
+    pub private_keys: Vec<String>,
+    pub login_scripts: Vec<LoginScript>,
+}
+
 /// A profile being created or edited.
 #[derive(Clone, Debug)]
 pub struct ProfileForm {
     kind: ProfileKind,
     values: BTreeMap<FieldId, String>,
+    options: FormOptions,
     /// The edited profile, so fields the form does not show are kept.
     original: Option<ProfileConfig>,
 }
@@ -178,6 +187,16 @@ impl ProfileForm {
         Self {
             kind,
             values: BTreeMap::new(),
+            options: FormOptions {
+                color: None,
+                icon: None,
+                disable_dynamic_title: false,
+                session_end: SessionEnd::Auto,
+                clear_on_connect: false,
+                auth: None,
+                private_keys: Vec::new(),
+                login_scripts: Vec::new(),
+            },
             original: None,
         }
     }
@@ -194,10 +213,8 @@ impl ProfileForm {
             form.set(FieldId::Host, &ssh.host);
             form.set(FieldId::Port, &ssh.port.to_string());
             form.set(FieldId::User, &ssh.user);
-            form.set(
-                FieldId::KeyFile,
-                ssh.private_keys.first().map_or("", String::as_str),
-            );
+            form.options.auth = ssh.auth;
+            form.options.private_keys.clone_from(&ssh.private_keys);
         }
         if let Some(telnet) = &profile.telnet {
             form.set(FieldId::Host, &telnet.host);
@@ -207,6 +224,12 @@ impl ProfileForm {
             form.set(FieldId::SerialPort, &serial.port);
             form.set(FieldId::Baud, &serial.baud.to_string());
         }
+        form.options.color.clone_from(&profile.color);
+        form.options.icon.clone_from(&profile.icon);
+        form.options.disable_dynamic_title = profile.disable_dynamic_title;
+        form.options.session_end = profile.behavior_on_session_end;
+        form.options.clear_on_connect = profile.clear_on_connect;
+        form.options.login_scripts = scripts_of(profile);
         form.original = Some(profile.clone());
         form
     }
@@ -219,6 +242,15 @@ impl ProfileForm {
         let mut form = Self::edit(&copy);
         form.set(FieldId::Name, name);
         form
+    }
+
+    #[must_use]
+    pub const fn options(&self) -> &FormOptions {
+        &self.options
+    }
+
+    pub const fn options_mut(&mut self) -> &mut FormOptions {
+        &mut self.options
     }
 
     #[must_use]
@@ -282,7 +314,12 @@ impl ProfileForm {
         profile.ssh = None;
         profile.telnet = None;
         profile.serial = None;
-        let login_scripts = self.original_scripts();
+        let login_scripts = self.options.login_scripts.clone();
+        profile.color.clone_from(&self.options.color);
+        profile.icon.clone_from(&self.options.icon);
+        profile.disable_dynamic_title = self.options.disable_dynamic_title;
+        profile.behavior_on_session_end = self.options.session_end;
+        profile.clear_on_connect = self.options.clear_on_connect;
         match self.kind {
             ProfileKind::Local => {
                 profile.command = self
@@ -297,13 +334,14 @@ impl ProfileForm {
             }
             ProfileKind::Ssh => {
                 let host = self.text(FieldId::Host).ok_or(FormError::MissingHost)?;
-                let user = self.text(FieldId::User).ok_or(FormError::MissingUser)?;
+                // Empty is Tabby's "Ask every time".
+                let user = self.text(FieldId::User).unwrap_or_default();
                 profile.ssh = Some(SshProfile {
                     host,
                     port: self.port(SSH_PORT)?,
                     user,
-                    auth: self.original_ssh().and_then(|ssh| ssh.auth),
-                    private_keys: self.private_keys(),
+                    auth: self.options.auth,
+                    private_keys: self.options.private_keys.clone(),
                     key_file: None,
                     login_scripts,
                 });
@@ -340,39 +378,20 @@ impl ProfileForm {
         }
         Ok(profile)
     }
+}
 
-    fn original_ssh(&self) -> Option<&SshProfile> {
-        self.original
-            .as_ref()
-            .and_then(|profile| profile.ssh.as_ref())
-    }
-
-    /// The key field replaces the first key; further keys of the edited profile are kept.
-    fn private_keys(&self) -> Vec<String> {
-        let rest = self.original_ssh().map_or_else(Vec::new, |ssh| {
-            ssh.private_keys.iter().skip(1).cloned().collect()
-        });
-        self.text(FieldId::KeyFile)
-            .into_iter()
-            .chain(rest)
-            .collect()
-    }
-
-    fn original_scripts(&self) -> Vec<dt_config::LoginScript> {
-        let Some(original) = &self.original else {
-            return Vec::new();
-        };
-        [
-            original.ssh.as_ref().map(|ssh| &ssh.login_scripts),
-            original.telnet.as_ref().map(|telnet| &telnet.login_scripts),
-            original.serial.as_ref().map(|serial| &serial.login_scripts),
-        ]
-        .into_iter()
-        .flatten()
-        .next()
-        .cloned()
-        .unwrap_or_default()
-    }
+/// The login scripts of whichever connection the profile has.
+fn scripts_of(profile: &ProfileConfig) -> Vec<LoginScript> {
+    [
+        profile.ssh.as_ref().map(|ssh| &ssh.login_scripts),
+        profile.telnet.as_ref().map(|telnet| &telnet.login_scripts),
+        profile.serial.as_ref().map(|serial| &serial.login_scripts),
+    ]
+    .into_iter()
+    .flatten()
+    .next()
+    .cloned()
+    .unwrap_or_default()
 }
 
 /// Tabby's suggested name: `user@host:port` for SSH, `host:port` for Telnet, the serial port,
