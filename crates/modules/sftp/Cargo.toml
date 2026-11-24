@@ -12,7 +12,8 @@ dt-core.workspace = true
 dt-mod-ssh = { path = "../ssh" }
 russh-sftp = "4"
 thiserror.workspace = true
-tokio = { version = "1", default-features = false, features = ["io-util", "rt"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "rt", "time"] }
+zeroize = "1"
 
 [dev-dependencies]
 dt-pty.workspace = true

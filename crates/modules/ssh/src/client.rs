@@ -70,8 +70,16 @@ enum Command {
     Resize(u16, u16),
 }
 
-/// A request for a subsystem channel, such as `sftp`, on the open connection.
-type SubsystemRequest = (String, oneshot::Sender<Result<SshStream, SshError>>);
+/// A new channel on the open connection.
+enum ChannelKind {
+    /// A subsystem such as `sftp`.
+    Subsystem(String),
+    /// A command run by the server's shell.
+    Exec(String),
+}
+
+/// A request for a new channel, answered with its stream.
+type SubsystemRequest = (ChannelKind, oneshot::Sender<Result<SshStream, SshError>>);
 
 struct Client {
     expected: Option<String>,
@@ -239,8 +247,8 @@ async fn pump(
         tokio::select! {
             _ = &mut closed => break,
             _ = &mut writing => break,
-            Some((name, reply)) = subsystems.recv() => {
-                let _ = reply.send(open_channel_subsystem(&handle, &name).await);
+            Some((kind, reply)) = subsystems.recv() => {
+                let _ = reply.send(open_channel(&handle, &kind).await);
             }
             message = reader.wait() => match message {
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => sink.output(&data),
@@ -256,17 +264,15 @@ async fn pump(
     sink.exited(code);
 }
 
-/// Opens `name` on a new channel of an authenticated connection.
-async fn open_channel_subsystem(
-    handle: &Handle<Client>,
-    name: &str,
-) -> Result<SshStream, SshError> {
+/// Opens a new channel of an authenticated connection.
+async fn open_channel(handle: &Handle<Client>, kind: &ChannelKind) -> Result<SshStream, SshError> {
     let connect = |error: russh::Error| SshError::Connect(error.to_string());
     let channel = handle.channel_open_session().await.map_err(connect)?;
-    channel
-        .request_subsystem(true, name)
-        .await
-        .map_err(connect)?;
+    match kind {
+        ChannelKind::Subsystem(name) => channel.request_subsystem(true, name.as_str()).await,
+        ChannelKind::Exec(command) => channel.exec(true, command.as_str()).await,
+    }
+    .map_err(connect)?;
     Ok(channel.into_stream())
 }
 
@@ -446,11 +452,22 @@ impl SshSession {
     /// # Errors
     /// Returns an error if the connection is closed or the server refuses the subsystem.
     pub fn open_subsystem(&self, name: &str) -> Result<SshStream, SshError> {
+        self.open_channel(ChannelKind::Subsystem(name.to_owned()))
+    }
+
+    /// Runs `command` on a new channel of this session's connection. The stream carries its
+    /// standard input and output. Blocks, so call it off the UI thread.
+    ///
+    /// # Errors
+    /// Returns an error if the connection is closed or the server refuses the command.
+    pub fn exec(&self, command: &str) -> Result<SshStream, SshError> {
+        self.open_channel(ChannelKind::Exec(command.to_owned()))
+    }
+
+    fn open_channel(&self, kind: ChannelKind) -> Result<SshStream, SshError> {
         let closed = || SshError::Connect("the connection is closed".to_owned());
         let (reply, answer) = oneshot::channel();
-        self.subsystems
-            .send((name.to_owned(), reply))
-            .map_err(|_| closed())?;
+        self.subsystems.send((kind, reply)).map_err(|_| closed())?;
         answer.blocking_recv().map_err(|_| closed())?
     }
 }

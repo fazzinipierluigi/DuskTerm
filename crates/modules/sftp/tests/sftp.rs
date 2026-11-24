@@ -6,7 +6,7 @@
     clippy::too_many_lines
 )]
 
-use dt_mod_sftp::{SftpClient, SftpError, Transfer};
+use dt_mod_sftp::{SftpClient, SftpError, SudoNeeds, Transfer, sudo_check};
 use dt_mod_ssh::{KnownHosts, SshAuth, SshConfig, SshError, SshSession, SshTarget};
 use russh::keys::PrivateKey;
 use russh::keys::ssh_key::{Algorithm, HashAlg};
@@ -27,6 +27,14 @@ use zeroize::Zeroizing;
 type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 type Dirs = Arc<Mutex<BTreeSet<String>>>;
 
+/// How the simulated server's `sudo` behaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SudoMode {
+    Password,
+    Free,
+    Missing,
+}
+
 /// Modification time of every test entry.
 const MTIME: u32 = 1_700_000_000;
 
@@ -34,6 +42,7 @@ const MTIME: u32 = 1_700_000_000;
 struct Server {
     files: Files,
     dirs: Dirs,
+    sudo: Arc<Mutex<SudoMode>>,
     channels: Arc<Mutex<HashMap<ChannelId, Channel<Msg>>>>,
     logins: Arc<AtomicUsize>,
 }
@@ -83,6 +92,67 @@ impl russh::server::Handler for Server {
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
         session.data(channel, b"$ ".to_vec())?;
+        Ok(())
+    }
+
+    /// Simulates a server with `sudo` and `sftp-server`, as the elevation commands expect.
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        command: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let command = String::from_utf8_lossy(command).into_owned();
+        let Some(channel) = self.channels.lock().unwrap().remove(&id) else {
+            return Ok(());
+        };
+        session.channel_success(id)?;
+        let mode = *self.sudo.lock().unwrap();
+        let (files, dirs) = (self.files.clone(), self.dirs.clone());
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut stream = channel.into_stream();
+            if command.starts_with("command -v sudo") {
+                let reply = match mode {
+                    SudoMode::Missing => "DUSKTERM_NO_SUDO\n",
+                    SudoMode::Free => {
+                        "DUSKTERM_SFTP=/usr/lib/openssh/sftp-server\nDUSKTERM_SUDO_FREE\n"
+                    }
+                    SudoMode::Password => {
+                        "DUSKTERM_SFTP=/usr/lib/openssh/sftp-server\nDUSKTERM_SUDO_PASSWORD\n"
+                    }
+                };
+                let _ = stream.write_all(reply.as_bytes()).await;
+                let _ = stream.shutdown().await;
+                return;
+            }
+            if !command.starts_with("sudo -S") || !command.contains("/usr/lib/openssh/sftp-server")
+            {
+                return;
+            }
+            if mode == SudoMode::Password {
+                let mut line = Vec::new();
+                let mut byte = [0u8; 1];
+                while stream.read_exact(&mut byte).await.is_ok() && byte[0] != b'\n' {
+                    line.push(byte[0]);
+                }
+                if line != b"rootpw" {
+                    // sudo prints its complaint on standard error and gives up.
+                    let _ = stream.shutdown().await;
+                    return;
+                }
+            }
+            let _ = stream.write_all(b"DUSKTERM_SUDO_OK\n").await;
+            russh_sftp::server::run(
+                stream,
+                Sftp {
+                    files,
+                    dirs,
+                    listed: false,
+                },
+            )
+            .await;
+        });
         Ok(())
     }
 
@@ -356,6 +426,7 @@ struct TestServer {
     fingerprint: String,
     files: Files,
     dirs: Dirs,
+    sudo: Arc<Mutex<SudoMode>>,
     logins: Arc<AtomicUsize>,
 }
 
@@ -375,6 +446,8 @@ fn server() -> TestServer {
         "/files".to_owned(),
     ])));
     let shared_dirs = dirs.clone();
+    let sudo = Arc::new(Mutex::new(SudoMode::Password));
+    let shared_sudo = sudo.clone();
     let logins = Arc::new(AtomicUsize::new(0));
     let counted = logins.clone();
     let (port_tx, port_rx) = std::sync::mpsc::channel();
@@ -399,6 +472,7 @@ fn server() -> TestServer {
                 let handler = Server {
                     files: shared.clone(),
                     dirs: shared_dirs.clone(),
+                    sudo: shared_sudo.clone(),
                     channels: Arc::default(),
                     logins: counted.clone(),
                 };
@@ -416,6 +490,7 @@ fn server() -> TestServer {
         fingerprint,
         files,
         dirs,
+        sudo,
         logins,
     }
 }
@@ -719,4 +794,56 @@ fn downloads_under_a_chosen_name_without_replacing() {
     assert_eq!(transfer.progress(), (10, 10));
     let again = client(&server).download_as("/files/hello.txt", &target, &Transfer::default());
     assert!(matches!(again, Err(SftpError::Exists(_))));
+}
+
+fn shell(server: &TestServer) -> SshSession {
+    let mut known = KnownHosts::in_memory();
+    known
+        .trust("127.0.0.1", server.port, &server.fingerprint)
+        .unwrap();
+    SshSession::connect(config(server.port), &known, Quiet).unwrap()
+}
+
+#[test]
+fn sudo_check_reports_what_the_server_needs() {
+    let server = server();
+    let session = shell(&server);
+    assert_eq!(sudo_check(&session).unwrap(), SudoNeeds::Password);
+    *server.sudo.lock().unwrap() = SudoMode::Free;
+    assert_eq!(sudo_check(&session).unwrap(), SudoNeeds::Nothing);
+    *server.sudo.lock().unwrap() = SudoMode::Missing;
+    assert!(matches!(sudo_check(&session), Err(SftpError::NoSudo)));
+}
+
+#[test]
+fn sudo_sftp_runs_with_the_right_password() {
+    let server = server();
+    let session = shell(&server);
+    let client = SftpClient::over_sudo(&session, Some("rootpw")).unwrap();
+    let names: Vec<String> = client
+        .list("/files")
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert!(names.contains(&"hello.txt".to_owned()), "{names:?}");
+}
+
+#[test]
+fn sudo_sftp_refuses_a_wrong_password() {
+    let server = server();
+    let session = shell(&server);
+    assert!(matches!(
+        SftpClient::over_sudo(&session, Some("nope")),
+        Err(SftpError::SudoRefused)
+    ));
+}
+
+#[test]
+fn sudo_sftp_without_password_when_not_needed() {
+    let server = server();
+    *server.sudo.lock().unwrap() = SudoMode::Free;
+    let session = shell(&server);
+    let client = SftpClient::over_sudo(&session, None).unwrap();
+    assert_ne!(client.list("/files").unwrap().len(), 0);
 }

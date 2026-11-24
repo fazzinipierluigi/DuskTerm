@@ -1,7 +1,9 @@
 //! `DuskTerm` sftp module: file transfer over an authenticated SSH connection.
 
 use dt_core::files::safe_file_name;
-use dt_mod_ssh::{KnownHosts, SshConfig, SshConnection, SshError, SshStream, open_subsystem};
+use dt_mod_ssh::{
+    KnownHosts, SshConfig, SshConnection, SshError, SshSession, SshStream, open_subsystem,
+};
 use russh_sftp::client::SftpSession;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -31,6 +33,98 @@ pub enum SftpError {
     UnsafeName,
     #[error("the transfer was cancelled")]
     Cancelled,
+    #[error("the server has no sudo")]
+    NoSudo,
+    #[error("the server has no sftp-server program")]
+    NoSftpServer,
+    #[error("sudo refused the password")]
+    SudoRefused,
+}
+
+/// What `sudo` needs before SFTP can run as root.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SudoNeeds {
+    Nothing,
+    Password,
+}
+
+/// Finds `sudo` and `sftp-server` without running anything as root.
+const SUDO_CHECK: &str = "command -v sudo >/dev/null 2>&1 || { echo DUSKTERM_NO_SUDO; exit 0; }; \
+for p in /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server /usr/lib/ssh/sftp-server \
+/usr/libexec/sftp-server /usr/lib/sftp-server; do [ -x \"$p\" ] && { echo \"DUSKTERM_SFTP=$p\"; break; }; done; \
+sudo -n true 2>/dev/null && echo DUSKTERM_SUDO_FREE || echo DUSKTERM_SUDO_PASSWORD";
+/// Printed by the elevated shell just before `sftp-server` starts, so SFTP never reads the password.
+const SUDO_READY: &str = "DUSKTERM_SUDO_OK";
+const SUDO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn runtime() -> Result<tokio::runtime::Runtime, SftpError> {
+    Ok(tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?)
+}
+
+/// Reads one line, without the line break. `None` at the end of the stream.
+async fn read_line(stream: &mut SshStream) -> Result<Option<String>, SftpError> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match stream.read(&mut byte).await? {
+            0 if line.is_empty() => return Ok(None),
+            0 => break,
+            _ if byte[0] == b'\n' => break,
+            _ => line.push(byte[0]),
+        }
+        if line.len() > 4096 {
+            return Err(SftpError::Protocol("unexpected sudo output".to_owned()));
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&line).into_owned()))
+}
+
+/// The `sftp-server` path and what `sudo` needs.
+fn sudo_probe(session: &SshSession) -> Result<(String, SudoNeeds), SftpError> {
+    let mut stream = session.exec(SUDO_CHECK)?;
+    // The stream is moved in, so it is dropped inside the runtime.
+    let lines = runtime()?.block_on(async move {
+        tokio::time::timeout(SUDO_TIMEOUT, async move {
+            let mut lines = Vec::new();
+            while let Some(line) = read_line(&mut stream).await? {
+                lines.push(line);
+            }
+            Ok::<_, SftpError>(lines)
+        })
+        .await
+        .map_err(|_| SftpError::Protocol("the sudo check timed out".to_owned()))?
+    })?;
+    if lines.iter().any(|line| line == "DUSKTERM_NO_SUDO") {
+        return Err(SftpError::NoSudo);
+    }
+    let path = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("DUSKTERM_SFTP="))
+        // The path goes into a command line, so only plain path characters are accepted.
+        .filter(|path| {
+            path.starts_with('/')
+                && path
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.'))
+        })
+        .ok_or(SftpError::NoSftpServer)?
+        .to_owned();
+    let needs = if lines.iter().any(|line| line == "DUSKTERM_SUDO_FREE") {
+        SudoNeeds::Nothing
+    } else {
+        SudoNeeds::Password
+    };
+    Ok((path, needs))
+}
+
+/// Whether running SFTP as root needs the user's password.
+///
+/// # Errors
+/// [`SftpError::NoSudo`] or [`SftpError::NoSftpServer`] when elevation cannot work.
+pub fn sudo_check(session: &SshSession) -> Result<SudoNeeds, SftpError> {
+    sudo_probe(session).map(|(_, needs)| needs)
 }
 
 /// Progress of a transfer, shared with the UI. Cancelling stops it at the next chunk.
@@ -137,6 +231,45 @@ impl SftpClient {
             runtime,
             session,
             _connection: Some(connection),
+        })
+    }
+
+    /// Runs SFTP as root through `sudo` on an open shell session. `password` is sent only when
+    /// `sudo` asks for one, and SFTP starts only after the elevated shell confirms.
+    ///
+    /// # Errors
+    /// [`SftpError::SudoRefused`] for a wrong or missing password, and the errors of
+    /// [`sudo_check`].
+    pub fn over_sudo(session: &SshSession, password: Option<&str>) -> Result<Self, SftpError> {
+        let (path, needs) = sudo_probe(session)?;
+        let password = match (needs, password) {
+            (SudoNeeds::Nothing, _) => None,
+            (SudoNeeds::Password, Some(password)) if !password.contains(['\n', '\r']) => {
+                Some(password)
+            }
+            (SudoNeeds::Password, _) => return Err(SftpError::SudoRefused),
+        };
+        let mut stream = session.exec(&format!(
+            "sudo -S -p '' sh -c 'echo {SUDO_READY}; exec {path}'"
+        ))?;
+        let runtime = runtime()?;
+        let session = runtime.block_on(async move {
+            if let Some(password) = password {
+                let line = zeroize::Zeroizing::new(format!("{password}\n"));
+                stream.write_all(line.as_bytes()).await?;
+            }
+            let ready = tokio::time::timeout(SUDO_TIMEOUT, read_line(&mut stream))
+                .await
+                .map_err(|_| SftpError::SudoRefused)??;
+            if ready.as_deref() != Some(SUDO_READY) {
+                return Err(SftpError::SudoRefused);
+            }
+            SftpSession::new(stream).await.map_err(protocol)
+        })?;
+        Ok(Self {
+            runtime,
+            session,
+            _connection: None,
         })
     }
 
