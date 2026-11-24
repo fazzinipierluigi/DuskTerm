@@ -330,3 +330,81 @@ fn groups_round_trip() {
         Some("p2")
     );
 }
+
+fn ssh_profile(id: &str, name: &str) -> dt_config::ProfileConfig {
+    dt_config::ProfileConfig {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        ssh: Some(dt_config::SshProfile {
+            host: "127.0.0.1".to_owned(),
+            port: 2222,
+            user: "dusk".to_owned(),
+            auth: None,
+            private_keys: Vec::new(),
+            key_file: None,
+            login_scripts: Vec::new(),
+        }),
+        ..dt_config::ProfileConfig::default()
+    }
+}
+
+#[test]
+fn saving_copies_of_ssh_profiles_keeps_valid_toml() {
+    let path = dir();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    store.config_mut().profiles.push(ssh_profile("a", "A"));
+    store.save().unwrap();
+    store.config_mut().profiles.push(ssh_profile("b", "A copy"));
+    store.save().unwrap();
+    store.config_mut().profile_blacklist.push("b".to_owned());
+    store.save().unwrap();
+    let text = fs::read_to_string(path.join("config.toml")).unwrap();
+    let (reopened, report) = ConfigStore::open(&path).unwrap();
+    assert_eq!(report.config, LoadStatus::Loaded, "{text}");
+    assert_eq!(reopened.config().profiles.len(), 2, "{text}");
+}
+
+#[test]
+fn replacing_profiles_keeps_valid_toml() {
+    let path = dir();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    // The app reloads the file after each save, as its watcher does.
+    let check = |store: &mut ConfigStore, step: &str| {
+        let text = fs::read_to_string(store.path()).unwrap();
+        let parsed: Result<toml::Table, _> = text.parse();
+        assert!(parsed.is_ok(), "{step}:\n{text}");
+        store.reload().unwrap();
+    };
+    store
+        .config_mut()
+        .profiles
+        .push(ssh_profile("lab", "lab server"));
+    store.save().unwrap();
+    check(&mut store, "create");
+    store.local_mut().recent_profiles.push("lab".to_owned());
+    store.save().unwrap();
+    store.config_mut().profiles[0].name = "lab box".to_owned();
+    store.save().unwrap();
+    check(&mut store, "rename");
+    store.config_mut().profiles.clear();
+    store.save().unwrap();
+    check(&mut store, "delete");
+    store
+        .config_mut()
+        .profiles
+        .push(ssh_profile("t", "dusk@127.0.0.1:2222"));
+    store.save().unwrap();
+    check(&mut store, "template");
+    store
+        .config_mut()
+        .profiles
+        .push(ssh_profile("t-copy", "dusk@127.0.0.1:2222 copy"));
+    store.save().unwrap();
+    check(&mut store, "copy");
+    store
+        .config_mut()
+        .profile_blacklist
+        .push("t-copy".to_owned());
+    store.save().unwrap();
+    check(&mut store, "hide");
+}

@@ -85,6 +85,28 @@ fn plain(value: &Value) -> String {
     value.to_string()
 }
 
+/// Tables copied from the generated document carry its positions, which mean nothing in the
+/// user's file: an `[profiles.ssh]` could print under another profile. Without a position,
+/// a table prints right after its parent.
+fn clear_table_positions(table: &mut toml_edit::Table) {
+    table.set_position(None);
+    for (_, item) in table.iter_mut() {
+        clear_positions(item);
+    }
+}
+
+fn clear_positions(item: &mut Item) {
+    match item {
+        Item::Table(table) => clear_table_positions(table),
+        Item::ArrayOfTables(tables) => {
+            for table in tables.iter_mut() {
+                clear_table_positions(table);
+            }
+        }
+        Item::None | Item::Value(_) => {}
+    }
+}
+
 fn table_id(table: &toml_edit::Table) -> Option<&str> {
     table.get("id").and_then(Item::as_str)
 }
@@ -116,7 +138,11 @@ fn merge_arrays(target: &mut ArrayOfTables, before: Option<&ArrayOfTables>, afte
                 );
                 existing
             }
-            None => table.clone(),
+            None => {
+                let mut fresh = table.clone();
+                clear_table_positions(&mut fresh);
+                fresh
+            }
         };
         merged.push(entry);
     }
@@ -163,7 +189,9 @@ fn merge_tables(target: &mut dyn TableLike, before: Option<&dyn TableLike>, afte
         if let Some(existing) = target.get_mut(key) {
             merge_item(existing, previous, item);
         } else {
-            target.insert(key, item.clone());
+            let mut fresh = item.clone();
+            clear_positions(&mut fresh);
+            target.insert(key, fresh);
         }
     }
 }
