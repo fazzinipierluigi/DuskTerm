@@ -6,7 +6,7 @@
     clippy::too_many_lines
 )]
 
-use dt_mod_sftp::{SftpClient, SftpError};
+use dt_mod_sftp::{SftpClient, SftpError, Transfer};
 use dt_mod_ssh::{KnownHosts, SshAuth, SshConfig, SshError, SshSession, SshTarget};
 use russh::keys::PrivateKey;
 use russh::keys::ssh_key::{Algorithm, HashAlg};
@@ -16,7 +16,7 @@ use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode,
     Version,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -25,10 +25,15 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+type Dirs = Arc<Mutex<BTreeSet<String>>>;
+
+/// Modification time of every test entry.
+const MTIME: u32 = 1_700_000_000;
 
 #[derive(Clone)]
 struct Server {
     files: Files,
+    dirs: Dirs,
     channels: Arc<Mutex<HashMap<ChannelId, Channel<Msg>>>>,
     logins: Arc<AtomicUsize>,
 }
@@ -92,6 +97,7 @@ impl russh::server::Handler for Server {
             session.channel_success(id)?;
             let handler = Sftp {
                 files: self.files.clone(),
+                dirs: self.dirs.clone(),
                 listed: false,
             };
             russh_sftp::server::run(channel.into_stream(), handler).await;
@@ -104,6 +110,7 @@ impl russh::server::Handler for Server {
 
 struct Sftp {
     files: Files,
+    dirs: Dirs,
     listed: bool,
 }
 
@@ -120,10 +127,28 @@ fn path_of(handle: &SftpHandle) -> String {
     String::from_utf8_lossy(handle.as_ref()).into_owned()
 }
 
+fn parent(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(0) => "/",
+        Some(index) => &path[..index],
+        None => "",
+    }
+}
+
 fn attributes(size: u64) -> FileAttributes {
     FileAttributes {
         size: Some(size),
         permissions: Some(0o100_644),
+        mtime: Some(MTIME),
+        ..FileAttributes::default()
+    }
+}
+
+fn directory() -> FileAttributes {
+    FileAttributes {
+        size: Some(4096),
+        permissions: Some(0o040_755),
+        mtime: Some(MTIME),
         ..FileAttributes::default()
     }
 }
@@ -147,6 +172,9 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
+        if !self.dirs.lock().unwrap().contains(&path) {
+            return Err(StatusCode::NoSuchFile);
+        }
         self.listed = false;
         Ok(Handle {
             id,
@@ -154,24 +182,32 @@ impl russh_sftp::server::Handler for Sftp {
         })
     }
 
-    async fn readdir(&mut self, id: u32, _: SftpHandle) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
         if self.listed {
             return Err(StatusCode::Eof);
         }
         self.listed = true;
+        let dir = path_of(&handle);
+        let name = |path: &str| path.rsplit('/').next().unwrap().to_owned();
         let mut files: Vec<File> = self
             .files
             .lock()
             .unwrap()
             .iter()
-            .map(|(path, data)| {
-                File::new(
-                    path.rsplit('/').next().unwrap(),
-                    attributes(data.len() as u64),
-                )
-            })
+            .filter(|(path, _)| parent(path) == dir)
+            .map(|(path, data)| File::new(name(path), attributes(data.len() as u64)))
             .collect();
-        files.push(File::new("../evil", attributes(1)));
+        files.extend(
+            self.dirs
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|path| path.as_str() != "/" && parent(path) == dir)
+                .map(|path| File::new(name(path), directory())),
+        );
+        if dir == "/files" {
+            files.push(File::new("../evil", attributes(1)));
+        }
         Ok(Name { id, files })
     }
 
@@ -184,6 +220,9 @@ impl russh_sftp::server::Handler for Sftp {
     ) -> Result<Handle, Self::Error> {
         let mut files = self.files.lock().unwrap();
         if flags.contains(OpenFlags::CREATE) {
+            if !self.dirs.lock().unwrap().contains(parent(&path)) {
+                return Err(StatusCode::NoSuchFile);
+            }
             files.insert(path.clone(), Vec::new());
         } else if !files.contains_key(&path) {
             return Err(StatusCode::NoSuchFile);
@@ -235,7 +274,7 @@ impl russh_sftp::server::Handler for Sftp {
 
     async fn rename(&mut self, id: u32, from: String, to: String) -> Result<Status, Self::Error> {
         let mut files = self.files.lock().unwrap();
-        if files.contains_key(&to) {
+        if files.contains_key(&to) || self.dirs.lock().unwrap().contains(&to) {
             return Err(StatusCode::Failure);
         }
         let data = files.remove(&from).ok_or(StatusCode::NoSuchFile)?;
@@ -252,11 +291,49 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(ok(id))
     }
 
+    async fn mkdir(
+        &mut self,
+        id: u32,
+        path: String,
+        _: FileAttributes,
+    ) -> Result<Status, Self::Error> {
+        let mut dirs = self.dirs.lock().unwrap();
+        if dirs.contains(&path)
+            || self.files.lock().unwrap().contains_key(&path)
+            || !dirs.contains(parent(&path))
+        {
+            return Err(StatusCode::Failure);
+        }
+        dirs.insert(path);
+        Ok(ok(id))
+    }
+
+    async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, Self::Error> {
+        let mut dirs = self.dirs.lock().unwrap();
+        let busy = dirs.iter().any(|dir| dir != &path && parent(dir) == path)
+            || self
+                .files
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|file| parent(file) == path);
+        if busy || !dirs.remove(&path) {
+            return Err(StatusCode::Failure);
+        }
+        Ok(ok(id))
+    }
+
     async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, Self::Error> {
         Ok(ok(id))
     }
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
+        if self.dirs.lock().unwrap().contains(&path) {
+            return Ok(Attrs {
+                id,
+                attrs: directory(),
+            });
+        }
         let files = self.files.lock().unwrap();
         let data = files.get(&path).ok_or(StatusCode::NoSuchFile)?;
         Ok(Attrs {
@@ -278,6 +355,7 @@ struct TestServer {
     port: u16,
     fingerprint: String,
     files: Files,
+    dirs: Dirs,
     logins: Arc<AtomicUsize>,
 }
 
@@ -292,6 +370,11 @@ fn server() -> TestServer {
         b"hello sftp".to_vec(),
     )])));
     let shared = files.clone();
+    let dirs: Dirs = Arc::new(Mutex::new(BTreeSet::from([
+        "/".to_owned(),
+        "/files".to_owned(),
+    ])));
+    let shared_dirs = dirs.clone();
     let logins = Arc::new(AtomicUsize::new(0));
     let counted = logins.clone();
     let (port_tx, port_rx) = std::sync::mpsc::channel();
@@ -315,6 +398,7 @@ fn server() -> TestServer {
                 let (stream, _) = listener.accept().await.unwrap();
                 let handler = Server {
                     files: shared.clone(),
+                    dirs: shared_dirs.clone(),
                     channels: Arc::default(),
                     logins: counted.clone(),
                 };
@@ -331,6 +415,7 @@ fn server() -> TestServer {
         port: port_rx.recv().unwrap(),
         fingerprint,
         files,
+        dirs,
         logins,
     }
 }
@@ -524,4 +609,99 @@ fn sftp_opens_on_the_shell_connection() {
     assert!(names.contains(&"hello.txt".to_owned()), "{names:?}");
     assert_eq!(server.logins.load(Ordering::Relaxed), 1);
     drop(session);
+}
+
+#[test]
+fn entries_carry_time_and_mode() {
+    let server = server();
+    server.dirs.lock().unwrap().insert("/files/sub".to_owned());
+    let entries = client(&server).list("/files").unwrap();
+    let file = entries
+        .iter()
+        .find(|entry| entry.name == "hello.txt")
+        .unwrap();
+    assert_eq!(file.modified, Some(u64::from(MTIME)));
+    assert_eq!(file.mode, Some(0o100_644));
+    assert!(!file.is_dir && !file.is_symlink);
+    let dir = entries.iter().find(|entry| entry.name == "sub").unwrap();
+    assert!(dir.is_dir);
+}
+
+#[test]
+fn creates_and_deletes_directories_recursively() {
+    let server = server();
+    let client = client(&server);
+    client.create_dir("/files/new").unwrap();
+    client.create_dir("/files/new/inner").unwrap();
+    let local = temp_dir().join("note.txt");
+    fs::write(&local, b"x").unwrap();
+    client.upload(&local, "/files/new/inner").unwrap();
+    assert!(client.is_dir("/files/new").unwrap());
+    client.remove("/files/new").unwrap();
+    assert!(!server.dirs.lock().unwrap().contains("/files/new"));
+    assert!(
+        !server
+            .files
+            .lock()
+            .unwrap()
+            .contains_key("/files/new/inner/note.txt")
+    );
+    client.remove("/files/hello.txt").unwrap();
+    assert!(server.files.lock().unwrap().is_empty());
+}
+
+#[test]
+fn downloads_a_directory_tree_with_progress() {
+    let server = server();
+    {
+        let mut dirs = server.dirs.lock().unwrap();
+        dirs.insert("/files/tree".to_owned());
+        dirs.insert("/files/tree/sub".to_owned());
+        let mut files = server.files.lock().unwrap();
+        files.insert("/files/tree/a.txt".to_owned(), b"aaa".to_vec());
+        files.insert("/files/tree/sub/b.txt".to_owned(), b"bbbbb".to_vec());
+    }
+    let dir = temp_dir();
+    let transfer = Transfer::default();
+    let saved = client(&server)
+        .download_dir("/files/tree", &dir, &transfer)
+        .unwrap();
+    assert_eq!(saved, dir.join("tree"));
+    assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"aaa");
+    assert_eq!(fs::read(dir.join("tree/sub/b.txt")).unwrap(), b"bbbbb");
+    assert_eq!(transfer.progress(), (8, 8));
+    // An existing local directory is never merged into.
+    let again = client(&server).download_dir("/files/tree", &dir, &Transfer::default());
+    assert!(matches!(again, Err(SftpError::Exists(_))));
+}
+
+#[test]
+fn uploads_a_directory_tree() {
+    let server = server();
+    let root = temp_dir().join("project");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("README"), b"readme").unwrap();
+    fs::write(root.join("src/main.rs"), b"fn main() {}").unwrap();
+    let transfer = Transfer::default();
+    client(&server)
+        .upload_dir(&root, "/files", &transfer)
+        .unwrap();
+    let files = server.files.lock().unwrap();
+    assert_eq!(files.get("/files/project/README").unwrap(), b"readme");
+    assert_eq!(
+        files.get("/files/project/src/main.rs").unwrap(),
+        b"fn main() {}"
+    );
+    assert_eq!(transfer.progress(), (18, 18));
+}
+
+#[test]
+fn a_cancelled_download_leaves_nothing() {
+    let server = server();
+    let dir = temp_dir();
+    let transfer = Transfer::default();
+    transfer.cancel();
+    let result = client(&server).download_with("/files/hello.txt", &dir, &transfer);
+    assert!(matches!(result, Err(SftpError::Cancelled)));
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
 }
