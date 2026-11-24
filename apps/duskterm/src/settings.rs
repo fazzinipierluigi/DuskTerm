@@ -7,7 +7,7 @@ use dt_core::commands::action;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
-    Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, font, px, rgb,
 };
 
@@ -273,38 +273,17 @@ impl Render for Settings {
                     .map(|status| div().text_color(rgb(theme.ansi[1])).child(status)),
             )
             .child(list);
+        // A tab page, as Tabby's settings tab: navigation on the left, the section on the right.
         div()
-            .absolute()
-            .top_0()
-            .left_0()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .occlude()
             .flex()
-            .justify_center()
-            .items_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)),
-            )
-            .child(
-                div()
-                    .track_focus(&self.focus)
-                    .on_key_down(cx.listener(Self::on_key))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .flex()
-                    .w(px(780.0))
-                    .max_w_full()
-                    .h(px(520.0))
-                    .max_h_full()
-                    .overflow_hidden()
-                    .bg(rgb(theme.panel))
-                    .border_1()
-                    .border_color(rgb(theme.accent))
-                    .rounded_md()
-                    .font(font(FONT_FAMILY))
-                    .text_size(px(14.0))
-                    .child(nav)
-                    .child(body),
-            )
+            .overflow_hidden()
+            .bg(rgb(theme.background))
+            .font(font(FONT_FAMILY))
+            .text_size(px(14.0))
+            .child(nav.bg(rgb(theme.chrome)))
+            .child(body)
     }
 }

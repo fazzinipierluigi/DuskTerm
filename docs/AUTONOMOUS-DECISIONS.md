@@ -123,4 +123,4 @@ Format: decision, reason, alternative, cost to reverse.
 | Window and toolbar buttons get Tabby's `rgba(0,0,0,.125)` hover. The close button is not red | Tabby's toolbar hover. Tabby's window controls show no hover color | Red close hover | Low |
 | Icons are drawn for DuskTerm. Tabby's toolbar icons come from Font Awesome, which needs attribution | Avoids a license obligation | Bundle Font Awesome with attribution | Low |
 | A window move starts on the first drag motion, not on press | Starting on press lets the window manager take the pointer and breaks double click to maximize | Start on press | Low |
-| Not yet like Tabby: settings open as an overlay, not a tab. There is no activity dot or progress bar on tabs, no tab context menu and no profile icon | Next steps | — | — |
+| Settings open as a tab after the terminal tabs, as Tabby. Escape still closes it, which Tabby does not. Not yet like Tabby: the settings page content and controls. There is no activity dot or progress bar on tabs, no tab context menu and no profile icon | Next steps | — | — |

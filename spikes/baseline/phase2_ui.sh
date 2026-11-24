@@ -162,7 +162,13 @@ xdotool windowsize "$W" 900 600; xdotool windowmove "$W" 50 50; sleep 0.6; geome
 check chrome_drawn_by_app "$(xprop -id "$W" _MOTIF_WM_HINTS | grep -c '0x2, 0x0, 0x0')" 1
 click_at $((X + 200 + 20)) $((Y + 19))
 check plus_button_opens_tab "$(shells)" 2
-click_at $((X + WIDTH - 150)) $((Y + 19)); key Return; key Escape
+click_at $((X + WIDTH - 150)) $((Y + 19))
+check settings_opens_as_tab "$(xdotool getwindowname "$W")" Settings
+click_at $((X + 100)) $((Y + 19))
+[ "$(xdotool getwindowname "$W")" != Settings ]; check terminal_tab_hides_settings "$?" 0
+click_at $((X + 2 * 200 + 100)) $((Y + 19))
+check settings_tab_reselects "$(xdotool getwindowname "$W")" Settings
+key Return; key Escape
 grep -q 'tabs_location = "bottom"' "$CONFIG"; check settings_button_opens_settings "$?" 0
 printf 'version = 1\n' > "$CONFIG"; sleep 1; geometry
 click_at $((X + WIDTH - 60)) $((Y + 19))

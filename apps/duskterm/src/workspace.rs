@@ -90,6 +90,8 @@ pub struct Workspace {
     store: Option<ConfigStore>,
     status: Option<String>,
     settings: Option<(Entity<Settings>, Subscription)>,
+    /// Settings open as a tab, as Tabby. This is whether that tab is the selected one.
+    pub(crate) settings_selected: bool,
     /// Kept alive to receive configuration file events.
     watcher: Option<notify::RecommendedWatcher>,
     pub(crate) theme: Theme,
@@ -209,6 +211,7 @@ impl Workspace {
             store,
             status,
             settings: None,
+            settings_selected: false,
             watcher: None,
             theme: theme_for(&config_theme),
             font_size,
@@ -449,6 +452,11 @@ impl Workspace {
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_selected = true;
+        if self.settings.is_some() {
+            self.after_change(window, cx);
+            return;
+        }
         let (config, theme, status) = (self.config.clone(), self.theme, self.status.clone());
         let path = self
             .store
@@ -457,9 +465,25 @@ impl Workspace {
         let rows = self.module_rows();
         let settings = cx.new(|cx| Settings::new(config, theme, path, rows, status, cx));
         let events = cx.subscribe_in(&settings, window, Self::on_settings_event);
-        window.focus(&settings.read(cx).focus_handle());
         self.settings = Some((settings, events));
-        cx.notify();
+        self.after_change(window, cx);
+    }
+
+    /// Selects the settings tab or a terminal tab.
+    pub(crate) fn select_settings(
+        &mut self,
+        selected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_selected = selected && self.settings.is_some();
+        self.after_change(window, cx);
+    }
+
+    pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = None;
+        self.settings_selected = false;
+        self.after_change(window, cx);
     }
 
     fn on_settings_event(
@@ -470,10 +494,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SettingsEvent::Close => {
-                self.settings = None;
-                self.after_change(window, cx);
-            }
+            SettingsEvent::Close => self.close_settings(window, cx),
             SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
             SettingsEvent::PickScheme => {
@@ -507,6 +528,7 @@ impl Workspace {
             custom_title: None,
             color: None,
         });
+        self.settings_selected = false;
         self.after_change(window, cx);
     }
 
@@ -533,13 +555,23 @@ impl Workspace {
                 .active()
                 .and_then(|tab| tab.custom_title.clone())
                 .unwrap_or(title);
+            let settings = self
+                .settings
+                .as_ref()
+                .filter(|_| self.settings_selected)
+                .map(|(settings, _)| settings);
             if let Some((palette, _)) = &self.overlay {
                 window.focus(&palette.read(cx).focus_handle());
-            } else if let Some((settings, _)) = &self.settings {
+            } else if let Some(settings) = settings {
                 window.focus(&settings.read(cx).focus_handle());
             } else {
                 window.focus(&focus);
             }
+            let title = if settings.is_some() {
+                "Settings".to_owned()
+            } else {
+                title
+            };
             window.set_window_title(&title);
         }
         cx.notify();
@@ -1057,7 +1089,7 @@ impl Workspace {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay.is_some() || self.settings.is_some() {
+        if self.overlay.is_some() || (self.settings.is_some() && self.settings_selected) {
             return;
         }
         let Some(pane) = self.active_pane() else {
@@ -1145,6 +1177,10 @@ impl Workspace {
         self.config.appearance.flex_tabs
     }
 
+    pub(crate) const fn settings_open(&self) -> bool {
+        self.settings.is_some()
+    }
+
     pub(crate) const fn hide_tab_index(&self) -> bool {
         self.config.terminal.hide_tab_index
     }
@@ -1230,9 +1266,22 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let location = self.config.appearance.tabs_location;
         let bar = self.render_tab_bar(location, window, cx);
-        let content = self.render_content(cx);
+        let settings = self
+            .settings
+            .as_ref()
+            .filter(|_| self.settings_selected)
+            .map(|(settings, _)| settings.clone());
+        let content = match settings {
+            Some(settings) => div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(settings)
+                .into_any_element(),
+            None => self.render_content(cx).into_any_element(),
+        };
         let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
-        let settings = self.settings.as_ref().map(|(settings, _)| settings.clone());
         let root = div()
             .relative()
             .size_full()
@@ -1257,7 +1306,6 @@ impl Render for Workspace {
         };
         let welcome = self.welcome.then(|| self.render_welcome(cx));
         root.children(welcome)
-            .children(settings)
             .children(overlay)
             .children(crate::chrome::resize_handles(window))
     }

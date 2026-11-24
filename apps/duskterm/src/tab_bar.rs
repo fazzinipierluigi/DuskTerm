@@ -96,8 +96,9 @@ impl Workspace {
         } else {
             tabs.flex_row().h_full().flex_shrink().overflow_x_scroll()
         };
+        let settings_selected = self.settings_selected && self.settings_open();
         for (position, (id, tab)) in self.tabs.iter().enumerate() {
-            let selected = active == Some(id);
+            let selected = active == Some(id) && !settings_selected;
             let title = tab_title(tab, cx);
             let dragged = DraggedTab {
                 id,
@@ -126,7 +127,7 @@ impl Workspace {
                     cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.tabs.activate(id);
-                        this.after_change(window, cx);
+                        this.select_settings(false, window, cx);
                     }),
                 )
                 .on_mouse_down(
@@ -215,6 +216,9 @@ impl Workspace {
                 ),
             );
         }
+        if self.settings_open() {
+            tabs = tabs.child(self.render_settings_tab(vertical, flex, settings_selected, cx));
+        }
         let new_tab = toolbar_button("new-tab", icons::PLUS, theme)
             .on_click(cx.listener(|this, _, window, cx| this.run_action("new-tab", window, cx)));
         let settings = toolbar_button("open-settings", icons::SETTINGS, theme)
@@ -252,5 +256,104 @@ impl Workspace {
                 .children(controls);
         }
         bar
+    }
+}
+
+impl Workspace {
+    /// The settings tab, after the terminal tabs as Tabby opens it.
+    fn render_settings_tab(
+        &self,
+        vertical: bool,
+        flex: bool,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = self.theme;
+        let mut item = div()
+            .id("settings-tab")
+            .group("tab")
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(10.0))
+            .h(px(BAR_HEIGHT))
+            .min_w_0()
+            .overflow_hidden()
+            .cursor_pointer()
+            .text_color(rgb(if selected {
+                theme.foreground
+            } else {
+                theme.chrome_text
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.select_settings(true, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
+            );
+        item = if vertical {
+            item.w_full().flex_none()
+        } else if flex {
+            item.flex_grow()
+                .flex_shrink()
+                .flex_basis(px(0.0))
+                .min_w(px(80.0))
+        } else {
+            item.flex_shrink()
+                .flex_basis(px(TAB_WIDTH))
+                .w(px(TAB_WIDTH))
+        };
+        if selected {
+            item = item.bg(rgb(theme.background)).child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .when(vertical, |bar| bar.bottom_0().w(px(2.0)))
+                    .when(!vertical, |bar| bar.right_0().h(px(2.0)))
+                    .bg(rgb(theme.chrome_text)),
+            );
+        }
+        item.child(
+            svg()
+                .path(icons::SETTINGS)
+                .flex_none()
+                .size(px(14.0))
+                .text_color(rgb(theme.foreground)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child("Settings"),
+        )
+        .child(
+            div()
+                .id("settings-tab-close")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(26.0))
+                .rounded(px(4.0))
+                .text_size(px(20.0))
+                .text_color(rgb(theme.foreground))
+                .opacity(0.0)
+                .group_hover("tab", |style| style.opacity(1.0))
+                .hover(|style| style.bg(rgb(theme.chrome)))
+                .child("×")
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, window, cx| this.close_settings(window, cx))),
+        )
     }
 }
