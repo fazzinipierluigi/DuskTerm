@@ -97,5 +97,44 @@ printf 'version = 1\n[terminal]\nfont_size = 16.0\n' > "$CONFIG"; sleep 1
 run 'stty size > /tmp/t/size3'
 check config_recovers "$(cat /tmp/t/size3)" "$(cat /tmp/t/size1)"
 kill "$APP" 2>/dev/null
+sleep 0.5
+
+# --- session restore ---
+SESSION=$DUSKTERM_CONFIG_DIR/session.toml
+unset DUSKTERM_NO_SHELL_INTEGRATION
+rm -f "$SESSION"; mkdir -p /tmp/t/dirA /tmp/t/dirB
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window; sleep 0.5
+run 'cd /tmp/t/dirA'
+key ctrl+shift+t; sleep 0.4
+run 'cd /tmp/t/dirB'
+key ctrl+shift+s; sleep 1.2
+kill "$APP"; sleep 0.6
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window; sleep 0.8
+check restore_panes "$(shells)" 3
+run 'pwd > /tmp/t/restored_b'
+check restore_cwd_active "$(cat /tmp/t/restored_b)" /tmp/t/dirB
+key alt+1
+run 'pwd > /tmp/t/restored_a'
+check restore_cwd_other_tab "$(cat /tmp/t/restored_a)" /tmp/t/dirA
+kill "$APP"; sleep 0.6
+BEFORE=$(cat "$SESSION")
+duskterm -e sleep 30 >/tmp/app.log 2>&1 &
+APP=$!; window; sleep 1
+kill "$APP"; sleep 0.4
+check command_mode_keeps_session "$(cat "$SESSION")" "$BEFORE"
+echo 'tabs = [not valid' > "$SESSION"
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window; sleep 0.5
+check corrupt_session_opens "$(shells)" 1
+kill "$APP"; sleep 0.6
+printf 'version = 1\nactive = 0\n[[tabs]]\nfocused = 0\n[tabs.layout]\nkind = "pane"\n[tabs.layout.pane]\ncwd = "/gone/dir"\n' > "$SESSION"
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window; sleep 0.5
+check missing_cwd_opens "$(shells)" 1
+run 'pwd > /tmp/t/gone'
+[ -s /tmp/t/gone ]; check missing_cwd_shell_works "$?" 0
+kill "$APP" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

@@ -191,6 +191,7 @@ impl Render for Palette {
             .size_full()
             .flex()
             .justify_center()
+            .items_start()
             .pt(px(48.0))
             .on_mouse_down(
                 MouseButton::Left,

@@ -15,6 +15,7 @@ mod probe;
 mod settings;
 mod settings_model;
 mod tab_bar;
+mod welcome;
 pub mod workspace;
 
 pub use app::run;

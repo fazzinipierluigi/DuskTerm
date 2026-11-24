@@ -4,14 +4,14 @@ use crate::keys::to_chord;
 use crate::palette::{Palette, PaletteEvent, PaletteItem, PaletteKind};
 use crate::pane::{PaneEvent, PaneOptions, PaneSettings, TerminalPane};
 use crate::settings::{Settings, SettingsEvent};
-use dt_config::{Config, ConfigStore, TabsLocation, config_dir};
+use dt_config::{Config, ConfigStore, LoadStatus, TabsLocation, config_dir};
 use dt_core::commands::actions;
 use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
 use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
 use dt_core::schemes::{builtin_schemes, find_scheme};
 use dt_core::theme::Theme;
 use dt_pty::CommandSpec;
-use dt_ui::session::{PaneState, TabState};
+use dt_ui::session::{PaneState, SessionSnapshot, TabState};
 use dt_ui::split::{Direction, PaneId, SplitTree};
 use dt_ui::tabs::{ClosedTabs, TabId, TabSet};
 use futures::StreamExt;
@@ -19,12 +19,13 @@ use futures::channel::mpsc::unbounded;
 use gpui::{
     AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, Styled, Subscription, Window, canvas, div, px, relative, rgb,
+    Render, Styled, Subscription, Task, Window, canvas, div, px, relative, rgb,
 };
 use notify::{RecursiveMode, Watcher};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 const CLOSED_TABS: usize = 10;
@@ -32,6 +33,8 @@ const MIN_FONT_SIZE: f32 = 6.0;
 const MAX_FONT_SIZE: f32 = 48.0;
 const DIVIDER_WIDTH: f32 = 6.0;
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(120);
+const SESSION_DEBOUNCE: Duration = Duration::from_millis(400);
+const SESSION_FILE: &str = "session.toml";
 /// Actions without a handler yet, hidden from the palette.
 const NOT_IN_PALETTE: [&str; 20] = [
     "rearrange-panes",
@@ -92,6 +95,10 @@ pub struct Workspace {
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
     overlay: Option<(Entity<Palette>, Subscription)>,
+    /// `None` when a one-off command runs, so it never replaces the saved session.
+    session_path: Option<PathBuf>,
+    save_task: Option<Task<()>>,
+    welcome: Option<Arc<gpui::Image>>,
 }
 
 fn protected_message(reason: &str) -> String {
@@ -110,16 +117,41 @@ fn pane_state(slot: &PaneSlot, cx: &gpui::App) -> PaneState {
     }
 }
 
+fn tab_state(tab: &Tab, cx: &gpui::App) -> Option<TabState> {
+    let layout = tab.tree.to_layout(|slot| pane_state(slot, cx))?;
+    Some(TabState {
+        title: tab.custom_title.clone(),
+        color: tab.color.clone(),
+        focused: tab.tree.focused_index(),
+        layout,
+    })
+}
+
+fn profile_options(profile: Profile, cwd: Option<PathBuf>) -> PaneOptions {
+    let cwd = profile.cwd.as_ref().map(PathBuf::from).or(cwd);
+    PaneOptions {
+        command: Some(CommandSpec::new(profile.command, profile.args)),
+        cwd,
+        env: profile.env,
+        profile_id: Some(profile.id),
+        integrate: profile.builtin,
+        ..PaneOptions::default()
+    }
+}
+
 impl Workspace {
     /// Opens the first tab. `command` replaces the shell in that tab only.
     pub fn new(command: Option<CommandSpec>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let store = match ConfigStore::open(&config_dir()) {
-            Ok((store, _)) => Some(store),
+        let command_mode = command.is_some();
+        let dir = config_dir();
+        let (store, first_run) = match ConfigStore::open(&dir) {
+            Ok((store, report)) => (Some(store), report.config == LoadStatus::Missing),
             Err(error) => {
                 tracing::warn!(%error, "running with default settings");
-                None
+                (None, false)
             }
         };
+        let session_path = (!command_mode && store.is_some()).then(|| dir.join(SESSION_FILE));
         let config = store
             .as_ref()
             .map_or_else(Config::default, |store| store.config().clone());
@@ -129,6 +161,8 @@ impl Workspace {
         let config_theme = config.appearance.color_scheme.clone();
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
+        let welcome = (first_run && !command_mode && config.general.enable_welcome_tab)
+            .then(crate::welcome::mascot);
         let mut workspace = Self {
             tabs: TabSet::new(),
             closed: ClosedTabs::with_capacity(CLOSED_TABS),
@@ -143,12 +177,20 @@ impl Workspace {
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
             overlay: None,
+            session_path,
+            save_task: None,
+            welcome,
         };
         let options = PaneOptions {
             command,
             ..PaneOptions::default()
         };
-        workspace.open_tab(options, window, cx);
+        let restored = !command_mode
+            && workspace.config.general.recover_tabs
+            && workspace.restore_session(window, cx);
+        if !restored {
+            workspace.open_tab(options, window, cx);
+        }
         workspace.watch_config(window, cx);
         workspace
     }
@@ -355,6 +397,7 @@ impl Workspace {
     /// Focuses the active pane and syncs the window title.
     pub(crate) fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hotkeys.flush();
+        self.schedule_save(cx);
         if let Some(pane) = self.active_pane() {
             let (focus, title) = {
                 let pane = pane.read(cx);
@@ -415,7 +458,8 @@ impl Workspace {
                 cx.notify();
             }
             PaneEvent::CloseRequested => self.close_pane(tab_id, pane_id, window, cx),
-            PaneEvent::CwdChanged | PaneEvent::Exited => {}
+            PaneEvent::CwdChanged => self.schedule_save(cx),
+            PaneEvent::Exited => {}
         }
     }
 
@@ -441,15 +485,7 @@ impl Workspace {
     }
 
     pub(crate) fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.tabs.get(id).and_then(|tab| {
-            let layout = tab.tree.to_layout(|slot| pane_state(slot, cx))?;
-            Some(TabState {
-                title: tab.custom_title.clone(),
-                color: tab.color.clone(),
-                focused: tab.tree.focused_index(),
-                layout,
-            })
-        });
+        let state = self.tabs.get(id).and_then(|tab| tab_state(tab, cx));
         if let Some(state) = state {
             self.closed.push(state);
         }
@@ -463,6 +499,12 @@ impl Workspace {
 
     fn on_no_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.appearance.last_tab_closes_window {
+            self.save_task = None;
+            if let Some(path) = &self.session_path
+                && let Err(error) = SessionSnapshot::default().save(path)
+            {
+                tracing::warn!(%error, "could not clear the session");
+            }
             window.remove_window();
         } else {
             self.open_tab(PaneOptions::default(), window, cx);
@@ -470,25 +512,107 @@ impl Workspace {
     }
 
     fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.closed.pop() else {
-            return;
-        };
-        let tree = SplitTree::from_layout(&state.layout, state.focused, |pane| {
-            let options = PaneOptions {
-                cwd: pane.cwd.as_ref().map(PathBuf::from),
-                profile_id: pane.profile.clone(),
-                ..PaneOptions::default()
-            };
-            self.spawn_slot(options, window, cx)
-        });
-        if let Some(tree) = tree {
-            self.tabs.add(Tab {
-                tree,
-                custom_title: state.title,
-                color: state.color,
-            });
+        if let Some(state) = self.closed.pop()
+            && self.add_stored_tab(state, window, cx)
+        {
             self.after_change(window, cx);
         }
+    }
+
+    /// Starts the panes of a stored tab. A profile that no longer exists falls back to the default shell.
+    fn add_stored_tab(
+        &mut self,
+        state: TabState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut profiles: Option<Vec<Profile>> = None;
+        let tree = SplitTree::from_layout(&state.layout, state.focused, |pane| {
+            let cwd = pane.cwd.as_ref().map(PathBuf::from);
+            let profile = pane.profile.as_ref().and_then(|id| {
+                profiles
+                    .get_or_insert_with(|| self.profiles())
+                    .iter()
+                    .find(|profile| profile.id == *id)
+                    .cloned()
+            });
+            let options = profile.map_or_else(
+                || PaneOptions {
+                    cwd: cwd.clone(),
+                    ..PaneOptions::default()
+                },
+                |profile| profile_options(profile, cwd.clone()),
+            );
+            self.spawn_slot(options, window, cx)
+        });
+        let Some(tree) = tree else {
+            return false;
+        };
+        self.tabs.add(Tab {
+            tree,
+            custom_title: state.title,
+            color: state.color,
+        });
+        true
+    }
+
+    fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(path) = self.session_path.clone() else {
+            return false;
+        };
+        let snapshot = SessionSnapshot::load(&path);
+        for state in snapshot.tabs {
+            self.add_stored_tab(state, window, cx);
+        }
+        if self.tabs.is_empty() {
+            return false;
+        }
+        self.tabs.activate_index(snapshot.active);
+        self.after_change(window, cx);
+        true
+    }
+
+    fn session_snapshot(&self, cx: &gpui::App) -> SessionSnapshot {
+        SessionSnapshot {
+            active: self.tabs.active_position().unwrap_or(0),
+            tabs: self
+                .tabs
+                .iter()
+                .filter_map(|(_, tab)| tab_state(tab, cx))
+                .collect(),
+            ..SessionSnapshot::default()
+        }
+    }
+
+    /// Saves shortly after the last change, off the UI thread. An idle window schedules nothing.
+    fn schedule_save(&mut self, cx: &mut Context<Self>) {
+        if self.session_path.is_none() {
+            return;
+        }
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SESSION_DEBOUNCE).await;
+            let Ok(Some((snapshot, path))) = this.update(cx, |this, cx| {
+                this.session_path
+                    .clone()
+                    .map(|path| (this.session_snapshot(cx), path))
+            }) else {
+                return;
+            };
+            let saved = cx
+                .background_spawn(async move { snapshot.save(&path) })
+                .await;
+            if let Err(error) = saved {
+                tracing::warn!(%error, "could not save the session");
+            }
+        }));
+    }
+
+    pub(crate) fn dismiss_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.welcome = None;
+        let mut config = self.config.clone();
+        config.general.enable_welcome_tab = false;
+        self.commit_config(config, cx);
+        self.after_change(window, cx);
     }
 
     fn split(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
@@ -586,10 +710,12 @@ impl Workspace {
             }
             "move-tab-left" => {
                 self.tabs.move_active(-1);
+                self.schedule_save(cx);
                 cx.notify();
             }
             "move-tab-right" => {
                 self.tabs.move_active(1);
+                self.schedule_save(cx);
                 cx.notify();
             }
             "split-right" => self.split(Direction::Right, window, cx),
@@ -722,20 +848,8 @@ impl Workspace {
         let Some(profile) = self.profiles().into_iter().find(|profile| profile.id == id) else {
             return;
         };
-        let cwd = profile
-            .cwd
-            .as_ref()
-            .map(PathBuf::from)
-            .or_else(|| self.active_cwd(cx));
-        let options = PaneOptions {
-            command: Some(CommandSpec::new(profile.command, profile.args)),
-            cwd,
-            env: profile.env,
-            profile_id: Some(profile.id),
-            integrate: profile.builtin,
-            ..PaneOptions::default()
-        };
-        self.open_tab(options, window, cx);
+        let cwd = self.active_cwd(cx);
+        self.open_tab(profile_options(profile, cwd), window, cx);
     }
 
     fn on_palette_event(
@@ -845,6 +959,7 @@ impl Workspace {
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.divider.take().is_some() {
+            self.schedule_save(cx);
             cx.notify();
         }
     }
@@ -951,6 +1066,10 @@ impl Render for Workspace {
             TabsLocation::Left => root.flex_row().child(bar).child(content),
             TabsLocation::Right => root.flex_row().child(content).child(bar),
         };
-        root.children(settings).children(overlay)
+        let welcome = self
+            .welcome
+            .clone()
+            .map(|image| self.render_welcome(image, cx));
+        root.children(welcome).children(settings).children(overlay)
     }
 }
