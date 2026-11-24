@@ -1993,6 +1993,7 @@ dependencies = [
  "dt-mod-ssh",
  "dt-mod-tabby-import",
  "dt-mod-telnet",
+ "dt-mod-zmodem",
  "dt-module-api",
  "dt-pty",
  "dt-render",
