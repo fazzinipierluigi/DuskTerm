@@ -1,7 +1,7 @@
 # DuskTerm project rules
 
 - Code, identifiers, commits and technical docs are in English. Talk to the owner in Italian.
-- Current state: Phase 1 implemented, awaiting owner review before Phase 2. Results: `docs/benchmarks/phase1-results.md`. Phase 0 design and owner decisions: `docs/superpowers/specs/2026-11-21-phase-0-design.md`.
+- Current state: Phase 2 (Shell UI) implemented on `develop` during autonomous work, pending owner review. Results: `docs/benchmarks/phase2-results.md`. Autonomous choices: `docs/AUTONOMOUS-DECISIONS.md`. Phase 0 design and owner decisions: `docs/superpowers/specs/2026-11-21-phase-0-design.md`.
 - Priority: a working, fluid product first, written efficiently. Full memory optimization comes after.
 - The project is DuskTerm and its raccoon mascot is named Dusk.
 - License: MIT. Never copy or translate kitty or iTerm2 code (GPL).

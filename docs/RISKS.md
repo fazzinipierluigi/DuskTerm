@@ -43,6 +43,15 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 - **Resize:** reflow runs on the UI thread.
 - **Notifications:** implemented through `notify-send` on Linux only.
 
+## Phase 2 open issues
+
+- **Settings not applied yet:** font family, ligatures toggle, opacity, blur, cursor style and blink, word separator, bell and focus-follows-mouse are parsed only.
+- **Missing UI:** raw config editor, context menu, tab color picker, close confirmation for running processes.
+- **Unhandled default hotkeys:** `Ctrl-Shift-A`, `F`, `I`, `.`, `,` and `Ctrl-Alt-T` are consumed and do nothing.
+- **Held chord:** a partial chord is lost if the user clicks a tab or the pane exits.
+- **Session saves:** overlapping saves share one temporary path.
+- **Processes that ignore hangup:** they outlive their tab and keep one reader thread until they exit.
+
 ## Tabby vault format
 
 Verified from `tabby-core/src/services/vault.service.ts` at commit `467ce8e`:
