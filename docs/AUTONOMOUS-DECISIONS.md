@@ -112,6 +112,14 @@ Format: decision, reason, alternative, cost to reverse.
 | Config files | **Approved on 2026-11-24**: TOML `config.toml`, `local.toml` and `session.toml`, schema version 1. The owner considered JSON and kept TOML. Changes now need a migration |
 | Vault and sync formats | **Approved on 2026-11-24**: vault Argon2id + XChaCha20-Poly1305 v1, sync Argon2id + AES-256-GCM v1 with parallelism in the header like the vault. Changes now need a migration |
 
+## Owner decisions (2026-11-25, before the second night)
+
+| Topic | Decision |
+|---|---|
+| Night order | Finish the Tabby settings plan (Tasks 8 to 11), then AI chat with HTTP/TLS and providers, then the Gist transport, then Phase 7 |
+| AI testing | Only a local fake provider server. No real provider calls; the owner tests a real provider |
+| Network | Allowed for public reads only (Nerd Fonts release API and one font download). No accounts, no Gist created |
+
 ## Tabby window chrome (after the 2026-11-24 review)
 
 | Choice | Why | Alternative | Cost to reverse |

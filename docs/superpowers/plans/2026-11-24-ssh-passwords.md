@@ -1,5 +1,7 @@
 # SSH Saved Passwords and Auto Sudo Password Plan
 
+**Status:** Closed on 2026-11-25. Every step is done.
+
 **Goal:** Remember SSH passwords in the system keychain as Tabby does, and offer them at sudo prompts in SSH tabs, as Tabby's `tabby-auto-sudo-password`.
 
 **Architecture:** A GPUI patch gives keychain items a DuskTerm label. `apps/duskterm/src/ssh.rs` loads a saved password before prompting, saves it after a successful login when "Remember" is on, and deletes it when the server rejects it. A new `auto-sudo-password` module crate holds the prompt matcher. SSH panes tee their output through it and offer the saved password on Enter.

@@ -1,5 +1,7 @@
 # Full Tabby Import Plan
 
+**Status:** Closed on 2026-11-25. Every step is done.
+
 **Goal:** Import what the first import skipped, as the owner asked on 2026-11-24: SSH passwords saved in the system keychain, environment variables of local profiles, and SSH login scripts, which DuskTerm then runs as Tabby does.
 
 **Architecture:** The import reads Tabby's keytar entries through `oo7` (already shipped by GPUI) and stores them where DuskTerm keeps passwords: the vault when it exists or `--vault` is given, else the keychain under DuskTerm's entry. Environment values go to the profile as in Tabby, except values whose names look secret, which go to the vault and are resolved when the profile opens. Login scripts become `[[profiles.ssh.login_scripts]]` and run on SSH output through the same tee as auto sudo.
