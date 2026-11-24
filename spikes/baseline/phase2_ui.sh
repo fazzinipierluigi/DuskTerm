@@ -77,5 +77,25 @@ check profile_selector_opens_tab "$(shells)" 3
 key ctrl+shift+r; xdotool type --delay 15 'renamed'; sleep 0.2; key Return
 check rename_tab "$(xdotool getwindowname "$W")" renamed
 kill "$APP" 2>/dev/null
+sleep 0.5
+
+# --- settings and hot reload ---
+CONFIG=$DUSKTERM_CONFIG_DIR/config.toml
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window
+run 'stty size > /tmp/t/size1'
+key ctrl+comma; key Return; key Escape
+grep -q 'tabs_location = "bottom"' "$CONFIG"; check settings_saves "$?" 0
+printf 'version = 1\n[appearance]\ntabs_location = "top"\n[terminal]\nfont_size = 30.0\n' > "$CONFIG"; sleep 1
+run 'stty size > /tmp/t/size2'
+[ -s /tmp/t/size2 ] && [ "$(cat /tmp/t/size1)" != "$(cat /tmp/t/size2)" ]; check hot_reload "$?" 0
+printf 'version = 1\n[terminal\nbroken' > "$CONFIG"; sleep 1
+kill -0 "$APP" 2>/dev/null; check invalid_config_keeps_running "$?" 0
+key ctrl+comma; key Return; key Escape
+check invalid_config_not_overwritten "$(cat "$CONFIG")" "$(printf 'version = 1\n[terminal\nbroken')"
+printf 'version = 1\n[terminal]\nfont_size = 16.0\n' > "$CONFIG"; sleep 1
+run 'stty size > /tmp/t/size3'
+check config_recovers "$(cat /tmp/t/size3)" "$(cat /tmp/t/size1)"
+kill "$APP" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

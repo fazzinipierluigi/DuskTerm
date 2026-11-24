@@ -2,31 +2,38 @@
 
 use crate::keys::to_chord;
 use crate::palette::{Palette, PaletteEvent, PaletteItem, PaletteKind};
-use crate::pane::{PaneEvent, PaneOptions, TerminalPane};
+use crate::pane::{PaneEvent, PaneOptions, PaneSettings, TerminalPane};
+use crate::settings::{Settings, SettingsEvent};
 use dt_config::{Config, ConfigStore, TabsLocation, config_dir};
 use dt_core::commands::actions;
 use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
 use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
+use dt_core::schemes::{builtin_schemes, find_scheme};
 use dt_core::theme::Theme;
 use dt_pty::CommandSpec;
 use dt_ui::session::{PaneState, TabState};
 use dt_ui::split::{Direction, PaneId, SplitTree};
 use dt_ui::tabs::{ClosedTabs, TabId, TabSet};
+use futures::StreamExt;
+use futures::channel::mpsc::unbounded;
 use gpui::{
     AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
     Render, Styled, Subscription, Window, canvas, div, px, relative, rgb,
 };
+use notify::{RecursiveMode, Watcher};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 const CLOSED_TABS: usize = 10;
 const MIN_FONT_SIZE: f32 = 6.0;
 const MAX_FONT_SIZE: f32 = 48.0;
 const DIVIDER_WIDTH: f32 = 6.0;
+const RELOAD_DEBOUNCE: Duration = Duration::from_millis(120);
 /// Actions without a handler yet, hidden from the palette.
-const NOT_IN_PALETTE: [&str; 21] = [
+const NOT_IN_PALETTE: [&str; 20] = [
     "rearrange-panes",
     "restart-tab",
     "reconnect-tab",
@@ -46,7 +53,6 @@ const NOT_IN_PALETTE: [&str; 21] = [
     "home",
     "end",
     "insert-new-line",
-    "settings",
     "command-selector",
 ];
 
@@ -76,12 +82,24 @@ pub struct Workspace {
     closed: ClosedTabs<TabState>,
     hotkeys: HotkeyMatcher,
     config: Config,
-    _store: Option<ConfigStore>,
+    store: Option<ConfigStore>,
+    status: Option<String>,
+    settings: Option<(Entity<Settings>, Subscription)>,
+    /// Kept alive to receive configuration file events.
+    watcher: Option<notify::RecommendedWatcher>,
     pub(crate) theme: Theme,
     font_size: f32,
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
     overlay: Option<(Entity<Palette>, Subscription)>,
+}
+
+fn protected_message(reason: &str) -> String {
+    format!("Settings are not being saved because {reason}")
+}
+
+fn theme_for(scheme: &str) -> Theme {
+    find_scheme(scheme).map_or_else(Theme::dusk, |scheme| Theme::dusk().with_scheme(scheme))
 }
 
 fn pane_state(slot: &PaneSlot, cx: &gpui::App) -> PaneState {
@@ -105,6 +123,10 @@ impl Workspace {
         let config = store
             .as_ref()
             .map_or_else(Config::default, |store| store.config().clone());
+        let status = store
+            .as_ref()
+            .and_then(|store| store.protected_reason().map(protected_message));
+        let config_theme = config.appearance.color_scheme.clone();
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
         let mut workspace = Self {
@@ -112,8 +134,11 @@ impl Workspace {
             closed: ClosedTabs::with_capacity(CLOSED_TABS),
             hotkeys,
             config,
-            _store: store,
-            theme: Theme::dusk(),
+            store,
+            status,
+            settings: None,
+            watcher: None,
+            theme: theme_for(&config_theme),
             font_size,
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
@@ -124,6 +149,7 @@ impl Workspace {
             ..PaneOptions::default()
         };
         workspace.open_tab(options, window, cx);
+        workspace.watch_config(window, cx);
         workspace
     }
 
@@ -133,12 +159,177 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PaneSlot {
-        options.font_size = self.font_size;
+        options.settings = self.pane_settings();
         let pane = cx.new(|cx| TerminalPane::new(options, window, cx));
         let events = cx.subscribe_in(&pane, window, Self::on_pane_event);
         PaneSlot {
             pane,
             _events: events,
+        }
+    }
+
+    fn pane_settings(&self) -> PaneSettings {
+        PaneSettings::from_config(&self.config.terminal, self.theme, self.font_size)
+    }
+
+    fn all_panes(&self) -> Vec<Entity<TerminalPane>> {
+        self.tabs
+            .iter()
+            .flat_map(|(_, tab)| {
+                tab.tree
+                    .ids()
+                    .into_iter()
+                    .filter_map(|id| tab.tree.get(id).map(|slot| slot.pane.clone()))
+            })
+            .collect()
+    }
+
+    fn apply_panes(&self, cx: &mut Context<Self>) {
+        let settings = self.pane_settings();
+        for pane in self.all_panes() {
+            pane.update(cx, |pane, cx| pane.apply_settings(settings, cx));
+        }
+    }
+
+    /// Makes `config` the active configuration.
+    fn apply_config(&mut self, config: Config, cx: &mut Context<Self>) {
+        if config.hotkeys != self.config.hotkeys {
+            self.hotkeys
+                .set_map(HotkeyMap::from_config(&config.hotkeys));
+        }
+        if (config.terminal.font_size - self.config.terminal.font_size).abs() > f32::EPSILON {
+            self.font_size = config.terminal.font_size;
+        }
+        self.theme = theme_for(&config.appearance.color_scheme);
+        self.config = config;
+        self.apply_panes(cx);
+        self.sync_settings(cx);
+        cx.notify();
+    }
+
+    fn sync_settings(&self, cx: &mut Context<Self>) {
+        if let Some((settings, _)) = &self.settings {
+            let (config, theme, status) = (self.config.clone(), self.theme, self.status.clone());
+            settings.update(cx, |settings, cx| settings.sync(config, theme, status, cx));
+        }
+    }
+
+    /// Applies an edit from the UI and saves it.
+    fn commit_config(&mut self, config: Config, cx: &mut Context<Self>) {
+        if let Some(store) = &mut self.store {
+            *store.config_mut() = config.clone();
+            self.status = store.save().err().map(|error| error.to_string());
+        }
+        self.apply_config(config, cx);
+    }
+
+    fn reload_config(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        match store.reload() {
+            Ok(()) => {
+                self.status = store.protected_reason().map(protected_message);
+                let config = store.config().clone();
+                if config == self.config {
+                    self.sync_settings(cx);
+                } else {
+                    self.apply_config(config, cx);
+                }
+            }
+            Err(error) => {
+                self.status = Some(format!("{error}. The last valid settings stay active."));
+                tracing::warn!(%error, "keeping the last valid configuration");
+                self.sync_settings(cx);
+            }
+        }
+    }
+
+    fn watch_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.store.as_ref().map(ConfigStore::path) else {
+            return;
+        };
+        let Some(dir) = path.parent().map(PathBuf::from) else {
+            return;
+        };
+        let (changed, mut events) = unbounded::<()>();
+        let name = path.file_name().map(std::ffi::OsStr::to_os_string);
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if let Ok(event) = event
+                && event
+                    .paths
+                    .iter()
+                    .any(|file| file.file_name() == name.as_deref())
+            {
+                let _ = changed.unbounded_send(());
+            }
+        });
+        let mut watcher = match watcher {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                tracing::warn!(%error, "configuration hot reload is off");
+                return;
+            }
+        };
+        if let Err(error) = watcher.watch(&dir, RecursiveMode::NonRecursive) {
+            tracing::warn!(%error, "configuration hot reload is off");
+            return;
+        }
+        self.watcher = Some(watcher);
+        cx.spawn_in(window, async move |this, cx| {
+            while events.next().await.is_some() {
+                cx.background_executor().timer(RELOAD_DEBOUNCE).await;
+                while events.try_recv().is_ok() {}
+                if this.update(cx, Self::reload_config).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (config, theme, status) = (self.config.clone(), self.theme, self.status.clone());
+        let path = self
+            .store
+            .as_ref()
+            .map_or_else(String::new, |store| store.path().display().to_string());
+        let settings = cx.new(|cx| Settings::new(config, theme, path, status, cx));
+        let events = cx.subscribe_in(&settings, window, Self::on_settings_event);
+        window.focus(&settings.read(cx).focus_handle());
+        self.settings = Some((settings, events));
+        cx.notify();
+    }
+
+    fn on_settings_event(
+        &mut self,
+        _: &Entity<Settings>,
+        event: &SettingsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SettingsEvent::Close => {
+                self.settings = None;
+                self.after_change(window, cx);
+            }
+            SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
+            SettingsEvent::PickScheme => {
+                let items = builtin_schemes()
+                    .iter()
+                    .map(|scheme| PaletteItem {
+                        id: scheme.name.to_owned(),
+                        title: scheme.name.to_owned(),
+                        detail: None,
+                    })
+                    .collect();
+                self.open_overlay(PaletteKind::Schemes, items, String::new(), window, cx);
+            }
+            SettingsEvent::OpenConfig => {
+                if let Some(store) = &self.store {
+                    cx.open_url(&format!("file://{}", store.path().display()));
+                }
+            }
         }
     }
 
@@ -174,7 +365,11 @@ impl Workspace {
                 .active()
                 .and_then(|tab| tab.custom_title.clone())
                 .unwrap_or(title);
-            if self.overlay.is_none() {
+            if let Some((palette, _)) = &self.overlay {
+                window.focus(&palette.read(cx).focus_handle());
+            } else if let Some((settings, _)) = &self.settings {
+                window.focus(&settings.read(cx).focus_handle());
+            } else {
                 window.focus(&focus);
             }
             window.set_window_title(&title);
@@ -238,7 +433,7 @@ impl Workspace {
         if tab.tree.is_empty() {
             drop(self.tabs.close(tab_id));
             if self.tabs.is_empty() {
-                window.remove_window();
+                self.on_no_tabs(window, cx);
                 return;
             }
         }
@@ -260,10 +455,18 @@ impl Workspace {
         }
         drop(self.tabs.close(id));
         if self.tabs.is_empty() {
-            window.remove_window();
+            self.on_no_tabs(window, cx);
             return;
         }
         self.after_change(window, cx);
+    }
+
+    fn on_no_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.config.appearance.last_tab_closes_window {
+            window.remove_window();
+        } else {
+            self.open_tab(PaneOptions::default(), window, cx);
+        }
     }
 
     fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -337,20 +540,7 @@ impl Workspace {
 
     fn zoom(&mut self, size: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.font_size = size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
-        let font_size = self.font_size;
-        let panes: Vec<_> = self
-            .tabs
-            .iter()
-            .flat_map(|(_, tab)| {
-                tab.tree
-                    .ids()
-                    .into_iter()
-                    .filter_map(|id| tab.tree.get(id).map(|slot| slot.pane.clone()))
-            })
-            .collect();
-        for pane in panes {
-            pane.update(cx, |pane, cx| pane.set_font_size(font_size, cx));
-        }
+        self.apply_panes(cx);
         self.after_change(window, cx);
     }
 
@@ -434,6 +624,7 @@ impl Workspace {
             "zoom-out" => self.zoom(self.font_size - 1.0, window, cx),
             "reset-zoom" => self.zoom(self.config.terminal.font_size, window, cx),
             "toggle-fullscreen" => window.toggle_fullscreen(),
+            "settings" => self.open_settings(window, cx),
             "command-selector" => self.open_commands(window, cx),
             "profile-selector" => self.open_profiles(window, cx),
             "rename-tab" => {
@@ -559,6 +750,11 @@ impl Workspace {
         match (event, kind) {
             (PaletteEvent::Chosen(id), PaletteKind::Commands) => self.run_action(id, window, cx),
             (PaletteEvent::Chosen(id), PaletteKind::Profiles) => self.open_profile(id, window, cx),
+            (PaletteEvent::Chosen(id), PaletteKind::Schemes) => {
+                let mut config = self.config.clone();
+                config.appearance.color_scheme.clone_from(id);
+                self.commit_config(config, cx);
+            }
             (PaletteEvent::Text(text), _) => {
                 if let Some(tab) = self.tabs.active_mut() {
                     tab.custom_title = (!text.is_empty()).then(|| text.clone());
@@ -570,7 +766,7 @@ impl Workspace {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay.is_some() {
+        if self.overlay.is_some() || self.settings.is_some() {
             return;
         }
         let Some(pane) = self.active_pane() else {
@@ -740,6 +936,7 @@ impl Render for Workspace {
         let bar = self.render_tab_bar(location, cx);
         let content = self.render_content(cx);
         let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
+        let settings = self.settings.as_ref().map(|(settings, _)| settings.clone());
         let root = div()
             .relative()
             .size_full()
@@ -754,6 +951,6 @@ impl Render for Workspace {
             TabsLocation::Left => root.flex_row().child(bar).child(content),
             TabsLocation::Right => root.flex_row().child(content).child(bar),
         };
-        root.children(overlay)
+        root.children(settings).children(overlay)
     }
 }

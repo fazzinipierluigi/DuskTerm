@@ -50,6 +50,30 @@ impl Chord {
     }
 }
 
+impl Chord {
+    /// Formats the chord in the syntax accepted by [`Chord::parse`].
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        let mut text = String::new();
+        for (held, name) in [
+            (self.ctrl, "Ctrl-"),
+            (self.alt, "Alt-"),
+            (self.shift, "Shift-"),
+            (self.meta, "Meta-"),
+        ] {
+            if held {
+                text.push_str(name);
+            }
+        }
+        let mut characters = self.key.chars();
+        if let Some(first) = characters.next() {
+            text.extend(first.to_uppercase());
+            text.push_str(characters.as_str());
+        }
+        text
+    }
+}
+
 /// Parses a space-separated key sequence.
 #[must_use]
 pub fn parse_sequence(text: &str) -> Option<Vec<Chord>> {

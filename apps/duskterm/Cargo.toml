@@ -28,6 +28,7 @@ dt-term.workspace = true
 dt-ui = { path = "../../crates/dt-ui" }
 futures.workspace = true
 gpui.workspace = true
+notify.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

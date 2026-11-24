@@ -154,7 +154,8 @@ impl Default for TerminalSettings {
             scrollback: 10_000,
             copy_on_select: false,
             right_click: RightClick::Menu,
-            paste_on_middle_click: true,
+            // Linux desktops already paste the primary selection on middle click.
+            paste_on_middle_click: !cfg!(target_os = "linux"),
             warn_on_multiline_paste: true,
             scroll_on_input: true,
             word_separator: " ()[]{}'\"".to_owned(),

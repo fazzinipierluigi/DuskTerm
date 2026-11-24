@@ -16,6 +16,7 @@ const VISIBLE_ROWS: usize = 12;
 pub enum PaletteKind {
     Commands,
     Profiles,
+    Schemes,
     Rename,
 }
 
@@ -126,6 +127,7 @@ impl Palette {
         match self.kind {
             PaletteKind::Commands => "Type a command",
             PaletteKind::Profiles => "Choose a profile",
+            PaletteKind::Schemes => "Choose a color scheme",
             PaletteKind::Rename => "Tab name, empty to reset",
         }
     }

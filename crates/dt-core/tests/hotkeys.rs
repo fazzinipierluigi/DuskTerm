@@ -142,3 +142,12 @@ fn shell_editing_keys_are_not_intercepted() {
         );
     }
 }
+
+#[test]
+fn chord_text_round_trips() {
+    for text in ["Ctrl-Shift-T", "Alt-PageUp", "Ctrl--", "F11", "Ctrl-,"] {
+        let parsed = chord(text);
+        assert_eq!(Chord::parse(&parsed.to_text()).unwrap(), parsed, "{text}");
+    }
+    assert_eq!(chord("ctrl-shift-t").to_text(), "Ctrl-Shift-T");
+}

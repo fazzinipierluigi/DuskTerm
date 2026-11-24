@@ -12,6 +12,8 @@ mod keys;
 mod palette;
 pub mod pane;
 mod probe;
+mod settings;
+mod settings_model;
 mod tab_bar;
 pub mod workspace;
 

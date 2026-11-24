@@ -19,3 +19,18 @@ Format: decision, reason, alternative, cost to reverse.
 | Load only Vulkan drivers matching the installed GPU, unless the user set `VK_DRIVER_FILES` | Unused drivers cost about 130 ms at startup | Accept the slower start | Low |
 | Use `unsafe` once, inside vendored GPUI, to set that variable before threads start | The loader reads only the environment. DuskTerm crates keep `forbid(unsafe_code)` | Re-exec the process | Low |
 | Shape grid text with `swash` and paint glyphs directly | GPUI's shaping breaks `->` and `!=` | Accept missing ligatures | Low |
+
+## Phase 2: Shell UI
+
+| Decision | Reason | Alternative | Cost to reverse |
+|---|---|---|---|
+| Config in `config.toml` (syncable), `local.toml` (device) and `session.toml` (restore), schema version 1 | Readable, versioned, and keeps device state out of sync | One file | **Medium: on-disk format, needs a migration once released** |
+| Invalid or newer config is never overwritten, and saving is blocked until it is fixed | Protects the user's text | Back up and replace | Low |
+| Add the `notify` crate for config hot reload | Reacts to edits with no polling, so idle CPU stays at 0% | Reload on window focus, with no extra thread | Low |
+| Allow BSL-1.0 for `xxhash-rust` only, a dependency of `notify` | Permissive and compatible with MIT. The exception covers one crate | Replace `notify` | Low |
+| Reuse Tabby's action ids and Linux default hotkeys, leaving shell-editing keys such as `Ctrl-Left` unbound | Same muscle memory, while the shell keeps its own editing keys | Bind them as Tabby does | Low |
+| Compile Tabby's 191 community color schemes into the binary | No file I/O at startup | Load files from `assets/` | Low |
+| Settings is an overlay, not a tab | Much less UI code | A Tabby-style settings tab | Medium |
+| "Config file" opens the file in the system editor | A multi-line editor widget is a large separate piece | Build a raw editor in the app. **The spec asks for it, so this is a known gap** | Medium |
+| Closing a tab does not ask for confirmation, even with a running process | Not implemented yet. **Known gap** | Warn as other terminals do | Low |
+| Right click "Menu" has no context menu yet | Not implemented yet. **Known gap** | Build the menu | Low |

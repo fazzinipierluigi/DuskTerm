@@ -2,6 +2,7 @@
 
 use crate::bridge::TerminalBridge;
 use crate::keys::{chord_input, mods, to_key_input};
+use dt_config::{RightClick, TerminalSettings};
 use dt_core::activity::{ActivityTracker, Notification};
 use dt_core::hotkeys::Chord;
 use dt_core::input::{InputModes, Key, KeyInput, Mods, encode_key};
@@ -27,15 +28,51 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const FONT_SIZE: f32 = 16.0;
-const SCROLLBACK: usize = 10_000;
 const INITIAL_COLS: u16 = 120;
 const INITIAL_ROWS: u16 = 36;
 const BLINK_INTERVAL: Duration = Duration::from_millis(530);
 const NOTIFY_MIN_COMMAND: Duration = Duration::from_secs(10);
 const WAKE_WATCHDOG: Duration = Duration::from_millis(250);
-const COPY_ON_SELECT: bool = false;
-const RIGHT_CLICK_PASTE: bool = false;
+
+/// Settings that a pane applies live.
+#[allow(clippy::struct_excessive_bools, reason = "independent user settings")]
+#[derive(Clone, Copy, Debug)]
+pub struct PaneSettings {
+    pub theme: Theme,
+    pub font_size: f32,
+    pub scrollback: usize,
+    pub copy_on_select: bool,
+    pub right_click: RightClick,
+    pub paste_on_middle_click: bool,
+    pub warn_on_multiline_paste: bool,
+    pub scroll_on_input: bool,
+    pub shell_integration: bool,
+}
+
+impl PaneSettings {
+    /// Reads pane settings from the configuration.
+    #[must_use]
+    pub const fn from_config(config: &TerminalSettings, theme: Theme, font_size: f32) -> Self {
+        Self {
+            theme,
+            font_size,
+            scrollback: config.scrollback,
+            copy_on_select: config.copy_on_select,
+            right_click: config.right_click,
+            paste_on_middle_click: config.paste_on_middle_click,
+            warn_on_multiline_paste: config.warn_on_multiline_paste,
+            scroll_on_input: config.scroll_on_input,
+            shell_integration: config.shell_integration,
+        }
+    }
+}
+
+impl Default for PaneSettings {
+    fn default() -> Self {
+        let config = TerminalSettings::default();
+        Self::from_config(&config, Theme::dusk(), config.font_size)
+    }
+}
 
 /// How to start a pane.
 #[derive(Clone, Debug, Default)]
@@ -48,8 +85,7 @@ pub struct PaneOptions {
     pub profile_id: Option<String>,
     /// Installs shell integration into `command`, which must then be a shell.
     pub integrate: bool,
-    /// Font size in points. Zero uses the default.
-    pub font_size: f32,
+    pub settings: PaneSettings,
 }
 
 /// What a pane reports to its container.
@@ -90,7 +126,7 @@ pub struct TerminalPane {
     title: String,
     cwd: Option<String>,
     profile_id: Option<String>,
-    font_size: f32,
+    settings: PaneSettings,
 }
 
 fn integration_dir() -> PathBuf {
@@ -101,10 +137,10 @@ fn integration_dir() -> PathBuf {
     base.join("duskterm").join("shell")
 }
 
-fn shell_command(command: Option<CommandSpec>, integrate: bool) -> CommandSpec {
+fn shell_command(command: Option<CommandSpec>, integrate: bool, enabled: bool) -> CommandSpec {
     let is_shell = command.is_none() || integrate;
     let shell = command.unwrap_or_else(detect_default_shell);
-    if !is_shell {
+    if !is_shell || !enabled {
         return shell;
     }
     if std::env::var_os("DUSKTERM_NO_SHELL_INTEGRATION").is_some() {
@@ -159,10 +195,11 @@ impl TerminalPane {
     #[allow(clippy::too_many_lines, reason = "linear wiring of one view")]
     pub fn new(options: PaneOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::probe::mark("view_new");
+        let settings = options.settings;
         let config = TerminalConfig {
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
-            scrollback: SCROLLBACK,
+            scrollback: settings.scrollback,
         };
         let terminal: SharedTerminal = Arc::new(Mutex::new(Terminal::new(config)));
         let start_cwd = options.cwd.filter(|dir| dir.is_dir());
@@ -173,7 +210,11 @@ impl TerminalPane {
         let spawn = SpawnConfig {
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
-            command: Some(shell_command(options.command, options.integrate)),
+            command: Some(shell_command(
+                options.command,
+                options.integrate,
+                settings.shell_integration,
+            )),
             cwd: start_cwd.clone(),
             env: options.env,
         };
@@ -260,7 +301,7 @@ impl TerminalPane {
             bridge,
             session,
             start_error,
-            theme: Theme::dusk(),
+            theme: settings.theme,
             focus,
             on_grid,
             on_painted,
@@ -278,11 +319,7 @@ impl TerminalPane {
             title: "DuskTerm".to_owned(),
             cwd: start_cwd.map(|dir| dir.display().to_string()),
             profile_id: options.profile_id,
-            font_size: if options.font_size > 0.0 {
-                options.font_size
-            } else {
-                FONT_SIZE
-            },
+            settings,
         }
     }
 
@@ -316,9 +353,10 @@ impl TerminalPane {
         self.preedit.is_some()
     }
 
-    /// Changes the font size.
-    pub fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
-        self.font_size = size;
+    /// Applies changed settings.
+    pub fn apply_settings(&mut self, settings: PaneSettings, cx: &mut Context<Self>) {
+        self.settings = settings;
+        self.theme = settings.theme;
         cx.notify();
     }
 
@@ -478,7 +516,9 @@ impl TerminalPane {
         if self.exit.is_some() || bytes.is_empty() {
             return;
         }
-        if let Ok(mut term) = self.terminal.lock() {
+        if self.settings.scroll_on_input
+            && let Ok(mut term) = self.terminal.lock()
+        {
             term.scroll_to_bottom();
         }
         self.selection = None;
@@ -516,7 +556,7 @@ impl TerminalPane {
             .lock()
             .is_ok_and(|term| term.modes().bracketed_paste);
         let prepared = prepare_paste(&text, bracketed);
-        if !prepared.needs_confirmation {
+        if !prepared.needs_confirmation || !self.settings.warn_on_multiline_paste {
             self.send_user_input(prepared.bytes, cx);
             return;
         }
@@ -690,7 +730,10 @@ impl TerminalPane {
                 self.selecting = true;
                 cx.notify();
             }
-            MouseButton::Right if RIGHT_CLICK_PASTE => self.paste(window, cx),
+            MouseButton::Right if self.settings.right_click == RightClick::Paste => {
+                self.paste(window, cx);
+            }
+            MouseButton::Middle if self.settings.paste_on_middle_click => self.paste(window, cx),
             _ => {}
         }
     }
@@ -761,7 +804,7 @@ impl TerminalPane {
             self.selecting = false;
             if self.selection.is_some_and(|selection| selection.is_empty()) {
                 self.selection = None;
-            } else if COPY_ON_SELECT {
+            } else if self.settings.copy_on_select {
                 let _ = self.copy_selection(cx);
             }
             cx.notify();
@@ -880,7 +923,7 @@ impl Render for TerminalPane {
             self.selection,
             focused,
             self.cursor_on,
-            self.font_size,
+            self.settings.font_size,
             self.geometry.clone(),
             self.on_grid.clone(),
             self.on_painted.clone(),
