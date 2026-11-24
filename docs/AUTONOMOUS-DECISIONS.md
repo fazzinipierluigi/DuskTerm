@@ -58,4 +58,7 @@ Format: decision, reason, alternative, cost to reverse.
 |---|---|---|---|
 | SSH (`russh` + `tokio`, about 4.5 MB in a sample binary) is a cargo feature that is **off by default** | The default binary is 28.2 MB and the 30 MB budget can only be changed by the owner. **Owner decision needed** | Raise the budget and enable SSH | Low |
 | Vault uses Argon2id (64 MiB, 3 passes) and XChaCha20-Poly1305 with an authenticated header | Follows the kickoff, and stays usable on the office PC | AES-256-GCM | **High once released: on-disk format. Not released, owner review needed** |
+| Use `russh` 0.65 with the `ring` backend | Version 0.54 has known security advisories. `ring` is already in the dependency tree and avoids the `aws-lc` C build | `aws-lc-rs` | Low |
+| Unknown and changed SSH host keys always stop the connection before credentials are sent. A changed key is never replaced automatically | Protects against interception | Trust on first use without asking | Low |
+| SSH certificates are pinned by their underlying key. CA trust is not implemented | Keeps one simple trust model. **Known gap** | Support `@cert-authority` | Medium |
 | A vault file with unacceptable key-derivation settings is rejected before any work | A damaged or hostile file cannot exhaust memory | Trust the header | Low |

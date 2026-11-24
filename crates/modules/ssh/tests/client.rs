@@ -1,0 +1,410 @@
+//! SSH client against an in-process server.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::unused_async_trait_impl,
+    clippy::option_option,
+    clippy::semicolon_if_nothing_returned
+)]
+
+use dt_mod_ssh::{HostKeyStatus, KnownHosts, SshAuth, SshConfig, SshError, SshSession, SshTarget};
+use dt_pty::PtySink;
+use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
+use russh::keys::{PrivateKey, PublicKey};
+use russh::server::{Auth, ChannelOpenHandle, Msg, PublicKeyOffer, Session, VerifiedPublicKey};
+use russh::{Channel, ChannelId, Pty};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
+
+#[derive(Default)]
+struct Shared {
+    auth_attempts: AtomicUsize,
+    sizes: Mutex<Vec<(u32, u32)>>,
+    client_key: Mutex<Option<PublicKey>>,
+}
+
+#[derive(Clone)]
+struct Server(Arc<Shared>);
+
+impl russh::server::Handler for Server {
+    type Error = russh::Error;
+
+    async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        self.0.auth_attempts.fetch_add(1, Ordering::SeqCst);
+        if user == "dusk" && password == "pw" {
+            Ok(Auth::Accept)
+        } else {
+            Ok(Auth::reject())
+        }
+    }
+
+    async fn auth_publickey_offered(
+        &mut self,
+        _: &str,
+        _: PublicKeyOffer<'_>,
+    ) -> Result<Auth, Self::Error> {
+        Ok(Auth::Accept)
+    }
+
+    async fn auth_publickey(
+        &mut self,
+        _: &str,
+        key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        self.0.auth_attempts.fetch_add(1, Ordering::SeqCst);
+        if self.0.client_key.lock().unwrap().as_ref() == Some(key.public_key) {
+            Ok(Auth::Accept)
+        } else {
+            Ok(Auth::reject())
+        }
+    }
+
+    async fn channel_open_session(
+        &mut self,
+        channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<(), Self::Error> {
+        reply.accept().await;
+        drop(channel);
+        Ok(())
+    }
+
+    async fn pty_request(
+        &mut self,
+        channel: ChannelId,
+        _: &str,
+        cols: u32,
+        rows: u32,
+        _: u32,
+        _: u32,
+        _: &[(Pty, u32)],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.0.sizes.lock().unwrap().push((cols, rows));
+        session.channel_success(channel)?;
+        Ok(())
+    }
+
+    async fn shell_request(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(channel)?;
+        session.data(channel, b"ready".to_vec())?;
+        Ok(())
+    }
+
+    async fn data(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if data == b"exit" {
+            session.exit_status_request(channel, 7)?;
+            session.close(channel)?;
+        } else {
+            let mut reply = b"echo:".to_vec();
+            reply.extend_from_slice(data);
+            session.data(channel, reply)?;
+        }
+        Ok(())
+    }
+
+    async fn window_change_request(
+        &mut self,
+        _: ChannelId,
+        cols: u32,
+        rows: u32,
+        _: u32,
+        _: u32,
+        _: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.0.sizes.lock().unwrap().push((cols, rows));
+        Ok(())
+    }
+}
+
+struct TestServer {
+    port: u16,
+    fingerprint: String,
+    shared: Arc<Shared>,
+}
+
+fn server() -> TestServer {
+    let host_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let fingerprint = host_key
+        .public_key()
+        .fingerprint(HashAlg::Sha256)
+        .to_string();
+    let shared = Arc::new(Shared::default());
+    let state = shared.clone();
+    let (port_tx, port_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
+            port_tx.send(listener.local_addr().unwrap().port()).unwrap();
+            let config = Arc::new(russh::server::Config {
+                keys: vec![host_key],
+                auth_rejection_time: Duration::from_millis(1),
+                auth_rejection_time_initial: Some(Duration::ZERO),
+                ..Default::default()
+            });
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (config, handler) = (config.clone(), Server(state.clone()));
+                tokio::spawn(async move {
+                    if let Ok(session) = russh::server::run_stream(config, stream, handler).await {
+                        let _ = session.await;
+                    }
+                });
+            }
+        });
+    });
+    TestServer {
+        port: port_rx.recv().unwrap(),
+        fingerprint,
+        shared,
+    }
+}
+
+#[derive(Default)]
+struct Recorder {
+    output: Mutex<Vec<u8>>,
+    exit: Mutex<Option<Option<i32>>>,
+    changed: Condvar,
+}
+
+impl PtySink for Recorder {
+    fn output(&self, bytes: &[u8]) {
+        self.output.lock().unwrap().extend_from_slice(bytes);
+        self.changed.notify_all();
+    }
+
+    fn exited(&self, code: Option<i32>) {
+        *self.exit.lock().unwrap() = Some(code);
+        self.changed.notify_all();
+    }
+}
+
+impl Recorder {
+    fn wait(&self, needle: &str) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut output = self.output.lock().unwrap();
+        loop {
+            if String::from_utf8_lossy(&output).contains(needle) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            output = self.changed.wait_timeout(output, left).unwrap().0;
+        }
+    }
+}
+
+fn config(port: u16, auth: SshAuth) -> SshConfig {
+    SshConfig {
+        target: SshTarget {
+            host: "127.0.0.1".to_owned(),
+            port,
+            user: "dusk".to_owned(),
+        },
+        auth,
+        cols: 80,
+        rows: 24,
+    }
+}
+
+fn password(text: &str) -> SshAuth {
+    SshAuth::Password(Zeroizing::new(text.to_owned()))
+}
+
+fn trusted(server: &TestServer) -> KnownHosts {
+    let mut known = KnownHosts::in_memory();
+    known
+        .trust("127.0.0.1", server.port, &server.fingerprint)
+        .unwrap();
+    known
+}
+
+#[test]
+fn password_auth_and_io() {
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let session = SshSession::connect(
+        config(server.port, password("pw")),
+        &trusted(&server),
+        sink.clone(),
+    )
+    .unwrap();
+    assert!(sink.wait("ready"));
+    session.write(b"hello".to_vec());
+    assert!(sink.wait("echo:hello"));
+}
+
+#[test]
+fn wrong_password_fails() {
+    let server = server();
+    let result = SshSession::connect(
+        config(server.port, password("no")),
+        &trusted(&server),
+        Arc::new(Recorder::default()),
+    );
+    assert!(matches!(result, Err(SshError::AuthFailed)));
+}
+
+#[test]
+fn key_auth() {
+    let server = server();
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    *server.shared.client_key.lock().unwrap() = Some(key.public_key().clone());
+    let pem = key.to_openssh(LineEnding::LF).unwrap();
+    let auth = SshAuth::Key {
+        pem: Zeroizing::new(pem.to_string()),
+        passphrase: None,
+    };
+    let sink = Arc::new(Recorder::default());
+    let _session =
+        SshSession::connect(config(server.port, auth), &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+}
+
+#[test]
+fn resize_reaches_server() {
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let session = SshSession::connect(
+        config(server.port, password("pw")),
+        &trusted(&server),
+        sink.clone(),
+    )
+    .unwrap();
+    assert!(sink.wait("ready"));
+    session.resize(132, 50);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while server.shared.sizes.lock().unwrap().len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(*server.shared.sizes.lock().unwrap(), [(80, 24), (132, 50)]);
+}
+
+#[test]
+fn exit_status_is_reported() {
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let session = SshSession::connect(
+        config(server.port, password("pw")),
+        &trusted(&server),
+        sink.clone(),
+    )
+    .unwrap();
+    assert!(sink.wait("ready"));
+    session.write(b"exit".to_vec());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while sink.exit.lock().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(*sink.exit.lock().unwrap(), Some(Some(7)));
+}
+
+#[test]
+fn unknown_host_key_is_rejected_before_auth() {
+    let server = server();
+    let result = SshSession::connect(
+        config(server.port, password("pw")),
+        &KnownHosts::in_memory(),
+        Arc::new(Recorder::default()),
+    );
+    match result {
+        Err(SshError::UnknownHostKey { fingerprint }) => {
+            assert_eq!(fingerprint, server.fingerprint)
+        }
+        other => panic!("unexpected result: {:?}", other.err()),
+    }
+    assert_eq!(
+        server.shared.auth_attempts.load(Ordering::SeqCst),
+        0,
+        "credentials were sent"
+    );
+}
+
+#[test]
+fn changed_host_key_is_rejected() {
+    let server = server();
+    let mut known = KnownHosts::in_memory();
+    known
+        .trust("127.0.0.1", server.port, "SHA256:previous")
+        .unwrap();
+    let result = SshSession::connect(
+        config(server.port, password("pw")),
+        &known,
+        Arc::new(Recorder::default()),
+    );
+    assert!(matches!(result, Err(SshError::ChangedHostKey { .. })));
+    assert_eq!(
+        server.shared.auth_attempts.load(Ordering::SeqCst),
+        0,
+        "credentials were sent"
+    );
+    assert!(
+        known
+            .trust("127.0.0.1", server.port, &server.fingerprint)
+            .is_err(),
+        "a changed key must not be replaced"
+    );
+    assert_eq!(
+        known.status("127.0.0.1", server.port, &server.fingerprint),
+        HostKeyStatus::Changed
+    );
+}
+
+#[test]
+fn known_hosts_persist() {
+    let dir = std::env::temp_dir().join(format!("dt-known-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("known_hosts");
+    let mut known = KnownHosts::load(&path).unwrap();
+    known.trust("example.test", 22, "SHA256:abc").unwrap();
+    let again = KnownHosts::load(&path).unwrap();
+    assert_eq!(
+        again.status("example.test", 22, "SHA256:abc"),
+        HostKeyStatus::Known
+    );
+    assert_eq!(
+        again.status("example.test", 2222, "SHA256:abc"),
+        HostKeyStatus::Unknown
+    );
+}
+
+#[test]
+fn dropping_session_releases_sink() {
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let session = SshSession::connect(
+        config(server.port, password("pw")),
+        &trusted(&server),
+        sink.clone(),
+    )
+    .unwrap();
+    assert!(sink.wait("ready"));
+    drop(session);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Arc::strong_count(&sink) > 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(Arc::strong_count(&sink), 1);
+}
