@@ -15,9 +15,13 @@ pub const FILE: &str = "icons/file.svg";
 pub const LINK: &str = "icons/link.svg";
 pub const LEVEL_UP: &str = "icons/level-up.svg";
 pub const TRANSFERS: &str = "icons/transfers.svg";
+pub const PROFILES: &str = "icons/server.svg";
+pub const RUN: &str = "icons/player-play.svg";
+pub const DELETE: &str = "icons/trash.svg";
+pub const DUPLICATE: &str = "icons/duplicate.svg";
 
 /// Tabler icons (MIT), see `assets/icons/LICENSE`.
-const ICONS: [(&str, &str); 11] = [
+const ICONS: [(&str, &str); 15] = [
     (MINIMIZE, include_str!("../assets/icons/minus.svg")),
     (MAXIMIZE, include_str!("../assets/icons/square.svg")),
     (RESTORE, include_str!("../assets/icons/copy.svg")),
@@ -32,6 +36,10 @@ const ICONS: [(&str, &str); 11] = [
         TRANSFERS,
         include_str!("../assets/icons/arrows-transfer-up-down.svg"),
     ),
+    (PROFILES, include_str!("../assets/icons/server.svg")),
+    (RUN, include_str!("../assets/icons/player-play.svg")),
+    (DELETE, include_str!("../assets/icons/trash.svg")),
+    (DUPLICATE, include_str!("../assets/icons/copy.svg")),
 ];
 
 /// Serves the embedded icons to GPUI.
@@ -62,7 +70,7 @@ mod tests {
     fn every_icon_loads_as_svg() {
         for name in [
             MINIMIZE, MAXIMIZE, RESTORE, CLOSE, PLUS, SETTINGS, FOLDER, FILE, LINK, LEVEL_UP,
-            TRANSFERS,
+            TRANSFERS, PROFILES, RUN, DELETE, DUPLICATE,
         ] {
             let bytes = Icons.load(name).ok().flatten().unwrap_or_default();
             let text = std::str::from_utf8(&bytes).unwrap_or_default();
@@ -72,6 +80,9 @@ mod tests {
             );
         }
         assert!(Icons.load("icons/missing.svg").ok().flatten().is_none());
-        assert_eq!(Icons.list("icons/").map(|list| list.len()).ok(), Some(11));
+        assert_eq!(
+            Icons.list("icons/").map(|list| list.len()).ok(),
+            Some(ICONS.len())
+        );
     }
 }

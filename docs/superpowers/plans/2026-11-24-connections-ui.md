@@ -45,6 +45,19 @@
 
 - [x] Open serial profiles with their settings. Login scripts run on serial too.
 
+### Task 2c: Profiles UI requested by the owner (2026-11-24)
+
+The owner could not open or configure an SSH connection from the UI.
+
+- [ ] Profiles button in the tab bar that opens the profile selector, as Tabby.
+- [ ] Settings, Profiles & connections: New profile, edit, duplicate, delete, run.
+- [ ] Profile editor: name, group, type (local, SSH, Telnet, serial) and the fields of each type, with validation; saved to the config file.
+- [ ] Real-key flow: create an SSH profile from settings and connect to the test server.
+
+### Task 2d: Terminal line height and glyphs, reported by the owner (2026-11-24)
+
+- [ ] Compare cell height, baseline and glyph rendering with Tabby (zsh prompt looks taller, some characters differ) and fix the causes.
+
 ### Task 6: ZMODEM
 
 - [x] Protocol core: binary framing, Receiver and Sender, tested against lrzsz both ways.

@@ -22,6 +22,7 @@ pub mod modules;
 mod palette;
 pub mod pane;
 mod probe;
+mod profile_editor;
 mod secret_env;
 #[cfg(feature = "serial")]
 mod serial;
@@ -42,6 +43,7 @@ mod sudo;
 mod tab_bar;
 #[cfg(feature = "telnet")]
 mod telnet;
+mod text_field;
 #[cfg(feature = "vault")]
 mod vault;
 mod welcome;

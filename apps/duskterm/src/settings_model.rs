@@ -53,7 +53,6 @@ impl Section {
         match self {
             Self::ColorScheme => Some("Press Enter to choose from all bundled schemes."),
             Self::Hotkeys => Some("Press Enter, then the new keys. Escape cancels."),
-            Self::Profiles => Some("Add profiles under [[profiles]] in the config file."),
             Self::Vault => {
                 Some("Vault is an always-encrypted container for secrets such as SSH passwords.")
             }

@@ -563,6 +563,7 @@ impl Workspace {
             SettingsEvent::Close => self.close_settings(window, cx),
             SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
+            SettingsEvent::RunProfile(id) => self.open_profile(id, window, cx),
             #[cfg(feature = "vault")]
             SettingsEvent::Vault(action) => self.on_vault_action(action, window, cx),
             SettingsEvent::PickScheme => {

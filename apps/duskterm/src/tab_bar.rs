@@ -221,6 +221,10 @@ impl Workspace {
         }
         let new_tab = toolbar_button("new-tab", icons::PLUS, theme)
             .on_click(cx.listener(|this, _, window, cx| this.run_action("new-tab", window, cx)));
+        // Tabby's profiles button: the selector of profiles and connections.
+        let profiles = toolbar_button("open-profiles", icons::PROFILES, theme).on_click(
+            cx.listener(|this, _, window, cx| this.run_action("profile-selector", window, cx)),
+        );
         // Tabby shows the transfers button next to "+" only while transfers run.
         #[cfg(feature = "sftp")]
         let transfers = self.transfers_running().then(|| {
@@ -251,6 +255,7 @@ impl Workspace {
                 .h_full()
                 .child(tabs)
                 .child(new_tab.w_full())
+                .child(profiles.w_full())
                 .child(div().flex_1())
                 .child(settings.w_full());
         } else {
@@ -262,6 +267,7 @@ impl Workspace {
                 .w_full()
                 .child(tabs)
                 .child(new_tab)
+                .child(profiles)
                 .children(transfers)
                 .child(drag)
                 .child(settings)
