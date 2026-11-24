@@ -1074,6 +1074,14 @@ impl App {
         self.platform.delete_credentials(url)
     }
 
+    /// DuskTerm patch: reads a secret another program stored, by its keychain attributes.
+    pub fn read_secret_by_attributes(
+        &self,
+        attributes: Vec<(String, String)>,
+    ) -> Task<Result<Option<Vec<u8>>>> {
+        self.platform.read_secret_by_attributes(attributes)
+    }
+
     /// Directs the platform's default browser to open the given URL.
     pub fn open_url(&self, url: &str) {
         self.platform.open_url(url);

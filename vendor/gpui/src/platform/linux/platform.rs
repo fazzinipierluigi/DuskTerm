@@ -518,6 +518,26 @@ impl<P: LinuxClient + 'static> Platform for P {
         })
     }
 
+    fn read_secret_by_attributes(
+        &self,
+        attributes: Vec<(String, String)>,
+    ) -> Task<Result<Option<Vec<u8>>>> {
+        self.background_executor().spawn(async move {
+            let keyring = oo7::Keyring::new().await?;
+            keyring.unlock().await?;
+            // The same attribute type as `read_credentials`, so the D-Bus code is shared.
+            let query: Vec<(&str, &String)> = attributes
+                .iter()
+                .map(|(key, value)| (key.as_str(), value))
+                .collect();
+            if let Some(item) = keyring.search_items(&query).await?.into_iter().next() {
+                item.unlock().await?;
+                return Ok(Some(item.secret().await?.to_vec()));
+            }
+            Ok(None)
+        })
+    }
+
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
         let url = url.to_string();
         self.background_executor().spawn(async move {

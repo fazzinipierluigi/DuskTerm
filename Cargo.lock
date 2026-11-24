@@ -2063,7 +2063,6 @@ dependencies = [
  "futures",
  "gpui",
  "notify",
- "oo7",
  "pbkdf2 0.12.2",
  "rpassword",
  "sha2 0.10.9",

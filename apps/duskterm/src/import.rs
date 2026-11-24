@@ -171,8 +171,7 @@ fn execute(options: Options) -> anyhow::Result<()> {
         );
         target = Some(vault);
     }
-    copy_keychain_passwords(&plan.config, &vault_path, &mut target)?;
-    store_env_secrets(&plan.report.secrets, &vault_path, &mut target)?;
+    store_secrets(&plan.config, &plan.report.secrets, &vault_path, &mut target)?;
     backup(&store.path())?;
     *store.config_mut() = plan.config;
     store.save()?;
@@ -180,123 +179,85 @@ fn execute(options: Options) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Copies SSH passwords Tabby saved in the system keychain. They go to the app vault
-/// when it exists, as the app then reads passwords there, else to the app keychain entry.
-#[cfg(target_os = "linux")]
-fn copy_keychain_passwords(
+/// Stores what the import brings besides the config: SSH passwords Tabby kept in the system
+/// keychain, secret environment values and login script answers. They go to the app vault when
+/// it exists, as the app then reads secrets there, else to the system keychain. Nothing that is
+/// already stored is replaced, and Tabby's entries are never changed.
+fn store_secrets(
     config: &dt_config::Config,
-    vault_path: &Path,
-    target: &mut Option<Vault>,
-) -> anyhow::Result<()> {
-    use crate::import_keychain::{read_tabby, store_duskterm};
-    let mut found = Vec::new();
-    for lookup in keychain_lookups(config) {
-        match read_tabby(&lookup.services, &lookup.account) {
-            Ok(Some(password)) => found.push((lookup, password)),
-            Ok(None) => {}
-            Err(error) => {
-                println!(
-                    "The system keychain could not be read, passwords were left there: {error}"
-                );
-                return Ok(());
-            }
-        }
-    }
-    if found.is_empty() {
-        return Ok(());
-    }
-    let (mut copied, mut kept) = (0, 0);
-    if target.is_some() || vault_path.exists() {
-        if target.is_none() {
-            *target = Some(open_target_vault(vault_path)?);
-        }
-        if let Some(vault) = target.as_mut() {
-            for (lookup, password) in &found {
-                let key = format!("ssh/{}@{}:{}", lookup.account, lookup.host, lookup.port);
-                if vault.get(&key).is_some() {
-                    kept += 1;
-                } else {
-                    vault.set(&key, password);
-                    copied += 1;
-                }
-            }
-            vault.save().context("could not save the DuskTerm vault")?;
-        }
-        println!(
-            "Passwords copied from the system keychain to the vault: {copied}. Already present and kept: {kept}"
-        );
-    } else {
-        for (lookup, password) in &found {
-            let url = format!("ssh://{}@{}:{}", lookup.account, lookup.host, lookup.port);
-            if store_duskterm(&url, &lookup.account, password)? {
-                copied += 1;
-            } else {
-                kept += 1;
-            }
-        }
-        println!(
-            "Passwords copied in the system keychain: {copied}. Already present and kept: {kept}"
-        );
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn copy_keychain_passwords(
-    _: &dt_config::Config,
-    _: &Path,
-    _: &mut Option<Vault>,
-) -> anyhow::Result<()> {
-    println!("Passwords in the system keychain are imported on Linux only for now.");
-    Ok(())
-}
-
-/// Stores secret environment values and login script answers, where profiles read them: the vault
-/// when it exists, else the system keychain. Existing values are kept.
-fn store_env_secrets(
     secrets: &[ImportSecret],
     vault_path: &Path,
     target: &mut Option<Vault>,
 ) -> anyhow::Result<()> {
-    if secrets.is_empty() {
+    use crate::import_keychain::{KeychainWrite, session};
+    let lookups = keychain_lookups(config);
+    let use_vault = target.is_some() || vault_path.exists();
+    if lookups.is_empty() && secrets.is_empty() {
         return Ok(());
     }
-    let (mut stored, mut kept) = (0, 0);
-    if target.is_some() || vault_path.exists() {
-        if target.is_none() {
-            *target = Some(open_target_vault(vault_path)?);
-        }
-        if let Some(vault) = target.as_mut() {
-            for secret in secrets {
-                if vault.get(secret.key()).is_some() {
-                    kept += 1;
-                } else {
-                    vault.set(secret.key(), secret.value());
-                    stored += 1;
-                }
+    let writes = if use_vault {
+        Vec::new()
+    } else {
+        secrets
+            .iter()
+            .map(|secret| KeychainWrite {
+                url: format!("secret://{}", secret.key()),
+                user: secret.name.clone(),
+                secret: Zeroizing::new(secret.value().to_owned()),
+            })
+            .collect()
+    };
+    let needs_session = !lookups.is_empty() || !writes.is_empty();
+    let outcome = if needs_session {
+        match session(lookups, writes, !use_vault) {
+            Ok(outcome) => outcome,
+            Err(error) if use_vault => {
+                println!(
+                    "The system keychain could not be read, passwords were left there: {error}"
+                );
+                crate::import_keychain::KeychainOutcome::default()
             }
-            vault.save().context("could not save the DuskTerm vault")?;
-        }
-        println!("Secret values stored in the vault: {stored}. Already present and kept: {kept}");
-        return Ok(());
-    }
-    #[cfg(target_os = "linux")]
-    {
-        for secret in secrets {
-            let url = format!("secret://{}", secret.key());
-            if crate::import_keychain::store_duskterm(&url, &secret.name, secret.value())? {
-                stored += 1;
-            } else {
-                kept += 1;
+            Err(error) => {
+                bail!("the system keychain could not be used, nothing was imported: {error}")
             }
         }
+    } else {
+        crate::import_keychain::KeychainOutcome::default()
+    };
+    if !use_vault {
         println!(
-            "Secret values stored in the system keychain: {stored}. Already present and kept: {kept}"
+            "Secrets stored in the system keychain: {}. Already present and kept: {}",
+            outcome.stored, outcome.kept
         );
-        Ok(())
+        return Ok(());
     }
-    #[cfg(not(target_os = "linux"))]
-    bail!("secret environment values need a vault here: run the import again with --vault")
+    if target.is_none() {
+        *target = Some(open_target_vault(vault_path)?);
+    }
+    let Some(vault) = target.as_mut() else {
+        return Ok(());
+    };
+    let (mut stored, mut kept) = (0, 0);
+    let found = outcome.found.iter().map(|(lookup, secret)| {
+        (
+            format!("ssh/{}@{}:{}", lookup.account, lookup.host, lookup.port),
+            secret.as_str(),
+        )
+    });
+    let imported = secrets
+        .iter()
+        .map(|secret| (secret.key().to_owned(), secret.value()));
+    for (key, value) in found.chain(imported) {
+        if vault.get(&key).is_some() {
+            kept += 1;
+        } else {
+            vault.set(&key, value);
+            stored += 1;
+        }
+    }
+    vault.save().context("could not save the DuskTerm vault")?;
+    println!("Secrets stored in the vault: {stored}. Already present and kept: {kept}");
+    Ok(())
 }
 
 /// Runs the import if requested. Returns `None` for any other command line.

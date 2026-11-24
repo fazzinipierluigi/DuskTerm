@@ -270,6 +270,15 @@ pub(crate) trait Platform: 'static {
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>>;
     fn delete_credentials(&self, url: &str) -> Task<Result<()>>;
 
+    /// DuskTerm patch: reads a secret another program stored, by its keychain attributes.
+    /// Only the Linux Secret Service supports this. Other platforms return `None`.
+    fn read_secret_by_attributes(
+        &self,
+        _attributes: Vec<(String, String)>,
+    ) -> Task<Result<Option<Vec<u8>>>> {
+        Task::ready(Ok(None))
+    }
+
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout>;
     fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper>;
     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>);
