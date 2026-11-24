@@ -51,3 +51,11 @@ Format: decision, reason, alternative, cost to reverse.
 | Quick commands accept one line of plain text. Control characters are rejected and Enter is pressed only with `run = true` | A newline or escape in a snippet could run a command without the user's intent | Multi-line snippets with a confirmation | Low |
 | RAM per module is a static estimate | A per-module tracking allocator is not built. **Known gap against the kickoff** | Tracking allocator in debug builds | Medium |
 | UI contribution points are limited to commands, pickers and profile entries | The other extension points will be added by the phases that need them | Design them all now | Low |
+
+## Phase 4: Connections
+
+| Decision | Reason | Alternative | Cost to reverse |
+|---|---|---|---|
+| SSH (`russh` + `tokio`, about 4.5 MB in a sample binary) is a cargo feature that is **off by default** | The default binary is 28.2 MB and the 30 MB budget can only be changed by the owner. **Owner decision needed** | Raise the budget and enable SSH | Low |
+| Vault uses Argon2id (64 MiB, 3 passes) and XChaCha20-Poly1305 with an authenticated header | Follows the kickoff, and stays usable on the office PC | AES-256-GCM | **High once released: on-disk format. Not released, owner review needed** |
+| A vault file with unacceptable key-derivation settings is rejected before any work | A damaged or hostile file cannot exhaust memory | Trust the header | Low |
