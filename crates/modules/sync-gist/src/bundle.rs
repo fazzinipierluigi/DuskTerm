@@ -1,7 +1,7 @@
 //! Splits the syncable configuration into sections.
 
 use crate::engine::SyncError;
-use dt_config::{Appearance, Config, General, GroupConfig, ProfileConfig, TerminalSettings};
+use dt_config::{Appearance, Config, General, ProfileConfig, ProfileGroup, TerminalSettings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -25,7 +25,7 @@ struct SettingsSection {
 #[derive(Deserialize, Serialize)]
 struct ProfilesSection {
     profiles: Vec<ProfileConfig>,
-    groups: Vec<GroupConfig>,
+    groups: Vec<ProfileGroup>,
 }
 
 #[derive(Deserialize, Serialize)]

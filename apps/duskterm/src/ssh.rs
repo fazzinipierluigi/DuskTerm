@@ -341,7 +341,7 @@ impl Workspace {
             .pending_ssh
             .as_ref()
             .and_then(|p| p.ssh.as_ref())
-            .is_some_and(|s| s.key_file.is_some());
+            .is_some_and(|s| !s.private_keys.is_empty());
         if has_key {
             self.open_ssh_pane(None, PasswordSource::Typed { remember: false }, window, cx);
             return;
@@ -538,7 +538,10 @@ impl Workspace {
     ) {
         let (Some(target), Some(key_file)) = (
             pending_target(&profile),
-            profile.ssh.as_ref().map(|ssh| ssh.key_file.clone()),
+            profile
+                .ssh
+                .as_ref()
+                .map(|ssh| ssh.private_keys.first().cloned()),
         ) else {
             return;
         };

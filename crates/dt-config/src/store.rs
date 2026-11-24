@@ -168,6 +168,22 @@ fn merge_tables(target: &mut dyn TableLike, before: Option<&dyn TableLike>, afte
     }
 }
 
+/// Removes keys that loading moved elsewhere, so the merge does not keep them as unknown keys.
+/// `profiles.ssh.key_file` became `profiles.ssh.private_keys`.
+fn drop_migrated_keys(document: &mut DocumentMut) {
+    let Some(profiles) = document
+        .get_mut("profiles")
+        .and_then(Item::as_array_of_tables_mut)
+    else {
+        return;
+    };
+    for profile in profiles.iter_mut() {
+        if let Some(ssh) = profile.get_mut("ssh").and_then(Item::as_table_like_mut) {
+            ssh.remove("key_file");
+        }
+    }
+}
+
 fn parse_config(text: &str) -> Result<(Config, DocumentMut, u32), String> {
     let raw: DocumentMut = text
         .parse()
@@ -301,6 +317,7 @@ impl ConfigStore {
             return Err(ConfigError::ReadOnly(reason.clone()));
         }
         let after = known_document(&self.config)?;
+        drop_migrated_keys(&mut self.raw);
         merge_tables(
             self.raw.as_table_mut(),
             Some(self.known.as_table()),

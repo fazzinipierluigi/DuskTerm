@@ -199,7 +199,7 @@ impl ProfileForm {
             form.set(FieldId::User, &ssh.user);
             form.set(
                 FieldId::KeyFile,
-                ssh.key_file.as_deref().unwrap_or_default(),
+                ssh.private_keys.first().map_or("", String::as_str),
             );
         }
         if let Some(telnet) = &profile.telnet {
@@ -297,7 +297,9 @@ impl ProfileForm {
                     host,
                     port: self.port(SSH_PORT)?,
                     user,
-                    key_file: self.text(FieldId::KeyFile),
+                    auth: self.original_ssh().and_then(|ssh| ssh.auth),
+                    private_keys: self.private_keys(),
+                    key_file: None,
                     login_scripts,
                 });
             }
@@ -327,6 +329,23 @@ impl ProfileForm {
             }
         }
         Ok(profile)
+    }
+
+    fn original_ssh(&self) -> Option<&SshProfile> {
+        self.original
+            .as_ref()
+            .and_then(|profile| profile.ssh.as_ref())
+    }
+
+    /// The key field replaces the first key; further keys of the edited profile are kept.
+    fn private_keys(&self) -> Vec<String> {
+        let rest = self.original_ssh().map_or_else(Vec::new, |ssh| {
+            ssh.private_keys.iter().skip(1).cloned().collect()
+        });
+        self.text(FieldId::KeyFile)
+            .into_iter()
+            .chain(rest)
+            .collect()
     }
 
     fn original_scripts(&self) -> Vec<dt_config::LoginScript> {

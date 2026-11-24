@@ -2,8 +2,8 @@
 
 use crate::vault::{ImportError, StoredVault};
 use dt_config::{
-    Config, GroupConfig, LoginScript, ProfileConfig, RightClick, SerialProfile, SshProfile,
-    TabsLocation, TelnetProfile,
+    Config, LoginScript, ProfileConfig, ProfileGroup, RightClick, SerialProfile, SessionEnd,
+    SshAuth, SshProfile, TabsLocation, TelnetProfile,
 };
 use dt_core::commands::action;
 use dt_core::hotkeys::parse_sequence;
@@ -101,7 +101,6 @@ fn ssh_profile(
             keys.len() > usable.len(),
             "private key stored in the Tabby vault",
         ),
-        (usable.len() > 1, "extra private keys"),
         (text(options, "jumpHost").is_some(), "jump host"),
         (non_empty_list(options, "forwardedPorts"), "port forwarding"),
         (flag(options, "agentForward"), "agent forwarding"),
@@ -124,7 +123,15 @@ fn ssh_profile(
         port: port(options, "port", 22),
         // Tabby omits its default user when saving.
         user: owned(options, "user").unwrap_or_else(|| "root".to_owned()),
-        key_file: usable.first().map(|entry| key_path(entry)),
+        auth: match text(options, "auth") {
+            Some("password") => Some(SshAuth::Password),
+            Some("publicKey") => Some(SshAuth::PublicKey),
+            Some("agent") => Some(SshAuth::Agent),
+            Some("keyboardInteractive") => Some(SshAuth::KeyboardInteractive),
+            _ => None,
+        },
+        private_keys: usable.iter().map(|entry| key_path(entry)).collect(),
+        key_file: None,
         login_scripts: login_scripts(profile_id, options, report),
     })
 }
@@ -157,6 +164,17 @@ fn login_scripts(profile_id: &str, options: &Value, report: &mut Report) -> Vec<
         .collect()
 }
 
+/// Tabby's `behaviorOnSessionEnd`.
+fn session_end(entry: &Value) -> SessionEnd {
+    match text(entry, "behaviorOnSessionEnd") {
+        Some("keep") => SessionEnd::Keep,
+        Some("reconnect") => SessionEnd::Reconnect,
+        Some("close") => SessionEnd::Close,
+        _ => SessionEnd::Auto,
+    }
+}
+
+#[allow(clippy::too_many_lines, reason = "one mapping per Tabby profile kind")]
 fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> {
     if flag(entry, "isBuiltin") || flag(entry, "isTemplate") {
         return None;
@@ -173,6 +191,9 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
         name: name.to_owned(),
         color: owned(entry, "color"),
         group: text(entry, "group").map(|group| format!("tabby:{group}")),
+        disable_dynamic_title: flag(entry, "disableDynamicTitle"),
+        behavior_on_session_end: session_end(entry),
+        clear_on_connect: flag(entry, "clearServiceMessagesOnConnect"),
         ..ProfileConfig::default()
     };
     let converted = match kind {
@@ -272,6 +293,15 @@ fn upsert<T>(list: &mut Vec<T>, item: T, same: impl Fn(&T, &T) -> bool) {
 }
 
 fn import_profiles(root: &Value, config: &mut Config, report: &mut Report) {
+    for hidden in strings(root, "profileBlacklist") {
+        let id = format!("tabby:{hidden}");
+        if !config.profile_blacklist.contains(&id) {
+            config.profile_blacklist.push(id);
+        }
+    }
+    if let Some(kind) = text(root, "defaultQuickConnectProvider") {
+        kind.clone_into(&mut config.default_quick_connect);
+    }
     for group in root
         .get("groups")
         .and_then(Value::as_array)
@@ -280,9 +310,12 @@ fn import_profiles(root: &Value, config: &mut Config, report: &mut Report) {
     {
         if let Some(id) = text(group, "id") {
             let name = text(group, "name").unwrap_or(id).to_owned();
-            let item = GroupConfig {
+            let item = ProfileGroup {
                 id: format!("tabby:{id}"),
                 name,
+                parent: text(group, "parentGroupId").map(|parent| format!("tabby:{parent}")),
+                icon: owned(group, "icon"),
+                color: owned(group, "color"),
             };
             upsert(&mut config.groups, item, |a, b| a.id == b.id);
         }
@@ -381,6 +414,22 @@ fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
         config.terminal.scrollback = usize::try_from(lines).unwrap_or(usize::MAX);
     }
     set_flag(terminal, "ligatures", &mut config.terminal.ligatures);
+    if let Some(count) = terminal.get("showRecentProfiles").and_then(Value::as_u64) {
+        config.terminal.show_recent_profiles = usize::try_from(count).unwrap_or(usize::MAX);
+    }
+    set_flag(
+        terminal,
+        "showBuiltinProfiles",
+        &mut config.terminal.show_builtin_profiles,
+    );
+    if let Some(profile) = text(terminal, "profile") {
+        // Tabby's built-in ids (`local:...`) match DuskTerm's detected shells; others are imported.
+        config.terminal.default_profile = Some(if profile.contains(':') {
+            profile.to_owned()
+        } else {
+            format!("tabby:{profile}")
+        });
+    }
     set_flag(
         terminal,
         "copyOnSelect",

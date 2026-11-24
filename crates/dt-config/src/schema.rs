@@ -15,7 +15,11 @@ pub struct Config {
     /// User overrides by action id. An empty list disables the action.
     pub hotkeys: BTreeMap<String, Vec<String>>,
     pub profiles: Vec<ProfileConfig>,
-    pub groups: Vec<GroupConfig>,
+    pub groups: Vec<ProfileGroup>,
+    /// Profile ids hidden from the selector, as Tabby's `profileBlacklist`.
+    pub profile_blacklist: Vec<String>,
+    /// Kind used by quick connect first, as Tabby's `defaultQuickConnectProvider`.
+    pub default_quick_connect: String,
     /// Module on/off choices. A missing entry uses the module default.
     pub modules: BTreeMap<String, bool>,
     /// Settings owned by each module.
@@ -32,6 +36,8 @@ impl Default for Config {
             hotkeys: BTreeMap::new(),
             profiles: Vec::new(),
             groups: Vec::new(),
+            profile_blacklist: Vec::new(),
+            default_quick_connect: "ssh".to_owned(),
             modules: BTreeMap::new(),
             module_settings: BTreeMap::new(),
         }
@@ -67,6 +73,14 @@ impl Config {
         let appearance = &mut self.appearance;
         appearance.opacity = bounded(appearance.opacity, 1.0, 0.1, 1.0);
         appearance.spaciness = bounded(appearance.spaciness, 1.0, 0.5, 2.0);
+        // Older configs name one key in `key_file`; it is the first private key now.
+        for ssh in self.profiles.iter_mut().filter_map(|p| p.ssh.as_mut()) {
+            if let Some(key) = ssh.key_file.take()
+                && ssh.private_keys.is_empty()
+            {
+                ssh.private_keys.push(key);
+            }
+        }
     }
 }
 
@@ -183,6 +197,12 @@ pub struct TerminalSettings {
     pub focus_follows_mouse: bool,
     /// Hides the tab number, as Tabby's `terminal.hideTabIndex`.
     pub hide_tab_index: bool,
+    /// Profile id for new tabs, as Tabby's `terminal.profile`. `None` is the first shell.
+    pub default_profile: Option<String>,
+    /// Recent profiles listed first in the selector, as Tabby's `showRecentProfiles`.
+    pub show_recent_profiles: usize,
+    /// Detected shells appear in the selector, as Tabby's `showBuiltinProfiles`.
+    pub show_builtin_profiles: bool,
 }
 
 impl Default for TerminalSettings {
@@ -208,6 +228,9 @@ impl Default for TerminalSettings {
             pane_resize_step: 0.1,
             focus_follows_mouse: false,
             hide_tab_index: false,
+            default_profile: None,
+            show_recent_profiles: 3,
+            show_builtin_profiles: true,
         }
     }
 }
@@ -231,6 +254,34 @@ pub struct ProfileConfig {
     pub telnet: Option<TelnetProfile>,
     /// Makes this a serial connection.
     pub serial: Option<SerialProfile>,
+    /// Keeps the profile name as tab title, as Tabby's `disableDynamicTitle`.
+    pub disable_dynamic_title: bool,
+    /// What a tab does when its session ends, as Tabby's `behaviorOnSessionEnd`.
+    pub behavior_on_session_end: SessionEnd,
+    /// Clears the terminal once connected, as Tabby's `clearServiceMessagesOnConnect`.
+    pub clear_on_connect: bool,
+}
+
+/// What a tab does when its session ends.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionEnd {
+    /// Closes the tab only after a clean exit.
+    #[default]
+    Auto,
+    Keep,
+    Reconnect,
+    Close,
+}
+
+/// How an SSH profile authenticates. `None` on the profile tries every method, as Tabby's Auto.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SshAuth {
+    Password,
+    PublicKey,
+    Agent,
+    KeyboardInteractive,
 }
 
 /// Where a Telnet profile connects.
@@ -269,9 +320,17 @@ pub struct SshProfile {
     pub host: String,
     #[serde(default = "default_ssh_port")]
     pub port: u16,
+    /// Empty asks at each connection, as Tabby's "Ask every time".
+    #[serde(default)]
     pub user: String,
-    /// Private key file. Without one, the password is asked at each connection.
+    /// Authentication method; `None` is Tabby's Auto.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<SshAuth>,
+    /// Private key files, tried in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub private_keys: Vec<String>,
+    /// Read from older configs only; moved into `private_keys` on load.
+    #[serde(default, skip_serializing)]
     pub key_file: Option<String>,
     /// Text sent when the output shows `expect`, as Tabby's login scripts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -297,9 +356,13 @@ const fn default_ssh_port() -> u16 {
 /// A profile group.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
-pub struct GroupConfig {
+pub struct ProfileGroup {
     pub id: String,
     pub name: String,
+    /// Parent group id, as Tabby's `parentGroupId`.
+    pub parent: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
 }
 
 /// Device-local state, never synchronized.
@@ -309,4 +372,8 @@ pub struct LocalState {
     pub window_width: Option<f32>,
     pub window_height: Option<f32>,
     pub maximized: bool,
+    /// Profile ids opened recently, newest first.
+    pub recent_profiles: Vec<String>,
+    /// Group ids collapsed in the profiles settings page.
+    pub collapsed_groups: Vec<String>,
 }

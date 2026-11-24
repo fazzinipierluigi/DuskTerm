@@ -1,5 +1,5 @@
 //! Creating, editing, duplicating and deleting profiles from the settings form.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use dt_config::{Config, LoginScript, ProfileConfig, SshProfile};
 use dt_core::profile_form::{
@@ -50,7 +50,7 @@ fn new_ssh_profile_gets_defaults_and_a_unique_id() {
         (ssh.host.as_str(), ssh.port, ssh.user.as_str()),
         ("example.org", 22, "admin")
     );
-    assert_eq!(ssh.key_file, None);
+    assert!(ssh.private_keys.is_empty());
     save(&mut config, first.clone());
     let second = ssh_form("Server").build(&config).unwrap();
     assert_ne!(first.id, second.id);
@@ -95,7 +95,9 @@ fn editing_keeps_what_the_form_does_not_show() {
             host: "old.example".to_owned(),
             port: 2222,
             user: "root".to_owned(),
-            key_file: Some("~/.ssh/id_ed25519".to_owned()),
+            private_keys: vec!["~/.ssh/id_ed25519".to_owned()],
+            auth: None,
+            key_file: None,
             login_scripts: vec![LoginScript {
                 expect: "$".to_owned(),
                 send: "uptime\n".to_owned(),
@@ -121,7 +123,7 @@ fn editing_keeps_what_the_form_does_not_show() {
     );
     assert_eq!(saved.color.as_deref(), Some("#ff0000"));
     let ssh = saved.ssh.as_ref().unwrap();
-    assert_eq!(ssh.key_file, None);
+    assert!(ssh.private_keys.is_empty());
     assert_eq!(ssh.login_scripts.len(), 1);
 }
 

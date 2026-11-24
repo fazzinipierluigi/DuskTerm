@@ -1,7 +1,10 @@
 //! Configuration persistence.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
-use dt_config::{CURRENT_VERSION, Config, ConfigStore, LoadStatus, LocalState, TabsLocation};
+use dt_config::{
+    CURRENT_VERSION, Config, ConfigStore, LoadStatus, LocalState, ProfileGroup, SessionEnd,
+    TabsLocation,
+};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -144,6 +147,8 @@ fn local_state_is_separate() {
         window_width: Some(900.0),
         window_height: Some(700.0),
         maximized: true,
+        recent_profiles: vec!["p1".to_owned()],
+        collapsed_groups: Vec::new(),
     };
     store.save().unwrap();
     let config = fs::read_to_string(path.join("config.toml")).unwrap();
@@ -264,4 +269,64 @@ fn line_padding_is_bounded() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn tabby_profile_defaults() {
+    let config = Config::default();
+    assert!(config.groups.is_empty());
+    assert!(config.profile_blacklist.is_empty());
+    assert_eq!(config.default_quick_connect, "ssh");
+    assert_eq!(config.terminal.default_profile, None);
+    assert_eq!(config.terminal.show_recent_profiles, 3);
+    assert!(config.terminal.show_builtin_profiles);
+    let profile = dt_config::ProfileConfig::default();
+    assert!(!profile.disable_dynamic_title);
+    assert_eq!(profile.behavior_on_session_end, SessionEnd::Auto);
+    assert!(!profile.clear_on_connect);
+    let state = LocalState::default();
+    assert!(state.recent_profiles.is_empty() && state.collapsed_groups.is_empty());
+}
+
+#[test]
+fn key_file_becomes_first_private_key() {
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[[profiles]]\nid = \"a\"\nname = \"A\"\n[profiles.ssh]\nhost = \"h\"\nuser = \"u\"\nkey_file = \"~/.ssh/a\"\n",
+    )
+    .unwrap();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    let ssh = store.config().profiles[0].ssh.clone().unwrap();
+    assert_eq!(ssh.private_keys, ["~/.ssh/a"]);
+    assert_eq!(ssh.auth, None);
+    store.config_mut().terminal.font_size = 15.0;
+    store.save().unwrap();
+    let text = fs::read_to_string(path.join("config.toml")).unwrap();
+    assert!(!text.contains("key_file"), "{text}");
+    assert!(text.contains("private_keys = [\"~/.ssh/a\"]"), "{text}");
+}
+
+#[test]
+fn groups_round_trip() {
+    let path = dir();
+    let (mut store, _) = ConfigStore::open(&path).unwrap();
+    let group = ProfileGroup {
+        id: "g2".to_owned(),
+        name: "Child".to_owned(),
+        parent: Some("g1".to_owned()),
+        icon: Some("fas fa-folder".to_owned()),
+        color: Some("#00ff00".to_owned()),
+    };
+    store.config_mut().groups.push(group.clone());
+    store.config_mut().profile_blacklist.push("p1".to_owned());
+    store.config_mut().terminal.default_profile = Some("p2".to_owned());
+    store.save().unwrap();
+    let (reopened, _) = ConfigStore::open(&path).unwrap();
+    assert_eq!(reopened.config().groups, [group]);
+    assert_eq!(reopened.config().profile_blacklist, ["p1"]);
+    assert_eq!(
+        reopened.config().terminal.default_profile.as_deref(),
+        Some("p2")
+    );
 }
