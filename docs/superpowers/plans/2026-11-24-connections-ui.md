@@ -30,8 +30,8 @@
 ### Task 2b: SFTP additions requested by the owner (2026-11-24)
 
 - [x] Tabler icons (MIT) across the chrome and the SFTP panel, with the license notice.
-- [ ] Elevate to superuser: reopen the panel with `sudo` running the server's `sftp-server`, asking for the password (vault or keychain first, as the login password). Refuse clearly when the server has no `sudo` or no `sftp-server`.
-- [ ] Edit a file: download it to a private temporary file, open it in the user's editor, and upload each save back, replacing the remote file only through a temporary name and a rename. Clean up the temporary file when the panel closes.
+- [x] Elevate to superuser: reopen the panel with `sudo` running the server's `sftp-server`, asking for the password (vault or keychain first, as the login password). Refuse clearly when the server has no `sudo` or no `sftp-server`.
+- [x] Edit a file: download it to a private temporary file, open it in the user's editor, and upload each save back, replacing the remote file only through a temporary name and a rename. Clean up the temporary file when the panel closes.
 
 ### Task 3: Transfers button
 

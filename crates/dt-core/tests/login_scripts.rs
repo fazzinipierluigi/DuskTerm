@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::assert_is_empty)]
 
 use dt_config::LoginScript;
-use dt_mod_ssh::LoginScriptRunner;
+use dt_core::login_scripts::LoginScriptRunner;
 
 fn script(expect: &str, send: &str) -> LoginScript {
     LoginScript {

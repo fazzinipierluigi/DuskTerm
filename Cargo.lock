@@ -1715,6 +1715,7 @@ name = "dt-core"
 version = "0.0.0"
 dependencies = [
  "dt-config",
+ "regex-lite",
  "tracing",
 ]
 
@@ -1812,7 +1813,6 @@ dependencies = [
  "dt-config",
  "dt-pty",
  "rand 0.10.4",
- "regex-lite",
  "russh",
  "russh-sftp",
  "thiserror 2.0.21",

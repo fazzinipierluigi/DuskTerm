@@ -16,6 +16,7 @@ mod import;
 #[cfg(feature = "tabby-import")]
 mod import_keychain;
 mod keys;
+mod login_tee;
 pub mod modules;
 mod palette;
 pub mod pane;
