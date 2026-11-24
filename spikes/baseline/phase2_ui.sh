@@ -100,7 +100,7 @@ printf 'version = 1\n[terminal\nbroken' > "$CONFIG"; sleep 1
 kill -0 "$APP" 2>/dev/null; check invalid_config_keeps_running "$?" 0
 key ctrl+comma; key Return; key Escape
 check invalid_config_not_overwritten "$(cat "$CONFIG")" "$(printf 'version = 1\n[terminal\nbroken')"
-printf 'version = 1\n[terminal]\nfont_size = 16.0\n' > "$CONFIG"; sleep 1
+printf 'version = 1\n[terminal]\nfont_size = 14.0\n' > "$CONFIG"; sleep 1
 run 'stty size > /tmp/t/size3'
 check config_recovers "$(cat /tmp/t/size3)" "$(cat /tmp/t/size1)"
 kill "$APP" 2>/dev/null
@@ -167,7 +167,8 @@ click_at $((X + WIDTH - 150)) $((Y + 19))
 check settings_opens_as_tab "$(xdotool getwindowname "$W")" Settings
 click_at $((X + 100)) $((Y + 19))
 [ "$(xdotool getwindowname "$W")" != Settings ]; check terminal_tab_hides_settings "$?" 0
-click_at $((X + 2 * 200 + 100)) $((Y + 19))
+# On the label of the third tab, clear of its close button; tabs narrow below 200 px when the bar is full.
+click_at $((X + 430)) $((Y + 19))
 check settings_tab_reselects "$(xdotool getwindowname "$W")" Settings
 key Return; key Escape
 grep -q 'tabs_location = "bottom"' "$CONFIG"; check settings_button_opens_settings "$?" 0
