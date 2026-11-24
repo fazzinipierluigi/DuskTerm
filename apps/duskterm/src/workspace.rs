@@ -1,9 +1,12 @@
 //! The window content: tabs, each holding a tree of panes.
 
 use crate::keys::to_chord;
+use crate::palette::{Palette, PaletteEvent, PaletteItem, PaletteKind};
 use crate::pane::{PaneEvent, PaneOptions, TerminalPane};
 use dt_config::{Config, ConfigStore, TabsLocation, config_dir};
+use dt_core::commands::actions;
 use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
+use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
 use dt_core::theme::Theme;
 use dt_pty::CommandSpec;
 use dt_ui::session::{PaneState, TabState};
@@ -22,6 +25,30 @@ const CLOSED_TABS: usize = 10;
 const MIN_FONT_SIZE: f32 = 6.0;
 const MAX_FONT_SIZE: f32 = 48.0;
 const DIVIDER_WIDTH: f32 = 6.0;
+/// Actions without a handler yet, hidden from the palette.
+const NOT_IN_PALETTE: [&str; 21] = [
+    "rearrange-panes",
+    "restart-tab",
+    "reconnect-tab",
+    "disconnect-tab",
+    "explode-tab",
+    "combine-tabs",
+    "pin-tab",
+    "switch-profile",
+    "next-mru-tab",
+    "previous-mru-tab",
+    "ctrl-c",
+    "select-all",
+    "clear",
+    "search",
+    "pane-focus-all",
+    "focus-all-tabs",
+    "home",
+    "end",
+    "insert-new-line",
+    "settings",
+    "command-selector",
+];
 
 /// A pane in a tree, with the subscription that reports its events.
 pub(crate) struct PaneSlot {
@@ -54,6 +81,7 @@ pub struct Workspace {
     font_size: f32,
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
+    overlay: Option<(Entity<Palette>, Subscription)>,
 }
 
 fn pane_state(slot: &PaneSlot, cx: &gpui::App) -> PaneState {
@@ -89,6 +117,7 @@ impl Workspace {
             font_size,
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
+            overlay: None,
         };
         let options = PaneOptions {
             command,
@@ -140,7 +169,14 @@ impl Workspace {
                 let pane = pane.read(cx);
                 (pane.focus_handle(), pane.title().to_owned())
             };
-            window.focus(&focus);
+            let title = self
+                .tabs
+                .active()
+                .and_then(|tab| tab.custom_title.clone())
+                .unwrap_or(title);
+            if self.overlay.is_none() {
+                window.focus(&focus);
+            }
             window.set_window_title(&title);
         }
         cx.notify();
@@ -168,7 +204,11 @@ impl Workspace {
         };
         match event {
             PaneEvent::TitleChanged(title) => {
-                if self.active_pane().as_ref() == Some(pane) {
+                let custom = self
+                    .tabs
+                    .get(tab_id)
+                    .is_some_and(|tab| tab.custom_title.is_some());
+                if !custom && self.active_pane().as_ref() == Some(pane) {
                     window.set_window_title(title);
                 }
                 cx.notify();
@@ -394,6 +434,16 @@ impl Workspace {
             "zoom-out" => self.zoom(self.font_size - 1.0, window, cx),
             "reset-zoom" => self.zoom(self.config.terminal.font_size, window, cx),
             "toggle-fullscreen" => window.toggle_fullscreen(),
+            "command-selector" => self.open_commands(window, cx),
+            "profile-selector" => self.open_profiles(window, cx),
+            "rename-tab" => {
+                let query = self
+                    .tabs
+                    .active()
+                    .and_then(|tab| tab.custom_title.clone())
+                    .unwrap_or_default();
+                self.open_overlay(PaletteKind::Rename, Vec::new(), query, window, cx);
+            }
             other => {
                 if let Some(number) = other
                     .strip_prefix("tab-")
@@ -422,7 +472,107 @@ impl Workspace {
         }
     }
 
+    fn open_overlay(
+        &mut self,
+        kind: PaletteKind,
+        items: Vec<PaletteItem>,
+        query: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let theme = self.theme;
+        let palette = cx.new(|cx| Palette::new(kind, items, query, theme, cx));
+        let events = cx.subscribe_in(&palette, window, Self::on_palette_event);
+        window.focus(&palette.read(cx).focus_handle());
+        self.overlay = Some((palette, events));
+        cx.notify();
+    }
+
+    fn open_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = actions()
+            .iter()
+            .filter(|action| {
+                !NOT_IN_PALETTE.contains(&action.id)
+                    && !action.id.starts_with("tab-")
+                    && action
+                        .id
+                        .strip_prefix("pane-nav-")
+                        .is_none_or(|rest| rest.parse::<u8>().is_err())
+                    && !action.id.contains("word")
+                    && !action.id.contains("delete")
+            })
+            .map(|action| PaletteItem {
+                id: action.id.to_owned(),
+                title: action.title.to_owned(),
+                detail: action.keys.first().map(|key| (*key).to_owned()),
+            })
+            .collect();
+        self.open_overlay(PaletteKind::Commands, items, String::new(), window, cx);
+    }
+
+    fn profiles(&self) -> Vec<Profile> {
+        all_profiles(&self.config, detect_shells(&system_probe()))
+    }
+
+    fn open_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self
+            .profiles()
+            .into_iter()
+            .map(|profile| PaletteItem {
+                id: profile.id,
+                title: profile.name,
+                detail: Some(profile.command),
+            })
+            .collect();
+        self.open_overlay(PaletteKind::Profiles, items, String::new(), window, cx);
+    }
+
+    fn open_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = self.profiles().into_iter().find(|profile| profile.id == id) else {
+            return;
+        };
+        let cwd = profile
+            .cwd
+            .as_ref()
+            .map(PathBuf::from)
+            .or_else(|| self.active_cwd(cx));
+        let options = PaneOptions {
+            command: Some(CommandSpec::new(profile.command, profile.args)),
+            cwd,
+            env: profile.env,
+            profile_id: Some(profile.id),
+            integrate: profile.builtin,
+            ..PaneOptions::default()
+        };
+        self.open_tab(options, window, cx);
+    }
+
+    fn on_palette_event(
+        &mut self,
+        palette: &Entity<Palette>,
+        event: &PaletteEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = palette.read(cx).kind;
+        self.overlay = None;
+        match (event, kind) {
+            (PaletteEvent::Chosen(id), PaletteKind::Commands) => self.run_action(id, window, cx),
+            (PaletteEvent::Chosen(id), PaletteKind::Profiles) => self.open_profile(id, window, cx),
+            (PaletteEvent::Text(text), _) => {
+                if let Some(tab) = self.tabs.active_mut() {
+                    tab.custom_title = (!text.is_empty()).then(|| text.clone());
+                }
+            }
+            _ => {}
+        }
+        self.after_change(window, cx);
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.is_some() {
+            return;
+        }
         let Some(pane) = self.active_pane() else {
             return;
         };
@@ -589,18 +739,21 @@ impl Render for Workspace {
         let location = self.config.appearance.tabs_location;
         let bar = self.render_tab_bar(location, cx);
         let content = self.render_content(cx);
+        let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
         let root = div()
+            .relative()
             .size_full()
             .flex()
             .bg(rgb(self.theme.background))
             .capture_key_down(cx.listener(Self::on_key))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up));
-        match location {
+        let root = match location {
             TabsLocation::Top => root.flex_col().child(bar).child(content),
             TabsLocation::Bottom => root.flex_col().child(content).child(bar),
             TabsLocation::Left => root.flex_row().child(bar).child(content),
             TabsLocation::Right => root.flex_row().child(content).child(bar),
-        }
+        };
+        root.children(overlay)
     }
 }

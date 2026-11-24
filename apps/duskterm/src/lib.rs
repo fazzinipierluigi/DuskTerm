@@ -9,6 +9,7 @@ pub mod bridge;
 pub mod gpu_check;
 mod ime;
 mod keys;
+mod palette;
 pub mod pane;
 mod probe;
 mod tab_bar;

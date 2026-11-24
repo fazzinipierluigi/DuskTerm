@@ -46,6 +46,8 @@ pub struct PaneOptions {
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
     pub profile_id: Option<String>,
+    /// Installs shell integration into `command`, which must then be a shell.
+    pub integrate: bool,
     /// Font size in points. Zero uses the default.
     pub font_size: f32,
 }
@@ -99,11 +101,12 @@ fn integration_dir() -> PathBuf {
     base.join("duskterm").join("shell")
 }
 
-fn shell_command(command: Option<CommandSpec>) -> CommandSpec {
-    if let Some(command) = command {
-        return command;
+fn shell_command(command: Option<CommandSpec>, integrate: bool) -> CommandSpec {
+    let is_shell = command.is_none() || integrate;
+    let shell = command.unwrap_or_else(detect_default_shell);
+    if !is_shell {
+        return shell;
     }
-    let shell = detect_default_shell();
     if std::env::var_os("DUSKTERM_NO_SHELL_INTEGRATION").is_some() {
         return shell;
     }
@@ -170,7 +173,7 @@ impl TerminalPane {
         let spawn = SpawnConfig {
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
-            command: Some(shell_command(options.command)),
+            command: Some(shell_command(options.command, options.integrate)),
             cwd: start_cwd.clone(),
             env: options.env,
         };

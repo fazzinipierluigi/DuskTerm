@@ -62,5 +62,20 @@ key ctrl+shift+w
 sleep 1
 kill -0 "$APP" 2>/dev/null; check last_tab_closes_window "$?" 1
 kill "$APP" 2>/dev/null
+sleep 0.5
+
+# --- palette and profile selector ---
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window
+key ctrl+shift+p; xdotool type --delay 15 'split right'; sleep 0.3; key Return; sleep 0.5
+check palette_runs_action "$(shells)" 2
+key ctrl+shift+p; xdotool type --delay 15 'zzz'; sleep 0.2; key Escape
+run 'tty > /tmp/t/palette'
+[ -s /tmp/t/palette ]; check palette_escape_returns_focus "$?" 0
+key ctrl+shift+e; xdotool type --delay 15 'bash'; sleep 0.3; key Return; sleep 0.5
+check profile_selector_opens_tab "$(shells)" 3
+key ctrl+shift+r; xdotool type --delay 15 'renamed'; sleep 0.2; key Return
+check rename_tab "$(xdotool getwindowname "$W")" renamed
+kill "$APP" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"
