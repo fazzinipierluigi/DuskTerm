@@ -94,7 +94,8 @@ fn imports_local_and_ssh_profiles() {
     assert_eq!(local.command, "/bin/zsh");
     assert_eq!(local.args, ["-l"]);
     assert_eq!(local.cwd.as_deref(), Some("/srv"));
-    assert!(local.env.is_empty(), "environment values may hold secrets");
+    // Plain values are imported as Tabby keeps them. Secret ones are covered in `env.rs`.
+    assert_eq!(local.env.get("EDITOR").map(String::as_str), Some("vim"));
     assert_eq!(local.group.as_deref(), Some("tabby:g1"));
     assert_eq!(local.color.as_deref(), Some("#ff0000"));
     let ssh = profile(&plan.config, "tabby:ssh-1").ssh.as_ref().unwrap();
@@ -229,7 +230,7 @@ fn hostile_values_are_clamped() {
 }
 
 #[test]
-fn environment_values_are_never_imported() {
+fn secret_environment_values_stay_out_of_the_config() {
     let yaml = "profiles:\n  - id: e\n    type: local\n    name: Env\n    options:\n      command: /bin/sh\n      env: { API_TOKEN: ENV-SECRET-123 }\n";
     let plan = plan_import(yaml, &Config::default()).unwrap();
     assert!(
@@ -241,7 +242,7 @@ fn environment_values_are_never_imported() {
     assert!(!report.contains("ENV-SECRET-123"));
     assert!(
         report.contains("API_TOKEN"),
-        "the user must know which variables were left out"
+        "the user must know which variables went to the secret store"
     );
 }
 

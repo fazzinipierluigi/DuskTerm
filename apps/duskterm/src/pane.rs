@@ -186,11 +186,34 @@ fn shell_command(command: Option<CommandSpec>, integrate: bool, enabled: bool) -
     }
 }
 
+/// Starts a local shell later, once its environment is ready.
+#[must_use]
+pub fn local_connector(options: &PaneOptions) -> Connector {
+    let (command, integrate, enabled) = (
+        options.command.clone(),
+        options.integrate,
+        options.settings.shell_integration,
+    );
+    let cwd = options.cwd.clone().filter(|dir| dir.is_dir());
+    let env = options.env.clone();
+    Arc::new(move |cols, rows, sink: Arc<dyn PtySink>, _| {
+        let spawn = SpawnConfig {
+            cols,
+            rows,
+            command: Some(shell_command(command.clone(), integrate, enabled)),
+            cwd: cwd.clone(),
+            env: env.clone(),
+        };
+        PtySession::spawn(spawn, sink)
+            .map(|session| Arc::new(session) as Arc<dyn TerminalBackend>)
+            .map_err(|error| error.to_string())
+    })
+}
+
 fn start_remote(connector: Connector, bridge: &Arc<TerminalBridge>, backend: &Arc<BackendSlot>) {
     let slot = Arc::downgrade(backend);
     let watched = slot.clone();
     let cancelled: CancelCheck = Arc::new(move || watched.strong_count() == 0);
-    bridge.output(b"Connecting...\r\n");
     let spawned = std::thread::Builder::new()
         .name("dt-connect".into())
         .spawn({
@@ -275,6 +298,7 @@ impl TerminalPane {
         let backend = Arc::new(BackendSlot::default());
         let mut start_error = None;
         if let Some(connector) = options.connector {
+            bridge.output(b"Connecting...\r\n");
             start_remote(connector, &bridge, &backend);
         } else if let Some(message) = &options.waiting {
             bridge.output(format!("{message}\r\n").as_bytes());
@@ -417,6 +441,9 @@ impl TerminalPane {
     pub fn connect(&mut self, connector: Connector, cx: &mut Context<Self>) {
         self.bridge.reset_exit();
         self.exit = None;
+        if self.reconnectable {
+            self.bridge.output(b"Connecting...\r\n");
+        }
         start_remote(connector, &self.bridge, &self.backend);
         cx.notify();
     }

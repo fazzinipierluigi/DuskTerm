@@ -133,5 +133,15 @@ check import_keeps_tabby_entry "$(secret-tool lookup service ssh@127.0.0.1:2222 
 grep -q 'copied in the system keychain: 1' /tmp/import.log; check import_reports_copy "$?" 0
 duskterm --import-tabby /tmp/tabby/config.yaml --apply > /tmp/import2.log 2>&1
 grep -q 'Already present and kept: 1' /tmp/import2.log; check import_never_overwrites "$?" 0
+# Environment: plain values as Tabby, secret ones in the keychain, resolved when the profile opens.
+printf 'version: 1\nprofiles:\n  - id: dev\n    type: local\n    name: Devshell\n    options:\n      command: /bin/bash\n      env:\n        API_TOKEN: tok-123\n        WHERE: $HOME/x\n' > /tmp/tabby/env.yaml
+duskterm --import-tabby /tmp/tabby/env.yaml --apply > /tmp/import3.log 2>&1
+check import_env_secret_in_keychain "$(secret-tool lookup url 'secret://env/tabby:dev/API_TOKEN')" tok-123
+grep -q 'tok-123' "$DUSKTERM_CONFIG_DIR/config.toml"; check import_env_secret_not_in_config "$?" 1
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+key ctrl+shift+e; xdotool type --delay 15 'Devshell'; sleep 0.3; key Return; sleep 1.5
+xdotool type --delay 15 'echo "$API_TOKEN|$WHERE" > /tmp/t-env'; key Return; sleep 0.8
+check profile_env_resolved "$(cat /tmp/t-env 2>/dev/null)" "tok-123|/root/x"
+kill "$APP" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

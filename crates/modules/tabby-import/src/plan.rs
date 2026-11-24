@@ -16,6 +16,8 @@ const MAX_CONFIG: usize = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Report {
     pub imported: Vec<String>,
+    /// Environment values to put in the secret store. Their values are hidden from `Debug`.
+    pub env_secrets: Vec<crate::env::EnvSecret>,
     pub adapted: Vec<String>,
     pub skipped: Vec<String>,
 }
@@ -145,15 +147,37 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
             profile.command = owned(options, "command").unwrap_or_default();
             profile.args = strings(options, "args");
             profile.cwd = owned(options, "cwd");
-            // Environment values often hold tokens, and the config file is not a secret store.
-            if let Some(env) = options.get("env").and_then(Value::as_object)
-                && !env.is_empty()
-            {
-                let names: Vec<&str> = env.keys().map(String::as_str).collect();
-                report.adapted.push(format!(
-                    "{name}: environment variables not imported, set them again if needed: {}",
-                    names.join(", ")
-                ));
+            // Tabby keeps the environment in its config. Values that look secret go to the
+            // secret store instead, and the profile keeps a reference resolved on open.
+            if let Some(env) = options.get("env").and_then(Value::as_object) {
+                let mut moved = Vec::new();
+                // Sorted, so the report does not depend on the JSON map's order.
+                let mut entries: Vec<_> = env.iter().collect();
+                entries.sort_by(|a, b| a.0.cmp(b.0));
+                for (key, value) in entries {
+                    let Some(value) = value.as_str() else {
+                        continue;
+                    };
+                    if crate::env::is_secret_name(key) {
+                        report.env_secrets.push(crate::env::EnvSecret::new(
+                            &profile.id,
+                            key,
+                            value,
+                        ));
+                        profile
+                            .env
+                            .insert(key.clone(), crate::env::env_reference(&profile.id, key));
+                        moved.push(key.as_str());
+                    } else {
+                        profile.env.insert(key.clone(), value.to_owned());
+                    }
+                }
+                if !moved.is_empty() {
+                    report.adapted.push(format!(
+                        "{name}: environment variables kept in the secret store: {}",
+                        moved.join(", ")
+                    ));
+                }
             }
             !profile.command.is_empty()
         }

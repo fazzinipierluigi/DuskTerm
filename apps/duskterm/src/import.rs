@@ -3,7 +3,7 @@
 use anyhow::{Context as _, bail};
 use dt_config::{ConfigStore, config_dir};
 use dt_mod_tabby_import::{
-    Report, TabbyVault, decrypt_vault, keychain_lookups, move_secrets, plan_import,
+    EnvSecret, Report, TabbyVault, decrypt_vault, keychain_lookups, move_secrets, plan_import,
 };
 use dt_secrets::{KdfParams, Vault};
 use std::fs;
@@ -172,6 +172,7 @@ fn execute(options: Options) -> anyhow::Result<()> {
         target = Some(vault);
     }
     copy_keychain_passwords(&plan.config, &vault_path, &mut target)?;
+    store_env_secrets(&plan.report.env_secrets, &vault_path, &mut target)?;
     backup(&store.path())?;
     *store.config_mut() = plan.config;
     store.save()?;
@@ -248,6 +249,56 @@ fn copy_keychain_passwords(
 ) -> anyhow::Result<()> {
     println!("Passwords in the system keychain are imported on Linux only for now.");
     Ok(())
+}
+
+/// Stores environment values that look secret, where profiles read them on open: the vault
+/// when it exists, else the system keychain. Existing values are kept.
+fn store_env_secrets(
+    secrets: &[EnvSecret],
+    vault_path: &Path,
+    target: &mut Option<Vault>,
+) -> anyhow::Result<()> {
+    if secrets.is_empty() {
+        return Ok(());
+    }
+    let (mut stored, mut kept) = (0, 0);
+    if target.is_some() || vault_path.exists() {
+        if target.is_none() {
+            *target = Some(open_target_vault(vault_path)?);
+        }
+        if let Some(vault) = target.as_mut() {
+            for secret in secrets {
+                if vault.get(&secret.key()).is_some() {
+                    kept += 1;
+                } else {
+                    vault.set(&secret.key(), secret.value());
+                    stored += 1;
+                }
+            }
+            vault.save().context("could not save the DuskTerm vault")?;
+        }
+        println!(
+            "Secret environment values stored in the vault: {stored}. Already present and kept: {kept}"
+        );
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for secret in secrets {
+            let url = format!("secret://{}", secret.key());
+            if crate::import_keychain::store_duskterm(&url, &secret.name, secret.value())? {
+                stored += 1;
+            } else {
+                kept += 1;
+            }
+        }
+        println!(
+            "Secret environment values stored in the system keychain: {stored}. Already present and kept: {kept}"
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    bail!("secret environment values need a vault here: run the import again with --vault")
 }
 
 /// Runs the import if requested. Returns `None` for any other command line.

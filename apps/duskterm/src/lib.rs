@@ -20,6 +20,7 @@ pub mod modules;
 mod palette;
 pub mod pane;
 mod probe;
+mod secret_env;
 mod settings;
 mod settings_model;
 #[cfg(feature = "ssh")]

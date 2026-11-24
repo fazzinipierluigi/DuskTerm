@@ -154,12 +154,22 @@ fn tab_state(tab: &Tab, cx: &gpui::App) -> Option<TabState> {
     })
 }
 
+/// A pane that waits for a profile's secret environment.
+fn waiting_options(options: &PaneOptions) -> PaneOptions {
+    PaneOptions {
+        waiting: Some("Reading secrets...".to_owned()),
+        profile_id: options.profile_id.clone(),
+        cwd: options.cwd.clone(),
+        ..PaneOptions::default()
+    }
+}
+
 fn profile_options(profile: Profile, cwd: Option<PathBuf>) -> PaneOptions {
     let cwd = profile.cwd.as_ref().map(PathBuf::from).or(cwd);
     PaneOptions {
         command: Some(CommandSpec::new(profile.command, profile.args)),
         cwd,
-        env: profile.env,
+        env: crate::secret_env::expand_plain(profile.env),
         profile_id: Some(profile.id),
         integrate: profile.builtin,
         ..PaneOptions::default()
@@ -266,7 +276,7 @@ impl Workspace {
         }
     }
 
-    fn pane_settings(&self) -> PaneSettings {
+    pub(crate) fn pane_settings(&self) -> PaneSettings {
         PaneSettings::from_config(&self.config.terminal, self.theme, self.font_size)
     }
 
@@ -737,6 +747,7 @@ impl Workspace {
     ) -> bool {
         let mut profiles: Option<Vec<Profile>> = None;
         let mut remote: Vec<(Profile, gpui::WeakEntity<TerminalPane>)> = Vec::new();
+        let mut secret: Vec<(PaneOptions, Entity<TerminalPane>)> = Vec::new();
         let tree = SplitTree::from_layout(&state.layout, state.focused, |pane| {
             let cwd = pane.cwd.as_ref().map(PathBuf::from);
             let profile = pane.profile.as_ref().and_then(|id| {
@@ -768,6 +779,11 @@ impl Workspace {
                 },
                 |profile| profile_options(profile, cwd.clone()),
             );
+            if crate::secret_env::has_secrets(&options.env) {
+                let slot = self.spawn_slot(waiting_options(&options), window, cx);
+                secret.push((options, slot.pane.clone()));
+                return slot;
+            }
             self.spawn_slot(options, window, cx)
         });
         let Some(tree) = tree else {
@@ -778,6 +794,9 @@ impl Workspace {
             custom_title: state.title,
             color: state.color,
         });
+        for (options, pane) in secret {
+            self.start_with_secrets(options, &pane, window, cx);
+        }
         #[cfg(feature = "ssh")]
         for (profile, pane) in remote {
             self.queue_ssh(profile, Some(pane), window, cx);
@@ -1102,7 +1121,16 @@ impl Workspace {
             return;
         }
         let cwd = self.active_cwd(cx);
-        self.open_tab(profile_options(profile, cwd), window, cx);
+        let options = profile_options(profile, cwd);
+        if crate::secret_env::has_secrets(&options.env) {
+            // The tab opens at once and its shell starts when the secrets are read.
+            self.open_tab(waiting_options(&options), window, cx);
+            if let Some(pane) = self.active_pane() {
+                self.start_with_secrets(options, &pane, window, cx);
+            }
+            return;
+        }
+        self.open_tab(options, window, cx);
     }
 
     fn on_palette_event(

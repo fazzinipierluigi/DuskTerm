@@ -81,3 +81,22 @@ fn profile_builds_command() {
     assert_eq!(profile.env, [("A".to_owned(), "1".to_owned())]);
     assert_eq!(profile.cwd.as_deref(), Some("/srv"));
 }
+
+#[test]
+fn environment_values_expand_variables_as_tabby() {
+    use dt_core::profiles::substitute_env;
+    let lookup = |name: &str| match name {
+        "HOME" => Some("/home/dusk".to_owned()),
+        "LANG_2" => Some("it".to_owned()),
+        _ => None,
+    };
+    assert_eq!(substitute_env("$HOME/bin", false, lookup), "/home/dusk/bin");
+    assert_eq!(substitute_env("x$LANG_2-y", false, lookup), "xit-y");
+    assert_eq!(substitute_env("$MISSING:a", false, lookup), ":a");
+    assert_eq!(substitute_env("cost $ 5", false, lookup), "cost $ 5");
+    assert_eq!(
+        substitute_env("%HOME%\\bin", true, lookup),
+        "/home/dusk\\bin"
+    );
+    assert_eq!(substitute_env("50%", true, lookup), "50%");
+}

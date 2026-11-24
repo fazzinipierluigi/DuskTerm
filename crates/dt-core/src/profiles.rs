@@ -152,3 +152,46 @@ pub fn system_probe() -> ShellProbe {
         exists: Box::new(|path| std::path::Path::new(path).is_file()),
     }
 }
+
+/// Expands `$NAME`, or `%NAME%` on Windows, from `lookup`, as Tabby does for profile
+/// environments. Unknown names become empty.
+#[must_use]
+pub fn substitute_env(
+    value: &str,
+    windows: bool,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    let marker = if windows { '%' } else { '$' };
+    while let Some(start) = rest.find(marker) {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let length = after.find(|c: char| !is_word(c)).unwrap_or(after.len());
+        let closed = !windows || after[length..].starts_with('%');
+        if length == 0 || !closed {
+            out.push(marker);
+            rest = after;
+            continue;
+        }
+        out.push_str(&lookup(&after[..length]).unwrap_or_default());
+        rest = &after[length + usize::from(windows)..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The value a profile keeps for an environment variable stored in the secret store.
+#[must_use]
+pub fn env_reference(profile_id: &str, name: &str) -> String {
+    format!("secret:env/{profile_id}/{name}")
+}
+
+/// The secret store entry behind an environment value, if it is a reference.
+#[must_use]
+pub fn env_secret_key(value: &str) -> Option<&str> {
+    value
+        .strip_prefix("secret:")
+        .filter(|key| key.starts_with("env/"))
+}
