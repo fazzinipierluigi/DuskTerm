@@ -73,6 +73,8 @@ pub struct Receiver {
     state: ReceiveState,
     offset: u64,
     discarding: bool,
+    /// The data of a repeated `ZFILE` is dropped while the user decides on the first.
+    repeat_offer: bool,
     out: Vec<u8>,
     events: VecDeque<Event>,
 }
@@ -92,6 +94,7 @@ impl Receiver {
             state: ReceiveState::Idle,
             offset: 0,
             discarding: false,
+            repeat_offer: false,
             out: Vec::new(),
             events: VecDeque::new(),
         };
@@ -147,7 +150,11 @@ impl Receiver {
             }
             FrameType::ZFile => {
                 self.parser.expect_data(true);
-                self.state = ReceiveState::FileInfo;
+                if self.state == ReceiveState::Deciding {
+                    self.repeat_offer = true;
+                } else {
+                    self.state = ReceiveState::FileInfo;
+                }
             }
             FrameType::ZData => {
                 if !matches!(self.state, ReceiveState::Accepted | ReceiveState::Data) {
@@ -182,6 +189,9 @@ impl Receiver {
     }
 
     fn on_data(&mut self, data: Vec<u8>, end: FrameEnd) {
+        if std::mem::take(&mut self.repeat_offer) {
+            return;
+        }
         match self.state {
             ReceiveState::SessionInit => {
                 self.out
@@ -483,6 +493,12 @@ impl Sender {
     /// Terminal output that followed the end of the session.
     pub fn take_leftover(&mut self) -> Vec<u8> {
         self.parser.take_rest()
+    }
+
+    /// Index of the file being offered or sent.
+    #[must_use]
+    pub const fn current(&self) -> usize {
+        self.index
     }
 
     #[must_use]

@@ -48,5 +48,7 @@ mod text_field;
 mod vault;
 mod welcome;
 pub mod workspace;
+#[cfg(feature = "zmodem")]
+mod zmodem;
 
 pub use app::run;

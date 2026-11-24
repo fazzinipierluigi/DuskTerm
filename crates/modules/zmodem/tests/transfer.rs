@@ -339,3 +339,29 @@ fn output_after_the_session_is_handed_back() {
     assert!(sender.is_done());
     assert_eq!(sender.take_leftover(), b"\r\nprompt$ ");
 }
+
+#[test]
+fn a_repeated_offer_while_deciding_is_not_offered_again() {
+    let mut sender = Sender::new(vec![OutgoingFile {
+        name: "a.txt".to_owned(),
+        size: 1,
+        modified: 0,
+    }]);
+    let mut receiver = Receiver::new();
+    sender.feed(&receiver.take_output());
+    let offer = sender.take_output();
+    receiver.feed(&offer);
+    assert!(matches!(receiver.next_event(), Some(Event::Offer { .. })));
+    // The user is still choosing where to save; sz sends the same offer again.
+    receiver.feed(&offer);
+    assert_eq!(receiver.next_event(), None);
+    receiver.accept(0);
+    sender.feed(&receiver.take_output());
+    assert_eq!(
+        sender.next_event(),
+        Some(Event::Seek {
+            index: 0,
+            offset: 0
+        })
+    );
+}

@@ -140,6 +140,10 @@ pub struct TerminalPane {
     pub(crate) geometry: Rc<Cell<Option<Geometry>>>,
     pub(crate) preedit: Option<String>,
     bridge: Arc<TerminalBridge>,
+    /// Where sessions write their output: the bridge, through the ZMODEM tee when built in.
+    sink: Arc<dyn PtySink>,
+    #[cfg(feature = "zmodem")]
+    zmodem: Arc<crate::zmodem::Shared>,
     backend: Arc<BackendSlot>,
     start_error: Option<String>,
     theme: Theme,
@@ -219,14 +223,14 @@ pub fn local_connector(options: &PaneOptions) -> Connector {
     })
 }
 
-fn start_remote(connector: Connector, bridge: &Arc<TerminalBridge>, backend: &Arc<BackendSlot>) {
+fn start_remote(connector: Connector, sink: &Arc<dyn PtySink>, backend: &Arc<BackendSlot>) {
     let slot = Arc::downgrade(backend);
     let watched = slot.clone();
     let cancelled: CancelCheck = Arc::new(move || watched.strong_count() == 0);
     let spawned = std::thread::Builder::new()
         .name("dt-connect".into())
         .spawn({
-            let bridge = bridge.clone();
+            let bridge = sink.clone();
             move || match connector(INITIAL_COLS, INITIAL_ROWS, bridge.clone(), cancelled) {
                 Ok(remote) => {
                     if let Some(backend) = slot.upgrade() {
@@ -240,8 +244,8 @@ fn start_remote(connector: Connector, bridge: &Arc<TerminalBridge>, backend: &Ar
             }
         });
     if let Err(error) = spawned {
-        bridge.output(format!("Connection failed: {error}\r\n").as_bytes());
-        bridge.exited(None);
+        sink.output(format!("Connection failed: {error}\r\n").as_bytes());
+        sink.exited(None);
     }
 }
 
@@ -305,10 +309,20 @@ impl TerminalPane {
             let _ = wake_tx.unbounded_send(());
         }));
         let backend = Arc::new(BackendSlot::default());
+        // Output reaches the terminal through the ZMODEM tee, which diverts transfers.
+        #[cfg(feature = "zmodem")]
+        let (sink, zmodem) = {
+            let (shared, sink, requests) =
+                crate::zmodem::wrap(bridge.clone(), Arc::downgrade(&backend));
+            crate::zmodem::watch(requests, shared.clone(), cx);
+            (sink, shared)
+        };
+        #[cfg(not(feature = "zmodem"))]
+        let sink: Arc<dyn PtySink> = bridge.clone();
         let mut start_error = None;
         if let Some(connector) = options.connector {
             bridge.output(b"Connecting...\r\n");
-            start_remote(connector, &bridge, &backend);
+            start_remote(connector, &sink, &backend);
         } else if let Some(message) = &options.waiting {
             bridge.output(format!("{message}\r\n").as_bytes());
         } else {
@@ -323,7 +337,7 @@ impl TerminalPane {
                 cwd: start_cwd.clone(),
                 env: options.env,
             };
-            match PtySession::spawn(spawn, bridge.clone()) {
+            match PtySession::spawn(spawn, sink.clone()) {
                 Ok(session) => backend.attach(Arc::new(session)),
                 Err(error) => start_error = Some(error.to_string()),
             }
@@ -401,6 +415,9 @@ impl TerminalPane {
             geometry: Rc::new(Cell::new(None)),
             preedit: None,
             bridge,
+            sink,
+            #[cfg(feature = "zmodem")]
+            zmodem,
             backend,
             start_error,
             theme: settings.theme,
@@ -455,7 +472,7 @@ impl TerminalPane {
         if self.reconnectable {
             self.bridge.output(b"Connecting...\r\n");
         }
-        start_remote(connector, &self.bridge, &self.backend);
+        start_remote(connector, &self.sink, &self.backend);
         cx.notify();
     }
 
@@ -695,6 +712,10 @@ impl TerminalPane {
         if self.exit.is_some() || bytes.is_empty() {
             return;
         }
+        #[cfg(feature = "zmodem")]
+        if self.zmodem.is_active() {
+            return;
+        }
         if self.settings.scroll_on_input
             && let Ok(mut term) = self.terminal.lock()
         {
@@ -825,6 +846,16 @@ impl TerminalPane {
             return;
         }
         if self.preedit.is_some() {
+            return;
+        }
+        // Keys would corrupt a running transfer. Ctrl+C cancels it, as in Tabby.
+        #[cfg(feature = "zmodem")]
+        if self.zmodem.is_active() {
+            let held = event.keystroke.modifiers;
+            if held.control && !held.shift && event.keystroke.key == "c" {
+                self.zmodem.cancel();
+            }
+            cx.stop_propagation();
             return;
         }
         #[cfg(feature = "auto-sudo")]
