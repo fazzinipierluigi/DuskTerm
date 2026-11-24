@@ -1410,6 +1410,9 @@ dependencies = [
 [[package]]
 name = "dt-core"
 version = "0.0.0"
+dependencies = [
+ "tracing",
+]
 
 [[package]]
 name = "dt-mod-ai"
