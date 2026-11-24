@@ -1177,6 +1177,41 @@ impl Platform for MacPlatform {
         })
     }
 
+    /// DuskTerm patch: reads a keytar entry, a generic password with service and account.
+    /// Not verified on macOS yet.
+    fn read_secret_by_attributes(
+        &self,
+        attributes: Vec<(String, String)>,
+    ) -> Task<Result<Option<Vec<u8>>>> {
+        let Some((service, account)) = keytar_entry(&attributes) else {
+            return Task::ready(Ok(None));
+        };
+        self.background_executor().spawn(async move {
+            let service = CFString::from(service.as_str());
+            let account = CFString::from(account.as_str());
+            let cf_true = CFBoolean::true_value().as_CFTypeRef();
+            unsafe {
+                use security::*;
+                let mut attrs = CFMutableDictionary::with_capacity(4);
+                attrs.set(kSecClass as *const _, kSecClassGenericPassword as *const _);
+                attrs.set(kSecAttrService as *const _, service.as_CFTypeRef());
+                attrs.set(kSecAttrAccount as *const _, account.as_CFTypeRef());
+                attrs.set(kSecReturnData as *const _, cf_true);
+                let mut result = CFTypeRef::from(ptr::null());
+                let status = SecItemCopyMatching(attrs.as_concrete_TypeRef(), &mut result);
+                match status {
+                    security::errSecSuccess => {}
+                    security::errSecItemNotFound | security::errSecUserCanceled => return Ok(None),
+                    _ => anyhow::bail!("reading password failed: {status}"),
+                }
+                let data = CFType::wrap_under_create_rule(result)
+                    .downcast::<CFData>()
+                    .context("password was not data")?;
+                Ok(Some(data.bytes().to_vec()))
+            }
+        })
+    }
+
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
         let url = url.to_string();
         self.background_executor().spawn(async move {
@@ -1572,6 +1607,17 @@ unsafe extern "C" {
     pub(super) static kTISPropertyLocalizedName: CFStringRef;
 }
 
+/// DuskTerm patch: the keytar `service` and `account` among keychain attributes.
+fn keytar_entry(attributes: &[(String, String)]) -> Option<(String, String)> {
+    let find = |name: &str| {
+        attributes
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    };
+    Some((find("service")?, find("account")?))
+}
+
 mod security {
     #![allow(non_upper_case_globals)]
     use super::*;
@@ -1580,7 +1626,9 @@ mod security {
     unsafe extern "C" {
         pub static kSecClass: CFStringRef;
         pub static kSecClassInternetPassword: CFStringRef;
+        pub static kSecClassGenericPassword: CFStringRef;
         pub static kSecAttrServer: CFStringRef;
+        pub static kSecAttrService: CFStringRef;
         pub static kSecAttrAccount: CFStringRef;
         pub static kSecValueData: CFStringRef;
         pub static kSecReturnAttributes: CFStringRef;

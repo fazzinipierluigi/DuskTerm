@@ -96,3 +96,4 @@ Verified from `tabby-core/src/services/vault.service.ts` at commit `467ce8e`:
 
 `tabby-import` must read this format only to migrate. It must never write it, and imported secrets
 must be re-encrypted with DuskTerm's authenticated vault. Tests need generated fixtures.
+- **Unverified platform code:** GPUI patch 6 reads Tabby's keychain entries on macOS and Windows. It was never compiled or run there. Check it in the first macOS and Windows CI run.

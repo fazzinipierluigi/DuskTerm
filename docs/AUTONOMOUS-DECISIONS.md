@@ -169,10 +169,10 @@ Format: decision, reason, alternative, cost to reverse.
 
 | Choice | Why | Alternative | Cost to reverse |
 |---|---|---|---|
-| SSH passwords Tabby saved in the system keychain (keytar: service `ssh@host[:port]`, account user) are copied, Linux only for now | Owner asked for a full import. macOS and Windows keychain reading is a gap | — | Low |
+| SSH passwords Tabby saved in the system keychain (keytar: service `ssh@host[:port]`, account user) are copied. Verified on Linux; macOS and Windows unverified | Owner asked for a full import. macOS and Windows keychain reading is a gap | — | Low |
 | Plain environment values are imported and expanded like Tabby (`$NAME`, `%NAME%` on Windows, unknown names empty) | Tabby's behavior | — | Low |
 | **Differs from Tabby:** environment values whose names look secret (TOKEN, SECRET, PASSWORD, PASS, KEY, AUTH, CREDENTIAL...) and login script answers to password-like prompts go to the vault or keychain. The config keeps `secret:...` references, read when the profile opens or connects | The kickoff rule: no secrets in config files. Tabby keeps them in its config | Keep them in config like Tabby | Low |
 | Login scripts follow Tabby: checked per output chunk, in order, text sent with a line feed, `\x`/`\u`/C escapes, leading scripts without `expect` sent at connect, optional scripts dropped on a non-matching chunk | Tabby's `LoginScriptProcessor` | — | Low |
 | An invalid regular expression in a login script is skipped. Tabby throws | Avoids breaking the connection | — | Low |
 | Login scripts run on SSH only for now. Tabby also runs them on Telnet and serial | Those connections are not wired yet | — | — |
-| The import reaches the keychain through a headless GPUI app (GPUI patch 6) instead of calling `oo7` | Calling `oo7` from the app compiled a second copy of the D-Bus stack (1.3 MB). Writing now also works on macOS and Windows. Reading Tabby's entries stays Linux only | Call `oo7` directly | Low |
+| The import reaches the keychain through a headless GPUI app (GPUI patch 6) instead of calling `oo7` | Calling `oo7` from the app compiled a second copy of the D-Bus stack (1.3 MB). Writing now also works on macOS and Windows. Reading Tabby's entries on macOS and Windows was added on owner request and is **not compiled or tested there yet** | Call `oo7` directly | Low |

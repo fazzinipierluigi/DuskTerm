@@ -599,6 +599,45 @@ impl Platform for WindowsPlatform {
         })
     }
 
+    /// DuskTerm patch: reads a keytar entry, a generic credential named `service/account`.
+    /// Not verified on Windows yet.
+    fn read_secret_by_attributes(
+        &self,
+        attributes: Vec<(String, String)>,
+    ) -> Task<Result<Option<Vec<u8>>>> {
+        let Some((service, account)) = keytar_entry(&attributes) else {
+            return Task::ready(Ok(None));
+        };
+        let target_name = format!("{service}/{account}")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect_vec();
+        self.foreground_executor().spawn(async move {
+            let mut credentials: *mut CREDENTIALW = std::ptr::null_mut();
+            let read = unsafe {
+                CredReadW(
+                    PCWSTR::from_raw(target_name.as_ptr()),
+                    CRED_TYPE_GENERIC,
+                    None,
+                    &mut credentials,
+                )
+            };
+            // A missing entry is an error here, and means there is nothing to import.
+            if read.is_err() || credentials.is_null() {
+                return Ok(None);
+            }
+            let secret = unsafe {
+                std::slice::from_raw_parts(
+                    (*credentials).CredentialBlob,
+                    (*credentials).CredentialBlobSize as usize,
+                )
+            }
+            .to_vec();
+            unsafe { CredFree(credentials as *const _ as _) };
+            Ok(Some(secret))
+        })
+    }
+
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
         let mut target_name = windows_credentials_target_name(url)
             .encode_utf16()
