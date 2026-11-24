@@ -70,3 +70,13 @@ Format: decision, reason, alternative, cost to reverse.
 | ZMODEM has framing, CRC, escaping and safe file names, but no complete `rz`/`sz` transfer yet | The transfer state machine is a separate piece of work. **Known gap** | Finish it in Phase 4 | Medium |
 | SFTP has a tested client (list, upload, download) but no file browser tab yet. Downloads never overwrite and unsafe remote names are refused | The browser UI is a separate piece of work. **Known gap** | Build the tab now | Medium |
 | A vault file with unacceptable key-derivation settings is rejected before any work | A damaged or hostile file cannot exhaust memory | Trust the header | Low |
+
+## Phase 5: Migration and sync
+
+| Decision | Reason | Alternative | Cost to reverse |
+|---|---|---|---|
+| `--import-tabby` is in the default build, at about 0.43 MB | It only runs when asked, and the owner needs it to migrate | Optional feature | Low |
+| Import is a command-line flow with preview by default and `--apply` to write. There is no graphical wizard yet | Fastest safe path to a real migration. **Known gap against the kickoff preview UI** | Build the wizard | Medium |
+| Plain passwords and login scripts in Tabby profiles are not imported, and the report says so | They must not reach `config.toml` | Move them to the vault | Low |
+| Jump hosts, port forwarding, proxies, agent and X11 forwarding are reported as not imported | DuskTerm SSH does not support them yet. **Known gap** | Store them unused | Low |
+| Imported Telnet and serial profiles are stored but hidden until those connections are wired | Prevents opening an empty command | Skip them | Low |

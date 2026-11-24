@@ -16,9 +16,10 @@ name = "duskterm"
 path = "src/main.rs"
 
 [features]
-default = ["quick-cmds"]
+default = ["quick-cmds", "tabby-import"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ssh = ["dep:dt-mod-ssh", "dep:zeroize"]
+tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword", "dep:zeroize"]
 bench-probe = []
 
 [dependencies]
@@ -27,9 +28,11 @@ dt-config = { path = "../../crates/dt-config" }
 dt-core.workspace = true
 dt-mod-quick-cmds = { path = "../../crates/modules/quick-cmds", optional = true }
 dt-mod-ssh = { path = "../../crates/modules/ssh", optional = true }
+dt-mod-tabby-import = { path = "../../crates/modules/tabby-import", optional = true }
 dt-module-api = { path = "../../crates/dt-module-api" }
 dt-pty.workspace = true
 dt-render.workspace = true
+dt-secrets = { path = "../../crates/dt-secrets", optional = true }
 dt-term.workspace = true
 dt-ui = { path = "../../crates/dt-ui" }
 futures.workspace = true
@@ -38,7 +41,15 @@ notify.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+rpassword = { version = "7", optional = true }
 zeroize = { version = "1", optional = true }
+
+[dev-dependencies]
+aes = "0.8"
+base64 = "0.22"
+cbc = { version = "0.1", features = ["alloc"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = { version = "0.10", default-features = false }
 
 [lints]
 workspace = true

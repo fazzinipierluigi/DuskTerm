@@ -9,6 +9,8 @@ mod backend;
 pub mod bridge;
 pub mod gpu_check;
 mod ime;
+#[cfg(feature = "tabby-import")]
+mod import;
 mod keys;
 pub mod modules;
 mod palette;

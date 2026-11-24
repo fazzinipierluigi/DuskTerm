@@ -20,6 +20,8 @@ fn parse_args(
     match first.as_str() {
         "-h" | "--help" => {
             println!("{USAGE}");
+            #[cfg(feature = "tabby-import")]
+            println!("{}", crate::import::USAGE);
             Ok(None)
         }
         "-V" | "--version" => {
@@ -46,6 +48,13 @@ pub fn run() -> anyhow::Result<()> {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
+    #[cfg(feature = "tabby-import")]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(result) = crate::import::run_cli(&args) {
+            return result;
+        }
+    }
     let Some(command) = parse_args(std::env::args().skip(1))? else {
         return Ok(());
     };
