@@ -16,11 +16,12 @@ name = "duskterm"
 path = "src/main.rs"
 
 [features]
-default = ["quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet"]
+default = ["quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
 sftp = ["ssh", "dep:dt-mod-sftp"]
 telnet = ["dep:dt-mod-telnet"]
+serial = ["dep:dt-mod-serial"]
 ssh = ["dep:dt-mod-ssh", "vault"]
 vault = ["dep:dt-secrets"]
 tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword"]
@@ -34,6 +35,7 @@ dt-mod-quick-cmds = { path = "../../crates/modules/quick-cmds", optional = true 
 dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }
 dt-mod-sftp = { path = "../../crates/modules/sftp", optional = true }
 dt-mod-telnet = { path = "../../crates/modules/telnet", optional = true }
+dt-mod-serial = { path = "../../crates/modules/serial", optional = true }
 dt-mod-ssh = { path = "../../crates/modules/ssh", optional = true }
 dt-mod-tabby-import = { path = "../../crates/modules/tabby-import", optional = true }
 dt-module-api = { path = "../../crates/dt-module-api" }

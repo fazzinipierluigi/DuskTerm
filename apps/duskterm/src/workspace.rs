@@ -793,6 +793,10 @@ impl Workspace {
             if let Some(options) = profile.as_ref().and_then(crate::telnet::options) {
                 return self.spawn_slot(options, window, cx);
             }
+            #[cfg(feature = "serial")]
+            if let Some(options) = profile.as_ref().and_then(crate::serial::options) {
+                return self.spawn_slot(options, window, cx);
+            }
             // An SSH tab reopens and reconnects, as Tabby restores it.
             if let Some(profile) = profile.clone().filter(|_| cfg!(feature = "ssh"))
                 && let Some(ssh) = &profile.ssh
@@ -1156,6 +1160,24 @@ impl Workspace {
                 return;
             }
         }
+        #[cfg(feature = "serial")]
+        {
+            let id = pane.read(cx).profile_id().map(str::to_owned);
+            let serial = id.and_then(|id| {
+                self.profiles()
+                    .into_iter()
+                    .find(|profile| profile.id == id)
+                    .and_then(|profile| profile.serial)
+            });
+            if let Some(serial) = serial {
+                let connector = crate::serial::connector(&serial);
+                pane.update(cx, |pane, cx| {
+                    pane.show_line("Reconnecting...");
+                    pane.connect(connector, cx);
+                });
+                return;
+            }
+        }
         #[cfg(feature = "ssh")]
         self.reconnect_ssh(pane, window, cx);
         #[cfg(not(feature = "ssh"))]
@@ -1171,7 +1193,7 @@ impl Workspace {
             } else if profile.telnet.is_some() {
                 cfg!(feature = "telnet")
             } else if profile.serial.is_some() {
-                false
+                cfg!(feature = "serial")
             } else {
                 !profile.command.is_empty()
             }
@@ -1198,6 +1220,11 @@ impl Workspace {
         };
         #[cfg(feature = "telnet")]
         if let Some(options) = crate::telnet::options(&profile) {
+            self.open_tab(options, window, cx);
+            return;
+        }
+        #[cfg(feature = "serial")]
+        if let Some(options) = crate::serial::options(&profile) {
             self.open_tab(options, window, cx);
             return;
         }

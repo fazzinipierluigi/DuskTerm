@@ -1988,6 +1988,7 @@ dependencies = [
  "dt-core",
  "dt-mod-auto-sudo",
  "dt-mod-quick-cmds",
+ "dt-mod-serial",
  "dt-mod-sftp",
  "dt-mod-ssh",
  "dt-mod-tabby-import",

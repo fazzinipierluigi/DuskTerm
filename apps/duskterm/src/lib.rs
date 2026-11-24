@@ -22,6 +22,8 @@ mod palette;
 pub mod pane;
 mod probe;
 mod secret_env;
+#[cfg(feature = "serial")]
+mod serial;
 mod settings;
 mod settings_model;
 #[cfg(feature = "sftp")]

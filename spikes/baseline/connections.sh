@@ -28,5 +28,18 @@ duskterm >/tmp/app.log 2>&1 & APP=$!; window; sleep 1.5
 check telnet_restore_reconnects "$(grep -c '^connect' /tmp/tel.log)" 3
 kill "$APP" "$SRV" 2>/dev/null; sleep 0.5
 
+# --- Serial, on a pseudo-terminal standing in for a device ---
+serial_device /tmp/serial.path /tmp/ser.log & DEV=$!
+for _ in $(seq 1 50); do [ -s /tmp/serial.path ] && break; sleep 0.1; done
+PORT=$(cat /tmp/serial.path)
+printf 'version = 1\n[[profiles]]\nid = "board"\nname = "dev board"\n[profiles.serial]\nport = "%s"\nbaud = 115200\n[[profiles.serial.login_scripts]]\nexpect = "login:"\nsend = "dusk"\n' "$PORT" > "$DUSKTERM_CONFIG_DIR/config.toml"
+rm -f "$DUSKTERM_CONFIG_DIR/session.toml"
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+key ctrl+shift+e; xdotool type --delay 15 'dev board'; sleep 0.3; key Return; sleep 1.5
+grep -q '^data:dusk' /tmp/ser.log; check serial_runs_login_scripts "$?" 0
+xdotool type --delay 15 'zq'; key Return; sleep 0.8
+grep -q '^data:z' /tmp/ser.log; check serial_input_reaches_device "$?" 0
+kill "$APP" "$DEV" 2>/dev/null
+
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

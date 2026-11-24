@@ -39,7 +39,7 @@
 
 ### Task 4: Telnet profiles
 
-- [ ] Open, restore and reconnect Telnet profiles. Login scripts run on Telnet too.
+- [x] Open, restore and reconnect Telnet profiles. Login scripts run on Telnet too.
 
 ### Task 5: Serial profiles
 
