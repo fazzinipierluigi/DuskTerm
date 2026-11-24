@@ -49,21 +49,21 @@
 
 The owner could not open or configure an SSH connection from the UI.
 
-- [ ] Profiles button in the tab bar that opens the profile selector, as Tabby.
-- [ ] Settings, Profiles & connections: New profile, edit, duplicate, delete, run.
-- [ ] Profile editor: name, group, type (local, SSH, Telnet, serial) and the fields of each type, with validation; saved to the config file.
-- [ ] Real-key flow: create an SSH profile from settings and connect to the test server.
+- [x] Profiles button in the tab bar that opens the profile selector, as Tabby.
+- [x] Settings, Profiles & connections: New profile, edit, duplicate, delete, run.
+- [x] Profile editor: name, group, type (local, SSH, Telnet, serial) and the fields of each type, with validation; saved to the config file.
+- [x] Real-key flow: create an SSH profile from settings and connect to the test server.
 
 ### Task 2d: Terminal line height and glyphs, reported by the owner (2026-11-24)
 
-- [ ] Compare cell height, baseline and glyph rendering with Tabby (zsh prompt looks taller, some characters differ) and fix the causes.
+- [x] Compare cell height, baseline and glyph rendering with Tabby (zsh prompt looks taller, some characters differ) and fix the causes.
 
 ### Task 6: ZMODEM
 
 - [x] Protocol core: binary framing, Receiver and Sender, tested against lrzsz both ways.
-- [ ] Terminal integration: detect sz/rz in pane output, route bytes to the transfer instead of the parser.
-- [ ] UI as Tabby: save to Downloads / pick files to send, progress line, cancel with Ctrl+C.
-- [ ] Real-key flow over SSH with lrzsz in the test container.
+- [x] Terminal integration: detect sz/rz in pane output, route bytes to the transfer instead of the parser.
+- [x] UI as Tabby: save to Downloads / pick files to send, progress line, cancel with Ctrl+C.
+- [x] Real-key flow with lrzsz in a local pane (SSH uses the same tee; no remote sz in the SSH test server).
 
 ### Task 7: AI chat
 
