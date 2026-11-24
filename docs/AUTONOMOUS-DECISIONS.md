@@ -31,6 +31,8 @@ Format: decision, reason, alternative, cost to reverse.
 | Reuse Tabby's action ids and Linux default hotkeys, leaving shell-editing keys such as `Ctrl-Left` unbound | Same muscle memory, while the shell keeps its own editing keys | Bind them as Tabby does | Low |
 | Compile Tabby's 191 community color schemes into the binary | No file I/O at startup | Load files from `assets/` | Low |
 | Settings is an overlay, not a tab | Much less UI code | A Tabby-style settings tab | Medium |
+| The first-run card names Dusk but shows no image | Decoding the mascot pulled in image decoders: binary 30.28 MB against the 30 MB budget, 27.88 MB without | Raise the budget, or ship a pre-decoded image | Low |
+| The first-run card is non-modal, not a welcome tab | It never takes keyboard focus from the shell | A Tabby-style tab | Low |
 | "Config file" opens the file in the system editor | A multi-line editor widget is a large separate piece | Build a raw editor in the app. **The spec asks for it, so this is a known gap** | Medium |
 | Closing a tab does not ask for confirmation, even with a running process | Not implemented yet. **Known gap** | Warn as other terminals do | Low |
 | Right click "Menu" has no context menu yet | Not implemented yet. **Known gap** | Build the menu | Low |

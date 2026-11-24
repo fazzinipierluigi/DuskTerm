@@ -25,7 +25,6 @@ use notify::{RecursiveMode, Watcher};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 const CLOSED_TABS: usize = 10;
@@ -98,7 +97,7 @@ pub struct Workspace {
     /// `None` when a one-off command runs, so it never replaces the saved session.
     session_path: Option<PathBuf>,
     save_task: Option<Task<()>>,
-    welcome: Option<Arc<gpui::Image>>,
+    welcome: bool,
 }
 
 fn protected_message(reason: &str) -> String {
@@ -161,8 +160,7 @@ impl Workspace {
         let config_theme = config.appearance.color_scheme.clone();
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
-        let welcome = (first_run && !command_mode && config.general.enable_welcome_tab)
-            .then(crate::welcome::mascot);
+        let welcome = first_run && !command_mode && config.general.enable_welcome_tab;
         let mut workspace = Self {
             tabs: TabSet::new(),
             closed: ClosedTabs::with_capacity(CLOSED_TABS),
@@ -608,7 +606,7 @@ impl Workspace {
     }
 
     pub(crate) fn dismiss_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.welcome = None;
+        self.welcome = false;
         let mut config = self.config.clone();
         config.general.enable_welcome_tab = false;
         self.commit_config(config, cx);
@@ -1066,10 +1064,7 @@ impl Render for Workspace {
             TabsLocation::Left => root.flex_row().child(bar).child(content),
             TabsLocation::Right => root.flex_row().child(content).child(bar),
         };
-        let welcome = self
-            .welcome
-            .clone()
-            .map(|image| self.render_welcome(image, cx));
+        let welcome = self.welcome.then(|| self.render_welcome(cx));
         root.children(welcome).children(settings).children(overlay)
     }
 }

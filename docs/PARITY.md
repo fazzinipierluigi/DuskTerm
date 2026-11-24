@@ -3,8 +3,7 @@
 Reference: Tabby commit `467ce8ebfa467fb88cf6d154c9a5891e3d3647f0` (2026-10-06, MIT).
 Paths are relative to `reference/tabby`.
 
-Status values: `todo`, `in-progress`, `done`, `won't-do (reason)`. Phase 0 spikes are throwaway, so
-no product feature is `done` yet.
+Status values: `todo`, `in-progress`, `done`, `won't-do (reason)`. Phase 0 spikes are throwaway and do not count.
 
 Origin values: **built-in** ships with Tabby. **plugin** is a community plugin listed in Tabby's README.
 **new** is a DuskTerm requirement with no Tabby equivalent.
@@ -13,22 +12,22 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 
 | Feature | Origin | Tabby evidence | Phase | Status |
 |---|---|---|---|---|
-| Tabs on any window side | built-in | `tabby-core/src/components/appRoot.component.pug:18` | 2 | todo |
-| Tab reorder | built-in | `tabby-core/src/components/appRoot.component.ts:5` | 2 | todo |
-| Tab rename | built-in | `tabby-core/src/components/appRoot.component.pug:48` | 2 | todo |
-| Tab and profile color | built-in | `tabby-core/src/api/profileProvider.ts:16` | 2 | todo |
-| Unlimited nested splits | built-in | `tabby-core/src/components/splitTab.component.ts:199` | 2 | todo |
-| Keyboard pane navigation | built-in | `tabby-core/src/components/splitTab.component.ts:309` | 2 | todo |
-| Tab and layout restore | built-in | `tabby-core/src/configDefaults.yaml:42` | 2 | todo |
-| Profile selector | built-in | `tabby-core/src/commands.ts:21` | 2 | todo |
-| Command palette | built-in | `tabby-core/src/components/appRoot.component.ts:13` | 2 | todo |
-| Custom shell profiles | built-in | `tabby-local/src/api.ts:66` | 2 | todo |
-| Multi-chord hotkeys | built-in | `tabby-core/src/services/hotkeys.service.ts:266` | 2 | todo |
-| UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | todo |
-| Community color schemes | built-in | `tabby-community-color-schemes/src/colorSchemes.ts:2` | 2 | todo |
+| Tabs on any window side | built-in | `tabby-core/src/components/appRoot.component.pug:18` | 2 | done |
+| Tab reorder | built-in | `tabby-core/src/components/appRoot.component.ts:5` | 2 | done |
+| Tab rename | built-in | `tabby-core/src/components/appRoot.component.pug:48` | 2 | done |
+| Tab and profile color | built-in | `tabby-core/src/api/profileProvider.ts:16` | 2 | in-progress (stored and drawn, no picker yet) |
+| Unlimited nested splits | built-in | `tabby-core/src/components/splitTab.component.ts:199` | 2 | done |
+| Keyboard pane navigation | built-in | `tabby-core/src/components/splitTab.component.ts:309` | 2 | done |
+| Tab and layout restore | built-in | `tabby-core/src/configDefaults.yaml:42` | 2 | done |
+| Profile selector | built-in | `tabby-core/src/commands.ts:21` | 2 | done |
+| Command palette | built-in | `tabby-core/src/components/appRoot.component.ts:13` | 2 | done |
+| Custom shell profiles | built-in | `tabby-local/src/api.ts:66` | 2 | in-progress (edited in the config file, no form yet) |
+| Multi-chord hotkeys | built-in | `tabby-core/src/services/hotkeys.service.ts:266` | 2 | in-progress (matcher and config done, the settings recorder takes one chord) |
+| UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | in-progress (UI follows the color scheme, no separate themes) |
+| Community color schemes | built-in | `tabby-community-color-schemes/src/colorSchemes.ts:2` | 2 | done |
 | Fonts and ligatures | built-in | `tabby-terminal/src/components/appearanceSettingsTab.component.pug:24` | 1 | done |
 | Opacity and blur | built-in | `app/lib/window.ts:117` | 2 | todo |
-| Raw config editor | built-in | `tabby-settings/src/components/settingsTab.component.pug:151` | 2 | todo |
+| Raw config editor | built-in | `tabby-settings/src/components/settingsTab.component.pug:151` | 2 | in-progress (opens the file in the system editor) |
 | Portable mode | built-in | `app/lib/portable.ts:7` | 8 | todo |
 | Native Nerd Fonts (JetBrains Mono) | new | none | 1 | done |
 
