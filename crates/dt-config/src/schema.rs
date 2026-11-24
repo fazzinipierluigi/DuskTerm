@@ -212,6 +212,24 @@ pub struct ProfileConfig {
     pub color: Option<String>,
     pub icon: Option<String>,
     pub group: Option<String>,
+    /// Makes this an SSH connection. Secrets are never stored here.
+    pub ssh: Option<SshProfile>,
+}
+
+/// Where an SSH profile connects.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SshProfile {
+    pub host: String,
+    #[serde(default = "default_ssh_port")]
+    pub port: u16,
+    pub user: String,
+    /// Private key file. Without one, the password is asked at each connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_file: Option<String>,
+}
+
+const fn default_ssh_port() -> u16 {
+    22
 }
 
 /// A profile group.

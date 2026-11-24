@@ -1940,6 +1940,7 @@ dependencies = [
  "dt-config",
  "dt-core",
  "dt-mod-quick-cmds",
+ "dt-mod-ssh",
  "dt-module-api",
  "dt-pty",
  "dt-render",
@@ -1951,6 +1952,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]

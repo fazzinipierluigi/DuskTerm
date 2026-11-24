@@ -13,6 +13,6 @@ pub use migrate::CURRENT_VERSION;
 pub use paths::config_dir;
 pub use schema::{
     Appearance, Bell, Config, CursorStyle, General, GroupConfig, LocalState, ProfileConfig,
-    RightClick, TabsLocation, TerminalSettings,
+    RightClick, SshProfile, TabsLocation, TerminalSettings,
 };
 pub use store::{ConfigError, ConfigStore, LoadReport, LoadStatus, write_atomic};

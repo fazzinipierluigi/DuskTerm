@@ -105,6 +105,8 @@ pub struct Workspace {
     welcome: bool,
     modules: Option<Registry>,
     module_picks: Vec<String>,
+    #[cfg(feature = "ssh")]
+    pub(crate) pending_ssh: Option<Profile>,
 }
 
 fn acquire_session_lock(dir: &Path) -> Option<File> {
@@ -217,6 +219,8 @@ impl Workspace {
             welcome,
             modules,
             module_picks: Vec::new(),
+            #[cfg(feature = "ssh")]
+            pending_ssh: None,
         };
         let options = PaneOptions {
             command,
@@ -487,7 +491,12 @@ impl Workspace {
         }
     }
 
-    fn open_tab(&mut self, options: PaneOptions, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_tab(
+        &mut self,
+        options: PaneOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let slot = self.spawn_slot(options, window, cx);
         self.tabs.add(Tab {
             tree: SplitTree::new(slot),
@@ -647,6 +656,7 @@ impl Workspace {
                     .iter()
                     .find(|profile| profile.id == *id)
                     .cloned()
+                    .filter(|profile| profile.ssh.is_none())
             });
             let options = profile.map_or_else(
                 || PaneOptions {
@@ -901,7 +911,7 @@ impl Workspace {
         }
     }
 
-    fn open_overlay(
+    pub(crate) fn open_overlay(
         &mut self,
         kind: PaletteKind,
         items: Vec<PaletteItem>,
@@ -948,7 +958,9 @@ impl Workspace {
     }
 
     fn profiles(&self) -> Vec<Profile> {
-        all_profiles(&self.config, detect_shells(&system_probe()))
+        let mut profiles = all_profiles(&self.config, detect_shells(&system_probe()));
+        profiles.retain(|profile| cfg!(feature = "ssh") || profile.ssh.is_none());
+        profiles
     }
 
     fn open_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -968,6 +980,11 @@ impl Workspace {
         let Some(profile) = self.profiles().into_iter().find(|profile| profile.id == id) else {
             return;
         };
+        #[cfg(feature = "ssh")]
+        if profile.ssh.is_some() {
+            self.begin_ssh(profile, window, cx);
+            return;
+        }
         let cwd = self.active_cwd(cx);
         self.open_tab(profile_options(profile, cwd), window, cx);
     }
@@ -1005,7 +1022,19 @@ impl Workspace {
                 config.appearance.color_scheme.clone_from(id);
                 self.commit_config(config, cx);
             }
-            (PaletteEvent::Text(text), _) => {
+            #[cfg(feature = "ssh")]
+            (PaletteEvent::Chosen(id), PaletteKind::SshTrust) => self.on_ssh_trust(id, window, cx),
+            #[cfg(feature = "ssh")]
+            (PaletteEvent::Text(text), PaletteKind::Password) => {
+                self.on_ssh_password(text, window, cx);
+            }
+            (PaletteEvent::Dismissed, PaletteKind::SshTrust | PaletteKind::Password) => {
+                #[cfg(feature = "ssh")]
+                {
+                    self.pending_ssh = None;
+                }
+            }
+            (PaletteEvent::Text(text), PaletteKind::Rename) => {
                 if let Some(tab) = self.tabs.active_mut() {
                     tab.custom_title = (!text.is_empty()).then(|| text.clone());
                 }

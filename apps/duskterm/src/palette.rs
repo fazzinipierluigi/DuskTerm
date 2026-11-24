@@ -12,12 +12,18 @@ const WIDTH: f32 = 560.0;
 const VISIBLE_ROWS: usize = 12;
 
 /// What the overlay is choosing.
+#[cfg_attr(
+    not(feature = "ssh"),
+    allow(dead_code, reason = "used by the ssh feature")
+)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaletteKind {
     Commands,
     Profiles,
     Schemes,
     ModulePick,
+    SshTrust,
+    Password,
     Rename,
 }
 
@@ -84,8 +90,13 @@ impl Palette {
     }
 
     fn confirm(&self, cx: &mut Context<Self>) {
-        if self.kind == PaletteKind::Rename {
-            cx.emit(PaletteEvent::Text(self.query.trim().to_owned()));
+        if matches!(self.kind, PaletteKind::Rename | PaletteKind::Password) {
+            let text = if self.kind == PaletteKind::Password {
+                self.query.clone()
+            } else {
+                self.query.trim().to_owned()
+            };
+            cx.emit(PaletteEvent::Text(text));
         } else if let Some(item) = self
             .matches
             .get(self.selected)
@@ -130,6 +141,8 @@ impl Palette {
             PaletteKind::Profiles => "Choose a profile",
             PaletteKind::Schemes => "Choose a color scheme",
             PaletteKind::ModulePick => "Choose an item",
+            PaletteKind::SshTrust => "Check the server key",
+            PaletteKind::Password => "Password",
             PaletteKind::Rename => "Tab name, empty to reset",
         }
     }
@@ -178,6 +191,8 @@ impl Render for Palette {
         }
         let shown = if self.query.is_empty() {
             self.placeholder().to_owned()
+        } else if self.kind == PaletteKind::Password {
+            "•".repeat(self.query.chars().count())
         } else {
             format!("{}▏", self.query)
         };

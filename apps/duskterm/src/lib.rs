@@ -16,6 +16,8 @@ pub mod pane;
 mod probe;
 mod settings;
 mod settings_model;
+#[cfg(feature = "ssh")]
+mod ssh;
 mod tab_bar;
 mod welcome;
 pub mod workspace;

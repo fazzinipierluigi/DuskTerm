@@ -1,6 +1,6 @@
 //! Local shell profiles.
 
-use dt_config::{Config, ProfileConfig};
+use dt_config::{Config, ProfileConfig, SshProfile};
 use std::collections::HashSet;
 
 const NOT_INTERACTIVE: [&str; 6] = [
@@ -24,6 +24,7 @@ pub struct Profile {
     pub color: Option<String>,
     pub icon: Option<String>,
     pub group: Option<String>,
+    pub ssh: Option<SshProfile>,
     /// Detected automatically rather than defined by the user.
     pub builtin: bool,
 }
@@ -92,6 +93,7 @@ fn from_config(profile: &ProfileConfig) -> Profile {
         color: profile.color.clone(),
         icon: profile.icon.clone(),
         group: profile.group.clone(),
+        ssh: profile.ssh.clone(),
         builtin: false,
     }
 }

@@ -61,4 +61,8 @@ Format: decision, reason, alternative, cost to reverse.
 | Use `russh` 0.65 with the `ring` backend | Version 0.54 has known security advisories. `ring` is already in the dependency tree and avoids the `aws-lc` C build | `aws-lc-rs` | Low |
 | Unknown and changed SSH host keys always stop the connection before credentials are sent. A changed key is never replaced automatically | Protects against interception | Trust on first use without asking | Low |
 | SSH certificates are pinned by their underlying key. CA trust is not implemented | Keeps one simple trust model. **Known gap** | Support `@cert-authority` | Medium |
+| With SSH enabled the binary is 31.73 MB, against 28.2 MB without | Measured. This is why the feature stays off until the owner decides | Trim GPUI or raise the budget to 35 MB | Low |
+| SSH passwords are asked at each connection and kept only for that attempt. They are not saved in the vault yet | The vault is not wired to the UI yet. **Known gap** | Unlock prompt and saved credentials | Medium |
+| Encrypted private key files are not supported yet | Needs a passphrase prompt. **Known gap** | Add the prompt | Low |
+| A restored SSH pane opens a local shell and never reconnects by itself | Avoids silent connections at startup. **Differs from Tabby** | Reconnect after a prompt | Low |
 | A vault file with unacceptable key-derivation settings is rejected before any work | A damaged or hostile file cannot exhaust memory | Trust the header | Low |
