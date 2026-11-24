@@ -412,3 +412,11 @@ fn replayed_old_payload_is_rejected() {
     ));
     assert_eq!(config_b, before);
 }
+
+/// The approved v1 format: a payload sealed by the first release's crates must still open.
+#[test]
+fn opens_the_v1_fixture() {
+    let sealed = include_bytes!("fixtures/v1.sync");
+    let crypto = SyncCrypto::new("fixture passphrase", CHEAP);
+    assert_eq!(crypto.open(sealed).unwrap().as_slice(), b"{\"schema\":1}");
+}

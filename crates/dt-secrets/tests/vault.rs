@@ -145,3 +145,15 @@ fn debug_hides_secrets() {
         "{text}"
     );
 }
+
+/// The approved v1 format: a vault written by the first release's crates must still open.
+#[test]
+fn opens_the_v1_fixture() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v1.vault");
+    let copy = file();
+    fs::copy(&fixture, &copy).unwrap();
+    let vault = Vault::open(&copy, "fixture passphrase").unwrap();
+    assert_eq!(vault.get("ssh/dusk@example.org:22"), Some("pässwörd"));
+    assert_eq!(vault.get("env/p/TOKEN"), Some("t0ken"));
+    assert!(Vault::open(&copy, "wrong").is_err());
+}
