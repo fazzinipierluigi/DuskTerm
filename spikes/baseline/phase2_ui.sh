@@ -1,0 +1,66 @@
+#!/bin/bash
+# Phase 2 UI flows driven with real X11 input. Needs the duskterm-smoke image and the probe binary.
+export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=/tmp/run
+export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=/tmp/dt-config DUSKTERM_NO_SHELL_INTEGRATION=1
+mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR" /tmp/t; chmod 700 "$XDG_RUNTIME_DIR"
+Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1; echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/openbox.xml; openbox --config-file /tmp/openbox.xml >/dev/null 2>&1 & sleep 1
+FAILED=0
+check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got '$2', want '$3')"; FAILED=1; fi; }
+window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done; xdotool windowfocus "$W" 2>/dev/null; sleep 0.5; }
+key() { xdotool key --clearmodifiers "$1"; sleep 0.5; }
+run() { xdotool type --delay 15 "$1"; xdotool key Return; sleep 0.4; }
+shells() { pgrep -P "$APP" -c bash; }
+threads() { ls "/proc/$APP/task" | wc -l; }
+
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window
+check initial_shell "$(shells)" 1
+BASE_THREADS=$(threads)
+run 'tty > /tmp/t/first'
+
+key ctrl+shift+t
+check new_tab "$(shells)" 2
+run 'tty > /tmp/t/second'
+[ "$(cat /tmp/t/first)" != "$(cat /tmp/t/second)" ]; check tab_has_own_pty "$?" 0
+
+key ctrl+shift+s
+check split_right "$(shells)" 3
+run 'tty > /tmp/t/third'
+[ "$(cat /tmp/t/second)" != "$(cat /tmp/t/third)" ]; check split_has_own_pty "$?" 0
+
+key ctrl+alt+Left
+run 'tty > /tmp/t/left'
+check focus_left "$(cat /tmp/t/left)" "$(cat /tmp/t/second)"
+
+key ctrl+shift+d
+check split_nested "$(shells)" 4
+run 'exit'; sleep 0.6
+key Return
+check close_nested_pane "$(shells)" 3
+run 'tty > /tmp/t/after'
+check focus_after_close "$(cat /tmp/t/after)" "$(cat /tmp/t/second)"
+
+key alt+1
+run 'tty > /tmp/t/back'
+check switch_tab "$(cat /tmp/t/back)" "$(cat /tmp/t/first)"
+
+key alt+2
+key ctrl+shift+w
+sleep 1
+check close_tab_ends_shells "$(shells)" 1
+check close_tab_releases_threads "$(threads)" "$BASE_THREADS"
+run 'tty > /tmp/t/remaining'
+check focus_after_tab_close "$(cat /tmp/t/remaining)" "$(cat /tmp/t/first)"
+
+key ctrl+shift+z
+# The closed tab held two panes.
+check reopen_tab "$(shells)" 3
+key ctrl+shift+w
+sleep 0.5
+
+key ctrl+shift+w
+sleep 1
+kill -0 "$APP" 2>/dev/null; check last_tab_closes_window "$?" 1
+kill "$APP" 2>/dev/null
+[ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
+exit "$FAILED"

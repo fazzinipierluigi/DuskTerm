@@ -274,6 +274,65 @@ fn resize_node<T>(node: &mut Node<T>, target: PaneId, direction: Direction, delt
     }
 }
 
+enum Extent {
+    NotFound,
+    Pending,
+    Found(f32),
+}
+
+fn extent_of<T>(node: &Node<T>, target: PaneId, direction: Direction, area: Rect) -> Extent {
+    match node {
+        Node::Leaf { id, .. } => {
+            if *id == target {
+                Extent::Pending
+            } else {
+                Extent::NotFound
+            }
+        }
+        Node::Split {
+            axis,
+            ratios,
+            children,
+        } => {
+            let mut offset = 0.0;
+            for (index, (child, ratio)) in children.iter().zip(ratios).enumerate() {
+                let part = match axis {
+                    Axis::Horizontal => Rect {
+                        x: area.x + offset * area.w,
+                        w: area.w * ratio,
+                        ..area
+                    },
+                    Axis::Vertical => Rect {
+                        y: area.y + offset * area.h,
+                        h: area.h * ratio,
+                        ..area
+                    },
+                };
+                match extent_of(child, target, direction, part) {
+                    Extent::NotFound => {}
+                    Extent::Found(extent) => return Extent::Found(extent),
+                    Extent::Pending => {
+                        let has_neighbor = if direction.is_before() {
+                            index > 0
+                        } else {
+                            index + 1 < children.len()
+                        };
+                        if *axis == direction.axis() && has_neighbor {
+                            return Extent::Found(match axis {
+                                Axis::Horizontal => area.w,
+                                Axis::Vertical => area.h,
+                            });
+                        }
+                        return Extent::Pending;
+                    }
+                }
+                offset += ratio;
+            }
+            Extent::NotFound
+        }
+    }
+}
+
 #[allow(clippy::cast_precision_loss, reason = "split child counts are small")]
 fn clean_ratios(ratios: &[f32], count: usize) -> Vec<f32> {
     let valid =
@@ -495,6 +554,15 @@ impl<T> SplitTree<T> {
         self.root.as_mut().is_some_and(|root| {
             matches!(resize_node(root, id, direction, delta), Resize::Done(true))
         })
+    }
+
+    /// Size of the split that a resize of this edge changes, as a fraction of the tab area.
+    #[must_use]
+    pub fn resize_extent(&self, id: PaneId, direction: Direction) -> Option<f32> {
+        match extent_of(self.root.as_ref()?, id, direction, Rect::FULL) {
+            Extent::Found(extent) => Some(extent),
+            Extent::NotFound | Extent::Pending => None,
+        }
     }
 
     /// Maximizes the focused pane, or restores the layout.

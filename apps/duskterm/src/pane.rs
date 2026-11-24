@@ -1,8 +1,9 @@
 //! One terminal pane: a PTY, its terminal state and its view.
 
 use crate::bridge::TerminalBridge;
-use crate::keys::{mods, to_key_input};
+use crate::keys::{chord_input, mods, to_key_input};
 use dt_core::activity::{ActivityTracker, Notification};
+use dt_core::hotkeys::Chord;
 use dt_core::input::{InputModes, Key, KeyInput, Mods, encode_key};
 use dt_core::mouse::{
     MouseAction, MouseButton as TermButton, MouseInput, MouseLevel, MouseModes, encode_mouse,
@@ -45,6 +46,8 @@ pub struct PaneOptions {
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
     pub profile_id: Option<String>,
+    /// Font size in points. Zero uses the default.
+    pub font_size: f32,
 }
 
 /// What a pane reports to its container.
@@ -85,6 +88,7 @@ pub struct TerminalPane {
     title: String,
     cwd: Option<String>,
     profile_id: Option<String>,
+    font_size: f32,
 }
 
 fn integration_dir() -> PathBuf {
@@ -271,6 +275,11 @@ impl TerminalPane {
             title: "DuskTerm".to_owned(),
             cwd: start_cwd.map(|dir| dir.display().to_string()),
             profile_id: options.profile_id,
+            font_size: if options.font_size > 0.0 {
+                options.font_size
+            } else {
+                FONT_SIZE
+            },
         }
     }
 
@@ -296,6 +305,66 @@ impl TerminalPane {
     #[must_use]
     pub fn profile_id(&self) -> Option<&str> {
         self.profile_id.as_deref()
+    }
+
+    /// Whether an IME composition is in progress.
+    #[must_use]
+    pub const fn is_composing(&self) -> bool {
+        self.preedit.is_some()
+    }
+
+    /// Changes the font size.
+    pub fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        self.font_size = size;
+        cx.notify();
+    }
+
+    /// Sends a key that a partial hotkey held back.
+    pub(crate) fn send_chord(&mut self, chord: &Chord, cx: &mut Context<Self>) {
+        let Some(input) = chord_input(chord) else {
+            return;
+        };
+        let modes = self.terminal.lock().map_or_default(|term| {
+            let modes = term.modes();
+            InputModes {
+                application_cursor: modes.application_cursor,
+                newline: modes.newline,
+            }
+        });
+        if let Some(bytes) = encode_key(&input, &modes) {
+            self.send_user_input(bytes, cx);
+        }
+    }
+
+    /// Runs a terminal action. Returns whether the id belongs to the pane.
+    pub(crate) fn run_action(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match id {
+            "copy" => {
+                let _ = self.copy_selection(cx);
+            }
+            "paste" => self.paste(window, cx),
+            "scroll-up" => self.scroll_lines(1, cx),
+            "scroll-down" => self.scroll_lines(-1, cx),
+            "scroll-page-up" => self.scroll_lines(self.page(), cx),
+            "scroll-page-down" => self.scroll_lines(-self.page(), cx),
+            "scroll-to-top" => {
+                let history = self.terminal.lock().map_or(0, |term| term.history_len());
+                self.scroll_lines(isize::try_from(history).unwrap_or(isize::MAX), cx);
+            }
+            "scroll-to-bottom" => {
+                if let Ok(mut term) = self.terminal.lock() {
+                    term.scroll_to_bottom();
+                }
+                cx.notify();
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn on_wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -500,13 +569,12 @@ impl TerminalPane {
             alt,
             ..
         } = keystroke.modifiers;
-        let copy_chord = (control && shift && !alt) || (cfg!(target_os = "macos") && platform);
+        let copy_chord = cfg!(target_os = "macos") && platform;
         match keystroke.key.as_str() {
             "c" if copy_chord => {
                 let _ = self.copy_selection(cx);
             }
             "v" if copy_chord => self.paste(window, cx),
-            "insert" if shift && !control && !alt => self.paste(window, cx),
             "pageup" if shift && !control && !alt => self.scroll_lines(self.page(), cx),
             "pagedown" if shift && !control && !alt => self.scroll_lines(-self.page(), cx),
             _ => return false,
@@ -809,7 +877,7 @@ impl Render for TerminalPane {
             self.selection,
             focused,
             self.cursor_on,
-            FONT_SIZE,
+            self.font_size,
             self.geometry.clone(),
             self.on_grid.clone(),
             self.on_painted.clone(),

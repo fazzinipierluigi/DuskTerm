@@ -144,3 +144,18 @@ fn maximize_toggle() {
     assert_eq!(tree.maximized(), None);
     assert_eq!(tree.visible_layout().len(), 1);
 }
+
+#[test]
+fn resize_extent_is_enclosing_split() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    let c = tree.split(b, Direction::Down, 3).unwrap();
+    assert!(near(tree.resize_extent(a, Direction::Right).unwrap(), 1.0));
+    assert!(near(tree.resize_extent(b, Direction::Down).unwrap(), 1.0));
+    assert!(near(tree.resize_extent(c, Direction::Left).unwrap(), 1.0));
+    let d = tree.split(c, Direction::Right, 4).unwrap();
+    assert!(near(tree.resize_extent(d, Direction::Left).unwrap(), 0.5));
+    assert_eq!(tree.resize_extent(a, Direction::Left), None);
+    assert_eq!(tree.resize_extent(999, Direction::Right), None);
+}

@@ -11,5 +11,7 @@ mod ime;
 mod keys;
 pub mod pane;
 mod probe;
+mod tab_bar;
+pub mod workspace;
 
 pub use app::run;

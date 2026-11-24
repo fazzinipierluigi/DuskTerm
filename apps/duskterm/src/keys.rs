@@ -1,5 +1,6 @@
 //! Maps GPUI keystrokes to terminal keys.
 
+use dt_core::hotkeys::Chord;
 use dt_core::input::{Key, KeyInput, Mods};
 use gpui::{Keystroke, Modifiers};
 
@@ -31,6 +32,44 @@ fn named(key: &str) -> Option<Key> {
             let number = key.strip_prefix('f')?.parse::<u8>().ok()?;
             Key::F(number)
         }
+    })
+}
+
+/// Converts a keystroke to the hotkey form.
+pub(crate) fn to_chord(keystroke: &Keystroke) -> Chord {
+    let held = keystroke.modifiers;
+    Chord {
+        ctrl: held.control,
+        alt: held.alt,
+        shift: held.shift,
+        meta: held.platform,
+        key: keystroke.key.to_lowercase(),
+    }
+}
+
+/// Converts a held-back hotkey chord to a terminal key.
+pub(crate) fn chord_input(chord: &Chord) -> Option<KeyInput> {
+    let mods = Mods {
+        ctrl: chord.ctrl,
+        alt: chord.alt,
+        shift: chord.shift,
+    };
+    if let Some(key) = named(&chord.key) {
+        return Some(KeyInput { key, mods });
+    }
+    let ch = if chord.key == "space" {
+        ' '
+    } else {
+        let mut characters = chord.key.chars();
+        let first = characters.next()?;
+        if characters.next().is_some() {
+            return None;
+        }
+        first
+    };
+    Some(KeyInput {
+        key: Key::Char(ch),
+        mods,
     })
 }
 

@@ -1582,10 +1582,12 @@ name = "duskterm"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "dt-config",
  "dt-core",
  "dt-pty",
  "dt-render",
  "dt-term",
+ "dt-ui",
  "futures",
  "gpui",
  "thiserror 2.0.21",

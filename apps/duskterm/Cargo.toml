@@ -20,10 +20,12 @@ bench-probe = []
 
 [dependencies]
 anyhow.workspace = true
+dt-config = { path = "../../crates/dt-config" }
 dt-core.workspace = true
 dt-pty.workspace = true
 dt-render.workspace = true
 dt-term.workspace = true
+dt-ui = { path = "../../crates/dt-ui" }
 futures.workspace = true
 gpui.workspace = true
 thiserror.workspace = true

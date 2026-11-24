@@ -1,7 +1,7 @@
 //! Process startup.
 
 use crate::gpu_check;
-use crate::pane::{PaneEvent, PaneOptions, TerminalPane};
+use crate::workspace::Workspace;
 use anyhow::{Context as _, bail};
 use dt_pty::CommandSpec;
 use dt_render::register_fonts;
@@ -73,19 +73,7 @@ pub fn run() -> anyhow::Result<()> {
             ..WindowOptions::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            let options = PaneOptions {
-                command,
-                ..PaneOptions::default()
-            };
-            let pane = cx.new(|cx| TerminalPane::new(options, window, cx));
-            window
-                .subscribe(&pane, cx, |_, event: &PaneEvent, window, _| match event {
-                    PaneEvent::TitleChanged(title) => window.set_window_title(title),
-                    PaneEvent::CloseRequested => window.remove_window(),
-                    _ => {}
-                })
-                .detach();
-            pane
+            cx.new(|cx| Workspace::new(command, window, cx))
         });
         if let Err(error) = opened {
             eprintln!("DuskTerm could not open a window: {error}");
