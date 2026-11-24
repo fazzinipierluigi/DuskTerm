@@ -187,3 +187,34 @@ fn default_cwd_is_the_launch_directory() {
     assert!(recorder.wait_output(expected.to_str().unwrap()));
     assert!(session.shutdown());
 }
+
+#[test]
+fn dropping_session_hangs_up_child_and_releases_sink() {
+    let recorder = Arc::new(Recorder::default());
+    let config = SpawnConfig {
+        cols: 80,
+        rows: 24,
+        command: Some(CommandSpec::new(
+            "sh",
+            ["-c", "echo ready; exec sleep 30"].map(str::to_owned),
+        )),
+        cwd: None,
+        env: Vec::new(),
+    };
+    let session = PtySession::spawn(config, recorder.clone()).unwrap();
+    assert!(recorder.wait_output("ready"));
+    drop(session);
+    assert!(
+        recorder.wait_exit().is_some(),
+        "child survived the closed PTY"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Arc::strong_count(&recorder) > 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        Arc::strong_count(&recorder),
+        1,
+        "PTY threads still hold the sink"
+    );
+}

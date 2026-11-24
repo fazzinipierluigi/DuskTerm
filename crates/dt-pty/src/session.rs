@@ -55,12 +55,37 @@ pub struct SpawnConfig {
     pub env: Vec<(String, String)>,
 }
 
+/// Signals the child once when the session ends.
+///
+/// The reader thread keeps a duplicate of the PTY master, so closing the master alone never hangs up.
+struct ChildGuard {
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// Set once the child was reaped or signaled, so a reused process id is never signaled.
+    finished: Arc<AtomicBool>,
+}
+
+impl ChildGuard {
+    fn hang_up(&self) {
+        if !self.finished.swap(true, Ordering::AcqRel)
+            && let Ok(mut killer) = self.killer.lock()
+        {
+            let _ = killer.kill();
+        }
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        self.hang_up();
+    }
+}
+
 /// A running child process attached to a PTY.
 pub struct PtySession {
     master: Mutex<Box<dyn MasterPty + Send>>,
     input: Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    child: ChildGuard,
     reader: JoinHandle<()>,
     writer: JoinHandle<()>,
     waiter: JoinHandle<()>,
@@ -123,11 +148,17 @@ fn writer_loop(mut output: Box<dyn Write + Send>, input: &Receiver<Vec<u8>>, que
     }
 }
 
-fn waiter_loop(child: &mut (dyn Child + Send + Sync), done: &AtomicBool, sink: &dyn PtySink) {
+fn waiter_loop(
+    child: &mut (dyn Child + Send + Sync),
+    finished: &AtomicBool,
+    done: &AtomicBool,
+    sink: &dyn PtySink,
+) {
     let code = child
         .wait()
         .ok()
         .and_then(|status| i32::try_from(status.exit_code()).ok());
+    finished.store(true, Ordering::Release);
     let deadline = Instant::now() + DRAIN_AFTER_EXIT;
     while !done.load(Ordering::Acquire) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
@@ -188,14 +219,19 @@ impl PtySession {
             .spawn(move || writer_loop(write, &pending, &writer_queue))?;
         let done = reader_done.clone();
         let mut child = child;
+        let finished = Arc::new(AtomicBool::new(false));
+        let child_finished = finished.clone();
         let waiter = std::thread::Builder::new()
             .name("dt-pty-waiter".into())
-            .spawn(move || waiter_loop(&mut *child, &done, &*sink))?;
+            .spawn(move || waiter_loop(&mut *child, &child_finished, &done, &*sink))?;
         Ok(Self {
             master: Mutex::new(pair.master),
             input,
             queued,
-            killer: Mutex::new(killer),
+            child: ChildGuard {
+                killer: Mutex::new(killer),
+                finished,
+            },
             reader,
             writer,
             waiter,
@@ -235,15 +271,13 @@ impl PtySession {
             master,
             input,
             queued: _,
-            killer,
+            child,
             reader,
             writer,
             waiter,
             reader_done,
         } = self;
-        if let Ok(mut killer) = killer.lock() {
-            let _ = killer.kill();
-        }
+        child.hang_up();
         drop(input);
         drop(master);
         let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
