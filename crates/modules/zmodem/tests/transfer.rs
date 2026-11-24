@@ -270,3 +270,39 @@ fn cancel_reaches_the_other_side() {
     assert_eq!(sender.next_event(), Some(Event::Cancelled));
     assert!(sender.is_done() && receiver.is_done());
 }
+
+#[test]
+fn sender_pauses_until_the_receiver_acknowledges() {
+    let size = 4 * dt_mod_zmodem::MAX_UNACKED;
+    let data: Vec<u8> = (0..=250u8).cycle().take(size).collect();
+    let mut sender = Sender::new(vec![OutgoingFile {
+        name: "big".to_owned(),
+        size: size as u64,
+        modified: 0,
+    }]);
+    let mut receiver = Receiver::new();
+    sender.feed(&receiver.take_output());
+    receiver.feed(&sender.take_output());
+    assert!(matches!(receiver.next_event(), Some(Event::Offer { .. })));
+    receiver.accept(0);
+    sender.feed(&receiver.take_output());
+    assert_eq!(
+        sender.next_event(),
+        Some(Event::Seek {
+            index: 0,
+            offset: 0
+        })
+    );
+    // Without answers from the receiver, the sender stops at the window.
+    let mut at = 0;
+    while let Some(want) = sender.wants_data() {
+        let end = (at + want).min(size);
+        sender.push_data(&data[at..end], end == size);
+        at = end;
+    }
+    assert_eq!(at, dt_mod_zmodem::MAX_UNACKED);
+    // The acknowledgements the receiver sends open the window again.
+    receiver.feed(&sender.take_output());
+    sender.feed(&receiver.take_output());
+    assert!(sender.wants_data().is_some());
+}

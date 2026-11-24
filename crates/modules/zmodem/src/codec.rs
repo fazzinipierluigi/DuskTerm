@@ -141,6 +141,11 @@ fn read_escaped(bytes: &[u8], mut at: usize, count: usize) -> Option<(Vec<u8>, u
 #[derive(Debug, Default)]
 pub struct Parser {
     buffer: Vec<u8>,
+    /// Start of the unparsed bytes. Parsed bytes are dropped on the next push, so parsing a
+    /// large input stays linear.
+    start: usize,
+    /// Five cancel characters arrived.
+    cancelled: bool,
     /// A data subpacket is expected after the last header.
     expect_data: bool,
     crc32_mode: bool,
@@ -153,19 +158,40 @@ impl Parser {
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
+        if self.start > 0 {
+            self.buffer.drain(..self.start);
+            self.start = 0;
+        }
+        // Only the new bytes, with the four before them, can complete a cancel sequence.
+        let context = self.buffer.len().saturating_sub(4);
         self.buffer.extend_from_slice(bytes);
+        if self.buffer[context..]
+            .windows(5)
+            .any(|window| window == [ZDLE; 5])
+        {
+            self.cancelled = true;
+        }
     }
 
     /// Bytes received but not parsed.
     #[must_use]
     pub fn pending(&self) -> usize {
-        self.buffer.len()
+        self.buffer.len() - self.start
+    }
+
+    fn rest(&self) -> &[u8] {
+        &self.buffer[self.start..]
+    }
+
+    fn consume(&mut self, count: usize) {
+        self.start = (self.start + count).min(self.buffer.len());
     }
 
     /// The next complete item, if any.
     pub fn next_item(&mut self) -> Option<Parsed> {
-        if self.buffer.windows(5).any(|window| window == [ZDLE; 5]) {
-            self.buffer.clear();
+        if self.cancelled {
+            self.cancelled = false;
+            self.start = self.buffer.len();
             return Some(Parsed::Cancelled);
         }
         if self.expect_data {
@@ -175,38 +201,38 @@ impl Parser {
     }
 
     fn next_header(&mut self) -> Option<Parsed> {
-        // Skip noise before the header.
-        let Some(start) = self.buffer.iter().position(|&byte| byte == ZPAD) else {
-            self.buffer.clear();
-            return None;
-        };
-        self.buffer.drain(..start);
-        let mut at = 0;
-        while self.buffer.get(at) == Some(&ZPAD) {
-            at += 1;
-        }
-        match self.buffer.get(at) {
-            None => return None,
-            Some(&ZDLE) => {}
-            Some(_) => {
-                self.buffer.drain(..at);
-                return self.next_header();
+        loop {
+            // Skip noise before the header.
+            let Some(skip) = self.rest().iter().position(|&byte| byte == ZPAD) else {
+                self.start = self.buffer.len();
+                return None;
+            };
+            self.consume(skip);
+            let pads = self.rest().iter().take_while(|&&byte| byte == ZPAD).count();
+            match self.rest().get(pads) {
+                None => return None,
+                Some(&ZDLE) => break,
+                Some(_) => self.consume(pads),
             }
         }
-        let kind = *self.buffer.get(at + 1)?;
+        let rest = self.rest();
+        let at = rest.iter().take_while(|&&byte| byte == ZPAD).count();
+        let kind = *rest.get(at + 1)?;
         let body_at = at + 2;
         let parsed = match kind {
             ZHEX => {
+                // Body, CRC and line ending: no more than 17 bytes.
+                let end = rest.len().min(body_at + 17);
                 let mut prefixed = vec![ZPAD, ZPAD, ZDLE, ZHEX];
-                prefixed.extend_from_slice(&self.buffer[body_at..]);
+                prefixed.extend_from_slice(&rest[body_at..end]);
                 match crate::decode_hex_header(&prefixed) {
                     crate::Decoded::Incomplete => return None,
                     crate::Decoded::Invalid => {
-                        self.buffer.drain(..body_at);
+                        self.consume(body_at);
                         return Some(Parsed::BadCrc);
                     }
                     crate::Decoded::Header(header, used) => {
-                        self.buffer.drain(..body_at + used - 4);
+                        self.consume(body_at + used - 4);
                         (header, false)
                     }
                 }
@@ -214,15 +240,14 @@ impl Parser {
             ZBIN | ZBIN32 => {
                 let crc32_mode = kind == ZBIN32;
                 let length = 5 + if crc32_mode { 4 } else { 2 };
-                let (raw, used) = read_escaped(&self.buffer, body_at, length)?;
-                self.buffer.drain(..body_at + used);
+                let (raw, used) = read_escaped(rest, body_at, length)?;
+                self.consume(body_at + used);
                 let valid = if crc32_mode {
                     crc32(&raw[..5]).to_le_bytes() == raw[5..9]
                 } else {
                     crc16(&raw[..5]).to_be_bytes() == raw[5..7]
                 };
-                let frame = FrameType::from_raw(raw[0]);
-                match (valid, frame) {
+                match (valid, FrameType::from_raw(raw[0])) {
                     (true, Some(frame)) => (
                         Header {
                             frame,
@@ -234,7 +259,7 @@ impl Parser {
                 }
             }
             _ => {
-                self.buffer.drain(..body_at);
+                self.consume(body_at);
                 return Some(Parsed::BadCrc);
             }
         };
@@ -244,25 +269,25 @@ impl Parser {
 
     fn next_subpacket(&mut self) -> Option<Parsed> {
         let crc_length = if self.crc32_mode { 4 } else { 2 };
+        let rest = self.rest();
         let mut data = Vec::new();
         let mut at = 0;
         loop {
             // Copy plain runs at once; only escapes need care.
-            let run = self.buffer[at..].iter().position(|&byte| byte == ZDLE);
-            let Some(run) = run else {
-                if self.buffer.len() > MAX_SUBPACKET * 2 + 16 {
-                    self.buffer.clear();
+            let Some(run) = rest[at..].iter().position(|&byte| byte == ZDLE) else {
+                if rest.len() > MAX_SUBPACKET * 2 + 16 {
+                    self.start = self.buffer.len();
                     self.expect_data = false;
                     return Some(Parsed::BadCrc);
                 }
                 return None;
             };
-            data.extend_from_slice(&self.buffer[at..at + run]);
+            data.extend_from_slice(&rest[at..at + run]);
             at += run;
-            let next = *self.buffer.get(at + 1)?;
+            let next = *rest.get(at + 1)?;
             if let Some(end) = FrameEnd::from_byte(next) {
-                let (crc, used) = read_escaped(&self.buffer, at + 2, crc_length)?;
-                self.buffer.drain(..at + 2 + used);
+                let (crc, used) = read_escaped(rest, at + 2, crc_length)?;
+                self.consume(at + 2 + used);
                 data.push(end as u8);
                 let valid = if self.crc32_mode {
                     crc32(&data).to_le_bytes()[..] == crc[..]
@@ -270,20 +295,19 @@ impl Parser {
                     crc16(&data).to_be_bytes()[..] == crc[..]
                 };
                 data.pop();
-                if matches!(end, FrameEnd::CrcE | FrameEnd::CrcW) {
+                if !valid || matches!(end, FrameEnd::CrcE | FrameEnd::CrcW) {
                     self.expect_data = false;
                 }
                 if !valid {
-                    self.expect_data = false;
                     return Some(Parsed::BadCrc);
                 }
                 return Some(Parsed::Data(data, end));
             }
-            let (value, used) = unescape_one(&self.buffer, at)?;
+            let (value, used) = unescape_one(rest, at)?;
             data.push(value);
             at += used;
             if data.len() > MAX_SUBPACKET {
-                self.buffer.drain(..at);
+                self.consume(at);
                 self.expect_data = false;
                 return Some(Parsed::BadCrc);
             }

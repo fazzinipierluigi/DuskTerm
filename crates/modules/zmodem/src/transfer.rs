@@ -14,6 +14,11 @@ const RECEIVER_FLAGS: u8 = 0x01 | 0x02 | 0x20;
 const CAN_CRC32: u8 = 0x20;
 /// Data bytes per subpacket the sender emits.
 pub const CHUNK: usize = 1024;
+/// The sender asks for an acknowledgement after this many bytes.
+pub const ACK_EVERY: usize = 256 * 1024;
+/// Bytes the sender keeps in flight without acknowledgement, so a slow link never queues a
+/// whole file in memory.
+pub const MAX_UNACKED: usize = 1024 * 1024;
 
 /// Something the caller must act on.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -294,6 +299,10 @@ pub struct Sender {
     state: SendState,
     crc32: bool,
     offset: u64,
+    /// Highest position the receiver acknowledged.
+    acked: u64,
+    /// Position of the last acknowledgement request.
+    asked: u64,
     out: Vec<u8>,
     events: VecDeque<Event>,
 }
@@ -308,6 +317,8 @@ impl Sender {
             state: SendState::Waiting,
             crc32: false,
             offset: 0,
+            acked: 0,
+            asked: 0,
             out: Vec::new(),
             events: VecDeque::new(),
         }
@@ -346,7 +357,10 @@ impl Sender {
                 _ => {}
             },
             FrameType::ZRPos if matches!(self.state, SendState::Offered | SendState::Sending) => {
-                self.offset = position(&header).min(self.files[self.index].size);
+                let size = self.files.get(self.index).map_or(0, |file| file.size);
+                self.offset = position(&header).min(size);
+                self.acked = self.offset;
+                self.asked = self.offset;
                 self.state = SendState::Sending;
                 let data =
                     encode_binary_header(&at_position(FrameType::ZData, self.offset), self.crc32);
@@ -360,6 +374,9 @@ impl Sender {
                 self.events.push_back(Event::Skipped);
                 self.index += 1;
                 self.offer_next();
+            }
+            FrameType::ZAck if self.state == SendState::Sending => {
+                self.acked = self.acked.max(position(&header));
             }
             FrameType::ZFin if self.state == SendState::Finishing => {
                 self.out.extend_from_slice(b"OO");
@@ -396,7 +413,13 @@ impl Sender {
     /// How many bytes the sender wants next, while it streams a file.
     #[must_use]
     pub fn wants_data(&self) -> Option<usize> {
-        (self.state == SendState::Sending).then_some(CHUNK)
+        if self.state != SendState::Sending {
+            return None;
+        }
+        let in_flight =
+            usize::try_from(self.offset.saturating_sub(self.acked)).unwrap_or(usize::MAX);
+        let room = MAX_UNACKED.saturating_sub(in_flight);
+        (room > 0).then(|| room.min(CHUNK))
     }
 
     /// File data after the last [`Event::Seek`]. `last` ends the file.
@@ -404,7 +427,15 @@ impl Sender {
         if self.state != SendState::Sending {
             return;
         }
-        let end = if last { FrameEnd::CrcE } else { FrameEnd::CrcG };
+        let after = self.offset + chunk.len() as u64;
+        let end = if last {
+            FrameEnd::CrcE
+        } else if after - self.asked >= ACK_EVERY as u64 {
+            self.asked = after;
+            FrameEnd::CrcQ
+        } else {
+            FrameEnd::CrcG
+        };
         self.out
             .extend_from_slice(&encode_subpacket(chunk, end, self.crc32));
         self.offset += chunk.len() as u64;

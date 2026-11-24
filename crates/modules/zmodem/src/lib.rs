@@ -7,7 +7,7 @@ pub use codec::{
     FrameEnd, Parsed, Parser, at_position, cancel_sequence, encode_binary_header, encode_subpacket,
     position,
 };
-pub use transfer::{CHUNK, Event, OutgoingFile, Receiver, Sender};
+pub use transfer::{ACK_EVERY, CHUNK, Event, MAX_UNACKED, OutgoingFile, Receiver, Sender};
 
 pub use dt_core::files::safe_file_name;
 use thiserror::Error;

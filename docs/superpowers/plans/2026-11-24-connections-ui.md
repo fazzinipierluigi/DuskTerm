@@ -47,7 +47,10 @@
 
 ### Task 6: ZMODEM
 
-- [ ] Detect ZMODEM transfers in the terminal and ask where to save or what to send.
+- [x] Protocol core: binary framing, Receiver and Sender, tested against lrzsz both ways.
+- [ ] Terminal integration: detect sz/rz in pane output, route bytes to the transfer instead of the parser.
+- [ ] UI as Tabby: save to Downloads / pick files to send, progress line, cancel with Ctrl+C.
+- [ ] Real-key flow over SSH with lrzsz in the test container.
 
 ### Task 7: AI chat
 
