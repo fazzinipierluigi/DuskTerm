@@ -1,5 +1,7 @@
 //! The default "dusk" palette.
 
+use crate::schemes::Scheme;
+
 /// Colors as `0xRRGGBB`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Theme {
@@ -36,6 +38,36 @@ impl Theme {
                 0xD5_D8_F0, 0x7F_84_B3, 0xFF_9A_AC, 0xB0_F2_B9, 0xFF_DD_8F, 0xA8_C4_FF, 0xDB_C2_FF,
                 0x9B_EE_F2, 0xFF_FF_FF,
             ],
+        }
+    }
+
+    /// Applies a terminal color scheme, deriving UI colors from it.
+    #[must_use]
+    pub fn with_scheme(&self, scheme: &Scheme) -> Self {
+        if scheme.name == "Dusk" {
+            return Self::dusk();
+        }
+        let dark = luminance(scheme.background) < 0.5;
+        let toward = if dark { 0xFF_FF_FF } else { 0x00_00_00 };
+        let highlight = mix(scheme.background, scheme.ansi[4], 0.45);
+        let highlight_text =
+            if contrast_ratio(0xFF_FF_FF, highlight) >= contrast_ratio(0, highlight) {
+                0xFF_FF_FF
+            } else {
+                0
+            };
+        Self {
+            background: scheme.background,
+            panel: mix(scheme.background, toward, 0.07),
+            foreground: scheme.foreground,
+            muted: mix(scheme.foreground, scheme.background, 0.3),
+            accent: self.accent,
+            violet: self.violet,
+            cursor: scheme.cursor,
+            cursor_text: scheme.background,
+            selection_bg: highlight,
+            selection_fg: highlight_text,
+            ansi: scheme.ansi,
         }
     }
 
@@ -76,6 +108,23 @@ fn luminance(color: u32) -> f32 {
         }
     };
     0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "channels stay in 0..=255"
+)]
+fn mix(from: u32, to: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (a, b) = (
+            ((from >> shift) & 0xff) as f32,
+            ((to >> shift) & 0xff) as f32,
+        );
+        ((a + (b - a) * amount).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
 }
 
 /// WCAG contrast ratio between two colors.

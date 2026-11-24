@@ -1,0 +1,152 @@
+//! Local shell profiles.
+
+use dt_config::{Config, ProfileConfig};
+use std::collections::HashSet;
+
+const NOT_INTERACTIVE: [&str; 6] = [
+    "nologin",
+    "false",
+    "git-shell",
+    "rbash",
+    "systemd-home-fallback-shell",
+    "sync",
+];
+
+/// A profile ready to be started.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: Option<String>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub group: Option<String>,
+    /// Detected automatically rather than defined by the user.
+    pub builtin: bool,
+}
+
+/// System facts used for detection, injectable for tests.
+pub struct ShellProbe {
+    pub etc_shells: String,
+    pub default_shell: Option<String>,
+    /// Further candidate paths, such as shells found on `PATH` or on Windows.
+    pub extra: Vec<String>,
+    pub exists: Box<dyn Fn(&str) -> bool>,
+}
+
+fn shell_name(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name.strip_suffix(".exe").unwrap_or(name).to_owned()
+}
+
+/// Lists usable shells, the default one first and each name once.
+#[must_use]
+pub fn detect_shells(probe: &ShellProbe) -> Vec<Profile> {
+    let listed = probe
+        .etc_shells
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let candidates = probe
+        .default_shell
+        .iter()
+        .map(String::as_str)
+        .chain(listed)
+        .chain(probe.extra.iter().map(String::as_str));
+    let mut seen = HashSet::new();
+    let mut shells = Vec::new();
+    for path in candidates {
+        let name = shell_name(path);
+        if NOT_INTERACTIVE.contains(&name.as_str())
+            || !(probe.exists)(path)
+            || !seen.insert(name.clone())
+        {
+            continue;
+        }
+        shells.push(Profile {
+            id: format!("local:{name}"),
+            name,
+            command: path.to_owned(),
+            builtin: true,
+            ..Profile::default()
+        });
+    }
+    shells
+}
+
+fn from_config(profile: &ProfileConfig) -> Profile {
+    Profile {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        command: profile.command.clone(),
+        args: profile.args.clone(),
+        env: profile
+            .env
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+        cwd: profile.cwd.clone(),
+        color: profile.color.clone(),
+        icon: profile.icon.clone(),
+        group: profile.group.clone(),
+        builtin: false,
+    }
+}
+
+/// Merges detected shells with user profiles. A user profile replaces a detected one with the same id.
+#[must_use]
+pub fn all_profiles(config: &Config, detected: Vec<Profile>) -> Vec<Profile> {
+    let user_ids: HashSet<&str> = config
+        .profiles
+        .iter()
+        .map(|profile| profile.id.as_str())
+        .collect();
+    let mut profiles: Vec<Profile> = config.profiles.iter().map(from_config).collect();
+    profiles.extend(
+        detected
+            .into_iter()
+            .filter(|profile| !user_ids.contains(profile.id.as_str())),
+    );
+    profiles
+}
+
+/// Reads the real system.
+#[must_use]
+pub fn system_probe() -> ShellProbe {
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let mut extra = Vec::new();
+    for name in ["bash", "zsh", "fish", "nu", "pwsh", "powershell", "cmd"] {
+        let executable = if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_owned()
+        };
+        if let Some(found) = std::env::split_paths(&path_var)
+            .map(|dir| dir.join(&executable))
+            .find(|file| file.is_file())
+        {
+            extra.push(found.display().to_string());
+        }
+    }
+    if cfg!(windows) {
+        for candidate in [
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\cygwin64\bin\bash.exe",
+            r"C:\cygwin\bin\bash.exe",
+            r"C:\msys64\usr\bin\bash.exe",
+        ] {
+            extra.push(candidate.to_owned());
+        }
+    }
+    ShellProbe {
+        etc_shells: std::fs::read_to_string("/etc/shells").unwrap_or_default(),
+        default_shell: std::env::var(if cfg!(windows) { "COMSPEC" } else { "SHELL" })
+            .ok()
+            .filter(|shell| !shell.is_empty()),
+        extra,
+        exists: Box::new(|path| std::path::Path::new(path).is_file()),
+    }
+}

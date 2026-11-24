@@ -1411,6 +1411,7 @@ dependencies = [
 name = "dt-core"
 version = "0.0.0"
 dependencies = [
+ "dt-config",
  "tracing",
 ]
 

@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dt-config = { path = "../dt-config" }
 tracing.workspace = true
 
 [lints]

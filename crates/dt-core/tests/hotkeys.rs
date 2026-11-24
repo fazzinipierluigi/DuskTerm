@@ -1,5 +1,5 @@
 //! Hotkey parsing and matching.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use dt_core::commands::{action, actions};
 use dt_core::hotkeys::{Chord, HotkeyMap, HotkeyMatcher, HotkeyResult, parse_sequence};

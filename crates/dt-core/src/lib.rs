@@ -7,4 +7,7 @@ pub mod hotkeys;
 pub mod input;
 pub mod mouse;
 pub mod paste;
+pub mod profiles;
+pub mod schemes;
+mod schemes_data;
 pub mod theme;
