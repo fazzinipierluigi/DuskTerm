@@ -7,7 +7,7 @@
 )]
 
 use dt_mod_sftp::{SftpClient, SftpError};
-use dt_mod_ssh::{KnownHosts, SshAuth, SshConfig, SshError, SshTarget};
+use dt_mod_ssh::{KnownHosts, SshAuth, SshConfig, SshError, SshSession, SshTarget};
 use russh::keys::PrivateKey;
 use russh::keys::ssh_key::{Algorithm, HashAlg};
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
@@ -30,12 +30,14 @@ type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 struct Server {
     files: Files,
     channels: Arc<Mutex<HashMap<ChannelId, Channel<Msg>>>>,
+    logins: Arc<AtomicUsize>,
 }
 
 impl russh::server::Handler for Server {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, _: &str, password: &str) -> Result<Auth, Self::Error> {
+        self.logins.fetch_add(1, Ordering::Relaxed);
         Ok(if password == "pw" {
             Auth::Accept
         } else {
@@ -51,6 +53,31 @@ impl russh::server::Handler for Server {
     ) -> Result<(), Self::Error> {
         self.channels.lock().unwrap().insert(channel.id(), channel);
         reply.accept().await;
+        Ok(())
+    }
+
+    async fn pty_request(
+        &mut self,
+        channel: ChannelId,
+        _: &str,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: &[(russh::Pty, u32)],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(channel)?;
+        Ok(())
+    }
+
+    async fn shell_request(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(channel)?;
+        session.data(channel, b"$ ".to_vec())?;
         Ok(())
     }
 
@@ -251,6 +278,7 @@ struct TestServer {
     port: u16,
     fingerprint: String,
     files: Files,
+    logins: Arc<AtomicUsize>,
 }
 
 fn server() -> TestServer {
@@ -264,6 +292,8 @@ fn server() -> TestServer {
         b"hello sftp".to_vec(),
     )])));
     let shared = files.clone();
+    let logins = Arc::new(AtomicUsize::new(0));
+    let counted = logins.clone();
     let (port_tx, port_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -286,6 +316,7 @@ fn server() -> TestServer {
                 let handler = Server {
                     files: shared.clone(),
                     channels: Arc::default(),
+                    logins: counted.clone(),
                 };
                 let config = config.clone();
                 tokio::spawn(async move {
@@ -300,6 +331,7 @@ fn server() -> TestServer {
         port: port_rx.recv().unwrap(),
         fingerprint,
         files,
+        logins,
     }
 }
 
@@ -463,4 +495,33 @@ fn upload_never_replaces_a_remote_file() {
     let files = server.files.lock().unwrap();
     assert_eq!(files.get("/files/hello.txt").unwrap(), b"hello sftp");
     assert_eq!(files.len(), 1, "temporary upload left behind");
+}
+
+struct Quiet;
+
+impl dt_pty::PtySink for Quiet {
+    fn output(&self, _: &[u8]) {}
+    fn exited(&self, _: Option<i32>) {}
+}
+
+/// As Tabby, the SFTP panel uses the tab's connection: no second login.
+#[test]
+fn sftp_opens_on_the_shell_connection() {
+    let server = server();
+    let mut known = KnownHosts::in_memory();
+    known
+        .trust("127.0.0.1", server.port, &server.fingerprint)
+        .unwrap();
+    let session = SshSession::connect(config(server.port), &known, Quiet).unwrap();
+    let stream = session.open_subsystem("sftp").unwrap();
+    let client = SftpClient::over(stream).unwrap();
+    let names: Vec<String> = client
+        .list("/files")
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert!(names.contains(&"hello.txt".to_owned()), "{names:?}");
+    assert_eq!(server.logins.load(Ordering::Relaxed), 1);
+    drop(session);
 }

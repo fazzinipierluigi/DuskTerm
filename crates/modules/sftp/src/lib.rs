@@ -1,7 +1,7 @@
 //! `DuskTerm` sftp module: file transfer over an authenticated SSH connection.
 
 use dt_core::files::safe_file_name;
-use dt_mod_ssh::{KnownHosts, SshConfig, SshConnection, SshError, open_subsystem};
+use dt_mod_ssh::{KnownHosts, SshConfig, SshConnection, SshError, SshStream, open_subsystem};
 use russh_sftp::client::SftpSession;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -48,7 +48,8 @@ pub struct RemoteEntry {
 pub struct SftpClient {
     runtime: tokio::runtime::Runtime,
     session: SftpSession,
-    _connection: SshConnection,
+    /// Its own connection, or `None` when it runs on a shell session's connection.
+    _connection: Option<SshConnection>,
 }
 
 fn join_remote(dir: &str, name: &str) -> String {
@@ -88,7 +89,24 @@ impl SftpClient {
         Ok(Self {
             runtime,
             session,
-            _connection: connection,
+            _connection: Some(connection),
+        })
+    }
+
+    /// Runs over a subsystem stream of an open shell session, as Tabby's SFTP panel.
+    ///
+    /// # Errors
+    /// Returns an error if the SFTP handshake fails.
+    pub fn over(stream: SshStream) -> Result<Self, SftpError> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let session =
+            runtime.block_on(async { SftpSession::new(stream).await.map_err(protocol) })?;
+        Ok(Self {
+            runtime,
+            session,
+            _connection: None,
         })
     }
 

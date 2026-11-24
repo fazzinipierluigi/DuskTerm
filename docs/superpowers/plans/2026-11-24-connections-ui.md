@@ -1,0 +1,53 @@
+# Connections UI Plan
+
+**Goal:** Wire the tested connection cores into the app as Tabby has them: the SFTP panel of SSH tabs with transfers, Telnet and serial profiles, ZMODEM, and the AI chat with real providers. Close with an optimization round.
+
+**Architecture:** SFTP opens a channel on the tab's existing SSH connection, as Tabby does, so no second login is needed. The panel is an overlay over the bottom 80% of the SSH tab. Transfers report progress to a tab-bar button that appears only while transfers run. Telnet and serial become pane backends like SSH. AI providers use one small HTTP/TLS client (`ureq` with `rustls` on `ring`, approved by the owner).
+
+**Spec:** owner decisions of 2026-11-24 in `docs/AUTONOMOUS-DECISIONS.md` and `docs/BACKLOG.md`. Tabby behavior: `tabby-ssh/src/components/sftpPanel.component.*`, `sftpContextMenu.ts`, `session/sftp.ts`, `tabby-terminal/src/middleware/oscProcessing.ts`.
+
+## Global Constraints
+
+- Same rules as before: no secrets in config or logs, every new module disabled costs nothing, binary ≤ 35 MB.
+- Every task ends with UI or SSH flows driven by real keys in the test container.
+
+## Tasks
+
+### Task 1: SFTP on the existing SSH connection
+
+- [ ] Open an SFTP channel on a connected `SshSession`.
+- [ ] Entries gain modification time, mode and symlink flag. Add create directory, delete (file and directory) and recursive download and upload.
+- [ ] Transfers report progress and can be cancelled.
+
+### Task 2: SFTP panel
+
+- [ ] "SFTP" button on SSH tabs and the `open-sftp` hotkey.
+- [ ] Overlay over the bottom 80% of the tab: breadcrumb with editable path, Refresh, Filter, Create directory, Upload files, Upload folder, close.
+- [ ] Rows: icon, name, size, date, mode. Directories first. Click opens a directory or downloads a file. "Go up" row.
+- [ ] Context menu: Create directory, Download directory, Download, Delete with confirmation.
+- [ ] Opens at the shell's directory when reported (OSC 1337 `CurrentDir`, OSC 7).
+
+### Task 3: Transfers button
+
+- [ ] Tab-bar button shown while transfers run, with progress and cancel.
+
+### Task 4: Telnet profiles
+
+- [ ] Open, restore and reconnect Telnet profiles. Login scripts run on Telnet too.
+
+### Task 5: Serial profiles
+
+- [ ] Open serial profiles with their settings. Login scripts run on serial too.
+
+### Task 6: ZMODEM
+
+- [ ] Detect ZMODEM transfers in the terminal and ask where to save or what to send.
+
+### Task 7: AI chat
+
+- [ ] HTTP/TLS client and the first providers.
+- [ ] Chat panel wired to the existing agent, policy, redaction and audit.
+
+### Task 8: Verification and optimization round
+
+- [ ] fmt, clippy, tests, deny, flows, benchmarks, binary size, docs.

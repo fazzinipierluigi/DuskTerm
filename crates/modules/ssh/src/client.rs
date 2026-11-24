@@ -70,6 +70,9 @@ enum Command {
     Resize(u16, u16),
 }
 
+/// A request for a subsystem channel, such as `sftp`, on the open connection.
+type SubsystemRequest = (String, oneshot::Sender<Result<SshStream, SshError>>);
+
 struct Client {
     expected: Option<String>,
     rejection: Arc<Mutex<Option<SshError>>>,
@@ -113,6 +116,7 @@ impl client::Handler for Client {
 /// A running remote shell. Dropping it closes the connection.
 pub struct SshSession {
     commands: UnboundedSender<Command>,
+    subsystems: UnboundedSender<SubsystemRequest>,
     /// Dropping this stops the connection, even during a stalled write.
     _closed: oneshot::Sender<()>,
 }
@@ -206,6 +210,7 @@ async fn pump(
     channel: russh::Channel<client::Msg>,
     sink: &dyn PtySink,
     mut commands: UnboundedReceiver<Command>,
+    mut subsystems: UnboundedReceiver<SubsystemRequest>,
     mut closed: oneshot::Receiver<()>,
 ) {
     let (mut reader, writer) = channel.split();
@@ -234,6 +239,9 @@ async fn pump(
         tokio::select! {
             _ = &mut closed => break,
             _ = &mut writing => break,
+            Some((name, reply)) = subsystems.recv() => {
+                let _ = reply.send(open_channel_subsystem(&handle, &name).await);
+            }
             message = reader.wait() => match message {
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => sink.output(&data),
                 Some(ChannelMsg::ExitStatus { exit_status }) => code = i32::try_from(exit_status).ok(),
@@ -246,6 +254,20 @@ async fn pump(
     let goodbye = handle.disconnect(Disconnect::ByApplication, "", "en");
     let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, goodbye).await;
     sink.exited(code);
+}
+
+/// Opens `name` on a new channel of an authenticated connection.
+async fn open_channel_subsystem(
+    handle: &Handle<Client>,
+    name: &str,
+) -> Result<SshStream, SshError> {
+    let connect = |error: russh::Error| SshError::Connect(error.to_string());
+    let channel = handle.channel_open_session().await.map_err(connect)?;
+    channel
+        .request_subsystem(true, name)
+        .await
+        .map_err(connect)?;
+    Ok(channel.into_stream())
 }
 
 /// Keeps an authenticated connection open.
@@ -350,6 +372,7 @@ impl SshSession {
             .fingerprint(&config.target.host, config.target.port)
             .map(str::to_owned);
         let (commands, receiver) = unbounded_channel();
+        let (subsystems, requests) = unbounded_channel();
         let (ready, started) = std::sync::mpsc::channel();
         let (closed, closed_rx) = oneshot::channel();
         std::thread::Builder::new()
@@ -384,7 +407,7 @@ impl SshSession {
                     match opened {
                         Ok(Ok((handle, channel))) => {
                             if ready.send(Ok(())).is_ok() {
-                                pump(handle, channel, &sink, receiver, closed_rx).await;
+                                pump(handle, channel, &sink, receiver, requests, closed_rx).await;
                             }
                         }
                         Ok(Err(error)) => {
@@ -402,6 +425,7 @@ impl SshSession {
             .map_err(|_| SshError::Connect("the connection thread stopped".to_owned()))??;
         Ok(Self {
             commands,
+            subsystems,
             _closed: closed,
         })
     }
@@ -414,5 +438,19 @@ impl SshSession {
     /// Resizes the remote terminal.
     pub fn resize(&self, cols: u16, rows: u16) {
         let _ = self.commands.send(Command::Resize(cols, rows));
+    }
+
+    /// Opens a subsystem such as `sftp` on this session's connection, without a new login,
+    /// as Tabby's SFTP panel does. Blocks, so call it off the UI thread.
+    ///
+    /// # Errors
+    /// Returns an error if the connection is closed or the server refuses the subsystem.
+    pub fn open_subsystem(&self, name: &str) -> Result<SshStream, SshError> {
+        let closed = || SshError::Connect("the connection is closed".to_owned());
+        let (reply, answer) = oneshot::channel();
+        self.subsystems
+            .send((name.to_owned(), reply))
+            .map_err(|_| closed())?;
+        answer.blocking_recv().map_err(|_| closed())?
     }
 }

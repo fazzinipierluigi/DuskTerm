@@ -1796,6 +1796,7 @@ version = "0.0.0"
 dependencies = [
  "dt-core",
  "dt-mod-ssh",
+ "dt-pty",
  "rand 0.10.4",
  "russh",
  "russh-sftp",
