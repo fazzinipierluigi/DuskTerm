@@ -52,6 +52,12 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 - **Session saves:** overlapping saves share one temporary path.
 - **Processes that ignore hangup:** they outlive their tab and keep one reader thread until they exit.
 
+## Phase 3 open issues
+
+- **Module memory:** the Modules page shows a static estimate, not measured memory per module.
+- **Registry edge cases, not reachable with the shipped module:** a dependency stays active if its dependent fails, a command can activate a module without a declared event, a hot-enabled `OnStartup` module waits for the next start, and `Drop` passes the wrong settings to `deactivate`.
+- **Open picker:** a module picker stays usable if the module is disabled through a config reload.
+
 ## Tabby vault format
 
 Verified from `tabby-core/src/services/vault.service.ts` at commit `467ce8e`:
