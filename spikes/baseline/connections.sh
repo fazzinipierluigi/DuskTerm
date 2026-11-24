@@ -16,6 +16,7 @@ telnet_server 2323 /tmp/tel.log & SRV=$!; sleep 0.5
 duskterm >/tmp/app.log 2>&1 & APP=$!; window
 key ctrl+shift+e; xdotool type --delay 15 'router'; sleep 0.3; key Return; sleep 1.5
 check telnet_connects "$(grep -c '^connect' /tmp/tel.log)" 1
+check telnet_tab_named_after_profile "$(xdotool getwindowname "$W")" "router box"
 grep -q '^data:dusk\\n$' /tmp/tel.log; check telnet_runs_login_scripts "$?" 0
 xdotool type --delay 15 'zq'; sleep 0.5
 grep -q '^data:z' /tmp/tel.log; check telnet_input_reaches_server "$?" 0

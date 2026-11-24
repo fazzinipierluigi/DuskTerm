@@ -106,6 +106,8 @@ pub struct PaneOptions {
     pub waiting: Option<String>,
     /// A closed session offers to reconnect on any key, as Tabby's SSH tabs.
     pub reconnectable: bool,
+    /// Title until the program sets one: a connection's profile name, as Tabby.
+    pub title: Option<String>,
 }
 
 /// What a pane reports to its container.
@@ -412,7 +414,7 @@ impl TerminalPane {
             blink_task: None,
             wake_watchdog: None,
             shaper: Rc::new(RefCell::new(GridShaper::new())),
-            title: "DuskTerm".to_owned(),
+            title: options.title.unwrap_or_else(|| "DuskTerm".to_owned()),
             cwd: start_cwd.map(|dir| dir.display().to_string()),
             profile_id: options.profile_id,
             settings,

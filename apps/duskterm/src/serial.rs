@@ -36,6 +36,7 @@ pub(crate) fn options(profile: &Profile) -> Option<PaneOptions> {
     Some(PaneOptions {
         connector: Some(connector(serial)),
         profile_id: Some(profile.id.clone()),
+        title: Some(profile.name.clone()),
         reconnectable: true,
         ..PaneOptions::default()
     })

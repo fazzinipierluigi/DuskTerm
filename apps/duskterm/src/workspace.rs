@@ -803,6 +803,7 @@ impl Workspace {
             {
                 let options = PaneOptions {
                     waiting: Some(format!("Reconnecting to {}@{}...", ssh.user, ssh.host)),
+                    title: Some(profile.name.clone()),
                     profile_id: Some(profile.id.clone()),
                     reconnectable: true,
                     ..PaneOptions::default()

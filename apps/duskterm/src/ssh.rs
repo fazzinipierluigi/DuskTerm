@@ -570,6 +570,7 @@ impl Workspace {
             let options = PaneOptions {
                 connector: Some(connector),
                 profile_id: Some(profile.id.clone()),
+                title: Some(profile.name.clone()),
                 reconnectable: true,
                 ..PaneOptions::default()
             };
