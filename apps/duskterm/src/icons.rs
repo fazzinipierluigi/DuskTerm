@@ -19,9 +19,18 @@ pub const PROFILES: &str = "icons/server.svg";
 pub const RUN: &str = "icons/player-play.svg";
 pub const DELETE: &str = "icons/trash.svg";
 pub const DUPLICATE: &str = "icons/duplicate.svg";
+pub const HISTORY: &str = "icons/history.svg";
+pub const ERASER: &str = "icons/eraser.svg";
+pub const NETWORK: &str = "icons/network.svg";
+pub const APP_WINDOW: &str = "icons/app-window.svg";
+pub const ARROW_RIGHT: &str = "icons/arrow-right.svg";
+pub const DESKTOP: &str = "icons/device-desktop.svg";
+pub const CPU: &str = "icons/cpu.svg";
+pub const TERMINAL: &str = "icons/terminal-2.svg";
+pub const PENCIL: &str = "icons/pencil.svg";
 
 /// Tabler icons (MIT), see `assets/icons/LICENSE`.
-const ICONS: [(&str, &str); 15] = [
+const ICONS: [(&str, &str); 24] = [
     (MINIMIZE, include_str!("../assets/icons/minus.svg")),
     (MAXIMIZE, include_str!("../assets/icons/square.svg")),
     (RESTORE, include_str!("../assets/icons/copy.svg")),
@@ -40,7 +49,38 @@ const ICONS: [(&str, &str); 15] = [
     (RUN, include_str!("../assets/icons/player-play.svg")),
     (DELETE, include_str!("../assets/icons/trash.svg")),
     (DUPLICATE, include_str!("../assets/icons/copy.svg")),
+    (HISTORY, include_str!("../assets/icons/history.svg")),
+    (ERASER, include_str!("../assets/icons/eraser.svg")),
+    (NETWORK, include_str!("../assets/icons/network.svg")),
+    (APP_WINDOW, include_str!("../assets/icons/app-window.svg")),
+    (ARROW_RIGHT, include_str!("../assets/icons/arrow-right.svg")),
+    (DESKTOP, include_str!("../assets/icons/device-desktop.svg")),
+    (CPU, include_str!("../assets/icons/cpu.svg")),
+    (TERMINAL, include_str!("../assets/icons/terminal-2.svg")),
+    (PENCIL, include_str!("../assets/icons/pencil.svg")),
 ];
+
+/// The Tabler icon for one of Tabby's Font Awesome names (`fas fa-history`); a terminal otherwise.
+#[must_use]
+pub fn for_font_awesome(name: Option<&str>) -> &'static str {
+    let name = name.unwrap_or_default();
+    let key = name
+        .rsplit(' ')
+        .next()
+        .unwrap_or(name)
+        .trim_start_matches("fa-");
+    match key {
+        "history" => HISTORY,
+        "eraser" => ERASER,
+        "network-wired" | "globe" | "server" => NETWORK,
+        "window-restore" | "window-maximize" => APP_WINDOW,
+        "arrow-right" => ARROW_RIGHT,
+        "desktop" => DESKTOP,
+        "microchip" => CPU,
+        "folder" | "folder-open" => FOLDER,
+        _ => TERMINAL,
+    }
+}
 
 /// Serves the embedded icons to GPUI.
 pub struct Icons;
@@ -69,8 +109,30 @@ mod tests {
     #[test]
     fn every_icon_loads_as_svg() {
         for name in [
-            MINIMIZE, MAXIMIZE, RESTORE, CLOSE, PLUS, SETTINGS, FOLDER, FILE, LINK, LEVEL_UP,
-            TRANSFERS, PROFILES, RUN, DELETE, DUPLICATE,
+            MINIMIZE,
+            MAXIMIZE,
+            RESTORE,
+            CLOSE,
+            PLUS,
+            SETTINGS,
+            FOLDER,
+            FILE,
+            LINK,
+            LEVEL_UP,
+            TRANSFERS,
+            PROFILES,
+            RUN,
+            DELETE,
+            DUPLICATE,
+            HISTORY,
+            ERASER,
+            NETWORK,
+            APP_WINDOW,
+            ARROW_RIGHT,
+            DESKTOP,
+            CPU,
+            TERMINAL,
+            PENCIL,
         ] {
             let bytes = Icons.load(name).ok().flatten().unwrap_or_default();
             let text = std::str::from_utf8(&bytes).unwrap_or_default();

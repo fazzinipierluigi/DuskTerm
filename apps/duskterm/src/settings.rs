@@ -96,6 +96,15 @@ impl Settings {
         cx.notify();
     }
 
+    /// Shows one section, as Tabby opens settings at a given tab.
+    pub(crate) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if let Some(index) = SECTIONS.iter().position(|candidate| *candidate == section) {
+            self.section = index;
+            self.row = 0;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }

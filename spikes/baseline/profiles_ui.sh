@@ -3,7 +3,7 @@
 # Needs the duskterm-smoke image, the ssh test server, and --cap-add=IPC_LOCK.
 T=/tmp
 export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=$T/run
-export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=$T/dt-prof DUSKTERM_NO_SHELL_INTEGRATION=1
+export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=$T/dt-prof DUSKTERM_NO_SHELL_INTEGRATION=1 DUSKTERM_TEST_DUMP=$T/dump.txt
 mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1
 echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/o.xml; openbox --config-file /tmp/o.xml >/dev/null 2>&1 & sleep 1
@@ -42,6 +42,16 @@ type_text 'pw'; key Return; sleep 1.2
 check created_profile_connects "$(grep -c '^auth' $T/ssh.log)" 1
 check tab_named_after_profile "$(xdotool getwindowname "$W")" "lab server"
 grep -rqs 'pw' "$CONFIG"; check password_not_in_config "$?" 1
+
+# --- selector: recent first, quick connect, manage profiles ---
+key ctrl+shift+e; sleep 0.3
+check recent_profile_listed_first "$(head -1 $T/dump.txt)" "Recent|lab server"
+type_text 'dusk@127.0.0.1:2222'; key Return; sleep 0.8
+type_text 'pw'; key Return; sleep 1.2
+check quick_connect_opens_ssh "$(grep -c '^auth' $T/ssh.log)" 2
+key ctrl+shift+e; type_text 'manage'; key Return; sleep 0.5
+check manage_profiles_opens_settings "$(xdotool getwindowname "$W")" Settings
+key Escape
 
 # --- edit, delete with confirmation ---
 profiles_page; key Down; key Return

@@ -88,8 +88,8 @@ pub struct Workspace {
     pub(crate) tabs: TabSet<Tab>,
     closed: ClosedTabs<TabState>,
     hotkeys: HotkeyMatcher,
-    config: Config,
-    store: Option<ConfigStore>,
+    pub(crate) config: Config,
+    pub(crate) store: Option<ConfigStore>,
     status: Option<String>,
     settings: Option<(Entity<Settings>, Subscription)>,
     /// Settings open as a tab, as Tabby. This is whether that tab is the selected one.
@@ -101,6 +101,8 @@ pub struct Workspace {
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
     pub(crate) overlay: Option<(Entity<Palette>, Subscription)>,
+    /// Tabby's selector modal, for profiles.
+    pub(crate) selector: Option<(Entity<crate::selector::Selector>, Subscription)>,
     /// `None` when a one-off command runs, so it never replaces the saved session.
     session_path: Option<PathBuf>,
     /// Held for the process lifetime. Only its owner restores and saves the session.
@@ -246,6 +248,7 @@ impl Workspace {
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
             overlay: None,
+            selector: None,
             session_path,
             _session_lock: session_lock,
             save_task: None,
@@ -502,6 +505,20 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Opens settings at Profiles & connections, as Tabby's Manage profiles.
+    pub(crate) fn open_settings_at_profiles(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(window, cx);
+        if let Some((settings, _)) = &self.settings {
+            settings.update(cx, |settings, cx| {
+                settings.show_section(crate::settings_model::Section::Profiles, cx);
+            });
+        }
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1207,20 +1224,7 @@ impl Workspace {
         profiles
     }
 
-    fn open_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let items = self
-            .profiles()
-            .into_iter()
-            .map(|profile| PaletteItem {
-                id: profile.id,
-                title: profile.name,
-                detail: Some(profile.command),
-            })
-            .collect();
-        self.open_overlay(PaletteKind::Profiles, items, String::new(), window, cx);
-    }
-
-    fn open_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(profile) = self.profiles().into_iter().find(|profile| profile.id == id) else {
             return;
         };
@@ -1279,7 +1283,6 @@ impl Workspace {
                     self.send_text(text, cx);
                 }
             }
-            (PaletteEvent::Chosen(id), PaletteKind::Profiles) => self.open_profile(id, window, cx),
             (PaletteEvent::Chosen(id), PaletteKind::Schemes) => {
                 let mut config = self.config.clone();
                 config.appearance.color_scheme.clone_from(id);
@@ -1344,7 +1347,10 @@ impl Workspace {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay.is_some() || (self.settings.is_some() && self.settings_selected) {
+        if self.overlay.is_some()
+            || self.selector.is_some()
+            || (self.settings.is_some() && self.settings_selected)
+        {
             return;
         }
         let Some(pane) = self.active_pane() else {
@@ -1604,6 +1610,7 @@ impl Render for Workspace {
             }
         };
         let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
+        let selector = self.selector_view();
         let root = div()
             .relative()
             .size_full()
@@ -1629,6 +1636,7 @@ impl Render for Workspace {
         let welcome = self.welcome.then(|| self.render_welcome(cx));
         root.children(welcome)
             .children(overlay)
+            .children(selector)
             .children(crate::chrome::resize_handles(window))
     }
 }

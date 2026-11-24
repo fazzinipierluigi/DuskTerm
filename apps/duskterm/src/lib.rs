@@ -23,7 +23,9 @@ mod palette;
 pub mod pane;
 mod probe;
 mod profile_editor;
+mod profile_launcher;
 mod secret_env;
+mod selector;
 #[cfg(feature = "serial")]
 mod serial;
 mod settings;
