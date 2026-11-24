@@ -118,6 +118,12 @@ pub enum PaneEvent {
     CloseRequested,
     /// The user pressed a key in a closed reconnectable session.
     ReconnectRequested,
+    /// A sudo prompt appeared. The workspace looks up the saved password.
+    #[cfg(feature = "auto-sudo")]
+    SudoPrompt {
+        target: dt_mod_ssh::SshTarget,
+        generation: u64,
+    },
 }
 
 impl EventEmitter<PaneEvent> for TerminalPane {}
@@ -420,7 +426,8 @@ impl TerminalPane {
         self.bridge.output(format!("\r\n{line}\r\n").as_bytes());
     }
 
-    /// Offers saved passwords at sudo prompts of this pane's SSH session.
+    /// Offers saved passwords at sudo prompts of this pane's SSH session. The workspace looks
+    /// them up, so a locked vault can ask for its passphrase.
     #[cfg(feature = "auto-sudo")]
     pub(crate) fn watch_sudo(&mut self, watch: crate::sudo::SudoWatch, cx: &mut Context<Self>) {
         let crate::sudo::SudoWatch {
@@ -436,38 +443,31 @@ impl TerminalPane {
                 } else {
                     prompt.user
                 };
-                let url = crate::ssh::credential_url(&dt_mod_ssh::SshTarget {
-                    user: user.clone(),
-                    ..target.clone()
-                });
-                let Ok(read) = this.update(cx, |_, cx| cx.read_credentials(&url)) else {
-                    break;
+                let request = PaneEvent::SudoPrompt {
+                    target: dt_mod_ssh::SshTarget {
+                        user,
+                        ..target.clone()
+                    },
+                    generation: prompt.generation,
                 };
-                let Some(password) = read
-                    .await
-                    .ok()
-                    .flatten()
-                    .filter(|(saved_user, _)| *saved_user == user)
-                    .and_then(|(_, secret)| String::from_utf8(secret).ok())
-                    .map(zeroize::Zeroizing::new)
-                else {
-                    continue;
-                };
-                let shown = this.update(cx, |pane, _| {
-                    let hint = pane
-                        .sudo
-                        .as_mut()
-                        .and_then(|sudo| sudo.offer(password, prompt.generation));
-                    if let Some(hint) = hint {
-                        pane.bridge.output(&hint);
-                    }
-                });
-                if shown.is_err() {
+                if this.update(cx, |_, cx| cx.emit(request)).is_err() {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    /// Shows the paste hint if the prompt is still current.
+    #[cfg(feature = "auto-sudo")]
+    pub(crate) fn offer_sudo(&mut self, password: zeroize::Zeroizing<String>, generation: u64) {
+        let hint = self
+            .sudo
+            .as_mut()
+            .and_then(|sudo| sudo.offer(password, generation));
+        if let Some(hint) = hint {
+            self.bridge.output(&hint);
+        }
     }
 
     /// Ends a session that never connected, with a reason shown in the pane.

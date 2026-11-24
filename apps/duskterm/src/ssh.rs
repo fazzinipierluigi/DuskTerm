@@ -2,6 +2,7 @@
 
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::pane::{CancelCheck, Connector, PaneOptions, TerminalPane};
+use crate::vault::ssh_password_key;
 use crate::workspace::Workspace;
 use dt_config::config_dir;
 use dt_core::profiles::Profile;
@@ -44,6 +45,11 @@ enum PasswordSource {
     /// Loaded from the keychain. Deleted when the server rejects it, as Tabby does.
     Saved,
 }
+
+/// Receives a saved password, or `None` when there is none or the vault stayed locked.
+pub(crate) type PasswordDone = Box<
+    dyn FnOnce(&mut Workspace, Option<Zeroizing<String>>, &mut Window, &mut Context<Workspace>),
+>;
 
 /// Wraps the output sink of a connection, as the auto sudo password module does.
 pub(crate) type SinkWrap = Arc<dyn Fn(Arc<dyn PtySink>) -> Arc<dyn PtySink> + Send + Sync>;
@@ -331,15 +337,11 @@ impl Workspace {
         }
         // A saved password logs in without a prompt, as Tabby does.
         let ticket = self.ssh_probes.start();
-        let read = cx.read_credentials(&credential_url(&target));
-        cx.spawn_in(window, async move |this, cx| {
-            let saved = read.await.ok().flatten().and_then(|(user, secret)| {
-                (user == target.user)
-                    .then(|| String::from_utf8(secret).ok())
-                    .flatten()
-                    .map(Zeroizing::new)
-            });
-            let _ = this.update_in(cx, |this, window, cx| {
+        self.load_password(
+            target,
+            window,
+            cx,
+            Box::new(move |this, saved, window, cx| {
                 if !this.ssh_probes.is_current(ticket) {
                     return;
                 }
@@ -355,7 +357,96 @@ impl Workspace {
                         cx,
                     ),
                 }
+            }),
+        );
+    }
+
+    /// Reads a saved SSH password: from the vault when one is set up, as Tabby, else from the
+    /// system keychain. A locked vault asks for its passphrase first.
+    pub(crate) fn load_password(
+        &mut self,
+        target: SshTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: PasswordDone,
+    ) {
+        if self.vault.exists() {
+            let key = ssh_password_key(&target.user, &target.host, target.port);
+            return self.with_vault(
+                Box::new(move |this, open, window, cx| {
+                    let saved = this
+                        .vault
+                        .unlocked
+                        .as_ref()
+                        .filter(|_| open)
+                        .and_then(|vault| vault.get(&key))
+                        .map(|value| Zeroizing::new(value.to_owned()));
+                    done(this, saved, window, cx);
+                }),
+                window,
+                cx,
+            );
+        }
+        let read = cx.read_credentials(&credential_url(&target));
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = read.await.ok().flatten().and_then(|(user, secret)| {
+                (user == target.user)
+                    .then(|| String::from_utf8(secret).ok())
+                    .flatten()
+                    .map(Zeroizing::new)
             });
+            let _ = this.update_in(cx, |this, window, cx| done(this, saved, window, cx));
+        })
+        .detach();
+    }
+
+    fn save_password(
+        &mut self,
+        target: &SshTarget,
+        password: Zeroizing<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vault.exists() {
+            let key = ssh_password_key(&target.user, &target.host, target.port);
+            return self.with_vault(
+                Box::new(move |this, open, window, cx| {
+                    if open {
+                        this.vault_update(window, cx, |vault| vault.set(&key, &password));
+                    }
+                }),
+                window,
+                cx,
+            );
+        }
+        let write =
+            cx.write_credentials(&credential_url(target), &target.user, password.as_bytes());
+        cx.spawn(async move |_, _| {
+            if let Err(error) = write.await {
+                tracing::warn!(%error, "could not save the SSH password in the keychain");
+            }
+        })
+        .detach();
+    }
+
+    fn delete_password(&mut self, target: &SshTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.exists() {
+            let key = ssh_password_key(&target.user, &target.host, target.port);
+            return self.with_vault(
+                Box::new(move |this, open, window, cx| {
+                    if open {
+                        this.vault_update(window, cx, |vault| {
+                            vault.remove(&key);
+                        });
+                    }
+                }),
+                window,
+                cx,
+            );
+        }
+        let delete = cx.delete_credentials(&credential_url(target));
+        cx.spawn(async move |_, _| {
+            let _ = delete.await;
         })
         .detach();
     }
@@ -459,23 +550,15 @@ impl Workspace {
             let Some(accepted) = outcomes.next().await else {
                 return;
             };
-            let url = credential_url(&target);
             match (accepted, source) {
                 (true, PasswordSource::Typed { remember: true }) => {
-                    let write = this.update(cx, |_, cx| {
-                        cx.write_credentials(&url, &target.user, password.as_bytes())
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.save_password(&target, password, window, cx);
                     });
-                    if let Ok(write) = write
-                        && let Err(error) = write.await
-                    {
-                        tracing::warn!(%error, "could not save the SSH password in the keychain");
-                    }
                 }
                 (false, PasswordSource::Saved) => {
-                    if let Ok(delete) = this.update(cx, |_, cx| cx.delete_credentials(&url)) {
-                        let _ = delete.await;
-                    }
                     let _ = this.update_in(cx, |this, window, cx| {
+                        this.delete_password(&target, window, cx);
                         if let Some(pane) = pane.upgrade() {
                             pane.update(cx, |pane, _| {
                                 pane.show_line("The saved password was rejected. Asking again...");

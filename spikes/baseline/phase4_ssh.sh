@@ -84,6 +84,43 @@ open_profile; sleep 1
 xdotool type --delay 15 'sudo'; key Return; sleep 1
 key Return; sleep 0.8
 check disabled_module_sends_no_password "$(grep -c '^data:pw' /tmp/ssh3.log)" 0
+kill "$APP" "$SRV" 2>/dev/null; sleep 0.5
+
+# --- vault, as Tabby: secrets go to the vault once it is set up ---
+VAULT=$DUSKTERM_CONFIG_DIR/vault.bin
+vault_page() { key ctrl+comma; for _ in 1 2 3 4 5 6; do xdotool key Tab; sleep 0.05; done; sleep 0.3; }
+auths() { grep -c '^auth' /tmp/ssh4.log; }
+printf 'version = 1\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2222\nuser = "dusk"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+rm -f "$DUSKTERM_CONFIG_DIR/session.toml" "$VAULT"; secret-tool clear url "$SECRET_URL"
+test_server 2222 /tmp/ssh4.log /tmp/hostkey & SRV=$!; sleep 0.5
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+vault_page; key Return
+xdotool type --delay 15 'master'; key Return; sleep 3
+[ -s "$VAULT" ]; check vault_set_up_from_settings "$?" 0
+key Escape
+open_profile; sleep 0.5
+xdotool type --delay 15 'pw'; sleep 0.2; key Tab; key Return; sleep 1.5
+check vault_login "$(auths)" 1
+check vault_keeps_password_out_of_keychain "$(secret-tool lookup url "$SECRET_URL")" ""
+grep -qs 'pw' "$VAULT"; check vault_file_is_encrypted "$?" 1
+xdotool type --delay 15 'sudo'; key Return; sleep 1
+key Return; sleep 0.8
+grep -q '^data:pw\\n$' /tmp/ssh4.log; check vault_sudo_pastes_password "$?" 0
+sleep 1; kill "$APP"; sleep 0.8
+# A wrong passphrase leaves the vault locked and falls back to the password prompt.
+duskterm >/tmp/app.log 2>&1 & APP=$!; window; sleep 1.5
+xdotool type --delay 15 'nope'; key Return; sleep 3
+key Escape; sleep 0.5
+check wrong_passphrase_sends_nothing "$(auths)" 1
+kill "$APP"; sleep 0.8
+# The restored SSH tab asks to unlock the vault, then logs in with the saved password.
+duskterm >/tmp/app.log 2>&1 & APP=$!; window; sleep 1.5
+xdotool type --delay 15 'master'; key Return; sleep 4
+check unlocked_vault_logs_in "$(auths)" 2
+vault_page; key Down; key Return; key Return; sleep 0.5; key Escape
+[ -s "$VAULT" ]; check erase_defaults_to_keep "$?" 0
+vault_page; key Down; key Return; key Down; key Return; sleep 0.5
+[ -e "$VAULT" ]; check erase_vault "$?" 1
 kill "$APP" "$SRV" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

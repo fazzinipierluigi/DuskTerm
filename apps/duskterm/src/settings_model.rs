@@ -54,7 +54,9 @@ impl Section {
             Self::ColorScheme => Some("Press Enter to choose from all bundled schemes."),
             Self::Hotkeys => Some("Press Enter, then the new keys. Escape cancels."),
             Self::Profiles => Some("Add profiles under [[profiles]] in the config file."),
-            Self::Vault => Some("The encrypted vault arrives with the connection modules."),
+            Self::Vault => {
+                Some("Vault is an always-encrypted container for secrets such as SSH passwords.")
+            }
             Self::Modules => Some("Press Enter to turn a module on or off. No restart is needed."),
             Self::ConfigFile => Some("Press Enter to open the file. Changes apply when saved."),
             _ => None,

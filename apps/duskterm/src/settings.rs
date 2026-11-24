@@ -21,6 +21,8 @@ pub enum SettingsEvent {
     PickScheme,
     OpenConfig,
     ToggleModule(String),
+    #[cfg(feature = "vault")]
+    Vault(crate::vault::VaultAction),
 }
 
 /// One line of the Modules page.
@@ -41,6 +43,8 @@ pub struct Settings {
     pub(crate) status: Option<String>,
     path: String,
     modules: Vec<ModuleRow>,
+    #[cfg(feature = "vault")]
+    vault: Vec<crate::vault::VaultRow>,
     focus: FocusHandle,
 }
 
@@ -64,8 +68,21 @@ impl Settings {
             status,
             path,
             modules,
+            #[cfg(feature = "vault")]
+            vault: Vec::new(),
             focus: cx.focus_handle(),
         }
+    }
+
+    /// Shows the current state of the vault.
+    #[cfg(feature = "vault")]
+    pub(crate) fn set_vault_rows(
+        &mut self,
+        rows: Vec<crate::vault::VaultRow>,
+        cx: &mut Context<Self>,
+    ) {
+        self.vault = rows;
+        cx.notify();
     }
 
     pub(crate) fn focus_handle(&self) -> FocusHandle {
@@ -120,6 +137,12 @@ impl Settings {
                 .map(|module| (module.name.clone(), module.state.clone()))
                 .collect(),
             Section::ConfigFile => vec![("File".to_owned(), self.path.clone())],
+            #[cfg(feature = "vault")]
+            Section::Vault => self
+                .vault
+                .iter()
+                .map(|row| (row.label.clone(), row.value.clone()))
+                .collect(),
             section => fields(section)
                 .iter()
                 .map(|field| (field.label.to_owned(), (field.value)(&self.config)))
@@ -134,6 +157,12 @@ impl Settings {
             Section::Modules => {
                 if let Some(module) = self.modules.get(self.row) {
                     cx.emit(SettingsEvent::ToggleModule(module.id.clone()));
+                }
+            }
+            #[cfg(feature = "vault")]
+            Section::Vault => {
+                if let Some(action) = self.vault.get(self.row).and_then(|row| row.action.clone()) {
+                    cx.emit(SettingsEvent::Vault(action));
                 }
             }
             Section::Hotkeys => {

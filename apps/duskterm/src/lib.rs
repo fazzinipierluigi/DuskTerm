@@ -25,6 +25,8 @@ mod ssh;
 #[cfg(feature = "auto-sudo")]
 mod sudo;
 mod tab_bar;
+#[cfg(feature = "vault")]
+mod vault;
 mod welcome;
 pub mod workspace;
 

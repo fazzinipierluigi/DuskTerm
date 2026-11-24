@@ -25,6 +25,23 @@ pub enum PaletteKind {
     SshTrust,
     Password,
     Rename,
+    /// Vault master passphrase to unlock it.
+    VaultUnlock,
+    /// New vault master passphrase.
+    VaultNew,
+    VaultSecret,
+    VaultErase,
+}
+
+impl PaletteKind {
+    /// Typed text is hidden and returned as is.
+    const fn is_secret(self) -> bool {
+        matches!(self, Self::Password | Self::VaultUnlock | Self::VaultNew)
+    }
+
+    const fn is_text(self) -> bool {
+        self.is_secret() || matches!(self, Self::Rename)
+    }
 }
 
 /// One selectable row.
@@ -55,6 +72,9 @@ pub struct Palette {
     theme: Theme,
     /// Password prompts: save the password after a successful login, as Tabby's "Remember".
     pub(crate) remember: bool,
+    /// Vault unlock: index of the remember time.
+    #[cfg_attr(not(feature = "vault"), allow(dead_code))]
+    pub(crate) remember_index: usize,
 }
 
 impl EventEmitter<PaletteEvent> for Palette {}
@@ -78,6 +98,7 @@ impl Palette {
             focus: cx.focus_handle(),
             theme,
             remember: false,
+            remember_index: 1,
         };
         palette.refilter();
         palette
@@ -93,8 +114,8 @@ impl Palette {
     }
 
     fn confirm(&self, cx: &mut Context<Self>) {
-        if matches!(self.kind, PaletteKind::Rename | PaletteKind::Password) {
-            let text = if self.kind == PaletteKind::Password {
+        if self.kind.is_text() {
+            let text = if self.kind.is_secret() {
                 self.query.clone()
             } else {
                 self.query.trim().to_owned()
@@ -119,6 +140,11 @@ impl Palette {
             "enter" if event.is_held => {}
             "enter" => self.confirm(cx),
             "tab" if self.kind == PaletteKind::Password => self.remember = !self.remember,
+            #[cfg(feature = "vault")]
+            "tab" if self.kind == PaletteKind::VaultUnlock => {
+                self.remember_index =
+                    (self.remember_index + 1) % crate::vault::REMEMBER_MINUTES.len();
+            }
             "up" if count > 0 => self.selected = (self.selected + count - 1) % count,
             "down" if count > 0 => self.selected = (self.selected + 1) % count,
             "backspace" => {
@@ -150,6 +176,12 @@ impl Palette {
             PaletteKind::SshTrust => "Check the server key",
             PaletteKind::Password => "Password",
             PaletteKind::Rename => "Tab name, empty to reset",
+            PaletteKind::VaultUnlock => "Vault is locked. Master passphrase",
+            PaletteKind::VaultNew => {
+                "Master passphrase. You can change it later, but it's unrecoverable if forgotten"
+            }
+            PaletteKind::VaultSecret => "Vault secret",
+            PaletteKind::VaultErase => "Delete vault contents?",
         }
     }
 }
@@ -197,7 +229,7 @@ impl Render for Palette {
         }
         let shown = if self.query.is_empty() {
             self.placeholder().to_owned()
-        } else if self.kind == PaletteKind::Password {
+        } else if self.kind.is_secret() {
             "•".repeat(self.query.chars().count())
         } else {
             format!("{}▏", self.query)
@@ -246,7 +278,8 @@ impl Render for Palette {
                             .child(shown),
                     )
                     .children(
-                        (self.kind == PaletteKind::Password).then(|| self.render_remember(cx)),
+                        matches!(self.kind, PaletteKind::Password | PaletteKind::VaultUnlock)
+                            .then(|| self.render_remember(cx)),
                     )
                     .child(list),
             )
@@ -255,17 +288,39 @@ impl Render for Palette {
 
 impl Palette {
     fn render_remember(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mark = if self.remember { "[x]" } else { "[ ]" };
+        let text = if self.kind == PaletteKind::VaultUnlock {
+            self.unlock_note()
+        } else {
+            let mark = if self.remember { "[x]" } else { "[ ]" };
+            format!("{mark} Remember (Tab)")
+        };
         div()
             .id("palette-remember")
             .px_3()
             .pb_2()
             .cursor_pointer()
             .text_color(rgb(self.theme.muted))
-            .child(format!("{mark} Remember (Tab)"))
+            .child(text)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.remember = !this.remember;
+                #[cfg(feature = "vault")]
+                {
+                    this.remember_index =
+                        (this.remember_index + 1) % crate::vault::REMEMBER_MINUTES.len();
+                }
                 cx.notify();
             }))
+    }
+
+    #[cfg_attr(not(feature = "vault"), allow(clippy::unused_self))]
+    fn unlock_note(&self) -> String {
+        #[cfg(feature = "vault")]
+        let remember = crate::vault::remember_label(self.remember_index);
+        #[cfg(not(feature = "vault"))]
+        let remember = String::new();
+        format!(
+            "{remember} (Tab). The master passphrase is kept in memory only. \
+             Closing DuskTerm requires unlocking the vault again."
+        )
     }
 }

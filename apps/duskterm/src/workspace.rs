@@ -98,7 +98,7 @@ pub struct Workspace {
     font_size: f32,
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
-    overlay: Option<(Entity<Palette>, Subscription)>,
+    pub(crate) overlay: Option<(Entity<Palette>, Subscription)>,
     /// `None` when a one-off command runs, so it never replaces the saved session.
     session_path: Option<PathBuf>,
     /// Held for the process lifetime. Only its owner restores and saves the session.
@@ -113,6 +113,8 @@ pub struct Workspace {
     pub(crate) ssh_probes: crate::ssh::ProbeTracker,
     #[cfg(feature = "ssh")]
     pub(crate) ssh_queue: crate::ssh::SshQueue,
+    #[cfg(feature = "vault")]
+    pub(crate) vault: crate::vault::VaultSession,
 }
 
 fn acquire_session_lock(dir: &Path) -> Option<File> {
@@ -232,6 +234,8 @@ impl Workspace {
             ssh_probes: crate::ssh::ProbeTracker::default(),
             #[cfg(feature = "ssh")]
             ssh_queue: crate::ssh::SshQueue::default(),
+            #[cfg(feature = "vault")]
+            vault: crate::vault::VaultSession::default(),
         };
         let options = PaneOptions {
             command,
@@ -481,7 +485,20 @@ impl Workspace {
         let settings = cx.new(|cx| Settings::new(config, theme, path, rows, status, cx));
         let events = cx.subscribe_in(&settings, window, Self::on_settings_event);
         self.settings = Some((settings, events));
+        self.refresh_vault_rows(cx);
         self.after_change(window, cx);
+    }
+
+    /// Updates the Settings Vault page, if open.
+    #[cfg_attr(not(feature = "vault"), allow(clippy::unused_self))]
+    pub(crate) fn refresh_vault_rows(&self, cx: &mut Context<Self>) {
+        #[cfg(feature = "vault")]
+        if let Some((settings, _)) = &self.settings {
+            let rows = self.vault_rows();
+            settings.update(cx, |settings, cx| settings.set_vault_rows(rows, cx));
+        }
+        #[cfg(not(feature = "vault"))]
+        let _ = cx;
     }
 
     /// Selects the settings tab or a terminal tab.
@@ -512,6 +529,8 @@ impl Workspace {
             SettingsEvent::Close => self.close_settings(window, cx),
             SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
+            #[cfg(feature = "vault")]
+            SettingsEvent::Vault(action) => self.on_vault_action(action, window, cx),
             SettingsEvent::PickScheme => {
                 let items = builtin_schemes()
                     .iter()
@@ -635,6 +654,20 @@ impl Workspace {
             PaneEvent::ReconnectRequested => {
                 #[cfg(feature = "ssh")]
                 self.reconnect_ssh(pane, window, cx);
+            }
+            #[cfg(feature = "auto-sudo")]
+            PaneEvent::SudoPrompt { target, generation } => {
+                let (pane, generation) = (pane.downgrade(), *generation);
+                self.load_password(
+                    target.clone(),
+                    window,
+                    cx,
+                    Box::new(move |_, saved, _, cx| {
+                        if let (Some(password), Some(pane)) = (saved, pane.upgrade()) {
+                            pane.update(cx, |pane, _| pane.offer_sudo(password, generation));
+                        }
+                    }),
+                );
             }
         }
     }
@@ -1115,6 +1148,27 @@ impl Workspace {
             (PaletteEvent::Dismissed, PaletteKind::SshTrust | PaletteKind::Password) => {
                 #[cfg(feature = "ssh")]
                 self.cancel_ssh(window, cx);
+            }
+            #[cfg(feature = "vault")]
+            (PaletteEvent::Text(text), PaletteKind::VaultUnlock) => {
+                let remember = palette.read(cx).remember_index;
+                self.on_vault_passphrase(text, remember, window, cx);
+            }
+            #[cfg(feature = "vault")]
+            (PaletteEvent::Dismissed, PaletteKind::VaultUnlock) => {
+                self.on_vault_unlock_cancelled(window, cx);
+            }
+            #[cfg(feature = "vault")]
+            (PaletteEvent::Text(text), PaletteKind::VaultNew) => {
+                self.on_vault_new_passphrase(text, window, cx);
+            }
+            #[cfg(feature = "vault")]
+            (PaletteEvent::Chosen(id), PaletteKind::VaultErase) => {
+                self.on_vault_erase(id, window, cx);
+            }
+            #[cfg(feature = "vault")]
+            (PaletteEvent::Chosen(id), PaletteKind::VaultSecret) => {
+                self.on_vault_secret(id, window, cx);
             }
             (PaletteEvent::Text(text), PaletteKind::Rename) => {
                 if let Some(tab) = self.tabs.active_mut() {

@@ -149,3 +149,17 @@ Format: decision, reason, alternative, cost to reverse.
 | `auto-sudo-password` module, on by default, SSH tabs only: a sudo prompt shows Tabby's hint (with DuskTerm's name), Enter pastes the saved password and a line feed, any other key erases the hint and passes through | Tabby's built-in plugin, not blacklisted by default. Nothing is sent without Enter | Auto-type | Low |
 | The sudo user named in the prompt picks the keychain entry for the same host and port. sudo-rs prompts use the login user | Same lookup as Tabby | Login user only | Low |
 | The matcher uses `regex-lite` instead of `regex` | Saves 0.65 MB. Tabby's patterns need no Unicode classes. Tests cover every language | `regex` | Low |
+
+## Vault in the app (2026-11-24)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| The vault is set up from Settings > Vault with one passphrase field, as Tabby's "Set master passphrase" | Tabby has no confirmation field | Ask twice | Low |
+| Once a vault exists, SSH passwords go to it under `ssh/user@host:port` (the Tabby import's name) instead of the keychain | Tabby prefers the vault when enabled | Keychain only | Low |
+| The vault unlocks on first use, not at startup. The prompt offers Tabby's remember times (do not remember, 1, 5, 15 min, 1 hour, 1 day, 7 days), 1 minute by default. Tab cycles them | Tabby's unlock dialog | Unlock at startup | Low |
+| **Differs from Tabby:** the remember choice lasts until DuskTerm closes. Tabby keeps it across restarts | Avoids a new device file for one value | Store it in `local.toml` | Low |
+| A wrong passphrase shows "Incorrect passphrase" unless the waiting action opened its own prompt. SSH then asks for the password | Tabby shows the error and the action fails | — | Low |
+| "Erase the Vault" asks Keep or Delete, with Keep first, and deletes the file | Tabby's dialog. Enter alone never erases | — | Low |
+| Each secret row offers Show and Delete. Tabby also has Rename, Replace and Export | DuskTerm stores only SSH passwords for now | — | Low |
+| Not done: Tabby's "Encrypt config file" option | Needs a config format change, which the owner must approve | — | — |
+| Sudo lookups now go through the workspace, so a locked vault asks for its passphrase at a sudo prompt, as in Tabby | One store for logins and sudo | — | Low |

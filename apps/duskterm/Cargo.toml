@@ -19,7 +19,8 @@ path = "src/main.rs"
 default = ["quick-cmds", "tabby-import", "ssh", "auto-sudo"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
-ssh = ["dep:dt-mod-ssh", "dep:zeroize"]
+ssh = ["dep:dt-mod-ssh", "dep:zeroize", "vault"]
+vault = ["dep:dt-secrets", "dep:zeroize"]
 tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword", "dep:zeroize"]
 bench-probe = []
 
