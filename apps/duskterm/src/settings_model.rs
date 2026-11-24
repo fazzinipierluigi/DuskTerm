@@ -55,7 +55,7 @@ impl Section {
             Self::Hotkeys => Some("Press Enter, then the new keys. Escape cancels."),
             Self::Profiles => Some("Add profiles under [[profiles]] in the config file."),
             Self::Vault => Some("The encrypted vault arrives with the connection modules."),
-            Self::Modules => Some("Modules and plugins arrive with the module system."),
+            Self::Modules => Some("Press Enter to turn a module on or off. No restart is needed."),
             Self::ConfigFile => Some("Press Enter to open the file. Changes apply when saved."),
             _ => None,
         }

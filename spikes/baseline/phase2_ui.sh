@@ -145,5 +145,25 @@ check missing_cwd_opens "$(shells)" 1
 run 'pwd > /tmp/t/gone'
 [ -s /tmp/t/gone ]; check missing_cwd_shell_works "$?" 0
 kill "$APP" 2>/dev/null
+sleep 0.5
+
+# --- modules ---
+export DUSKTERM_NO_SHELL_INTEGRATION=1
+rm -f "$SESSION" /tmp/t/quick
+printf 'version = 1\n[[module_settings.quick-cmds.commands]]\nname = "Write marker"\ntext = "touch /tmp/t/quick"\nrun = true\n' > "$CONFIG"
+quick() { key ctrl+shift+p; xdotool type --delay 15 'quick'; sleep 0.3; key Return; xdotool type --delay 15 'marker'; sleep 0.3; key Return; sleep 0.4; }
+modules_toggle() { key ctrl+comma; for _ in 1 2 3 4 5 6 7; do xdotool key Tab; sleep 0.05; done; key Return; key Escape; }
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window
+quick
+[ -e /tmp/t/quick ]; check module_command_runs "$?" 0
+modules_toggle
+grep -q 'quick-cmds = false' "$CONFIG"; check module_disable_saved "$?" 0
+rm -f /tmp/t/quick; quick; key Escape; sleep 0.3
+[ ! -e /tmp/t/quick ]; check disabled_module_hidden "$?" 0
+modules_toggle
+quick
+[ -e /tmp/t/quick ]; check module_enabled_without_restart "$?" 0
+kill "$APP" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

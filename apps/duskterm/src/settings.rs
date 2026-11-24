@@ -20,6 +20,15 @@ pub enum SettingsEvent {
     Changed(Box<Config>),
     PickScheme,
     OpenConfig,
+    ToggleModule(String),
+}
+
+/// One line of the Modules page.
+#[derive(Clone, Debug)]
+pub struct ModuleRow {
+    pub id: String,
+    pub name: String,
+    pub state: String,
 }
 
 /// Keyboard-driven settings.
@@ -31,6 +40,7 @@ pub struct Settings {
     recording: Option<&'static str>,
     pub(crate) status: Option<String>,
     path: String,
+    modules: Vec<ModuleRow>,
     focus: FocusHandle,
 }
 
@@ -41,6 +51,7 @@ impl Settings {
         config: Config,
         theme: Theme,
         path: String,
+        modules: Vec<ModuleRow>,
         status: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,6 +63,7 @@ impl Settings {
             recording: None,
             status,
             path,
+            modules,
             focus: cx.focus_handle(),
         }
     }
@@ -65,11 +77,13 @@ impl Settings {
         &mut self,
         config: Config,
         theme: Theme,
+        modules: Vec<ModuleRow>,
         status: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.config = config;
         self.theme = theme;
+        self.modules = modules;
         self.status = status;
         cx.notify();
     }
@@ -100,6 +114,11 @@ impl Settings {
                 .iter()
                 .map(|profile| (profile.name.clone(), profile.command.clone()))
                 .collect(),
+            Section::Modules => self
+                .modules
+                .iter()
+                .map(|module| (module.name.clone(), module.state.clone()))
+                .collect(),
             Section::ConfigFile => vec![("File".to_owned(), self.path.clone())],
             section => fields(section)
                 .iter()
@@ -112,6 +131,11 @@ impl Settings {
         match self.current() {
             Section::ColorScheme => cx.emit(SettingsEvent::PickScheme),
             Section::ConfigFile => cx.emit(SettingsEvent::OpenConfig),
+            Section::Modules => {
+                if let Some(module) = self.modules.get(self.row) {
+                    cx.emit(SettingsEvent::ToggleModule(module.id.clone()));
+                }
+            }
             Section::Hotkeys => {
                 self.recording = bindable_actions().nth(self.row).map(|entry| entry.id);
             }

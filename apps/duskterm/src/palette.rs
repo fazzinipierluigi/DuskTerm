@@ -17,6 +17,7 @@ pub enum PaletteKind {
     Commands,
     Profiles,
     Schemes,
+    ModulePick,
     Rename,
 }
 
@@ -128,6 +129,7 @@ impl Palette {
             PaletteKind::Commands => "Type a command",
             PaletteKind::Profiles => "Choose a profile",
             PaletteKind::Schemes => "Choose a color scheme",
+            PaletteKind::ModulePick => "Choose an item",
             PaletteKind::Rename => "Tab name, empty to reset",
         }
     }

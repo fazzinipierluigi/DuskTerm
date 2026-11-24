@@ -3,13 +3,14 @@
 use crate::keys::to_chord;
 use crate::palette::{Palette, PaletteEvent, PaletteItem, PaletteKind};
 use crate::pane::{PaneEvent, PaneOptions, PaneSettings, TerminalPane};
-use crate::settings::{Settings, SettingsEvent};
+use crate::settings::{ModuleRow, Settings, SettingsEvent};
 use dt_config::{Config, ConfigStore, LoadStatus, TabsLocation, config_dir};
 use dt_core::commands::actions;
 use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
 use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
 use dt_core::schemes::{builtin_schemes, find_scheme};
 use dt_core::theme::Theme;
+use dt_module_api::{CommandOutcome, Registry};
 use dt_pty::CommandSpec;
 use dt_ui::session::{PaneState, SessionSnapshot, TabState};
 use dt_ui::split::{Direction, PaneId, SplitTree};
@@ -35,6 +36,7 @@ const DIVIDER_WIDTH: f32 = 6.0;
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(120);
 const SESSION_DEBOUNCE: Duration = Duration::from_millis(400);
 const SESSION_FILE: &str = "session.toml";
+const MODULE_PREFIX: &str = "module:";
 /// Actions without a handler yet, hidden from the palette.
 const NOT_IN_PALETTE: [&str; 20] = [
     "rearrange-panes",
@@ -101,6 +103,8 @@ pub struct Workspace {
     _session_lock: Option<File>,
     save_task: Option<Task<()>>,
     welcome: bool,
+    modules: Option<Registry>,
+    module_picks: Vec<String>,
 }
 
 fn acquire_session_lock(dir: &Path) -> Option<File> {
@@ -180,6 +184,19 @@ impl Workspace {
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
         let welcome = first_run && !command_mode && config.general.enable_welcome_tab;
+        let modules = match Registry::new(crate::modules::builtin()) {
+            Ok(mut registry) => {
+                crate::modules::apply_config(&mut registry, &config);
+                if let Err(error) = registry.startup() {
+                    tracing::warn!(%error, "a module failed at startup");
+                }
+                Some(registry)
+            }
+            Err(error) => {
+                tracing::error!(%error, "running without modules");
+                None
+            }
+        };
         let mut workspace = Self {
             tabs: TabSet::new(),
             closed: ClosedTabs::with_capacity(CLOSED_TABS),
@@ -198,6 +215,8 @@ impl Workspace {
             _session_lock: session_lock,
             save_task: None,
             welcome,
+            modules,
+            module_picks: Vec::new(),
         };
         let options = PaneOptions {
             command,
@@ -261,16 +280,98 @@ impl Workspace {
             self.font_size = config.terminal.font_size;
         }
         self.theme = theme_for(&config.appearance.color_scheme);
+        if let Some(registry) = &mut self.modules {
+            crate::modules::apply_config(registry, &config);
+        }
         self.config = config;
         self.apply_panes(cx);
         self.sync_settings(cx);
         cx.notify();
     }
 
+    fn module_rows(&self) -> Vec<ModuleRow> {
+        self.modules.as_ref().map_or_else(Vec::new, |registry| {
+            registry
+                .status()
+                .iter()
+                .map(|status| {
+                    let state = if status.active {
+                        format!("Active, about {} KB", status.manifest.estimated_kib)
+                    } else if status.enabled {
+                        "On, idle".to_owned()
+                    } else {
+                        "Off".to_owned()
+                    };
+                    ModuleRow {
+                        id: status.manifest.id.to_owned(),
+                        name: status.manifest.name.to_owned(),
+                        state,
+                    }
+                })
+                .collect()
+        })
+    }
+
+    fn toggle_module(&mut self, id: &str, cx: &mut Context<Self>) {
+        let enabled = self.modules.as_ref().is_some_and(|registry| {
+            registry
+                .status()
+                .iter()
+                .any(|status| status.manifest.id == id && status.enabled)
+        });
+        let mut config = self.config.clone();
+        config.modules.insert(id.to_owned(), !enabled);
+        self.commit_config(config, cx);
+    }
+
+    fn run_module_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(registry) = &mut self.modules else {
+            return;
+        };
+        let outcome = registry
+            .run_command(id)
+            .unwrap_or_else(|error| CommandOutcome::Message(error.to_string()));
+        match outcome {
+            CommandOutcome::None => {}
+            CommandOutcome::SendText(text) => self.send_text(text, cx),
+            CommandOutcome::Message(message) => {
+                self.module_picks.clear();
+                let items = vec![PaletteItem {
+                    id: String::new(),
+                    title: message,
+                    detail: None,
+                }];
+                self.open_overlay(PaletteKind::ModulePick, items, String::new(), window, cx);
+            }
+            CommandOutcome::Pick(picks) => {
+                let items = picks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, pick)| PaletteItem {
+                        id: index.to_string(),
+                        title: pick.label.clone(),
+                        detail: pick.detail.clone(),
+                    })
+                    .collect();
+                self.module_picks = picks.into_iter().map(|pick| pick.text).collect();
+                self.open_overlay(PaletteKind::ModulePick, items, String::new(), window, cx);
+            }
+        }
+    }
+
+    fn send_text(&self, text: String, cx: &mut Context<Self>) {
+        if let Some(pane) = self.active_pane() {
+            pane.update(cx, |pane, cx| pane.send_user_input(text.into_bytes(), cx));
+        }
+    }
+
     fn sync_settings(&self, cx: &mut Context<Self>) {
         if let Some((settings, _)) = &self.settings {
             let (config, theme, status) = (self.config.clone(), self.theme, self.status.clone());
-            settings.update(cx, |settings, cx| settings.sync(config, theme, status, cx));
+            let rows = self.module_rows();
+            settings.update(cx, |settings, cx| {
+                settings.sync(config, theme, rows, status, cx);
+            });
         }
     }
 
@@ -354,7 +455,8 @@ impl Workspace {
             .store
             .as_ref()
             .map_or_else(String::new, |store| store.path().display().to_string());
-        let settings = cx.new(|cx| Settings::new(config, theme, path, status, cx));
+        let rows = self.module_rows();
+        let settings = cx.new(|cx| Settings::new(config, theme, path, rows, status, cx));
         let events = cx.subscribe_in(&settings, window, Self::on_settings_event);
         window.focus(&settings.read(cx).focus_handle());
         self.settings = Some((settings, events));
@@ -374,6 +476,7 @@ impl Workspace {
                 self.after_change(window, cx);
             }
             SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
+            SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
             SettingsEvent::PickScheme => {
                 let items = builtin_schemes()
                     .iter()
@@ -841,7 +944,15 @@ impl Workspace {
                 title: action.title.to_owned(),
                 detail: action.keys.first().map(|key| (*key).to_owned()),
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let mut items = items;
+        if let Some(registry) = &self.modules {
+            items.extend(registry.commands().into_iter().map(|command| PaletteItem {
+                id: format!("{MODULE_PREFIX}{}", command.id),
+                title: command.title.to_owned(),
+                detail: None,
+            }));
+        }
         self.open_overlay(PaletteKind::Commands, items, String::new(), window, cx);
     }
 
@@ -880,7 +991,23 @@ impl Workspace {
         let kind = palette.read(cx).kind;
         self.overlay = None;
         match (event, kind) {
-            (PaletteEvent::Chosen(id), PaletteKind::Commands) => self.run_action(id, window, cx),
+            (PaletteEvent::Chosen(id), PaletteKind::Commands) => {
+                if let Some(command) = id.strip_prefix(MODULE_PREFIX) {
+                    self.run_module_command(command, window, cx);
+                } else {
+                    self.run_action(id, window, cx);
+                }
+            }
+            (PaletteEvent::Chosen(id), PaletteKind::ModulePick) => {
+                let text = id
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|index| self.module_picks.get(index).cloned());
+                self.module_picks.clear();
+                if let Some(text) = text {
+                    self.send_text(text, cx);
+                }
+            }
             (PaletteEvent::Chosen(id), PaletteKind::Profiles) => self.open_profile(id, window, cx),
             (PaletteEvent::Chosen(id), PaletteKind::Schemes) => {
                 let mut config = self.config.clone();
