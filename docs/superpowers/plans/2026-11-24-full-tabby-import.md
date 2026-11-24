@@ -16,9 +16,9 @@
 
 ### Task 1: Passwords from Tabby's keychain
 
-- [ ] Tests: keytar lookup names (`ssh@host`, `ssh@host:port`), DuskTerm target name, never overwrite an existing DuskTerm password.
-- [ ] Read Tabby keytar entries for every imported SSH profile and copy them to the vault or the keychain.
-- [ ] The import report counts copied, kept and missing passwords.
+- [x] Tests: keytar lookup names (`ssh@host`, `ssh@host:port`), DuskTerm target name, never overwrite an existing DuskTerm password.
+- [x] Read Tabby keytar entries for every imported SSH profile and copy them to the vault or the keychain.
+- [x] The import report counts copied, kept and missing passwords.
 
 ### Task 2: Environment variables
 

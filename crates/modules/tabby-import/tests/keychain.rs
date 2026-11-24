@@ -64,5 +64,5 @@ fn profiles_not_from_tabby_are_left_alone() {
         .clone();
     own.id = "mine".to_owned();
     config.profiles.push(own);
-    assert!(keychain_lookups(&config).is_empty());
+    assert_eq!(keychain_lookups(&config), Vec::new());
 }

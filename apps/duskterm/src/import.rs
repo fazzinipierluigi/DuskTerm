@@ -179,8 +179,8 @@ fn execute(options: Options) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Copies SSH passwords Tabby saved in the system keychain. They go to the DuskTerm vault
-/// when it exists, as DuskTerm then reads passwords there, else to DuskTerm's keychain entry.
+/// Copies SSH passwords Tabby saved in the system keychain. They go to the app vault
+/// when it exists, as the app then reads passwords there, else to the app keychain entry.
 #[cfg(target_os = "linux")]
 fn copy_keychain_passwords(
     config: &dt_config::Config,
