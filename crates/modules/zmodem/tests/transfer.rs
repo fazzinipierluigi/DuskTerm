@@ -306,3 +306,36 @@ fn sender_pauses_until_the_receiver_acknowledges() {
     sender.feed(&receiver.take_output());
     assert!(sender.wants_data().is_some());
 }
+
+#[test]
+fn output_after_the_session_is_handed_back() {
+    let mut link = Link::new(vec![("a.txt", b"a".to_vec())]);
+    link.chunk = usize::MAX;
+    let Link {
+        mut sender,
+        mut receiver,
+        ..
+    } = link;
+    // Drive to the end by hand: offer, accept, data, end.
+    receiver.feed(&sender.take_output());
+    while let Some(event) = receiver.next_event() {
+        if matches!(event, Event::Offer { .. }) {
+            receiver.accept(0);
+        }
+    }
+    sender.feed(&receiver.take_output());
+    sender.next_event();
+    sender.push_data(b"a", true);
+    receiver.feed(&sender.take_output());
+    sender.feed(&receiver.take_output());
+    let mut tail = sender.take_output();
+    tail.extend_from_slice(b"user@host:~$ ");
+    receiver.feed(&tail);
+    assert!(receiver.is_done());
+    assert_eq!(receiver.take_leftover(), b"user@host:~$ ");
+    let mut shell = receiver.take_output();
+    shell.extend_from_slice(b"\r\nprompt$ ");
+    sender.feed(&shell);
+    assert!(sender.is_done());
+    assert_eq!(sender.take_leftover(), b"\r\nprompt$ ");
+}

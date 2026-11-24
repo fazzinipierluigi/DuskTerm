@@ -179,6 +179,13 @@ impl Parser {
         self.buffer.len() - self.start
     }
 
+    /// Takes every unparsed byte.
+    pub fn take_rest(&mut self) -> Vec<u8> {
+        let rest = self.rest().to_vec();
+        self.start = self.buffer.len();
+        rest
+    }
+
     fn rest(&self) -> &[u8] {
         &self.buffer[self.start..]
     }

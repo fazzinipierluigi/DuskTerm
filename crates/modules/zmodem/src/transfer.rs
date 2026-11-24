@@ -111,10 +111,10 @@ impl Receiver {
 
     /// Bytes received from the remote.
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.parser.push(bytes);
         if self.state == ReceiveState::Done {
             return;
         }
-        self.parser.push(bytes);
         while let Some(item) = self.parser.next_item() {
             self.handle(item);
             if self.state == ReceiveState::Done {
@@ -253,6 +253,13 @@ impl Receiver {
         self.offset
     }
 
+    /// Terminal output that followed the end of the session, without the sender's `OO`.
+    pub fn take_leftover(&mut self) -> Vec<u8> {
+        let rest = self.parser.take_rest();
+        let start = rest.iter().take_while(|&&byte| byte == b'O').count().min(2);
+        rest[start..].to_vec()
+    }
+
     #[must_use]
     pub fn is_done(&self) -> bool {
         self.state == ReceiveState::Done
@@ -326,10 +333,10 @@ impl Sender {
 
     /// Bytes received from the remote.
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.parser.push(bytes);
         if self.state == SendState::Done {
             return;
         }
-        self.parser.push(bytes);
         while let Some(item) = self.parser.next_item() {
             match item {
                 Parsed::Cancelled => self.finish(Event::Cancelled),
@@ -471,6 +478,11 @@ impl Sender {
     #[must_use]
     pub const fn offset(&self) -> u64 {
         self.offset
+    }
+
+    /// Terminal output that followed the end of the session.
+    pub fn take_leftover(&mut self) -> Vec<u8> {
+        self.parser.take_rest()
     }
 
     #[must_use]
