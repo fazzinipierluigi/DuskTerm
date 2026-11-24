@@ -54,7 +54,7 @@ fn new_ssh_profile_gets_defaults_and_a_unique_id() {
     save(&mut config, first.clone());
     let second = ssh_form("Server").build(&config).unwrap();
     assert_ne!(first.id, second.id);
-    assert_eq!(describe(&first), "admin@example.org");
+    assert_eq!(describe(&first), "example.org");
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn changing_the_kind_replaces_the_connection() {
     assert!(profile.ssh.is_none());
     let telnet = profile.telnet.clone().unwrap();
     assert_eq!((telnet.host.as_str(), telnet.port), ("example.org", 23));
-    assert_eq!(describe(&profile), "telnet example.org:23");
+    assert_eq!(describe(&profile), "example.org:23");
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn local_and_serial_profiles_round_trip() {
     serial.set(FieldId::SerialPort, "/dev/ttyUSB0");
     let board = serial.build(&config).unwrap();
     assert_eq!(board.serial.as_ref().unwrap().baud, 9600);
-    assert_eq!(describe(&board), "serial /dev/ttyUSB0 9600");
+    assert_eq!(describe(&board), "/dev/ttyUSB0");
 }
 
 #[test]

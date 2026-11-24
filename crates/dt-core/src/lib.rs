@@ -10,6 +10,7 @@ pub mod login_scripts;
 pub mod mouse;
 pub mod paste;
 pub mod profile_form;
+pub mod profile_selector;
 pub mod profiles;
 pub mod schemes;
 mod schemes_data;

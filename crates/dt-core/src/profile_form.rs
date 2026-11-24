@@ -423,25 +423,18 @@ pub fn delete(config: &mut Config, id: &str) -> bool {
     config.profiles.len() != before
 }
 
-/// A one-line description, as under each profile in Tabby's list.
+/// A one-line description, as Tabby's providers give it: the SSH host, the Telnet `host:port`,
+/// the serial port, or the local command.
 #[must_use]
 pub fn describe(profile: &ProfileConfig) -> String {
     if let Some(ssh) = &profile.ssh {
-        let port = if ssh.port == SSH_PORT {
-            String::new()
-        } else {
-            format!(":{}", ssh.port)
-        };
-        return format!("{}@{}{port}", ssh.user, ssh.host);
+        return ssh.host.clone();
     }
     if let Some(telnet) = &profile.telnet {
-        return format!("telnet {}:{}", telnet.host, telnet.port);
+        return format!("{}:{}", telnet.host, telnet.port);
     }
     if let Some(serial) = &profile.serial {
-        return format!("serial {} {}", serial.port, serial.baud);
+        return serial.port.clone();
     }
-    std::iter::once(profile.command.as_str())
-        .chain(profile.args.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ")
+    profile.command.clone()
 }
