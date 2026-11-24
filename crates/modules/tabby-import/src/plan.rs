@@ -26,6 +26,8 @@ pub struct ImportPlan {
     pub report: Report,
     /// The encrypted Tabby vault, if the configuration has one.
     pub vault: Option<StoredVault>,
+    /// The configuration has a vault section that could not be understood.
+    pub vault_invalid: bool,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -77,13 +79,22 @@ fn key_path(entry: &str) -> String {
 fn ssh_profile(name: &str, options: &Value, report: &mut Report) -> Option<SshProfile> {
     let host = owned(options, "host")?;
     let keys = strings(options, "privateKeys");
+    // A `vault://` entry is not a path, and its key material stays in the Tabby vault.
+    let usable: Vec<&String> = keys
+        .iter()
+        .filter(|key| !key.starts_with("vault://"))
+        .collect();
     let mut lost = Vec::new();
     for (present, feature) in [
         (
             text(options, "password").is_some(),
             "saved password (import the vault instead)",
         ),
-        (keys.len() > 1, "extra private keys"),
+        (
+            keys.len() > usable.len(),
+            "private key stored in the Tabby vault",
+        ),
+        (usable.len() > 1, "extra private keys"),
         (text(options, "jumpHost").is_some(), "jump host"),
         (non_empty_list(options, "forwardedPorts"), "port forwarding"),
         (non_empty_list(options, "scripts"), "login scripts"),
@@ -105,8 +116,9 @@ fn ssh_profile(name: &str, options: &Value, report: &mut Report) -> Option<SshPr
     Some(SshProfile {
         host,
         port: port(options, "port", 22),
-        user: owned(options, "user").unwrap_or_default(),
-        key_file: keys.first().map(|entry| key_path(entry)),
+        // Tabby omits its default user when saving.
+        user: owned(options, "user").unwrap_or_else(|| "root".to_owned()),
+        key_file: usable.first().map(|entry| key_path(entry)),
     })
 }
 
@@ -133,13 +145,15 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
             profile.command = owned(options, "command").unwrap_or_default();
             profile.args = strings(options, "args");
             profile.cwd = owned(options, "cwd");
-            if let Some(env) = options.get("env").and_then(Value::as_object) {
-                profile.env = env
-                    .iter()
-                    .filter_map(|(key, value)| {
-                        value.as_str().map(|text| (key.clone(), text.to_owned()))
-                    })
-                    .collect();
+            // Environment values often hold tokens, and the config file is not a secret store.
+            if let Some(env) = options.get("env").and_then(Value::as_object)
+                && !env.is_empty()
+            {
+                let names: Vec<&str> = env.keys().map(String::as_str).collect();
+                report.adapted.push(format!(
+                    "{name}: environment variables not imported, set them again if needed: {}",
+                    names.join(", ")
+                ));
             }
             !profile.command.is_empty()
         }
@@ -178,7 +192,15 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
             .push(format!("{name}: required connection details are missing"));
         return None;
     }
-    report.imported.push(format!("Profile {name} ({kind})"));
+    if kind == "local" {
+        let mut runs = vec![profile.command.as_str()];
+        runs.extend(profile.args.iter().map(String::as_str));
+        report
+            .imported
+            .push(format!("Profile {name} (local): runs {}", runs.join(" ")));
+    } else {
+        report.imported.push(format!("Profile {name} ({kind})"));
+    }
     Some(profile)
 }
 
@@ -361,21 +383,18 @@ pub fn plan_import(yaml: &str, existing: &Config) -> Result<ImportPlan, ImportEr
     import_profiles(&root, &mut config, &mut report);
     import_hotkeys(&root, &mut config, &mut report);
     import_settings(&root, &mut config, &mut report);
-    let vault = root
-        .get("vault")
-        .filter(|vault| !vault.is_null())
-        .and_then(|vault| {
-            let parsed = serde_json::from_value::<StoredVault>(vault.clone());
-            if parsed.is_err() {
-                report
-                    .skipped
-                    .push("Vault: its format was not recognized".to_owned());
-            }
-            parsed.ok()
-        });
+    let section = root.get("vault").filter(|vault| !vault.is_null());
+    let vault = section.and_then(|vault| serde_json::from_value::<StoredVault>(vault.clone()).ok());
+    let vault_invalid = section.is_some() && vault.is_none();
+    if vault_invalid {
+        report
+            .skipped
+            .push("Vault: its format was not recognized".to_owned());
+    }
     Ok(ImportPlan {
         config,
         report,
         vault,
+        vault_invalid,
     })
 }

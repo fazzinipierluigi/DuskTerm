@@ -67,6 +67,15 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 - **Hosts in config:** a host containing whitespace could add a line to `known_hosts`.
 - **Smaller defects:** Telnet window-size state after repeated DO/DONT, a serial writer thread after a stalled write, and a stale vault instance can replace a newer file.
 
+## Phase 5 open issues
+
+- **Not verified on real data:** the import ran only on generated fixtures. The owner's real Tabby config has not been read.
+- **Sync is not usable yet:** no GitHub transport, no UI and no caller in the app.
+- **Import gaps:** jump hosts, forwarding, proxies, login scripts, environment values and keys stored in the Tabby vault need manual setup.
+- **Sync hardening before wiring:** snapshot before push, encrypt or trim snapshots, recover from a damaged base file, and lower the accepted KDF cost.
+- **Import edge cases:** preview can migrate an old DuskTerm config, deeply nested YAML parses slowly, and edits made during a passphrase prompt are replaced (the backup keeps them).
+- **Binary:** 28.68 MB with the import included.
+
 ## Tabby vault format
 
 Verified from `tabby-core/src/services/vault.service.ts` at commit `467ce8e`:

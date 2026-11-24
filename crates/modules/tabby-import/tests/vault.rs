@@ -95,12 +95,32 @@ fn secrets_move_to_duskterm_vault() {
     };
     let mut target = Vault::create(&dir.join("vault.bin"), "new", cheap).unwrap();
     let source = decrypt_vault(&fixture("phrase", BODY), "phrase").unwrap();
-    assert_eq!(move_secrets(&source, &mut target), 2);
+    assert_eq!(move_secrets(&source, &mut target).moved, 2);
     assert_eq!(target.get("ssh/dusk@lab.test:22"), Some("fixture-pass"));
+    let again = move_secrets(&source, &mut target);
     assert_eq!(
-        move_secrets(&source, &mut target),
-        2,
+        (again.moved, again.kept),
+        (0, 2),
         "moving again must not add entries"
     );
+
     assert_eq!(target.keys().len(), 2);
+}
+
+#[test]
+fn existing_duskterm_secrets_are_kept() {
+    let dir = std::env::temp_dir().join(format!("dt-tabby-keep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cheap = KdfParams {
+        memory_kib: 256,
+        iterations: 1,
+        parallelism: 1,
+    };
+    let mut target = Vault::create(&dir.join("vault.bin"), "new", cheap).unwrap();
+    target.set("ssh/dusk@lab.test:22", "already-here");
+    let source = decrypt_vault(&fixture("phrase", BODY), "phrase").unwrap();
+    let moved = move_secrets(&source, &mut target);
+    assert_eq!((moved.moved, moved.kept), (1, 1));
+    assert_eq!(target.get("ssh/dusk@lab.test:22"), Some("already-here"));
 }

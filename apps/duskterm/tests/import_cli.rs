@@ -209,3 +209,25 @@ fn wrong_vault_passphrase_imports_nothing() {
     assert!(!dirs.config.join("config.toml").exists());
     assert!(!dirs.config.join("vault.bin").exists());
 }
+
+#[test]
+fn damaged_vault_with_vault_flag_imports_nothing() {
+    let dirs = dirs();
+    fs::write(
+        &dirs.source,
+        format!("{SOURCE}vault: {{ version: 1, contents: abc }}\n"),
+    )
+    .unwrap();
+    let output = run(&dirs, &["--apply", "--vault"], "");
+    assert!(!output.status.success());
+    assert!(!dirs.config.join("config.toml").exists());
+}
+
+#[test]
+fn control_characters_in_names_are_not_printed() {
+    let dirs = dirs();
+    fs::write(&dirs.source, "profiles:\n  - id: x\n    type: local\n    name: \"a\\e[2Jb\"\n    options: { command: /bin/sh }\n").unwrap();
+    let output = run(&dirs, &[], "");
+    assert!(output.status.success());
+    assert!(!output.stdout.contains(&0x1b));
+}

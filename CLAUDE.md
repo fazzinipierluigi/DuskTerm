@@ -1,7 +1,7 @@
 # DuskTerm project rules
 
 - Code, identifiers, commits and technical docs are in English. Talk to the owner in Italian.
-- Current state: Phases 2 to 4 implemented on `develop` during autonomous work, pending owner review. SSH is a non-default cargo feature until the owner decides on the 30 MB binary budget. Results: `docs/benchmarks/phase4-results.md`. Autonomous choices: `docs/AUTONOMOUS-DECISIONS.md`. Phase 0 design and owner decisions: `docs/superpowers/specs/2026-11-21-phase-0-design.md`.
+- Current state: Phases 2 to 5 implemented on `develop` during autonomous work, pending owner review. SSH is a non-default cargo feature until the owner decides on the 30 MB binary budget. The Gist transport is not implemented. Autonomous choices: `docs/AUTONOMOUS-DECISIONS.md`. Phase 0 design and owner decisions: `docs/superpowers/specs/2026-11-21-phase-0-design.md`.
 - Priority: a working, fluid product first, written efficiently. Full memory optimization comes after.
 - The project is DuskTerm and its raccoon mascot is named Dusk.
 - License: MIT. Never copy or translate kitty or iTerm2 code (GPL).

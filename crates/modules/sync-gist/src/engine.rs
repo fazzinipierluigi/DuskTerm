@@ -35,6 +35,8 @@ pub enum SyncError {
     Corrupt(&'static str),
     #[error("the remote was written by a newer version (schema {0})")]
     NewerSchema(u32),
+    #[error("the remote holds an older version than this device has seen")]
+    Rollback,
     #[error("cryptographic operation failed")]
     Crypto,
     #[error("sync file error: {0}")]
@@ -91,6 +93,8 @@ pub enum SyncOutcome {
 #[derive(Deserialize, Serialize)]
 struct BaseState {
     revision: String,
+    #[serde(default)]
+    generation: u64,
     sections: Sections,
 }
 
@@ -101,6 +105,8 @@ pub struct SyncEngine<B> {
     dir: PathBuf,
     device: String,
     excluded: BTreeSet<String>,
+    /// The new base, recorded only by [`SyncEngine::commit`].
+    pending: Option<BaseState>,
 }
 
 fn differs(a: Option<&String>, b: Option<&String>) -> bool {
@@ -123,6 +129,7 @@ impl<B: SyncBackend> SyncEngine<B> {
             dir,
             device: device.to_owned(),
             excluded,
+            pending: None,
         }
     }
 
@@ -138,13 +145,9 @@ impl<B: SyncBackend> SyncEngine<B> {
             .map_err(|_| SyncError::Corrupt("local sync state"))
     }
 
-    fn save_base(&self, revision: &str, sections: &Sections) -> Result<(), SyncError> {
-        let state = BaseState {
-            revision: revision.to_owned(),
-            sections: sections.clone(),
-        };
+    fn save_base(&self, state: &BaseState) -> Result<(), SyncError> {
         let plain =
-            zeroize::Zeroizing::new(serde_json::to_vec(&state).map_err(|_| SyncError::State)?);
+            zeroize::Zeroizing::new(serde_json::to_vec(state).map_err(|_| SyncError::State)?);
         let sealed = self.crypto.seal(&plain)?;
         let temp = self
             .dir
@@ -153,7 +156,7 @@ impl<B: SyncBackend> SyncEngine<B> {
         fs::rename(&temp, self.dir.join(BASE_FILE)).map_err(SyncError::from)
     }
 
-    fn read_remote(&self, remote: &Remote) -> Result<Sections, SyncError> {
+    fn read_remote(&self, remote: &Remote) -> Result<(Sections, u64), SyncError> {
         let plain = self.crypto.open(&remote.payload)?;
         let manifest: Manifest =
             serde_json::from_slice(&plain).map_err(|_| SyncError::Corrupt("remote manifest"))?;
@@ -163,10 +166,10 @@ impl<B: SyncBackend> SyncEngine<B> {
         if sections_hash(&manifest.sections) != manifest.hash {
             return Err(SyncError::Corrupt("remote hash mismatch"));
         }
-        Ok(manifest.sections)
+        Ok((manifest.sections, manifest.generation))
     }
 
-    fn seal_sections(&self, sections: &Sections) -> Result<Vec<u8>, SyncError> {
+    fn seal_sections(&self, sections: &Sections, generation: u64) -> Result<Vec<u8>, SyncError> {
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
@@ -174,6 +177,7 @@ impl<B: SyncBackend> SyncEngine<B> {
             schema: SCHEMA,
             device: self.device.clone(),
             timestamp,
+            generation,
             hash: sections_hash(sections),
             sections: sections.clone(),
         };
@@ -222,6 +226,18 @@ impl<B: SyncBackend> SyncEngine<B> {
         toml::from_str(&text).map_err(|_| SyncError::Corrupt("snapshot"))
     }
 
+    /// Records the finished sync. Call it only after the returned configuration is saved, so a
+    /// crash in between makes the next sync pull again instead of pushing stale values.
+    ///
+    /// # Errors
+    /// Returns an error if the local state cannot be written.
+    pub fn commit(&mut self) -> Result<(), SyncError> {
+        if let Some(state) = self.pending.take() {
+            self.save_base(&state)?;
+        }
+        Ok(())
+    }
+
     /// Runs one sync. On conflicts or errors neither side is changed.
     ///
     /// # Errors
@@ -231,6 +247,7 @@ impl<B: SyncBackend> SyncEngine<B> {
         config: &mut Config,
         resolutions: &BTreeMap<String, Resolution>,
     ) -> Result<SyncOutcome, SyncError> {
+        self.pending = None;
         let local = extract(config)?;
         let Some(remote) = self.backend.fetch()? else {
             let shared: Sections = local
@@ -238,16 +255,24 @@ impl<B: SyncBackend> SyncEngine<B> {
                 .filter(|(name, _)| !self.excluded.contains(*name))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
-            let payload = self.seal_sections(&shared)?;
+            let generation = self.load_base()?.map_or(0, |state| state.generation) + 1;
+            let payload = self.seal_sections(&shared, generation)?;
             self.snapshot(config)?;
             let revision = self.backend.push(&payload, None)?;
-            self.save_base(&revision, &shared)?;
+            self.pending = Some(BaseState {
+                revision,
+                generation,
+                sections: shared,
+            });
             return Ok(SyncOutcome::Pushed);
         };
-        let theirs = self.read_remote(&remote)?;
-        let base = self
-            .load_base()?
-            .map_or_else(Sections::new, |state| state.sections);
+        let (theirs, their_generation) = self.read_remote(&remote)?;
+        let stored = self.load_base()?;
+        let seen = stored.as_ref().map_or(0, |state| state.generation);
+        if their_generation < seen {
+            return Err(SyncError::Rollback);
+        }
+        let base = stored.map_or_else(Sections::new, |state| state.sections);
         let mut merged = theirs.clone();
         let (mut conflicts, mut pulled, mut pushed) = (Vec::new(), Vec::new(), Vec::new());
         for name in SECTIONS {
@@ -287,17 +312,25 @@ impl<B: SyncBackend> SyncEngine<B> {
         // Everything is validated on a copy before either side changes.
         let mut next = config.clone();
         apply(&mut next, &merged, |name| self.excluded.contains(name))?;
-        let revision = if pushed.is_empty() {
-            remote.revision
+        let (revision, generation) = if pushed.is_empty() {
+            (remote.revision, their_generation)
         } else {
-            let payload = self.seal_sections(&merged)?;
-            self.backend.push(&payload, Some(&remote.revision))?
+            let generation = their_generation + 1;
+            let payload = self.seal_sections(&merged, generation)?;
+            (
+                self.backend.push(&payload, Some(&remote.revision))?,
+                generation,
+            )
         };
         if !pulled.is_empty() {
             self.snapshot(config)?;
             *config = next;
         }
-        self.save_base(&revision, &merged)?;
+        self.pending = Some(BaseState {
+            revision,
+            generation,
+            sections: merged,
+        });
         Ok(match (pulled.is_empty(), pushed.is_empty()) {
             (true, true) => SyncOutcome::UpToDate,
             (true, false) => SyncOutcome::Pushed,

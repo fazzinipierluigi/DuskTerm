@@ -67,7 +67,12 @@ fn print_section(title: &str, lines: &[String]) {
     }
     println!("{title} ({}):", lines.len());
     for line in lines {
-        println!("  {line}");
+        // Names come from a file, so they must not drive the terminal.
+        let shown: String = line
+            .chars()
+            .map(|c| if c.is_control() { '?' } else { c })
+            .collect();
+        println!("  {shown}");
     }
 }
 
@@ -124,6 +129,17 @@ fn execute(options: Options) -> anyhow::Result<()> {
     }
     let plan = plan_import(&text, store.config())?;
     print_report(&plan.report);
+    if plan
+        .report
+        .imported
+        .iter()
+        .any(|line| line.contains("(local): runs"))
+    {
+        println!("Check the commands above. A profile runs its command when you open it.");
+    }
+    if options.apply && options.vault && plan.vault_invalid {
+        bail!("the Tabby vault is damaged, nothing was imported");
+    }
     if !options.apply {
         println!("Preview only. Nothing was written. Add --apply to import.");
         return Ok(());
@@ -144,7 +160,10 @@ fn execute(options: Options) -> anyhow::Result<()> {
         let mut target = open_target_vault(&dir.join("vault.bin"))?;
         let moved = move_secrets(secrets, &mut target);
         target.save().context("could not save the DuskTerm vault")?;
-        println!("Secrets moved to the encrypted vault: {moved}");
+        println!(
+            "Secrets moved to the encrypted vault: {}. Already present and kept: {}",
+            moved.moved, moved.kept
+        );
     }
     backup(&store.path())?;
     *store.config_mut() = plan.config;

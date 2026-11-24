@@ -146,10 +146,25 @@ fn secret_name(secret: &TabbySecret) -> String {
     format!("tabby/{}/{}", secret.kind, secret.key)
 }
 
-/// Copies secrets into a `DuskTerm` vault under stable names. Returns how many were stored.
-pub fn move_secrets(source: &TabbyVault, target: &mut Vault) -> usize {
+/// How many secrets a move stored or left alone.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MoveReport {
+    pub moved: usize,
+    /// Secrets already in the target, which are never overwritten.
+    pub kept: usize,
+}
+
+/// Copies secrets into a `DuskTerm` vault under stable names. Existing entries are kept.
+pub fn move_secrets(source: &TabbyVault, target: &mut Vault) -> MoveReport {
+    let mut report = MoveReport::default();
     for secret in &source.secrets {
-        target.set(&secret_name(secret), &secret.value);
+        let name = secret_name(secret);
+        if target.get(&name).is_some() {
+            report.kept += 1;
+        } else {
+            target.set(&name, &secret.value);
+            report.moved += 1;
+        }
     }
-    source.secrets.len()
+    report
 }

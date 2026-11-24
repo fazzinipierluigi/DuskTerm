@@ -114,6 +114,9 @@ pub(crate) struct Manifest {
     pub schema: u32,
     pub device: String,
     pub timestamp: u64,
+    /// Grows with every push and is authenticated, so an old payload cannot be replayed.
+    #[serde(default)]
+    pub generation: u64,
     pub hash: String,
     pub sections: Sections,
 }

@@ -83,3 +83,6 @@ Format: decision, reason, alternative, cost to reverse.
 | Sync core uses Argon2id and AES-256-GCM, with three-way merge per section and a snapshot before local changes | Follows the kickoff. A conflict changes neither side | Merge per key | **Medium: remote format, not released** |
 | Module settings are never synchronized | They may hold API keys or other secrets | Opt-in per module | Low |
 | The GitHub Gist transport is **not implemented**. Sync runs only against a test backend | It needs an HTTP/TLS dependency and a real account, which only the owner can validate. **Owner decision needed** | Add `ureq` or reuse GPUI's HTTP stack | Medium |
+| Environment variables of Tabby profiles are not imported. The report lists their names only | They often hold tokens, and `config.toml` is not a secret store | Move them to the vault | Low |
+| Existing DuskTerm vault entries are never overwritten by an import | Protects newer secrets | Ask per entry | Low |
+| Sync uses an authenticated generation counter and refuses older payloads | Blocks replay from Gist history | Trust the latest revision | Low |

@@ -73,6 +73,27 @@ fn engine(backend: &Memory, passphrase: &str) -> SyncEngine<Memory> {
     )
 }
 
+/// Syncs and commits, as an application does after saving its configuration.
+trait Full {
+    fn full(
+        &mut self,
+        config: &mut Config,
+        resolutions: &BTreeMap<String, Resolution>,
+    ) -> Result<SyncOutcome, SyncError>;
+}
+
+impl Full for SyncEngine<Memory> {
+    fn full(
+        &mut self,
+        config: &mut Config,
+        resolutions: &BTreeMap<String, Resolution>,
+    ) -> Result<SyncOutcome, SyncError> {
+        let outcome = self.sync(config, resolutions)?;
+        self.commit()?;
+        Ok(outcome)
+    }
+}
+
 fn none() -> BTreeMap<String, Resolution> {
     BTreeMap::new()
 }
@@ -97,9 +118,9 @@ fn paired() -> (
     let backend = Memory::default();
     let (mut a, mut b) = (engine(&backend, "phrase"), engine(&backend, "phrase"));
     let (mut config_a, mut config_b) = (Config::default(), Config::default());
-    assert_eq!(a.sync(&mut config_a, &none()).unwrap(), SyncOutcome::Pushed);
+    assert_eq!(a.full(&mut config_a, &none()).unwrap(), SyncOutcome::Pushed);
     assert_eq!(
-        b.sync(&mut config_b, &none()).unwrap(),
+        b.full(&mut config_b, &none()).unwrap(),
         SyncOutcome::UpToDate
     );
     (backend, a, config_a, b, config_b)
@@ -147,7 +168,7 @@ fn remote_payload_is_opaque() {
     let mut config = Config::default();
     config.profiles.push(profile("very-private-profile"));
     engine(&backend, "phrase")
-        .sync(&mut config, &none())
+        .full(&mut config, &none())
         .unwrap();
     let payload = backend.0.borrow().payload.clone().unwrap();
     assert!(!payload.windows(12).any(|window| window == b"very-private"));
@@ -157,15 +178,15 @@ fn remote_payload_is_opaque() {
 fn separate_sections_merge() {
     let (_, mut a, mut config_a, mut b, mut config_b) = paired();
     config_a.terminal.font_size = 20.0;
-    assert_eq!(a.sync(&mut config_a, &none()).unwrap(), SyncOutcome::Pushed);
+    assert_eq!(a.full(&mut config_a, &none()).unwrap(), SyncOutcome::Pushed);
     config_b.profiles.push(profile("from-b"));
     assert!(matches!(
-        b.sync(&mut config_b, &none()).unwrap(),
+        b.full(&mut config_b, &none()).unwrap(),
         SyncOutcome::Merged { .. }
     ));
     assert!((config_b.terminal.font_size - 20.0).abs() < f32::EPSILON);
     assert!(matches!(
-        a.sync(&mut config_a, &none()).unwrap(),
+        a.full(&mut config_a, &none()).unwrap(),
         SyncOutcome::Pulled { .. }
     ));
     assert_eq!(config_a.profiles[0].id, "from-b");
@@ -175,12 +196,12 @@ fn separate_sections_merge() {
 fn conflict_changes_nothing() {
     let (backend, mut a, mut config_a, mut b, mut config_b) = paired();
     config_a.terminal.font_size = 20.0;
-    a.sync(&mut config_a, &none()).unwrap();
+    a.full(&mut config_a, &none()).unwrap();
     config_b.terminal.font_size = 11.0;
     let before = config_b.clone();
     let remote = backend.0.borrow().payload.clone();
     assert_eq!(
-        b.sync(&mut config_b, &none()).unwrap(),
+        b.full(&mut config_b, &none()).unwrap(),
         SyncOutcome::Conflicts(vec!["settings".to_owned()])
     );
     assert_eq!(config_b, before);
@@ -191,12 +212,12 @@ fn conflict_changes_nothing() {
 fn conflict_resolutions_apply() {
     let (_, mut a, mut config_a, mut b, mut config_b) = paired();
     config_a.terminal.font_size = 20.0;
-    a.sync(&mut config_a, &none()).unwrap();
+    a.full(&mut config_a, &none()).unwrap();
     config_b.terminal.font_size = 11.0;
     let keep_local = BTreeMap::from([("settings".to_owned(), Resolution::KeepLocal)]);
-    b.sync(&mut config_b, &keep_local).unwrap();
+    b.full(&mut config_b, &keep_local).unwrap();
     assert!((config_b.terminal.font_size - 11.0).abs() < f32::EPSILON);
-    a.sync(&mut config_a, &none()).unwrap();
+    a.full(&mut config_a, &none()).unwrap();
     assert!((config_a.terminal.font_size - 11.0).abs() < f32::EPSILON);
 }
 
@@ -206,12 +227,12 @@ fn first_sync_with_existing_remote_never_overwrites_silently() {
     let mut remote_config = Config::default();
     remote_config.terminal.font_size = 20.0;
     engine(&backend, "phrase")
-        .sync(&mut remote_config, &none())
+        .full(&mut remote_config, &none())
         .unwrap();
     let mut local = Config::default();
     local.terminal.font_size = 12.0;
     let outcome = engine(&backend, "phrase")
-        .sync(&mut local, &none())
+        .full(&mut local, &none())
         .unwrap();
     assert!(matches!(outcome, SyncOutcome::Conflicts(_)));
     assert!((local.terminal.font_size - 12.0).abs() < f32::EPSILON);
@@ -222,9 +243,9 @@ fn snapshot_is_taken_before_overwriting_and_restores() {
     let (_, mut a, mut config_a, mut b, mut config_b) = paired();
     config_b.profiles.clear();
     config_a.terminal.font_size = 20.0;
-    a.sync(&mut config_a, &none()).unwrap();
+    a.full(&mut config_a, &none()).unwrap();
     let before = config_b.clone();
-    b.sync(&mut config_b, &none()).unwrap();
+    b.full(&mut config_b, &none()).unwrap();
     assert_ne!(config_b, before);
     let snapshots = b.snapshots().unwrap();
     assert_eq!(b.restore(snapshots.last().unwrap()).unwrap(), before);
@@ -237,7 +258,7 @@ fn concurrent_change_is_not_overwritten() {
     backend.0.borrow_mut().race = true;
     let before = backend.0.borrow().payload.clone();
     assert!(matches!(
-        a.sync(&mut config_a, &none()),
+        a.full(&mut config_a, &none()),
         Err(SyncError::Backend(BackendError::RevisionChanged))
     ));
     assert_eq!(backend.0.borrow().payload, before);
@@ -247,11 +268,11 @@ fn concurrent_change_is_not_overwritten() {
 fn failed_push_leaves_local_config_untouched() {
     let (backend, mut a, mut config_a, mut b, mut config_b) = paired();
     config_a.terminal.font_size = 20.0;
-    a.sync(&mut config_a, &none()).unwrap();
+    a.full(&mut config_a, &none()).unwrap();
     config_b.profiles.push(profile("local"));
     let before = config_b.clone();
     backend.0.borrow_mut().race = true;
-    assert!(b.sync(&mut config_b, &none()).is_err());
+    assert!(b.full(&mut config_b, &none()).is_err());
     assert_eq!(config_b, before);
 }
 
@@ -263,7 +284,7 @@ fn excluded_sections_stay_local_and_survive_remotely() {
     config_a
         .hotkeys
         .insert("new-tab".to_owned(), vec!["Ctrl-N".to_owned()]);
-    a.sync(&mut config_a, &none()).unwrap();
+    a.full(&mut config_a, &none()).unwrap();
     let excluded = BTreeSet::from(["hotkeys".to_owned()]);
     let mut b = SyncEngine::new(
         backend.clone(),
@@ -274,14 +295,14 @@ fn excluded_sections_stay_local_and_survive_remotely() {
     );
     let mut config_b = Config::default();
     config_b.terminal.font_size = 0.0 + Config::default().terminal.font_size;
-    b.sync(&mut config_b, &none()).unwrap();
+    b.full(&mut config_b, &none()).unwrap();
     assert!(
         config_b.hotkeys.is_empty(),
         "an excluded section must not be applied"
     );
     config_b.terminal.font_size = 22.0;
-    b.sync(&mut config_b, &none()).unwrap();
-    a.sync(&mut config_a, &none()).unwrap();
+    b.full(&mut config_b, &none()).unwrap();
+    a.full(&mut config_a, &none()).unwrap();
     assert_eq!(
         config_a.hotkeys["new-tab"],
         ["Ctrl-N"],
@@ -297,7 +318,7 @@ fn module_settings_are_never_synchronized() {
     let table: toml::Table = "api_key = \"do-not-sync\"".parse().unwrap();
     config.module_settings.insert("ai".to_owned(), table);
     let mut device = engine(&backend, "phrase");
-    device.sync(&mut config, &none()).unwrap();
+    device.full(&mut config, &none()).unwrap();
     let payload = backend.0.borrow().payload.clone().unwrap();
     let opened = SyncCrypto::new("phrase", CHEAP).open(&payload).unwrap();
     assert!(!String::from_utf8_lossy(&opened).contains("do-not-sync"));
@@ -312,7 +333,7 @@ fn newer_schema_is_refused() {
     backend.0.borrow_mut().payload = Some(sealed);
     let mut config = Config::default();
     assert!(matches!(
-        engine(&backend, "phrase").sync(&mut config, &none()),
+        engine(&backend, "phrase").full(&mut config, &none()),
         Err(SyncError::NewerSchema(999))
     ));
 }
@@ -326,7 +347,42 @@ fn manifest_hash_is_verified() {
     backend.0.borrow_mut().payload = Some(crypto.seal(manifest).unwrap());
     let mut config = Config::default();
     assert!(matches!(
-        engine(&backend, "phrase").sync(&mut config, &none()),
+        engine(&backend, "phrase").full(&mut config, &none()),
         Err(SyncError::Corrupt(_))
     ));
+}
+
+#[test]
+fn crash_before_saving_config_does_not_push_stale_values() {
+    let (_, mut a, mut config_a, mut b, config_b) = paired();
+    config_a.terminal.font_size = 20.0;
+    a.full(&mut config_a, &none()).unwrap();
+    let mut in_memory = config_b.clone();
+    b.sync(&mut in_memory, &none()).unwrap();
+    // The process dies here: `commit` never ran and the config on disk is still the old one.
+    let mut reloaded = config_b;
+    assert!(matches!(
+        b.full(&mut reloaded, &none()).unwrap(),
+        SyncOutcome::Pulled { .. }
+    ));
+    assert!((reloaded.terminal.font_size - 20.0).abs() < f32::EPSILON);
+    a.full(&mut config_a, &none()).unwrap();
+    assert!((config_a.terminal.font_size - 20.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn replayed_old_payload_is_rejected() {
+    let (backend, mut a, mut config_a, mut b, mut config_b) = paired();
+    let old = backend.0.borrow().payload.clone();
+    config_a.terminal.font_size = 30.0;
+    a.full(&mut config_a, &none()).unwrap();
+    b.full(&mut config_b, &none()).unwrap();
+    backend.0.borrow_mut().payload = old;
+    backend.0.borrow_mut().revision += 1;
+    let before = config_b.clone();
+    assert!(matches!(
+        b.full(&mut config_b, &none()),
+        Err(SyncError::Rollback)
+    ));
+    assert_eq!(config_b, before);
 }
