@@ -7,5 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+dt-module-api = { path = "../../dt-module-api" }
+dt-pty.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serial2 = "0.2"
+
+[dev-dependencies]
+portable-pty.workspace = true
+
 [lints]
 workspace = true

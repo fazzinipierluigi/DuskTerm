@@ -1796,6 +1796,14 @@ version = "0.0.0"
 [[package]]
 name = "dt-mod-serial"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+ "dt-pty",
+ "portable-pty",
+ "serial2",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "dt-mod-sftp"
@@ -1826,6 +1834,12 @@ version = "0.0.0"
 [[package]]
 name = "dt-mod-telnet"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+ "dt-pty",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "dt-mod-title-control"
@@ -3259,7 +3273,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

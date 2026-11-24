@@ -65,4 +65,6 @@ Format: decision, reason, alternative, cost to reverse.
 | SSH passwords are asked at each connection and kept only for that attempt. They are not saved in the vault yet | The vault is not wired to the UI yet. **Known gap** | Unlock prompt and saved credentials | Medium |
 | Encrypted private key files are not supported yet | Needs a passphrase prompt. **Known gap** | Add the prompt | Low |
 | A restored SSH pane opens a local shell and never reconnects by itself | Avoids silent connections at startup. **Differs from Tabby** | Reconnect after a prompt | Low |
+| Use `serial2` (BSD-2-Clause or Apache-2.0) instead of `serialport` | `serialport` is MPL-2.0, and widening the license policy is the owner's call | Allow MPL-2.0 | Low |
+| Telnet and serial protocol cores exist but are not yet selectable as profiles | Pending wiring in the connection UI. **Known gap** | Wire them now | Low |
 | A vault file with unacceptable key-derivation settings is rejected before any work | A damaged or hostile file cannot exhaust memory | Trust the header | Low |
