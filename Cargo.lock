@@ -1787,6 +1787,12 @@ dependencies = [
 [[package]]
 name = "dt-mod-ai"
 version = "0.0.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "dt-mod-auto-sudo"
