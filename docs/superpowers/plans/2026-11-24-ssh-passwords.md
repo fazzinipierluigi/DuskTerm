@@ -32,13 +32,13 @@
 
 ### Task 3: Auto sudo password in SSH tabs
 
-- [ ] Tee SSH output through the matcher and offer the saved password with Tabby's hint.
-- [ ] Enter sends the password and a line feed. Any other key erases the hint and passes through.
-- [ ] Module toggle, enabled by default.
-- [ ] UI flows against the test server.
-- [ ] Commit `feat(modules): add auto sudo password`.
+- [x] Tee SSH output through the matcher and offer the saved password with Tabby's hint.
+- [x] Enter sends the password and a line feed. Any other key erases the hint and passes through.
+- [x] Module toggle, enabled by default.
+- [x] UI flows against the test server.
+- [x] Commit `feat(modules): add auto sudo password`.
 
 ### Task 4: Verification
 
-- [ ] fmt, clippy, tests, deny, UI and SSH flows, binary size.
-- [ ] Update docs and commit.
+- [x] fmt, clippy, tests, deny, UI and SSH flows, binary size.
+- [x] Update docs and commit.
