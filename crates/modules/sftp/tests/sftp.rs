@@ -705,3 +705,18 @@ fn a_cancelled_download_leaves_nothing() {
     assert!(matches!(result, Err(SftpError::Cancelled)));
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
 }
+
+#[test]
+fn downloads_under_a_chosen_name_without_replacing() {
+    let server = server();
+    let dir = temp_dir();
+    let target = dir.join("renamed.txt");
+    let transfer = Transfer::default();
+    client(&server)
+        .download_as("/files/hello.txt", &target, &transfer)
+        .unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"hello sftp");
+    assert_eq!(transfer.progress(), (10, 10));
+    let again = client(&server).download_as("/files/hello.txt", &target, &Transfer::default());
+    assert!(matches!(again, Err(SftpError::Exists(_))));
+}

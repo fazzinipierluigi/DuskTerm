@@ -203,6 +203,24 @@ impl SftpClient {
         transfer: &Transfer,
     ) -> Result<PathBuf, SftpError> {
         let name = safe_file_name(remote).ok_or(SftpError::UnsafeName)?;
+        self.download_as(remote, &dir.join(name), transfer)
+    }
+
+    /// Downloads to `target`, the path picked in a save dialog. An existing path is never replaced.
+    ///
+    /// # Errors
+    /// Returns an error for an existing target, a failed transfer or a cancel.
+    pub fn download_as(
+        &self,
+        remote: &str,
+        target: &Path,
+        transfer: &Transfer,
+    ) -> Result<PathBuf, SftpError> {
+        let dir = target.parent().ok_or(SftpError::UnsafeName)?;
+        let name = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(SftpError::UnsafeName)?;
         if transfer.total.load(Ordering::Relaxed) == 0 {
             let size = self
                 .runtime
@@ -212,8 +230,7 @@ impl SftpClient {
                 .unwrap_or(0);
             transfer.expect(size);
         }
-
-        let target = dir.join(name);
+        let target = target.to_path_buf();
         // `symlink_metadata` also sees a dangling link, which `exists` reports as absent.
         if fs::symlink_metadata(&target).is_ok() {
             return Err(SftpError::Exists(target));
