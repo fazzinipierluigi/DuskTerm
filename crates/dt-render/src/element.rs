@@ -1,7 +1,7 @@
 //! GPUI element that paints a terminal.
 
 use crate::fonts::FONT_FAMILY;
-use crate::metrics::{CellMetrics, grid_size};
+use crate::metrics::{CellMetrics, TextStyle, grid_size};
 use crate::shaping::{Face, GridShaper, PlacedGlyph};
 use crate::snapshot::{RowMarks, RowSnapshot, Segment, TextRun as Run};
 use dt_core::theme::Theme;
@@ -48,7 +48,7 @@ pub struct TerminalElement {
     selection: Option<Selection>,
     focused: bool,
     cursor_on: bool,
-    font_size: f32,
+    text: TextStyle,
     geometry: Rc<StdCell<Option<Geometry>>>,
     on_grid: Rc<dyn Fn(u16, u16)>,
     on_painted: Rc<dyn Fn()>,
@@ -67,7 +67,7 @@ impl TerminalElement {
         selection: Option<Selection>,
         focused: bool,
         cursor_on: bool,
-        font_size: f32,
+        text: TextStyle,
         geometry: Rc<StdCell<Option<Geometry>>>,
         on_grid: Rc<dyn Fn(u16, u16)>,
         on_painted: Rc<dyn Fn()>,
@@ -79,7 +79,7 @@ impl TerminalElement {
             selection,
             focused,
             cursor_on,
-            font_size,
+            text,
             geometry,
             on_grid,
             on_painted,
@@ -317,7 +317,7 @@ fn paint_cursor(
 }
 
 fn paint(element: &TerminalElement, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    let metrics = CellMetrics::measure(window, element.font_size);
+    let metrics = CellMetrics::measure(window, element.text);
     let (cols, rows) = grid_size(
         f32::from(bounds.size.width),
         f32::from(bounds.size.height),

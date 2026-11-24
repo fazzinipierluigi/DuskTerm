@@ -240,3 +240,28 @@ fn save_keeps_comments_in_entries_without_id() {
         assert!(saved.contains(wanted), "{wanted} missing in:\n{saved}");
     }
 }
+
+#[test]
+fn terminal_text_defaults_match_tabby() {
+    let terminal = Config::default().terminal;
+    assert!((terminal.font_size - 14.0).abs() < f32::EPSILON);
+    assert!(!terminal.ligatures);
+    assert!(terminal.line_padding.abs() < f32::EPSILON);
+}
+
+#[test]
+fn line_padding_is_bounded() {
+    let path = dir();
+    for (text, want) in [("40.0", 20.0), ("-2.0", 0.0), ("nan", 0.0), ("2.5", 2.5)] {
+        fs::write(
+            path.join("config.toml"),
+            format!("version = 1\n[terminal]\nline_padding = {text}\n"),
+        )
+        .unwrap();
+        let (store, _) = ConfigStore::open(&path).unwrap();
+        assert!(
+            (store.config().terminal.line_padding - want).abs() < f32::EPSILON,
+            "{text}"
+        );
+    }
+}

@@ -51,6 +51,12 @@ impl Config {
         };
         let terminal = &mut self.terminal;
         terminal.font_size = bounded(terminal.font_size, defaults.terminal.font_size, 6.0, 48.0);
+        terminal.line_padding = bounded(
+            terminal.line_padding,
+            defaults.terminal.line_padding,
+            0.0,
+            20.0,
+        );
         terminal.pane_resize_step = bounded(
             terminal.pane_resize_step,
             defaults.terminal.pane_resize_step,
@@ -159,6 +165,8 @@ pub enum Bell {
 pub struct TerminalSettings {
     pub font_family: Option<String>,
     pub font_size: f32,
+    /// Extra space above and below each line, in pixels, as Tabby's `terminal.linePadding`.
+    pub line_padding: f32,
     pub ligatures: bool,
     pub cursor: CursorStyle,
     pub cursor_blink: bool,
@@ -181,8 +189,10 @@ impl Default for TerminalSettings {
     fn default() -> Self {
         Self {
             font_family: None,
-            font_size: 16.0,
-            ligatures: true,
+            // Tabby's defaults: 14 px, no line padding, ligatures off.
+            font_size: 14.0,
+            line_padding: 0.0,
+            ligatures: false,
             cursor: CursorStyle::Block,
             cursor_blink: true,
             scrollback: 10_000,

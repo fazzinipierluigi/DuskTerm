@@ -374,6 +374,9 @@ fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
     if let Some(size) = terminal.get("fontSize").and_then(Value::as_f64) {
         config.terminal.font_size = size as f32;
     }
+    if let Some(padding) = terminal.get("linePadding").and_then(Value::as_f64) {
+        config.terminal.line_padding = padding as f32;
+    }
     if let Some(lines) = terminal.get("scrollbackLines").and_then(Value::as_u64) {
         config.terminal.scrollback = usize::try_from(lines).unwrap_or(usize::MAX);
     }

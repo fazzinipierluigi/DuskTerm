@@ -16,10 +16,11 @@ appearance:
   flexTabs: true
 terminal:
   fontSize: 13
+  linePadding: 3
   scrollbackLines: 25000
   copyOnSelect: true
   rightClick: paste
-  ligatures: false
+  ligatures: true
   colorScheme:
     name: Dracula
 hotkeys:
@@ -181,7 +182,8 @@ fn maps_appearance_and_terminal() {
     assert_eq!(config.terminal.scrollback, 25_000);
     assert!(config.terminal.copy_on_select);
     assert_eq!(config.terminal.right_click, RightClick::Paste);
-    assert!(!config.terminal.ligatures);
+    assert!(config.terminal.ligatures);
+    assert!((config.terminal.line_padding - 3.0).abs() < f32::EPSILON);
 }
 
 #[test]

@@ -123,6 +123,19 @@ const TERMINAL: &[Field] = &[
         },
     },
     Field {
+        label: "Line padding",
+        value: |c| format!("{}", c.terminal.line_padding),
+        change: |c, step| {
+            c.terminal.line_padding =
+                (c.terminal.line_padding + if step < 0 { -1.0 } else { 1.0 }).clamp(0.0, 20.0);
+        },
+    },
+    Field {
+        label: "Ligatures",
+        value: |c| on_off(c.terminal.ligatures),
+        change: |c, _| c.terminal.ligatures ^= true,
+    },
+    Field {
         label: "Scrollback lines (new panes)",
         value: |c| c.terminal.scrollback.to_string(),
         change: |c, step| {

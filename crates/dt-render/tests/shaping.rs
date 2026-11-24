@@ -92,3 +92,21 @@ fn cache_is_bounded() {
     }
     assert!(shaper.cache_len() <= 4096);
 }
+
+#[test]
+fn ligatures_off_keeps_one_glyph_per_character() {
+    let mut shaper = GridShaper::new();
+    let formed = ids(&mut shaper, "->");
+    shaper.set_ligatures(false);
+    let plain: Vec<u16> = "->"
+        .chars()
+        .flat_map(|ch| ids(&mut shaper, &ch.to_string()))
+        .collect();
+    assert_eq!(ids(&mut shaper, "->"), plain);
+    assert_eq!(
+        ids(&mut shaper, "!="),
+        [ids(&mut shaper, "!"), ids(&mut shaper, "=")].concat()
+    );
+    shaper.set_ligatures(true);
+    assert_eq!(ids(&mut shaper, "->"), formed);
+}

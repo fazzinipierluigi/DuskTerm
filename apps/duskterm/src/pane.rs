@@ -44,6 +44,8 @@ const WAKE_WATCHDOG: Duration = Duration::from_millis(250);
 pub struct PaneSettings {
     pub theme: Theme,
     pub font_size: f32,
+    pub line_padding: f32,
+    pub ligatures: bool,
     pub scrollback: usize,
     pub copy_on_select: bool,
     pub right_click: RightClick,
@@ -60,6 +62,8 @@ impl PaneSettings {
         Self {
             theme,
             font_size,
+            line_padding: config.line_padding,
+            ligatures: config.ligatures,
             scrollback: config.scrollback,
             copy_on_select: config.copy_on_select,
             right_click: config.right_click,
@@ -1121,13 +1125,19 @@ impl Render for TerminalPane {
             self.selecting = false;
         }
         let focused = self.focus.is_focused(window) && window.is_window_active();
+        self.shaper
+            .borrow_mut()
+            .set_ligatures(self.settings.ligatures);
         let element = TerminalElement::new(
             self.terminal.clone(),
             self.theme,
             self.selection,
             focused,
             self.cursor_on,
-            self.settings.font_size,
+            dt_render::TextStyle {
+                font_size: self.settings.font_size,
+                line_padding: self.settings.line_padding,
+            },
             self.geometry.clone(),
             self.on_grid.clone(),
             self.on_painted.clone(),

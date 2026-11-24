@@ -3,7 +3,26 @@
 use crate::fonts::FONT_FAMILY;
 use gpui::{Window, font, px};
 
-const LINE_HEIGHT_FACTOR: f32 = 1.2;
+/// Cell height as xterm.js computes it in Tabby: the font's ascent plus descent, rounded up,
+/// times Tabby's line height of max(1, (size + 2 × padding) / size), rounded down.
+#[must_use]
+pub fn cell_height(ascent: f32, descent: f32, font_size: f32, line_padding: f32) -> f32 {
+    let char_height = (ascent + descent.abs()).ceil();
+    let line_height = if font_size > 0.0 {
+        ((font_size + 2.0 * line_padding) / font_size).max(1.0)
+    } else {
+        1.0
+    };
+    (char_height * line_height).floor().max(1.0)
+}
+
+/// Text settings that decide the cell size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    pub font_size: f32,
+    /// Extra space above and below each line, in pixels, as Tabby's `terminal.linePadding`.
+    pub line_padding: f32,
+}
 
 /// Cell size in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,16 +35,20 @@ pub struct CellMetrics {
 impl CellMetrics {
     /// Measures the embedded font.
     #[must_use]
-    pub fn measure(window: &Window, font_size: f32) -> Self {
+    pub fn measure(window: &Window, style: TextStyle) -> Self {
         let system = window.text_system();
         let id = system.resolve_font(&font(FONT_FAMILY));
+        let font_size = style.font_size;
         let size = px(font_size);
         let width = system
             .advance(id, size, 'M')
             .map_or(font_size * 0.6, |advance| f32::from(advance.width));
-        let glyph_height =
-            f32::from(system.ascent(id, size)) + f32::from(system.descent(id, size)).abs();
-        let height = (glyph_height.max(font_size) * LINE_HEIGHT_FACTOR).ceil();
+        let height = cell_height(
+            f32::from(system.ascent(id, size)),
+            f32::from(system.descent(id, size)),
+            font_size,
+            style.line_padding,
+        );
         Self {
             width,
             height,

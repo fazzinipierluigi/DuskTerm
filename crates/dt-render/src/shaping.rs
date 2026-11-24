@@ -1,4 +1,5 @@
-//! Shapes grid text with the embedded font, so every ligature forms.
+//! Shapes grid text with the embedded font. Ligatures form unless turned off, as Tabby's
+//! `terminal.ligatures` setting.
 
 use crate::fonts::FONT_DATA;
 use std::collections::HashMap;
@@ -51,17 +52,38 @@ pub struct PlacedGlyph {
     pub y: f32,
 }
 
+/// Font features that join characters into one glyph.
+const NO_LIGATURES: [(&str, u16); 3] = [("liga", 0), ("calt", 0), ("dlig", 0)];
+
 /// Shaper with a bounded result cache.
-#[derive(Default)]
 pub struct GridShaper {
     context: ShapeContext,
     cache: HashMap<(Face, u32, Box<str>), Arc<[PlacedGlyph]>>,
+    ligatures: bool,
+}
+
+impl Default for GridShaper {
+    fn default() -> Self {
+        Self {
+            context: ShapeContext::new(),
+            cache: HashMap::new(),
+            ligatures: true,
+        }
+    }
 }
 
 impl GridShaper {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Turns ligatures on or off. Shaped text is dropped when the setting changes.
+    pub fn set_ligatures(&mut self, ligatures: bool) {
+        if self.ligatures != ligatures {
+            self.ligatures = ligatures;
+            self.cache.clear();
+        }
     }
 
     #[must_use]
@@ -92,7 +114,12 @@ impl GridShaper {
             Ok(index) => cells[index].1,
             Err(index) => cells[index.saturating_sub(1)].1,
         };
-        let mut shaper = self.context.builder(font).size(font_size).build();
+        let builder = self.context.builder(font).size(font_size);
+        let mut shaper = if self.ligatures {
+            builder.build()
+        } else {
+            builder.features(NO_LIGATURES).build()
+        };
         shaper.add_str(text);
         let mut placed = Vec::with_capacity(text.len());
         shaper.shape_with(|cluster| {
