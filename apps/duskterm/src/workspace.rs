@@ -123,6 +123,9 @@ pub struct Workspace {
     pub(crate) sftp_prompt: Option<crate::sftp::SftpPrompt>,
     #[cfg(feature = "sftp")]
     pub(crate) transfers: Vec<crate::sftp::TransferItem>,
+    /// The session waiting for a typed `sudo` password.
+    #[cfg(feature = "sftp")]
+    pub(crate) sudo_session: Option<std::sync::Arc<dt_mod_ssh::SshSession>>,
 }
 
 fn acquire_session_lock(dir: &Path) -> Option<File> {
@@ -260,6 +263,8 @@ impl Workspace {
             sftp_prompt: None,
             #[cfg(feature = "sftp")]
             transfers: Vec::new(),
+            #[cfg(feature = "sftp")]
+            sudo_session: None,
         };
         let options = PaneOptions {
             command,
@@ -950,7 +955,8 @@ impl Workspace {
             | "sftp-refresh"
             | "sftp-upload-files"
             | "sftp-upload-folder"
-            | "sftp-create-directory" => {
+            | "sftp-create-directory"
+            | "sftp-elevate" => {
                 #[cfg(feature = "sftp")]
                 self.run_sftp_action(id, window, cx);
             }
@@ -1232,6 +1238,12 @@ impl Workspace {
             }
             #[cfg(feature = "sftp")]
             (PaletteEvent::Chosen(id), PaletteKind::Transfers) => self.on_transfer_chosen(id),
+            #[cfg(feature = "sftp")]
+            (PaletteEvent::Text(text), PaletteKind::SudoPassword) => {
+                self.on_sudo_password(text, window, cx);
+            }
+            #[cfg(feature = "sftp")]
+            (PaletteEvent::Dismissed, PaletteKind::SudoPassword) => self.sudo_session = None,
             #[cfg(feature = "vault")]
             (PaletteEvent::Chosen(id), PaletteKind::VaultErase) => {
                 self.on_vault_erase(id, window, cx);

@@ -39,12 +39,18 @@ pub enum PaletteKind {
     SftpNewDirectory,
     #[cfg_attr(not(feature = "sftp"), allow(dead_code))]
     Transfers,
+    /// Password for `sudo` in the SFTP panel.
+    #[cfg_attr(not(feature = "sftp"), allow(dead_code))]
+    SudoPassword,
 }
 
 impl PaletteKind {
     /// Typed text is hidden and returned as is.
     const fn is_secret(self) -> bool {
-        matches!(self, Self::Password | Self::VaultUnlock | Self::VaultNew)
+        matches!(
+            self,
+            Self::Password | Self::VaultUnlock | Self::VaultNew | Self::SudoPassword
+        )
     }
 
     const fn is_text(self) -> bool {
@@ -193,6 +199,7 @@ impl Palette {
             PaletteKind::SftpChoice => "SFTP",
             PaletteKind::SftpNewDirectory => "Directory name",
             PaletteKind::Transfers => "Transfers",
+            PaletteKind::SudoPassword => "Password for sudo",
         }
     }
 }

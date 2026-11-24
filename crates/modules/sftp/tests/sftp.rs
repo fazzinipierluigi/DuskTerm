@@ -847,3 +847,44 @@ fn sudo_sftp_without_password_when_not_needed() {
     let client = SftpClient::over_sudo(&session, None).unwrap();
     assert_ne!(client.list("/files").unwrap().len(), 0);
 }
+
+/// Saving an edited file replaces the remote one, as Tabby's publish step: through a temporary
+/// name and a backup, never leaving a half-written file.
+#[test]
+fn replace_writes_through_a_temporary_name() {
+    let server = server();
+    let local = temp_dir().join("hello.txt");
+    fs::write(&local, b"edited").unwrap();
+    let transfer = Transfer::default();
+    client(&server)
+        .replace(&local, "/files/hello.txt", &transfer)
+        .unwrap();
+    let files = server.files.lock().unwrap();
+    assert_eq!(files.get("/files/hello.txt").unwrap(), b"edited");
+    assert_eq!(
+        files.len(),
+        1,
+        "temporary or backup file left: {:?}",
+        files.keys()
+    );
+    assert_eq!(transfer.progress(), (6, 6));
+}
+
+#[test]
+fn replace_creates_a_missing_file() {
+    let server = server();
+    let local = temp_dir().join("fresh.txt");
+    fs::write(&local, b"new").unwrap();
+    client(&server)
+        .replace(&local, "/files/fresh.txt", &Transfer::default())
+        .unwrap();
+    assert_eq!(
+        server
+            .files
+            .lock()
+            .unwrap()
+            .get("/files/fresh.txt")
+            .unwrap(),
+        b"new"
+    );
+}

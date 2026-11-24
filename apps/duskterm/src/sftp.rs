@@ -123,6 +123,7 @@ impl Workspace {
             "sftp-upload-files" => self.upload(false, window, cx),
             "sftp-upload-folder" => self.upload(true, window, cx),
             "sftp-create-directory" => self.ask_directory_name(window, cx),
+            "sftp-elevate" => self.elevate_sftp(window, cx),
             _ => {}
         }
     }
@@ -171,6 +172,7 @@ impl Workspace {
             SftpEvent::CreateDirectory => self.ask_directory_name(window, cx),
             SftpEvent::UploadFiles => self.upload(false, window, cx),
             SftpEvent::UploadFolder => self.upload(true, window, cx),
+            SftpEvent::Elevate => self.elevate_sftp(window, cx),
         }
     }
 
@@ -456,6 +458,128 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Reopens SFTP as root through `sudo`. The saved login password is tried first, as it is
+    /// usually the sudo password too, then the password is asked.
+    pub(crate) fn elevate_sftp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.sftp else {
+            return;
+        };
+        if open.panel.read(cx).is_root() {
+            return;
+        }
+        let Some(pane) = open.pane.upgrade() else {
+            return;
+        };
+        let Some(session) = pane.read(cx).ssh_session() else {
+            return;
+        };
+        let target = pane.read(cx).profile_id().and_then(|id| {
+            self.profiles()
+                .into_iter()
+                .find(|profile| profile.id == id)
+                .and_then(|profile| crate::ssh::pending_target(&profile))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let checked = {
+                let session = session.clone();
+                cx.background_executor()
+                    .spawn(async move { dt_mod_sftp::sudo_check(&session) })
+                    .await
+            };
+            let _ = this.update_in(cx, |this, window, cx| match checked {
+                Err(error) => this.sftp_error(&error.to_string(), cx),
+                Ok(dt_mod_sftp::SudoNeeds::Nothing) => {
+                    Self::try_sudo(session, None, false, window, cx);
+                }
+                Ok(dt_mod_sftp::SudoNeeds::Password) => match target {
+                    Some(target) => this.load_password(
+                        target,
+                        window,
+                        cx,
+                        Box::new(move |this, saved, window, cx| match saved {
+                            Some(saved) => Self::try_sudo(session, Some(saved), true, window, cx),
+                            None => this.ask_sudo_password(session, window, cx),
+                        }),
+                    ),
+                    None => this.ask_sudo_password(session, window, cx),
+                },
+            });
+        })
+        .detach();
+    }
+
+    fn ask_sudo_password(
+        &mut self,
+        session: Arc<dt_mod_ssh::SshSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sudo_session = Some(session);
+        self.open_overlay(
+            PaletteKind::SudoPassword,
+            Vec::new(),
+            String::new(),
+            window,
+            cx,
+        );
+    }
+
+    /// The password typed for `sudo`.
+    pub(crate) fn on_sudo_password(
+        &mut self,
+        password: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = self.sudo_session.take() {
+            let password = zeroize::Zeroizing::new(password.to_owned());
+            Self::try_sudo(session, Some(password), false, window, cx);
+        }
+    }
+
+    /// Starts SFTP under `sudo`. A refused saved password falls back to asking.
+    fn try_sudo(
+        session: Arc<dt_mod_ssh::SshSession>,
+        password: Option<zeroize::Zeroizing<String>>,
+        saved: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let elevated = {
+                let session = session.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        dt_mod_sftp::SftpClient::over_sudo(
+                            &session,
+                            password.as_deref().map(String::as_str),
+                        )
+                    })
+                    .await
+            };
+            let _ = this.update_in(cx, |this, window, cx| match elevated {
+                Ok(client) => {
+                    if let Some(panel) = this.sftp_panel() {
+                        let client = Arc::new(std::sync::Mutex::new(client));
+                        panel.update(cx, |panel, cx| panel.elevated(client, cx));
+                        window.focus(&panel.read(cx).focus_handle());
+                    }
+                }
+                Err(dt_mod_sftp::SftpError::SudoRefused) if saved => {
+                    this.ask_sudo_password(session, window, cx);
+                }
+                Err(error) => this.sftp_error(&error.to_string(), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn sftp_error(&self, error: &str, cx: &mut Context<Self>) {
+        if let Some(panel) = self.sftp_panel() {
+            panel.update(cx, |panel, cx| panel.show_error(error, cx));
+        }
     }
 
     /// Lists transfers. Choosing a running one cancels it.

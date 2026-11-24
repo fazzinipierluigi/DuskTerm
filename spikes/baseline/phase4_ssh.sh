@@ -184,6 +184,13 @@ key Down; key Delete; key Return; sleep 0.5
 [ -d /tmp/sftp-root/files/folder ]; check sftp_delete_defaults_to_cancel "$?" 0
 key Delete; key Down; key Return; sleep 1
 [ -d /tmp/sftp-root/files/folder ]; check sftp_deletes_a_directory "$?" 1
+# Elevation: the saved login password is tried first, then sudo's password is asked.
+palette 'SFTP: Elevate to superuser'; sleep 2
+xdotool type --delay 15 'rootpw'; key Return; sleep 2
+grep -q '^sudo-refused' /tmp/ssh6.log; check sftp_sudo_tries_saved_password_first "$?" 0
+grep -q '^sudo-sftp' /tmp/ssh6.log; check sftp_elevates_with_sudo "$?" 0
+palette 'SFTP: Create directory'; xdotool type --delay 15 'rootdir'; key Return; sleep 1
+[ -d /tmp/sftp-root/files/rootdir ]; check sftp_works_after_elevation "$?" 0
 key Escape; sleep 0.5
 xdotool type --delay 15 'zq'; sleep 0.5
 grep -q '^data:z' /tmp/ssh6.log; check sftp_escape_returns_to_terminal "$?" 0

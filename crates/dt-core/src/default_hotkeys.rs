@@ -500,4 +500,9 @@ pub const ACTIONS: &[Action] = &[
         title: "SFTP: Create directory",
         keys: &[],
     },
+    Action {
+        id: "sftp-elevate",
+        title: "SFTP: Elevate to superuser",
+        keys: &[],
+    },
 ];

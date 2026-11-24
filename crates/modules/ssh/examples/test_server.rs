@@ -55,6 +55,54 @@ impl russh::server::Handler for Server {
         Ok(())
     }
 
+    /// Simulates `sudo` for the SFTP panel: the sudo password is `rootpw`.
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        command: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let command = String::from_utf8_lossy(command).into_owned();
+        let Some(channel) = self.2.lock().unwrap().remove(&id) else {
+            return Ok(());
+        };
+        session.channel_success(id)?;
+        let log = self.clone();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut stream = channel.into_stream();
+            if command.starts_with("command -v sudo") {
+                let _ = stream
+                    .write_all(
+                        b"DUSKTERM_SFTP=/usr/lib/openssh/sftp-server\nDUSKTERM_SUDO_PASSWORD\n",
+                    )
+                    .await;
+                let _ = stream.shutdown().await;
+                return;
+            }
+            if !command.starts_with("sudo -S") {
+                let _ = stream.shutdown().await;
+                return;
+            }
+            let mut line = Vec::new();
+            let mut byte = [0u8; 1];
+            while stream.read_exact(&mut byte).await.is_ok() && byte[0] != b'\n' {
+                line.push(byte[0]);
+            }
+            if line != b"rootpw" {
+                log.log("sudo-refused");
+                let _ = stream.shutdown().await;
+                return;
+            }
+            log.log("sudo-sftp");
+            let _ = stream.write_all(b"DUSKTERM_SUDO_OK\n").await;
+            let root =
+                std::env::var("DT_SFTP_ROOT").unwrap_or_else(|_| "/tmp/sftp-root".to_owned());
+            russh_sftp::server::run(stream, sftp::Disk::new(root.into())).await;
+        });
+        Ok(())
+    }
+
     async fn subsystem_request(
         &mut self,
         id: ChannelId,

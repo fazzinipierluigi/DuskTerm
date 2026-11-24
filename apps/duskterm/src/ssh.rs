@@ -751,7 +751,7 @@ impl Workspace {
     }
 }
 
-fn pending_target(profile: &Profile) -> Option<SshTarget> {
+pub(crate) fn pending_target(profile: &Profile) -> Option<SshTarget> {
     profile.ssh.as_ref().map(|ssh| SshTarget {
         host: ssh.host.clone(),
         port: ssh.port,

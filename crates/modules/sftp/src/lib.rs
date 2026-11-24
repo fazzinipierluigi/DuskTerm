@@ -463,6 +463,59 @@ impl SftpClient {
         })
     }
 
+    /// Replaces a remote file with a local one, as saving an edited file does. The new content
+    /// goes to a temporary name first; the old file moves to a backup name, the new one takes its
+    /// place, and the backup is removed. A failure puts the old file back.
+    ///
+    /// # Errors
+    /// Returns an error for an unsafe name or a failed transfer. The remote file is then unchanged.
+    pub fn replace(
+        &self,
+        local: &Path,
+        remote: &str,
+        transfer: &Transfer,
+    ) -> Result<(), SftpError> {
+        let (dir, name) = remote.rsplit_once('/').ok_or(SftpError::UnsafeName)?;
+        let dir = if dir.is_empty() { "/" } else { dir };
+        let name = safe_file_name(name).ok_or(SftpError::UnsafeName)?;
+        transfer.expect(fs::metadata(local)?.len());
+        let temporary = join_remote(dir, &temporary_name(name));
+        let backup = join_remote(dir, &format!("{}.backup", temporary_name(name)));
+        let mut input = fs::File::open(local)?;
+        self.runtime.block_on(async {
+            if let Err(error) = self.send(&mut input, &temporary, transfer).await {
+                let _ = self.session.remove_file(temporary.clone()).await;
+                return Err(error);
+            }
+            let existed = self
+                .session
+                .try_exists(remote.to_owned())
+                .await
+                .map_err(protocol)?;
+            if existed {
+                if let Err(error) = self.session.rename(remote.to_owned(), backup.clone()).await {
+                    let _ = self.session.remove_file(temporary.clone()).await;
+                    return Err(protocol(error));
+                }
+            }
+            if let Err(error) = self
+                .session
+                .rename(temporary.clone(), remote.to_owned())
+                .await
+            {
+                if existed {
+                    let _ = self.session.rename(backup.clone(), remote.to_owned()).await;
+                }
+                let _ = self.session.remove_file(temporary).await;
+                return Err(protocol(error));
+            }
+            if existed {
+                let _ = self.session.remove_file(backup).await;
+            }
+            Ok(())
+        })
+    }
+
     /// Creates a remote directory.
     ///
     /// # Errors

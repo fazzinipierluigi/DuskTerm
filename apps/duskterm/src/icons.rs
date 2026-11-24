@@ -1,4 +1,4 @@
-//! Embedded Tabler icons (https://tabler.io/icons, MIT). GPUI renders them as masks in the
+//! Embedded Tabler icons (<https://tabler.io/icons>, MIT). GPUI renders them as masks in the
 //! text color.
 
 use gpui::{AssetSource, SharedString};

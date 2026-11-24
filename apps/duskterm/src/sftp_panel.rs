@@ -34,6 +34,7 @@ pub(crate) enum SftpEvent {
     CreateDirectory,
     UploadFiles,
     UploadFolder,
+    Elevate,
 }
 
 enum Row<'a> {
@@ -53,6 +54,8 @@ pub(crate) struct SftpPanel {
     focus: FocusHandle,
     /// Ignores listings that finish after a newer navigation.
     generation: u64,
+    /// SFTP runs as root through `sudo`.
+    root: bool,
 }
 
 impl EventEmitter<SftpEvent> for SftpPanel {}
@@ -70,6 +73,7 @@ impl SftpPanel {
             theme,
             focus: cx.focus_handle(),
             generation: 0,
+            root: false,
         }
     }
 
@@ -140,6 +144,17 @@ impl SftpPanel {
             });
         })
         .detach();
+    }
+
+    /// SFTP now runs as root.
+    pub(crate) fn elevated(&mut self, client: SharedClient, cx: &mut Context<Self>) {
+        self.client = Some(client);
+        self.root = true;
+        self.refresh(cx);
+    }
+
+    pub(crate) const fn is_root(&self) -> bool {
+        self.root
     }
 
     pub(crate) fn show_error(&mut self, error: &str, cx: &mut Context<Self>) {
@@ -338,7 +353,7 @@ impl SftpPanel {
                     .id("sftp-crumb-root")
                     .font_weight(FontWeight::BOLD)
                     .cursor_pointer()
-                    .child("SFTP")
+                    .child(if self.root { "SFTP (root)" } else { "SFTP" })
                     .on_click(cx.listener(|this, _, _, cx| this.navigate("/".to_owned(), cx))),
             );
         for (index, (label, path)) in sftp_format::breadcrumb(&self.path).into_iter().enumerate() {
@@ -392,6 +407,11 @@ impl SftpPanel {
                     cx.emit(SftpEvent::UploadFolder);
                 }),
             )
+            .when(!self.root, |row| {
+                row.child(self.button("sftp-sudo", "Sudo", cx, |_, cx| {
+                    cx.emit(SftpEvent::Elevate);
+                }))
+            })
             .child(
                 div()
                     .id("sftp-close")
