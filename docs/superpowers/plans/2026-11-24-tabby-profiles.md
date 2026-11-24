@@ -1,18 +1,20 @@
-# Tabby Profiles and Profile Selector Implementation Plan
+# Tabby Settings, Profiles and Profile Selector Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Profile management in settings and the profile selector look and behave exactly as Tabby's.
+**Goal:** The settings tab (every section, every item, and its look), profile management and the profile selector look and behave exactly as Tabby's.
 
 **Architecture:** Pure models in `dt-core` (selector filtering, selector options, quick connect, descriptions, profile groups) carry Tabby's rules and are unit tested. GPUI views in `apps/duskterm` render them with Tabby's layout: a generic selector modal, the profiles settings page, and the edit profile modal with per-kind settings tabs. Config gains Tabby's fields additively.
 
 **Tech Stack:** Rust, GPUI (vendored), TOML config (`dt-config`), Tabler icons.
 
-**Spec:** Owner request of 2026-11-24 ("copy profile management and the profile palette exactly as Tabby's"). The reference is Tabby's source under `reference/tabby` (MIT): `tabby-settings/src/components/profilesSettingsTab.component.{pug,ts}`, `editProfileModal.component.pug`, `editProfileGroupModal.component.pug`, `tabby-core/src/components/selectorModal.component.{pug,ts,scss}`, `tabby-core/src/services/profiles.service.ts` (`showProfileSelector`, `selectorOptionForProfile`), `tabby-{ssh,telnet,serial,local}/src/profiles.ts`, `tabby-ssh/src/components/sshProfileSettings.component.pug` and the other `*ProfileSettings.component.pug`.
+**Spec:** Owner requests of 2026-11-24: "copy profile management and the profile palette exactly as Tabby's" and "align the settings 1:1 with Tabby, both the look and the available menu items". The reference is Tabby's source under `reference/tabby` (MIT): `tabby-settings/src/components/profilesSettingsTab.component.{pug,ts}`, `editProfileModal.component.pug`, `editProfileGroupModal.component.pug`, `tabby-core/src/components/selectorModal.component.{pug,ts,scss}`, `tabby-core/src/services/profiles.service.ts` (`showProfileSelector`, `selectorOptionForProfile`), `tabby-{ssh,telnet,serial,local}/src/profiles.ts`, `tabby-ssh/src/components/sshProfileSettings.component.pug` and the other `*ProfileSettings.component.pug`.
 
 ## Global Constraints
 
-- Texts, order of elements, defaults and keyboard behavior are Tabby's, in English, copied from the reference files above.
+- Texts, order of elements, defaults and keyboard behavior are Tabby's, in English, copied from the reference files above and from `tabby-settings/src/components/settingsTab.component.pug`, `windowSettingsTab`, `vaultSettingsTab`, `configSyncSettingsTab`, `hotkeySettingsTab`, `tabby-terminal/src/components/{terminal,appearance,colorScheme}SettingsTab`, `tabby-ssh/src/components/sshSettingsTab`, `tabby-local/src/components/shellSettingsTab`, `tabby-plugin-manager`.
+- Items that exist only on one platform in Tabby (Windows-only, Web-only, macOS-only) appear only on that platform, as in Tabby.
+- DuskTerm has no telemetry (project rule): Tabby's "Enable analytics" is not shown. This is the only item left out on purpose.
 - Icons are Tabler (owner decision). Tabby's Font Awesome names in profiles (`fas fa-desktop`, ...) map to Tabler icons for display; the stored string is kept unchanged.
 - Config stays TOML; new fields are additive with `#[serde(default)]`. Existing `key_file` keeps loading (it becomes the first private key).
 - Secrets never go in config or logs: "Set password" writes to the vault or the system keychain through `ssh::save_password`.
@@ -26,6 +28,8 @@
 - Deleting a group that still has profiles must ask Tabby's second question and either move them to "Ungrouped" or delete them.
 - The selector with zero matches shows only the free-input options; Enter on an empty list does nothing.
 - A hidden (blacklisted) profile is absent from the selector but still listed, with the eye-slash mark, in settings.
+- A config written by an older DuskTerm (no new keys, or old `flex_tabs`) must open every settings section with Tabby's defaults and keep its values.
+- Changing a setting must apply live to open tabs and panes, without restart, as in Tabby; the flows check one live effect per section.
 
 ---
 
@@ -125,6 +129,60 @@
 - [ ] **Step 2:** Flow checks: `ssh_set_password_then_connects_without_prompt`, `forget_removes_saved_password`, `session_end_close_closes_tab`, `disable_dynamic_title_keeps_name`.
 - [ ] **Step 3:** Implement until tests and flows pass. Commit `feat(app): Tabby's edit profile modal`.
 
-### Task 7: Verification
+### Task 7: Settings tab shell and form widgets
 
-- [ ] fmt, clippy (default and minimal features), all tests, all Docker flows (`phase2_ui`, `phase4_ssh`, `connections`, `profiles_ui`, `zmodem_ui`), binary size against the 35 MB budget, screenshots of the selector, the profiles page and the editor next to Tabby's layout for the owner. Record rulings in `docs/AUTONOMOUS-DECISIONS.md`.
+**Files:**
+- Create: `apps/duskterm/src/settings_ui.rs` (widgets), `apps/duskterm/src/settings_sections/mod.rs`
+- Modify: `apps/duskterm/src/settings.rs`, `apps/duskterm/src/settings_model.rs`, `apps/duskterm/src/icons.rs`
+
+**Interfaces:**
+- Produces widgets used by Tasks 5, 6, 8, 9 and 10: `form_line(title, description: Option<&str>, control)`, `Toggle`, `Select<T>` (dropdown with options and optgroups), `NumberInput`, `RadioGroup` (Tabby's `btn-group` of buttons with icon and label), `ContentBox`, `SectionHeader` (Tabby's `h3`), `NavTabs` (Tabby's `ul.nav-tabs`), and `disabled(control, "Not supported yet")`.
+- Produces `SettingsSection { id, title, icon, prioritized, weight }` and the sidebar: vertical pills with icon and title; "Application" first; prioritized sections (Appearance, Profiles & connections, Terminal) sorted by weight then title; a gap; the other sections (Color scheme, Config sync, Hotkeys, Plugins, Shell (Windows only), SSH, Vault, Window) sorted the same way; "Config file" last. Tabby's Font Awesome icons map to Tabler: window-maximize, swatchbook, window-restore, terminal, palette, cloud, keyboard, puzzle, list, world, key, code.
+- Keyboard: Tab and Shift+Tab move between controls, Space toggles, arrows change selects and radios, Escape closes the settings tab, as browser forms do in Tabby.
+
+- [ ] **Step 1:** Flow `spikes/baseline/settings_ui.sh`: `sidebar_order_matches_tabby` (section titles read through a test hook `DUSKTERM_TEST_DUMP=/tmp/settings.txt` that writes the sidebar titles in order), `toggle_saves_on_click`, `select_saves_choice`, screenshots of each section into `/out`.
+- [ ] **Step 2:** Implement the widgets and the sidebar; replace the keyboard row list. Flow passes. Commit `feat(app): Tabby's settings tab layout and form widgets`.
+
+### Task 8: Application, Window, Appearance and Color scheme sections
+
+**Files:** Create `apps/duskterm/src/settings_sections/{application,window,appearance,color_scheme}.rs`; modify `crates/dt-config/src/schema.rs`, `crates/modules/tabby-import/src/plan.rs`.
+
+Each item in Tabby's order. **Works** = wired to a setting with live effect; **Disabled** = shown with "Not supported yet".
+
+- Application: logo area with name and version (no update buttons: DuskTerm has no updater); "Application settings": Language (Disabled: English only), Shell integration (Windows only, Disabled), Automatic Updates (Disabled), Debugging (Disabled); "Accessibility": Enable animations (Works: tab and overlay transitions on/off), Minimum contrast ratio (Works, shared with Appearance).
+- Window: Theme (Works: built-in UI themes, starting with the current one), Spaciness (Works: UI padding scale), Background type and Opacity (Disabled), Window frame Native / Thin / Full (Works: Native = server decorations, Thin = current client chrome, Full = Thin plus title bar), Hide tray icon and docking items (Disabled), Show profile sidebar (Disabled), Tabs location (Works), Tabs width Dynamic / Fixed (Works, today's `flex_tabs`), Show tabs in fullscreen mode (Works), Hide tab index (Works), Show profile icon on tab (Works), Hide tab options button (Works), Hide tab close button (Works), Close the window after closing the last tab (Works), Pane resize step (Works), Focus follows mouse (Works), Disable GPU acceleration (Disabled), fluent background (Windows only, Disabled).
+- Appearance: Font (Works: embedded font plus installed monospace fonts), Enable font ligatures (Works), Normal font weight and Bold font weight (Works where the font has the weight), Terminal background From theme / From color scheme (Works), Cursor shape (Works), Blink cursor (Works), Minimum contrast ratio (Works), Fallback font (Works), Line padding (Works), Custom CSS (Disabled: no web view).
+- Color scheme: scheme list with preview as Tabby's, Switch color scheme From system / Always dark / Always light (Works), Generate 256-color palette (Works), Harmonious palette (Works).
+
+- [ ] **Step 1:** Config tests for each new field's default and bounds; import tests for their Tabby keys (`appearance.theme`, `appearance.spaciness`, `appearance.frame`, `terminal.cursor`, `terminal.fontWeight`, `terminal.fontWeightBold`, `terminal.minimumContrastRatio`, `terminal.background`, `appearance.colorSchemeMode`, ...).
+- [ ] **Step 2:** Flow checks: one per Works item that has a visible effect (screenshot or window property), e.g. `hide_close_button_hides_it`, `window_frame_native_uses_server_decorations`, `cursor_shape_beam`.
+- [ ] **Step 3:** Implement until tests and flows pass. Commit per section.
+
+### Task 9: Terminal, Hotkeys, SSH and Shell sections
+
+**Files:** Create `apps/duskterm/src/settings_sections/{terminal,hotkeys,ssh,shell}.rs`; modify config and import as in Task 8.
+
+- Terminal: Frontend (Disabled: one renderer), Scrollback (Works), Draw bold text in bright colors (Works), Sixel graphics support (Disabled); "Keyboard": Scroll on input (Works); "Mouse": Right click (Works), Paste on middle-click (Works), Word separators (Works), Require a key to click links (Works); "Clipboard": Copy on select (Works), Copy with formatting (Works: HTML and plain text), Bracketed paste (Works), Warn on multi-line paste (Works), Replace line breaks with spaces (Works), Trim whitespace and newlines (Works); "Sound": Terminal bell Off / Visual / Audible (Works), Flash taskbar (Works: urgency hint); "Startup": Auto-open a terminal on app start (Works), Restore terminal tabs on app start (Works); "Windows" (Windows only, Disabled).
+- Hotkeys: Tabby's table (filter input, rows with action name and its key chips, add and remove chips by recording), grouped and ordered as Tabby's hotkey list.
+- SSH: Warn when closing active connections (Works), Verify host keys when connecting (Works), WinSCP path (Windows only, Disabled), Agent type and Agent pipe path (Disabled), Override X11 display (Disabled).
+- Shell (Windows only): Use bundled ConPTY (Disabled).
+
+- [ ] **Step 1:** Tests: config defaults and import keys; paste transforms (`replace_line_breaks`, `trim_whitespace`) as unit tests in `dt-core::paste`.
+- [ ] **Step 2:** Flow checks: `copy_with_formatting_offers_html`, `trim_on_paste`, `auto_open_off_starts_empty`, `hotkey_recorded_in_table`, `warn_on_close_ssh_asks`.
+- [ ] **Step 3:** Implement until tests and flows pass. Commit per section.
+
+### Task 10: Vault, Config sync, Plugins and Config file sections
+
+**Files:** Create `apps/duskterm/src/settings_sections/{vault,config_sync,plugins,config_file}.rs`.
+
+- Vault: Tabby's layout: state, "Change the master passphrase", "Erase the Vault", the secrets list with Show / Rename / Replace / Export / Delete per secret, "Encrypt config file" (Disabled: the format is the owner's approved one and has no config encryption yet).
+- Config sync: Sync host, Secret sync token, the note "Config sync requires an instance of the Tabby Web service." replaced by DuskTerm's Gist sync wording, Configs list, Sync automatically, Sync hotkeys, Sync window settings, Sync Vault (all Disabled until the Gist transport exists).
+- Plugins: Tabby's installed list and search, backed by DuskTerm's modules and WASM plugins; enable and disable work, install from the network is Disabled.
+- Config file: "Config file" editor with "Save and apply", "Invalid syntax" message, "Show config file"; "Defaults" read-only view.
+
+- [ ] **Step 1:** Flow checks: `vault_secret_rename`, `config_editor_saves_and_applies`, `config_editor_rejects_invalid_syntax`, `module_toggle_from_plugins`.
+- [ ] **Step 2:** Implement until the flows pass. Commit per section.
+
+### Task 11: Verification
+
+- [ ] fmt, clippy (default and minimal features), all tests, all Docker flows (`phase2_ui`, `phase4_ssh`, `connections`, `profiles_ui`, `settings_ui`, `zmodem_ui`), idle memory, binary size against the 35 MB budget, screenshots of every settings section, the selector, the profiles page and the editor for the owner to compare with Tabby. List every Disabled item in the handoff. Record rulings in `docs/AUTONOMOUS-DECISIONS.md`.
