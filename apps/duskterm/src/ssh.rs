@@ -48,6 +48,10 @@ enum PasswordSource {
     Saved,
 }
 
+/// The running SSH session of a pane, for channels such as SFTP. Weak, so it never keeps a
+/// closed connection alive.
+pub(crate) type SshLink = Arc<Mutex<Option<Weak<SshSession>>>>;
+
 /// Receives a saved password, or `None` when there is none or the vault stayed locked.
 pub(crate) type PasswordDone = Box<
     dyn FnOnce(&mut Workspace, Option<Zeroizing<String>>, &mut Window, &mut Context<Workspace>),
@@ -119,6 +123,7 @@ fn connector(
     outcome: Option<UnboundedSender<bool>>,
     wrap: Option<SinkWrap>,
     scripts: Vec<LoginScript>,
+    link: SshLink,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
@@ -167,7 +172,11 @@ fn connector(
             match SshSession::connect_cancellable(config, &known, sink, cancelled) {
                 Ok(session) => {
                     report(true);
-                    let session = Arc::new(session) as Arc<dyn TerminalBackend>;
+                    let session = Arc::new(session);
+                    if let Ok(mut slot) = link.lock() {
+                        *slot = Some(Arc::downgrade(&session));
+                    }
+                    let session = session as Arc<dyn TerminalBackend>;
                     if let Some(state) = &scripts {
                         attach_scripts(state, &session);
                     }
@@ -610,6 +619,7 @@ impl Workspace {
         };
         let watched = password.is_some() && source != PasswordSource::Typed { remember: false };
         let (outcome, outcomes) = unbounded();
+        let link: SshLink = Arc::default();
         #[cfg(feature = "auto-sudo")]
         let (sudo, wrap) = if self.module_enabled(dt_mod_auto_sudo::ID) {
             let (watch, wrap) = crate::sudo::watch(target.clone());
@@ -626,6 +636,7 @@ impl Workspace {
             watched.then_some(outcome),
             wrap,
             scripts,
+            link.clone(),
         );
         let pane = if let Some(pane) = into.and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, cx| pane.connect(connector, cx));
@@ -640,6 +651,9 @@ impl Workspace {
             self.open_tab(options, window, cx);
             self.active_pane()
         };
+        if let Some(pane) = &pane {
+            pane.update(cx, |pane, _| pane.ssh_link = Some(link));
+        }
         #[cfg(feature = "auto-sudo")]
         if let (Some(watch), Some(pane)) = (sudo, &pane) {
             pane.update(cx, |pane, cx| pane.watch_sudo(watch, cx));

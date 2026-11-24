@@ -15,9 +15,9 @@
 
 ### Task 1: SFTP on the existing SSH connection
 
-- [ ] Open an SFTP channel on a connected `SshSession`.
-- [ ] Entries gain modification time, mode and symlink flag. Add create directory, delete (file and directory) and recursive download and upload.
-- [ ] Transfers report progress and can be cancelled.
+- [x] Open an SFTP channel on a connected `SshSession`.
+- [x] Entries gain modification time, mode and symlink flag. Add create directory, delete (file and directory) and recursive download and upload.
+- [x] Transfers report progress and can be cancelled.
 
 ### Task 2: SFTP panel
 
@@ -26,6 +26,12 @@
 - [ ] Rows: icon, name, size, date, mode. Directories first. Click opens a directory or downloads a file. "Go up" row.
 - [ ] Context menu: Create directory, Download directory, Download, Delete with confirmation.
 - [ ] Opens at the shell's directory when reported (OSC 1337 `CurrentDir`, OSC 7).
+
+### Task 2b: SFTP additions requested by the owner (2026-11-24)
+
+- [ ] Tabler icons (MIT) across the chrome and the SFTP panel, with the license notice.
+- [ ] Elevate to superuser: reopen the panel with `sudo` running the server's `sftp-server`, asking for the password (vault or keychain first, as the login password). Refuse clearly when the server has no `sudo` or no `sftp-server`.
+- [ ] Edit a file: download it to a private temporary file, open it in the user's editor, and upload each save back, replacing the remote file only through a temporary name and a rename. Clean up the temporary file when the panel closes.
 
 ### Task 3: Transfers button
 

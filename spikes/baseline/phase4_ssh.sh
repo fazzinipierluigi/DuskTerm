@@ -157,5 +157,36 @@ grep -q '^data:echo scripted\\n$' /tmp/ssh5.log; check login_script_answers_prom
 grep -q '^data:s3cret\\n$' /tmp/ssh5.log; check login_script_secret_from_store "$?" 0
 grep -q 's3cret' "$DUSKTERM_CONFIG_DIR/config.toml"; check login_script_secret_not_in_config "$?" 1
 kill "$APP" "$SRV" 2>/dev/null
+
+# --- SFTP panel, as Tabby: on the tab's connection, at the shell directory ---
+mkdir -p /tmp/sftp-root/files/sub /tmp/pick/up /tmp/pick/folder
+echo hello > /tmp/sftp-root/files/hello.txt; echo new > /tmp/pick/up/new.txt; echo a > /tmp/pick/folder/a.txt
+printf 'version = 1\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2222\nuser = "dusk"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+rm -f "$DUSKTERM_CONFIG_DIR/session.toml"
+echo -n pw | secret-tool store --label=DuskTerm url "$SECRET_URL" username dusk
+test_server 2222 /tmp/ssh6.log /tmp/hostkey & SRV=$!; sleep 0.5
+DUSKTERM_TEST_PICK=/tmp/pick duskterm >/tmp/app.log 2>&1 & APP=$!; window
+open_profile; sleep 1
+palette() { key ctrl+shift+p; xdotool type --delay 15 "$1"; sleep 0.3; key Return; sleep 1; }
+palette 'Open SFTP panel'
+grep -q '^sftp' /tmp/ssh6.log; check sftp_opens_on_the_connection "$?" 0
+check sftp_needs_no_second_login "$(grep -c '^auth' /tmp/ssh6.log)" 1
+key Return; sleep 0.8
+key Down; key Down; key Return; sleep 1.5
+check sftp_downloads_a_file "$(cat /tmp/pick/hello.txt 2>/dev/null)" hello
+palette 'SFTP: Upload files'; sleep 1
+check sftp_uploads_files "$(cat /tmp/sftp-root/files/new.txt 2>/dev/null)" new
+palette 'SFTP: Create directory'; xdotool type --delay 15 'made'; key Return; sleep 1
+[ -d /tmp/sftp-root/files/made ]; check sftp_creates_a_directory "$?" 0
+palette 'SFTP: Upload folder'; sleep 1
+check sftp_uploads_a_folder "$(cat /tmp/sftp-root/files/folder/a.txt 2>/dev/null)" a
+key Down; key Delete; key Return; sleep 0.5
+[ -d /tmp/sftp-root/files/folder ]; check sftp_delete_defaults_to_cancel "$?" 0
+key Delete; key Down; key Return; sleep 1
+[ -d /tmp/sftp-root/files/folder ]; check sftp_deletes_a_directory "$?" 1
+key Escape; sleep 0.5
+xdotool type --delay 15 'zq'; sleep 0.5
+grep -q '^data:z' /tmp/ssh6.log; check sftp_escape_returns_to_terminal "$?" 0
+kill "$APP" "$SRV" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

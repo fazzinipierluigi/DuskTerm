@@ -158,6 +158,9 @@ pub struct TerminalPane {
     reconnectable: bool,
     #[cfg(feature = "auto-sudo")]
     sudo: Option<crate::sudo::PaneSudo>,
+    /// The SSH session behind this pane, for the SFTP panel.
+    #[cfg(feature = "ssh")]
+    pub(crate) ssh_link: Option<crate::ssh::SshLink>,
 }
 
 fn integration_dir() -> PathBuf {
@@ -416,6 +419,8 @@ impl TerminalPane {
             reconnectable: options.reconnectable,
             #[cfg(feature = "auto-sudo")]
             sudo: None,
+            #[cfg(feature = "ssh")]
+            ssh_link: None,
         }
     }
 
@@ -503,6 +508,12 @@ impl TerminalPane {
             self.bridge.output(format!("{reason}\r\n").as_bytes());
             self.bridge.exited(None);
         }
+    }
+
+    /// The live SSH session of this pane, if any.
+    #[cfg(feature = "sftp")]
+    pub(crate) fn ssh_session(&self) -> Option<Arc<dt_mod_ssh::SshSession>> {
+        self.ssh_link.as_ref()?.lock().ok()?.as_ref()?.upgrade()
     }
 
     /// The profile this pane started from.

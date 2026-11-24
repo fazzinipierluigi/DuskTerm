@@ -23,6 +23,12 @@ mod probe;
 mod secret_env;
 mod settings;
 mod settings_model;
+#[cfg(feature = "sftp")]
+mod sftp;
+#[cfg(feature = "sftp")]
+mod sftp_format;
+#[cfg(feature = "sftp")]
+mod sftp_panel;
 #[cfg(feature = "ssh")]
 mod ssh;
 #[cfg(feature = "auto-sudo")]

@@ -31,6 +31,14 @@ pub enum PaletteKind {
     VaultNew,
     VaultSecret,
     VaultErase,
+    /// Delete confirmation and context menu of the SFTP panel.
+    #[cfg_attr(not(feature = "sftp"), allow(dead_code))]
+    SftpChoice,
+    /// Name of a new remote directory.
+    #[cfg_attr(not(feature = "sftp"), allow(dead_code))]
+    SftpNewDirectory,
+    #[cfg_attr(not(feature = "sftp"), allow(dead_code))]
+    Transfers,
 }
 
 impl PaletteKind {
@@ -40,7 +48,7 @@ impl PaletteKind {
     }
 
     const fn is_text(self) -> bool {
-        self.is_secret() || matches!(self, Self::Rename)
+        self.is_secret() || matches!(self, Self::Rename | Self::SftpNewDirectory)
     }
 }
 
@@ -182,6 +190,9 @@ impl Palette {
             }
             PaletteKind::VaultSecret => "Vault secret",
             PaletteKind::VaultErase => "Delete vault contents?",
+            PaletteKind::SftpChoice => "SFTP",
+            PaletteKind::SftpNewDirectory => "Directory name",
+            PaletteKind::Transfers => "Transfers",
         }
     }
 }

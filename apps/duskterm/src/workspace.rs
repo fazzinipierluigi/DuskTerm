@@ -17,6 +17,8 @@ use dt_ui::split::{Direction, PaneId, SplitTree};
 use dt_ui::tabs::{ClosedTabs, TabId, TabSet};
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
+#[cfg(feature = "sftp")]
+use gpui::StatefulInteractiveElement;
 use gpui::{
     AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
@@ -115,6 +117,12 @@ pub struct Workspace {
     pub(crate) ssh_queue: crate::ssh::SshQueue,
     #[cfg(feature = "vault")]
     pub(crate) vault: crate::vault::VaultSession,
+    #[cfg(feature = "sftp")]
+    pub(crate) sftp: Option<crate::sftp::OpenPanel>,
+    #[cfg(feature = "sftp")]
+    pub(crate) sftp_prompt: Option<crate::sftp::SftpPrompt>,
+    #[cfg(feature = "sftp")]
+    pub(crate) transfers: Vec<crate::sftp::TransferItem>,
 }
 
 fn acquire_session_lock(dir: &Path) -> Option<File> {
@@ -246,6 +254,12 @@ impl Workspace {
             ssh_queue: crate::ssh::SshQueue::default(),
             #[cfg(feature = "vault")]
             vault: crate::vault::VaultSession::default(),
+            #[cfg(feature = "sftp")]
+            sftp: None,
+            #[cfg(feature = "sftp")]
+            sftp_prompt: None,
+            #[cfg(feature = "sftp")]
+            transfers: Vec::new(),
         };
         let options = PaneOptions {
             command,
@@ -604,10 +618,20 @@ impl Workspace {
                 .as_ref()
                 .filter(|_| self.settings_selected)
                 .map(|(settings, _)| settings);
+            #[cfg(feature = "sftp")]
+            let sftp = self
+                .sftp
+                .as_ref()
+                .filter(|open| open.pane == pane.downgrade())
+                .map(|open| open.panel.read(cx).focus_handle());
+            #[cfg(not(feature = "sftp"))]
+            let sftp: Option<gpui::FocusHandle> = None;
             if let Some((palette, _)) = &self.overlay {
                 window.focus(&palette.read(cx).focus_handle());
             } else if let Some(settings) = settings {
                 window.focus(&settings.read(cx).focus_handle());
+            } else if let Some(sftp) = sftp {
+                window.focus(&sftp);
             } else {
                 window.focus(&focus);
             }
@@ -922,6 +946,14 @@ impl Workspace {
     pub(crate) fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let cycle = self.config.appearance.cycle_tabs;
         match id {
+            "open-sftp"
+            | "sftp-refresh"
+            | "sftp-upload-files"
+            | "sftp-upload-folder"
+            | "sftp-create-directory" => {
+                #[cfg(feature = "sftp")]
+                self.run_sftp_action(id, window, cx);
+            }
             "new-tab" | "duplicate-tab" => {
                 let cwd = self.active_cwd(cx);
                 self.open_tab(
@@ -1190,6 +1222,16 @@ impl Workspace {
             (PaletteEvent::Text(text), PaletteKind::VaultNew) => {
                 self.on_vault_new_passphrase(text, window, cx);
             }
+            #[cfg(feature = "sftp")]
+            (PaletteEvent::Chosen(id), PaletteKind::SftpChoice) => {
+                self.on_sftp_choice(id, window, cx);
+            }
+            #[cfg(feature = "sftp")]
+            (PaletteEvent::Text(text), PaletteKind::SftpNewDirectory) => {
+                self.on_sftp_directory_name(text, window, cx);
+            }
+            #[cfg(feature = "sftp")]
+            (PaletteEvent::Chosen(id), PaletteKind::Transfers) => self.on_transfer_chosen(id),
             #[cfg(feature = "vault")]
             (PaletteEvent::Chosen(id), PaletteKind::VaultErase) => {
                 self.on_vault_erase(id, window, cx);
@@ -1305,6 +1347,44 @@ impl Workspace {
         self.config.terminal.hide_tab_index
     }
 
+    /// Tabby's "SFTP" button on SSH tabs, shown while the pointer is over the pane.
+    #[cfg(feature = "sftp")]
+    fn render_sftp_button(&self, id: PaneId, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = self.theme;
+        div()
+            .id(("sftp-open", id))
+            .absolute()
+            .top(px(6.0))
+            .right(px(16.0))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py(px(2.0))
+            .rounded(px(4.0))
+            .bg(rgb(theme.chrome))
+            .text_color(rgb(theme.foreground))
+            .text_size(px(12.0))
+            .cursor_pointer()
+            .opacity(0.0)
+            .group_hover("pane", |style| style.opacity(1.0))
+            .child(
+                gpui::svg()
+                    .path(crate::icons::FOLDER)
+                    .size(px(12.0))
+                    .text_color(rgb(theme.foreground)),
+            )
+            .child("SFTP")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(tab) = this.tabs.active_mut() {
+                    tab.tree.focus(id);
+                }
+                this.open_sftp(window, cx);
+            }))
+            .into_any_element()
+    }
+
     fn render_content(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let content = self.content.clone();
         let mut root = div().relative().flex_1().min_w_0().min_h_0().child(
@@ -1318,15 +1398,26 @@ impl Workspace {
         let layout = tab.tree.visible_layout();
         for (id, rect) in &layout {
             if let Some(slot) = tab.tree.get(*id) {
+                #[cfg(feature = "sftp")]
+                let sftp_button = slot
+                    .pane
+                    .read(cx)
+                    .ssh_link
+                    .is_some()
+                    .then(|| self.render_sftp_button(*id, cx));
+                #[cfg(not(feature = "sftp"))]
+                let sftp_button: Option<gpui::AnyElement> = None;
                 root = root.child(
                     div()
+                        .group("pane")
                         .absolute()
                         .left(relative(rect.x))
                         .top(relative(rect.y))
                         .w(relative(rect.w))
                         .h(relative(rect.h))
                         .overflow_hidden()
-                        .child(slot.pane.clone()),
+                        .child(slot.pane.clone())
+                        .children(sftp_button),
                 );
             }
         }
@@ -1391,15 +1482,33 @@ impl Render for Workspace {
             .as_ref()
             .filter(|_| self.settings_selected)
             .map(|(settings, _)| settings.clone());
-        let content = match settings {
-            Some(settings) => div()
+        let content = if let Some(settings) = settings {
+            div()
                 .relative()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
                 .child(settings)
-                .into_any_element(),
-            None => self.render_content(cx).into_any_element(),
+                .into_any_element()
+        } else {
+            {
+                #[cfg(feature = "sftp")]
+                let panel = self.sftp.as_ref().and_then(|open| {
+                    let active = self.active_pane()?;
+                    (open.pane == active.downgrade()).then(|| open.panel.clone())
+                });
+                #[cfg(not(feature = "sftp"))]
+                let panel: Option<gpui::AnyElement> = None;
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(self.render_content(cx))
+                    .children(panel)
+                    .into_any_element()
+            }
         };
         let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
         let root = div()

@@ -1,5 +1,6 @@
 //! Local SSH server for UI tests. Accepts user `dusk`, password `pw`, and logs what it receives.
 //! Usage: `test_server <port> <log file> [host key file]`. A key file keeps the host key across restarts.
+//! The `sftp` subsystem serves the directory in `DT_SFTP_ROOT`, `/tmp/sftp-root` by default.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -10,12 +11,19 @@ use russh::keys::PrivateKey;
 use russh::keys::ssh_key::Algorithm;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
 use russh::{Channel, ChannelId, Pty};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone)]
-struct Server(Arc<Mutex<std::fs::File>>, Vec<u8>);
+struct Server(
+    Arc<Mutex<std::fs::File>>,
+    Vec<u8>,
+    Arc<Mutex<HashMap<ChannelId, Channel<Msg>>>>,
+    /// Shell channels: only these echo and log their input.
+    Arc<Mutex<HashSet<ChannelId>>>,
+);
 
 impl Server {
     fn log(&self, line: &str) {
@@ -42,8 +50,28 @@ impl russh::server::Handler for Server {
         reply: ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.2.lock().unwrap().insert(channel.id(), channel);
         reply.accept().await;
-        drop(channel);
+        Ok(())
+    }
+
+    async fn subsystem_request(
+        &mut self,
+        id: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let channel = self.2.lock().unwrap().remove(&id);
+        if let (Some(channel), "sftp") = (channel, name) {
+            self.log("sftp");
+            session.channel_success(id)?;
+            let root =
+                std::env::var("DT_SFTP_ROOT").unwrap_or_else(|_| "/tmp/sftp-root".to_owned());
+            let handler = sftp::Disk::new(root.into());
+            tokio::spawn(russh_sftp::server::run(channel.into_stream(), handler));
+        } else {
+            session.channel_failure(id)?;
+        }
         Ok(())
     }
 
@@ -67,6 +95,9 @@ impl russh::server::Handler for Server {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        // Its data is handled by `data`, so the channel object is not kept.
+        self.2.lock().unwrap().remove(&channel);
+        self.3.lock().unwrap().insert(channel);
         session.channel_success(channel)?;
         session.data(channel, b"ssh-ok$ ".to_vec())?;
         Ok(())
@@ -78,6 +109,10 @@ impl russh::server::Handler for Server {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        // SFTP channels left the map: their data belongs to the SFTP server.
+        if !self.3.lock().unwrap().contains(&channel) {
+            return Ok(());
+        }
         self.log(&format!(
             "data:{}",
             String::from_utf8_lossy(data).escape_default()
@@ -130,11 +165,264 @@ async fn main() {
         .unwrap();
     loop {
         let (stream, _) = listener.accept().await.unwrap();
-        let (config, handler) = (config.clone(), Server(state.clone(), Vec::new()));
+        let (config, handler) = (
+            config.clone(),
+            Server(state.clone(), Vec::new(), Arc::default(), Arc::default()),
+        );
         tokio::spawn(async move {
             if let Ok(session) = russh::server::run_stream(config, stream, handler).await {
                 let _ = session.await;
             }
         });
+    }
+}
+
+/// A small SFTP server on a real directory, for UI flows.
+mod sftp {
+    use russh_sftp::protocol::{
+        Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode,
+        Version,
+    };
+    use std::collections::HashMap;
+    use std::fs;
+    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::path::PathBuf;
+
+    pub struct Disk {
+        root: PathBuf,
+        files: HashMap<String, fs::File>,
+        listed: HashMap<String, bool>,
+        next: u64,
+    }
+
+    impl Disk {
+        pub fn new(root: PathBuf) -> Self {
+            Self {
+                root,
+                files: HashMap::new(),
+                listed: HashMap::new(),
+                next: 0,
+            }
+        }
+
+        fn local(&self, path: &str) -> PathBuf {
+            self.root.join(path.trim_start_matches('/'))
+        }
+
+        fn handle(&mut self) -> String {
+            self.next += 1;
+            format!("h{}", self.next)
+        }
+    }
+
+    fn ok(id: u32) -> Status {
+        Status {
+            id,
+            status_code: StatusCode::Ok,
+            error_message: "Ok".to_owned(),
+            language_tag: "en".to_owned(),
+        }
+    }
+
+    fn attrs(metadata: &fs::Metadata) -> FileAttributes {
+        FileAttributes {
+            size: Some(metadata.len()),
+            permissions: Some(metadata.permissions().mode()),
+            mtime: u32::try_from(metadata.mtime()).ok(),
+            atime: u32::try_from(metadata.atime()).ok(),
+            ..FileAttributes::default()
+        }
+    }
+
+    fn key(handle: &SftpHandle) -> String {
+        String::from_utf8_lossy(handle.as_ref()).into_owned()
+    }
+
+    fn failed<E>(_: E) -> StatusCode {
+        StatusCode::Failure
+    }
+
+    impl russh_sftp::server::Handler for Disk {
+        type Error = StatusCode;
+
+        fn unimplemented(&self) -> Self::Error {
+            StatusCode::OpUnsupported
+        }
+
+        async fn init(
+            &mut self,
+            _: u32,
+            _: std::collections::HashMap<String, String>,
+        ) -> Result<Version, Self::Error> {
+            Ok(Version::new())
+        }
+
+        async fn realpath(&mut self, id: u32, path: String) -> Result<Name, Self::Error> {
+            let path = if path == "." || path.is_empty() {
+                "/".to_owned()
+            } else {
+                path
+            };
+            Ok(Name {
+                id,
+                files: vec![File::dummy(path)],
+            })
+        }
+
+        async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
+            if !self.local(&path).is_dir() {
+                return Err(StatusCode::NoSuchFile);
+            }
+            self.listed.insert(path.clone(), false);
+            Ok(Handle {
+                id,
+                handle: path.into(),
+            })
+        }
+
+        async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
+            let handle = key(&handle);
+            if self.listed.insert(handle.clone(), true) == Some(true) {
+                return Err(StatusCode::Eof);
+            }
+            let mut files = Vec::new();
+            for entry in fs::read_dir(self.local(&handle)).map_err(failed)? {
+                let entry = entry.map_err(failed)?;
+                let metadata = fs::symlink_metadata(entry.path()).map_err(failed)?;
+                files.push(File::new(
+                    entry.file_name().to_string_lossy(),
+                    attrs(&metadata),
+                ));
+            }
+            Ok(Name { id, files })
+        }
+
+        async fn open(
+            &mut self,
+            id: u32,
+            path: String,
+            flags: OpenFlags,
+            _: FileAttributes,
+        ) -> Result<Handle, Self::Error> {
+            let local = self.local(&path);
+            let file = if flags.contains(OpenFlags::CREATE) {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(local)
+            } else {
+                fs::File::open(local)
+            }
+            .map_err(|_| StatusCode::NoSuchFile)?;
+            let handle = self.handle();
+            self.files.insert(handle.clone(), file);
+            Ok(Handle {
+                id,
+                handle: handle.into(),
+            })
+        }
+
+        async fn read(
+            &mut self,
+            id: u32,
+            handle: SftpHandle,
+            offset: u64,
+            len: u32,
+        ) -> Result<Data, Self::Error> {
+            let handle = key(&handle);
+            let file = self.files.get_mut(&handle).ok_or(StatusCode::Failure)?;
+            file.seek(SeekFrom::Start(offset)).map_err(failed)?;
+            let mut data = vec![0; len as usize];
+            let count = file.read(&mut data).map_err(failed)?;
+            if count == 0 {
+                return Err(StatusCode::Eof);
+            }
+            data.truncate(count);
+            Ok(Data { id, data })
+        }
+
+        async fn write(
+            &mut self,
+            id: u32,
+            handle: SftpHandle,
+            offset: u64,
+            data: Vec<u8>,
+        ) -> Result<Status, Self::Error> {
+            let handle = key(&handle);
+            let file = self.files.get_mut(&handle).ok_or(StatusCode::Failure)?;
+            file.seek(SeekFrom::Start(offset)).map_err(failed)?;
+            file.write_all(&data).map_err(failed)?;
+            Ok(ok(id))
+        }
+
+        async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
+            let handle = key(&handle);
+            self.files.remove(&handle);
+            self.listed.remove(&handle);
+            Ok(ok(id))
+        }
+
+        async fn rename(
+            &mut self,
+            id: u32,
+            from: String,
+            to: String,
+        ) -> Result<Status, Self::Error> {
+            let target = self.local(&to);
+            if fs::symlink_metadata(&target).is_ok() {
+                return Err(StatusCode::Failure);
+            }
+            fs::rename(self.local(&from), target).map_err(failed)?;
+            Ok(ok(id))
+        }
+
+        async fn remove(&mut self, id: u32, path: String) -> Result<Status, Self::Error> {
+            fs::remove_file(self.local(&path)).map_err(failed)?;
+            Ok(ok(id))
+        }
+
+        async fn mkdir(
+            &mut self,
+            id: u32,
+            path: String,
+            _: FileAttributes,
+        ) -> Result<Status, Self::Error> {
+            fs::create_dir(self.local(&path)).map_err(failed)?;
+            Ok(ok(id))
+        }
+
+        async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, Self::Error> {
+            fs::remove_dir(self.local(&path)).map_err(failed)?;
+            Ok(ok(id))
+        }
+
+        async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
+            let metadata = fs::metadata(self.local(&path)).map_err(|_| StatusCode::NoSuchFile)?;
+            Ok(Attrs {
+                id,
+                attrs: attrs(&metadata),
+            })
+        }
+
+        async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
+            let metadata =
+                fs::symlink_metadata(self.local(&path)).map_err(|_| StatusCode::NoSuchFile)?;
+            Ok(Attrs {
+                id,
+                attrs: attrs(&metadata),
+            })
+        }
+
+        async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
+            let handle = key(&handle);
+            let file = self.files.get(&handle).ok_or(StatusCode::Failure)?;
+            let metadata = file.metadata().map_err(failed)?;
+            Ok(Attrs {
+                id,
+                attrs: attrs(&metadata),
+            })
+        }
     }
 }

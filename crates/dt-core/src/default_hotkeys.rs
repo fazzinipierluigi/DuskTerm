@@ -474,4 +474,30 @@ pub const ACTIONS: &[Action] = &[
         title: "New tab",
         keys: &["Ctrl-Shift-T"],
     },
+    // Tabby's `open-sftp` has no default key.
+    Action {
+        id: "open-sftp",
+        title: "Open SFTP panel",
+        keys: &[],
+    },
+    Action {
+        id: "sftp-refresh",
+        title: "SFTP: Refresh",
+        keys: &[],
+    },
+    Action {
+        id: "sftp-upload-files",
+        title: "SFTP: Upload files",
+        keys: &[],
+    },
+    Action {
+        id: "sftp-upload-folder",
+        title: "SFTP: Upload folder",
+        keys: &[],
+    },
+    Action {
+        id: "sftp-create-directory",
+        title: "SFTP: Create directory",
+        keys: &[],
+    },
 ];

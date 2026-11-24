@@ -221,6 +221,17 @@ impl Workspace {
         }
         let new_tab = toolbar_button("new-tab", icons::PLUS, theme)
             .on_click(cx.listener(|this, _, window, cx| this.run_action("new-tab", window, cx)));
+        // Tabby shows the transfers button next to "+" only while transfers run.
+        #[cfg(feature = "sftp")]
+        let transfers = self.transfers_running().then(|| {
+            toolbar_button("transfers", icons::TRANSFERS, theme)
+                .gap_1()
+                .text_color(rgb(theme.foreground))
+                .child(self.transfers_progress())
+                .on_click(cx.listener(|this, _, window, cx| this.open_transfers(window, cx)))
+        });
+        #[cfg(not(feature = "sftp"))]
+        let transfers: Option<Stateful<Div>> = None;
         let settings = toolbar_button("open-settings", icons::SETTINGS, theme)
             .on_click(cx.listener(|this, _, window, cx| this.run_action("settings", window, cx)));
         let client_drawn = chrome::client_drawn(window);
@@ -251,6 +262,7 @@ impl Workspace {
                 .w_full()
                 .child(tabs)
                 .child(new_tab)
+                .children(transfers)
                 .child(drag)
                 .child(settings)
                 .children(controls);

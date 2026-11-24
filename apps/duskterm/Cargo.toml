@@ -16,9 +16,10 @@ name = "duskterm"
 path = "src/main.rs"
 
 [features]
-default = ["quick-cmds", "tabby-import", "ssh", "auto-sudo"]
+default = ["quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
+sftp = ["ssh", "dep:dt-mod-sftp"]
 ssh = ["dep:dt-mod-ssh", "vault"]
 vault = ["dep:dt-secrets"]
 tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword"]
@@ -30,6 +31,7 @@ dt-config = { path = "../../crates/dt-config" }
 dt-core.workspace = true
 dt-mod-quick-cmds = { path = "../../crates/modules/quick-cmds", optional = true }
 dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }
+dt-mod-sftp = { path = "../../crates/modules/sftp", optional = true }
 dt-mod-ssh = { path = "../../crates/modules/ssh", optional = true }
 dt-mod-tabby-import = { path = "../../crates/modules/tabby-import", optional = true }
 dt-module-api = { path = "../../crates/dt-module-api" }
