@@ -60,10 +60,10 @@ jobs:
           sudo apt-get install -y -qq cmake clang pkg-config libfontconfig-dev libfreetype6-dev libwayland-dev \
             libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Enforce the 30 MB binary budget
+      - name: Enforce the 35 MB binary budget
         run: |
           cargo build --release --locked -p duskterm
           strip target/release/duskterm
           size=$(stat -c %s target/release/duskterm)
           echo "duskterm: $size bytes"
-          test "$size" -le 30000000
+          test "$size" -le 35000000

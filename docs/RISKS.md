@@ -60,7 +60,7 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 
 ## Phase 4 open issues
 
-- **Binary budget:** the `ssh` build is 31.73 MB against 30 MB. The owner must choose.
+- **Binary budget:** raised to 35 MB by the owner on 2026-11-24. SSH is in the default build, at 32.63 MB unstripped. HTTP/TLS and WASM still have to fit.
 - **Not wired to the UI:** vault, Telnet, serial, SFTP browser and ZMODEM transfers.
 - **Not tested against real systems:** OpenSSH servers, serial hardware, Telnet devices, Windows paths.
 - **Passwords in memory:** the prompt keeps the password in plain strings until they are dropped.

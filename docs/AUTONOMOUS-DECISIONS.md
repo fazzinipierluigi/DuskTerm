@@ -134,3 +134,4 @@ Format: decision, reason, alternative, cost to reverse.
 | A closed SSH session shows "Press any key to reconnect" and reconnects in the same tab, keeping its scrollback | Tabby's SSH tab behavior | Enter closes the tab | Low |
 | A failed or cancelled connection shows its reason inside the tab, not in a popup | Tabby shows connection errors in the tab | Popup | Low |
 | **Differs from Tabby:** the password is asked in a popup, not inside the terminal, and is not remembered | Saved passwords need the vault wiring, which is the next step | In-terminal prompt | Low |
+| SSH is in the default build (32.63 MB, budget 35 MB). CI enforces 35 MB | Owner raised the budget so SSH can ship by default | Keep it optional | Low |

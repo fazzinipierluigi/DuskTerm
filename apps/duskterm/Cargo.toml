@@ -16,7 +16,7 @@ name = "duskterm"
 path = "src/main.rs"
 
 [features]
-default = ["quick-cmds", "tabby-import"]
+default = ["quick-cmds", "tabby-import", "ssh"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ssh = ["dep:dt-mod-ssh", "dep:zeroize"]
 tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword", "dep:zeroize"]
