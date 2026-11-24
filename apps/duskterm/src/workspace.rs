@@ -695,10 +695,7 @@ impl Workspace {
             PaneEvent::CloseRequested => self.close_pane(tab_id, pane_id, window, cx),
             PaneEvent::CwdChanged => self.schedule_save(cx),
             PaneEvent::Exited => {}
-            PaneEvent::ReconnectRequested => {
-                #[cfg(feature = "ssh")]
-                self.reconnect_ssh(pane, window, cx);
-            }
+            PaneEvent::ReconnectRequested => self.reconnect(pane, window, cx),
             #[cfg(feature = "auto-sudo")]
             PaneEvent::SudoPrompt { target, generation } => {
                 let (pane, generation) = (pane.downgrade(), *generation);
@@ -791,6 +788,11 @@ impl Workspace {
                     .find(|profile| profile.id == *id)
                     .cloned()
             });
+            // A Telnet tab reconnects at once: it has nothing to ask.
+            #[cfg(feature = "telnet")]
+            if let Some(options) = profile.as_ref().and_then(crate::telnet::options) {
+                return self.spawn_slot(options, window, cx);
+            }
             // An SSH tab reopens and reconnects, as Tabby restores it.
             if let Some(profile) = profile.clone().filter(|_| cfg!(feature = "ssh"))
                 && let Some(ssh) = &profile.ssh
@@ -1129,12 +1131,47 @@ impl Workspace {
         self.open_overlay(PaletteKind::Commands, items, String::new(), window, cx);
     }
 
+    /// Reconnects a closed connection pane with its profile, as Tabby does on a key press.
+    fn reconnect(
+        &mut self,
+        pane: &Entity<TerminalPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(feature = "telnet")]
+        {
+            let id = pane.read(cx).profile_id().map(str::to_owned);
+            let telnet = id.and_then(|id| {
+                self.profiles()
+                    .into_iter()
+                    .find(|profile| profile.id == id)
+                    .and_then(|profile| profile.telnet)
+            });
+            if let Some(telnet) = telnet {
+                let connector = crate::telnet::connector(&telnet);
+                pane.update(cx, |pane, cx| {
+                    pane.show_line("Reconnecting...");
+                    pane.connect(connector, cx);
+                });
+                return;
+            }
+        }
+        #[cfg(feature = "ssh")]
+        self.reconnect_ssh(pane, window, cx);
+        #[cfg(not(feature = "ssh"))]
+        let _ = window;
+    }
+
     pub(crate) fn profiles(&self) -> Vec<Profile> {
         let mut profiles = all_profiles(&self.config, detect_shells(&system_probe()));
-        // Imported Telnet and serial profiles have no command and cannot be opened yet.
+        // Connection profiles open only when their module is built in.
         profiles.retain(|profile| {
             if profile.ssh.is_some() {
                 cfg!(feature = "ssh")
+            } else if profile.telnet.is_some() {
+                cfg!(feature = "telnet")
+            } else if profile.serial.is_some() {
+                false
             } else {
                 !profile.command.is_empty()
             }
@@ -1159,6 +1196,11 @@ impl Workspace {
         let Some(profile) = self.profiles().into_iter().find(|profile| profile.id == id) else {
             return;
         };
+        #[cfg(feature = "telnet")]
+        if let Some(options) = crate::telnet::options(&profile) {
+            self.open_tab(options, window, cx);
+            return;
+        }
         #[cfg(feature = "ssh")]
         if profile.ssh.is_some() {
             self.begin_ssh(profile, window, cx);

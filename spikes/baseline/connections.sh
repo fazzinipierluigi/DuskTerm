@@ -1,0 +1,32 @@
+#!/bin/bash
+# Telnet and serial profiles with real X11 input. Needs the telnet_server example.
+export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=/tmp/run
+export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=/tmp/dt-conn DUSKTERM_NO_SHELL_INTEGRATION=1
+mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1
+echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/o.xml; openbox --config-file /tmp/o.xml >/dev/null 2>&1 & sleep 1
+FAILED=0
+check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got '$2', want '$3')"; FAILED=1; fi; }
+window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done; xdotool windowfocus "$W" 2>/dev/null; sleep 0.5; }
+key() { xdotool key --clearmodifiers "$1"; sleep 0.6; }
+
+# --- Telnet, as Tabby: login scripts, reconnect on a key, restore ---
+printf 'version = 1\n[[profiles]]\nid = "router"\nname = "router box"\n[profiles.telnet]\nhost = "127.0.0.1"\nport = 2323\n[[profiles.telnet.login_scripts]]\nexpect = "login:"\nsend = "dusk"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+telnet_server 2323 /tmp/tel.log & SRV=$!; sleep 0.5
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+key ctrl+shift+e; xdotool type --delay 15 'router'; sleep 0.3; key Return; sleep 1.5
+check telnet_connects "$(grep -c '^connect' /tmp/tel.log)" 1
+grep -q '^data:dusk\\n$' /tmp/tel.log; check telnet_runs_login_scripts "$?" 0
+xdotool type --delay 15 'zq'; sleep 0.5
+grep -q '^data:z' /tmp/tel.log; check telnet_input_reaches_server "$?" 0
+kill "$SRV"; sleep 1
+telnet_server 2323 /tmp/tel.log & SRV=$!; sleep 0.5
+key space; sleep 1.5
+check telnet_key_press_reconnects "$(grep -c '^connect' /tmp/tel.log)" 2
+sleep 1; kill "$APP"; sleep 0.8
+duskterm >/tmp/app.log 2>&1 & APP=$!; window; sleep 1.5
+check telnet_restore_reconnects "$(grep -c '^connect' /tmp/tel.log)" 3
+kill "$APP" "$SRV" 2>/dev/null; sleep 0.5
+
+[ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
+exit "$FAILED"

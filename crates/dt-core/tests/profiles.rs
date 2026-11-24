@@ -100,3 +100,44 @@ fn environment_values_expand_variables_as_tabby() {
     );
     assert_eq!(substitute_env("50%", true, lookup), "50%");
 }
+
+#[test]
+fn telnet_and_serial_profiles_keep_their_connection() {
+    use dt_config::{Config, LoginScript, ProfileConfig, SerialProfile, TelnetProfile};
+    let mut config = Config::default();
+    config.profiles.push(ProfileConfig {
+        id: "router".to_owned(),
+        name: "Router".to_owned(),
+        telnet: Some(TelnetProfile {
+            host: "10.0.0.1".to_owned(),
+            port: 23,
+            login_scripts: vec![LoginScript {
+                expect: "login:".to_owned(),
+                send: "admin".to_owned(),
+                ..LoginScript::default()
+            }],
+        }),
+        ..ProfileConfig::default()
+    });
+    config.profiles.push(ProfileConfig {
+        id: "board".to_owned(),
+        name: "Board".to_owned(),
+        serial: Some(SerialProfile {
+            port: "/dev/ttyUSB0".to_owned(),
+            baud: 115_200,
+            login_scripts: Vec::new(),
+        }),
+        ..ProfileConfig::default()
+    });
+    let profiles = dt_core::profiles::all_profiles(&config, Vec::new());
+    let router = profiles
+        .iter()
+        .find(|profile| profile.id == "router")
+        .unwrap();
+    assert_eq!(router.telnet.as_ref().unwrap().login_scripts.len(), 1);
+    let board = profiles
+        .iter()
+        .find(|profile| profile.id == "board")
+        .unwrap();
+    assert_eq!(board.serial.as_ref().unwrap().baud, 115_200);
+}

@@ -54,3 +54,11 @@ fn login_scripts_are_imported() {
         plan.report.adapted
     );
 }
+
+#[test]
+fn telnet_login_scripts_are_imported() {
+    let yaml = "profiles:\n  - id: t\n    type: telnet\n    name: Switch\n    options:\n      host: 10.0.0.2\n      scripts:\n        - expect: 'Username:'\n          send: admin\n";
+    let plan = plan_import(yaml, &Config::default()).unwrap();
+    let telnet = plan.config.profiles[0].telnet.as_ref().unwrap();
+    assert_eq!(telnet.login_scripts[0].send, "admin");
+}

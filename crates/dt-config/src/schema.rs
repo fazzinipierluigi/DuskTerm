@@ -229,6 +229,9 @@ pub struct TelnetProfile {
     pub host: String,
     #[serde(default = "default_telnet_port")]
     pub port: u16,
+    /// Text sent when the output shows `expect`, as Tabby's login scripts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub login_scripts: Vec<LoginScript>,
 }
 
 const fn default_telnet_port() -> u16 {
@@ -241,6 +244,9 @@ pub struct SerialProfile {
     pub port: String,
     #[serde(default = "default_baud")]
     pub baud: u32,
+    /// Text sent when the output shows `expect`, as Tabby's login scripts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub login_scripts: Vec<LoginScript>,
 }
 
 const fn default_baud() -> u32 {

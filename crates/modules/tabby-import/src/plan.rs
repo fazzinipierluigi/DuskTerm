@@ -217,9 +217,11 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
             profile.ssh.is_some()
         }
         "telnet" => {
+            let scripts = login_scripts(&profile.id, options, report);
             profile.telnet = owned(options, "host").map(|host| TelnetProfile {
                 host,
                 port: port(options, "port", 23),
+                login_scripts: scripts,
             });
             profile.telnet.is_some()
         }
@@ -228,9 +230,11 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
                 .get("baudrate")
                 .and_then(Value::as_u64)
                 .and_then(|baud| u32::try_from(baud).ok());
+            let scripts = login_scripts(&profile.id, options, report);
             profile.serial = owned(options, "port").map(|port| SerialProfile {
                 port,
                 baud: baud.unwrap_or(9600),
+                login_scripts: scripts,
             });
             profile.serial.is_some()
         }

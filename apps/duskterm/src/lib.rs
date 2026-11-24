@@ -37,6 +37,8 @@ mod ssh;
 #[cfg(feature = "auto-sudo")]
 mod sudo;
 mod tab_bar;
+#[cfg(feature = "telnet")]
+mod telnet;
 #[cfg(feature = "vault")]
 mod vault;
 mod welcome;
