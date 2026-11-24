@@ -1,7 +1,7 @@
 //! Default palette.
 #![allow(clippy::unreadable_literal)]
 
-use dt_core::theme::{Theme, contrast_ratio};
+use dt_core::theme::{Theme, contrast_ratio, ensure_contrast};
 
 #[test]
 fn dusk_text_meets_wcag_aa() {
@@ -73,4 +73,23 @@ fn chrome_is_lighter_than_a_light_background() {
     assert!(lightness(theme.chrome) > lightness(theme.background));
     assert!(lightness(theme.chrome_text) > lightness(theme.foreground));
     assert!(contrast_ratio(theme.chrome_text, theme.chrome) >= 4.5);
+}
+
+#[test]
+fn ensure_contrast_lifts_dim_text_to_the_ratio() {
+    let (bg, dark_grey) = (0x1e1e1e, 0x3a3a3a);
+    let lifted = ensure_contrast(dark_grey, bg, 4.0);
+    assert!(contrast_ratio(lifted, bg) >= 4.0, "{lifted:06x}");
+    // Light backgrounds darken the text instead.
+    let darkened = ensure_contrast(0xdddddd, 0xffffff, 4.5);
+    assert!(contrast_ratio(darkened, 0xffffff) >= 4.5, "{darkened:06x}");
+    assert!(darkened < 0xdddddd);
+}
+
+#[test]
+fn ensure_contrast_keeps_readable_colors_and_ratio_one() {
+    assert_eq!(ensure_contrast(0xffffff, 0x000000, 4.0), 0xffffff);
+    assert_eq!(ensure_contrast(0x3a3a3a, 0x1e1e1e, 1.0), 0x3a3a3a);
+    // Hidden text (fg equal to bg) stays hidden.
+    assert_eq!(ensure_contrast(0x1e1e1e, 0x1e1e1e, 4.0), 0x1e1e1e);
 }

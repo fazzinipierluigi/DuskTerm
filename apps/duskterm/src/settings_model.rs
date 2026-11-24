@@ -2,7 +2,7 @@
 #![allow(clippy::semicolon_if_nothing_returned, reason = "compact field tables")]
 
 use crate::icons;
-use dt_config::{Config, RightClick, TabsLocation};
+use dt_config::{Config, CursorStyle, RightClick, TabsLocation, WindowFrame};
 use dt_core::commands::{Action, actions};
 
 /// A settings page.
@@ -143,11 +143,19 @@ pub enum Kind {
         get: fn(&Config) -> usize,
         set: fn(&mut Config, usize),
     },
+    /// Tabby's `.btn-group` of radio buttons.
+    Radio {
+        options: &'static [&'static str],
+        get: fn(&Config) -> usize,
+        set: fn(&mut Config, usize),
+    },
     /// A number changed in steps.
     Number {
         get: fn(&Config) -> String,
         step: fn(&mut Config, i32),
     },
+    /// Tabby's `h3` between groups of rows; the keyboard skips it.
+    Heading,
     /// Shown as in Tabby but disabled: `DuskTerm` does not support it yet.
     Unsupported,
 }
@@ -180,6 +188,70 @@ const fn toggle(
     }
 }
 
+const fn heading(title: &'static str) -> Field {
+    Field {
+        title,
+        description: None,
+        kind: Kind::Heading,
+    }
+}
+
+const fn unsupported(title: &'static str, description: Option<&'static str>) -> Field {
+    Field {
+        title,
+        description,
+        kind: Kind::Unsupported,
+    }
+}
+
+/// Steps a value and keeps it on Tabby's grid between `min` and `max`.
+fn stepped(value: f32, step: i32, by: f32, min: f32, max: f32) -> f32 {
+    let next = value + if step < 0 { -by } else { by };
+    ((next / by).round() * by).clamp(min, max)
+}
+
+/// Shows a stepped value without float noise.
+fn decimal(value: f32) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+const CONTRAST: Field = Field {
+    title: "Minimum contrast ratio",
+    description: None,
+    kind: Kind::Number {
+        get: |c| decimal(c.terminal.minimum_contrast_ratio),
+        step: |c, step| {
+            c.terminal.minimum_contrast_ratio =
+                stepped(c.terminal.minimum_contrast_ratio, step, 0.5, 1.0, 21.0);
+        },
+    },
+};
+
+const APPLICATION: &[Field] = &[
+    heading("Application settings"),
+    unsupported("Language", Some("English only")),
+    unsupported(
+        "Automatic Updates",
+        Some("Enable automatic installation of updates when they become available."),
+    ),
+    unsupported("Debugging", None),
+    heading("Accessibility"),
+    toggle(
+        "Enable animations",
+        None,
+        |c| c.appearance.animations,
+        |c, on| c.appearance.animations = on,
+    ),
+    CONTRAST,
+];
+
+const CURSORS: [CursorStyle; 3] = [
+    CursorStyle::Block,
+    CursorStyle::Beam,
+    CursorStyle::Underline,
+];
+
 const APPEARANCE: &[Field] = &[
     Field {
         title: "Font size",
@@ -199,8 +271,47 @@ const APPEARANCE: &[Field] = &[
         |c, on| c.terminal.ligatures = on,
     ),
     Field {
-        title: "Line padding",
+        title: "Normal font weight",
         description: None,
+        kind: Kind::Number {
+            get: |c| c.terminal.font_weight.to_string(),
+            step: |c, step| c.terminal.font_weight = weight_step(c.terminal.font_weight, step),
+        },
+    },
+    Field {
+        title: "Bold font weight",
+        description: None,
+        kind: Kind::Number {
+            get: |c| c.terminal.font_weight_bold.to_string(),
+            step: |c, step| {
+                c.terminal.font_weight_bold = weight_step(c.terminal.font_weight_bold, step);
+            },
+        },
+    },
+    Field {
+        title: "Cursor shape",
+        description: None,
+        kind: Kind::Radio {
+            options: &["\u{2588}", "|", "\u{2581}"],
+            get: |c| {
+                CURSORS
+                    .iter()
+                    .position(|v| *v == c.terminal.cursor)
+                    .unwrap_or(0)
+            },
+            set: |c, index| c.terminal.cursor = CURSORS[index.min(2)],
+        },
+    },
+    toggle(
+        "Blink cursor",
+        None,
+        |c| c.terminal.cursor_blink,
+        |c, on| c.terminal.cursor_blink = on,
+    ),
+    CONTRAST,
+    Field {
+        title: "Line padding",
+        description: Some("Additional space between lines"),
         kind: Kind::Number {
             get: |c| format!("{}", c.terminal.line_padding),
             step: |c, step| {
@@ -209,7 +320,17 @@ const APPEARANCE: &[Field] = &[
             },
         },
     },
+    unsupported("Custom CSS", None),
 ];
+
+/// Tabby's weight inputs: 100 to 900 in steps of 100.
+fn weight_step(weight: u16, step: i32) -> u16 {
+    if step < 0 {
+        weight.saturating_sub(100).max(100)
+    } else {
+        (weight + 100).min(900)
+    }
+}
 
 const TERMINAL: &[Field] = &[
     Field {
@@ -278,11 +399,47 @@ const TERMINAL: &[Field] = &[
     ),
 ];
 
+const FRAMES: [WindowFrame; 3] = [WindowFrame::Native, WindowFrame::Thin, WindowFrame::Full];
+
 const WINDOW: &[Field] = &[
+    Field {
+        title: "Spaciness",
+        description: Some("Controls the amount of space between elements"),
+        kind: Kind::Number {
+            get: |c| decimal(c.appearance.spaciness),
+            step: |c, step| {
+                c.appearance.spaciness = stepped(c.appearance.spaciness, step, 0.1, 0.6, 1.4);
+            },
+        },
+    },
+    unsupported(
+        "Acrylic background",
+        Some("Gives the window a blurred transparent background"),
+    ),
+    unsupported("Opacity", None),
+    Field {
+        title: "Window frame",
+        description: Some("Whether a custom window or an OS native window should be used"),
+        kind: Kind::Radio {
+            options: &["Native", "Thin", "Full"],
+            get: |c| {
+                FRAMES
+                    .iter()
+                    .position(|v| *v == c.appearance.frame)
+                    .unwrap_or(1)
+            },
+            set: |c, index| c.appearance.frame = FRAMES[index.min(2)],
+        },
+    },
+    unsupported(
+        "Show profile sidebar",
+        Some("Displays a full tree of profiles in the sidebar."),
+    ),
+    heading("Tabs"),
     Field {
         title: "Tabs location",
         description: None,
-        kind: Kind::Choice {
+        kind: Kind::Radio {
             options: &["Top", "Bottom", "Left", "Right"],
             get: |c| {
                 TABS.iter()
@@ -295,12 +452,18 @@ const WINDOW: &[Field] = &[
     Field {
         title: "Tabs width",
         description: None,
-        kind: Kind::Choice {
+        kind: Kind::Radio {
             options: &["Dynamic", "Fixed"],
             get: |c| usize::from(!c.appearance.flex_tabs),
             set: |c, index| c.appearance.flex_tabs = index == 0,
         },
     },
+    toggle(
+        "Show tabs in fullscreen mode",
+        None,
+        |c| c.appearance.tabs_in_fullscreen,
+        |c, on| c.appearance.tabs_in_fullscreen = on,
+    ),
     toggle(
         "Hide tab index",
         None,
@@ -308,22 +471,51 @@ const WINDOW: &[Field] = &[
         |c, on| c.terminal.hide_tab_index = on,
     ),
     toggle(
+        "Show profile icon on tab",
+        None,
+        |c| c.terminal.show_tab_profile_icon,
+        |c, on| c.terminal.show_tab_profile_icon = on,
+    ),
+    toggle(
+        "Hide tab options button",
+        None,
+        |c| c.terminal.hide_tab_options_button,
+        |c, on| c.terminal.hide_tab_options_button = on,
+    ),
+    toggle(
+        "Hide tab close button",
+        None,
+        |c| c.terminal.hide_close_button,
+        |c, on| c.terminal.hide_close_button = on,
+    ),
+    toggle(
         "Close the window after closing the last tab",
         None,
         |c| c.appearance.last_tab_closes_window,
         |c, on| c.appearance.last_tab_closes_window = on,
     ),
+    heading("Panes"),
+    Field {
+        title: "Pane resize step",
+        description: Some("For keyboard shortcuts"),
+        kind: Kind::Number {
+            get: |c| decimal(c.terminal.pane_resize_step),
+            step: |c, step| {
+                c.terminal.pane_resize_step =
+                    stepped(c.terminal.pane_resize_step, step, 0.05, 0.1, 0.9);
+            },
+        },
+    },
     toggle(
-        "Cycle tabs",
-        Some("DuskTerm: moving past the last tab returns to the first"),
-        |c| c.appearance.cycle_tabs,
-        |c, on| c.appearance.cycle_tabs = on,
+        "Focus follows mouse",
+        Some("Moving the mouse over an inactive pane will cause it to activate"),
+        |c| c.terminal.focus_follows_mouse,
+        |c, on| c.terminal.focus_follows_mouse = on,
     ),
-    toggle(
-        "Show welcome tab",
-        Some("DuskTerm: the welcome tab on first start"),
-        |c| c.general.enable_welcome_tab,
-        |c, on| c.general.enable_welcome_tab = on,
+    heading("Hacks"),
+    unsupported(
+        "Disable GPU acceleration",
+        Some("Tick this if you're experiencing aliasing, ghosting or other visual issues"),
     ),
 ];
 
@@ -373,11 +565,37 @@ pub const PROFILES_ADVANCED: &[Field] = &[
 #[must_use]
 pub const fn fields(section: Section) -> &'static [Field] {
     match section {
+        Section::Application => APPLICATION,
         Section::Appearance => APPEARANCE,
         Section::Terminal => TERMINAL,
         Section::Window => WINDOW,
         _ => &[],
     }
+}
+
+/// The next keyboard row from `row`, skipping headings; `offset` rows come before the fields.
+#[must_use]
+pub fn step_row(fields: &[Field], offset: usize, row: usize, forward: bool) -> usize {
+    let count = offset + fields.len();
+    if count == 0 {
+        return 0;
+    }
+    let mut next = row;
+    for _ in 0..count {
+        next = if forward {
+            (next + 1) % count
+        } else {
+            (next + count - 1) % count
+        };
+        let heading = next
+            .checked_sub(offset)
+            .and_then(|index| fields.get(index))
+            .is_some_and(|field| matches!(field.kind, Kind::Heading));
+        if !heading {
+            return next;
+        }
+    }
+    row
 }
 
 /// Actions that can be rebound.
@@ -433,12 +651,118 @@ mod tests {
         assert_eq!(cfg!(windows), titles.contains(&"Shell"));
     }
 
+    fn titles(section: Section) -> Vec<&'static str> {
+        fields(section).iter().map(|field| field.title).collect()
+    }
+
+    #[test]
+    fn pages_follow_tabbys_order() {
+        assert_eq!(
+            titles(Section::Application),
+            [
+                "Application settings",
+                "Language",
+                "Automatic Updates",
+                "Debugging",
+                "Accessibility",
+                "Enable animations",
+                "Minimum contrast ratio"
+            ]
+        );
+        assert_eq!(
+            titles(Section::Window),
+            [
+                "Spaciness",
+                "Acrylic background",
+                "Opacity",
+                "Window frame",
+                "Show profile sidebar",
+                "Tabs",
+                "Tabs location",
+                "Tabs width",
+                "Show tabs in fullscreen mode",
+                "Hide tab index",
+                "Show profile icon on tab",
+                "Hide tab options button",
+                "Hide tab close button",
+                "Close the window after closing the last tab",
+                "Panes",
+                "Pane resize step",
+                "Focus follows mouse",
+                "Hacks",
+                "Disable GPU acceleration"
+            ]
+        );
+        assert_eq!(
+            titles(Section::Appearance),
+            [
+                "Font size",
+                "Enable font ligatures",
+                "Normal font weight",
+                "Bold font weight",
+                "Cursor shape",
+                "Blink cursor",
+                "Minimum contrast ratio",
+                "Line padding",
+                "Custom CSS"
+            ]
+        );
+    }
+
+    #[test]
+    fn headings_are_skipped_by_the_keyboard() {
+        let page = fields(Section::Window);
+        let tabs = page.iter().position(|f| f.title == "Tabs").unwrap_or(0);
+        assert_eq!(step_row(page, 0, tabs - 1, true), tabs + 1);
+        assert_eq!(step_row(page, 0, tabs + 1, false), tabs - 1);
+        // Wrapping past the end lands on the first row that is not a heading.
+        let app = fields(Section::Application);
+        assert_eq!(step_row(app, 0, app.len() - 1, true), 1);
+    }
+
+    #[test]
+    fn spaciness_and_weights_step_as_tabby() {
+        let mut config = Config::default();
+        let Kind::Number { step, get } = &field(Section::Window, "Spaciness").kind else {
+            panic!("not a number");
+        };
+        for _ in 0..10 {
+            step(&mut config, 1);
+        }
+        assert_eq!(get(&config), "1.4");
+        let Kind::Number { step, get } = &field(Section::Appearance, "Bold font weight").kind
+        else {
+            panic!("not a number");
+        };
+        step(&mut config, -1);
+        assert_eq!(get(&config), "600");
+        let Kind::Number { step, get } =
+            &field(Section::Application, "Minimum contrast ratio").kind
+        else {
+            panic!("not a number");
+        };
+        step(&mut config, 1);
+        assert_eq!(get(&config), "4.5");
+    }
+
+    #[test]
+    fn radios_cycle_and_set() {
+        let mut config = Config::default();
+        let Kind::Radio { get, set, options } = &field(Section::Window, "Window frame").kind else {
+            panic!("not a radio");
+        };
+        assert_eq!(options, &["Native", "Thin", "Full"]);
+        assert_eq!(get(&config), 1);
+        set(&mut config, 0);
+        assert_eq!(config.appearance.frame, dt_config::WindowFrame::Native);
+    }
+
     #[test]
     fn choices_set_by_index() {
         let mut config = Config::default();
-        let Kind::Choice { get, set, options } = &field(Section::Window, "Tabs location").kind
+        let Kind::Radio { get, set, options } = &field(Section::Window, "Tabs location").kind
         else {
-            panic!("not a choice");
+            panic!("not a radio");
         };
         assert_eq!(options.len(), 4);
         set(&mut config, 3);

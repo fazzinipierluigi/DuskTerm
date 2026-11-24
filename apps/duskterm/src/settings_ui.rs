@@ -136,6 +136,8 @@ pub(crate) fn select_button(
 /// One line of an open dropdown: an optgroup label or a choice.
 pub(crate) enum MenuEntry {
     Group(SharedString),
+    /// A line between groups of a context menu.
+    Separator,
     Choice {
         label: SharedString,
         selected: bool,
@@ -163,6 +165,9 @@ pub(crate) fn select_menu(
     let mut index = 0;
     for entry in entries {
         match entry {
+            MenuEntry::Separator => {
+                menu = menu.child(div().my_1().h(px(1.0)).bg(faded(theme.foreground, 0.15)));
+            }
             MenuEntry::Group(label) => {
                 menu = menu.child(
                     div()

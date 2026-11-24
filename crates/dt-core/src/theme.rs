@@ -191,6 +191,42 @@ fn scale_lightness(color: u32, factor: f32) -> u32 {
         .fold(0, |acc, channel| acc | channel)
 }
 
+/// Moves `fg` toward white or black until it reaches `ratio` against `bg`, as Tabby's minimum
+/// contrast ratio. Text already readable, a ratio of 1 and hidden text (`fg == bg`) are kept.
+#[must_use]
+pub fn ensure_contrast(fg: u32, bg: u32, ratio: f32) -> u32 {
+    if ratio <= 1.0 || fg == bg || contrast_ratio(fg, bg) >= ratio {
+        return fg;
+    }
+    let toward = |target: u32| {
+        let mut best = fg;
+        for step in 1..=10_u8 {
+            let candidate = mix(fg, target, f32::from(step) / 10.0);
+            best = candidate;
+            if contrast_ratio(candidate, bg) >= ratio {
+                break;
+            }
+        }
+        best
+    };
+    // Dark backgrounds lighten the text first, light ones darken it.
+    let (first, second) = if luminance(bg) < 0.5 {
+        (0xff_ffff, 0x00_0000)
+    } else {
+        (0x00_0000, 0xff_ffff)
+    };
+    let preferred = toward(first);
+    if contrast_ratio(preferred, bg) >= ratio {
+        return preferred;
+    }
+    let other = toward(second);
+    if contrast_ratio(other, bg) > contrast_ratio(preferred, bg) {
+        other
+    } else {
+        preferred
+    }
+}
+
 /// WCAG contrast ratio between two colors.
 #[must_use]
 pub fn contrast_ratio(fg: u32, bg: u32) -> f32 {

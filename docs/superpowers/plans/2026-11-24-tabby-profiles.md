@@ -126,8 +126,8 @@
 - Local, Telnet and Serial tabs copied the same way from their `*ProfileSettings.component.pug`.
 - Behavior: `disable_dynamic_title` keeps the profile name as tab title; `behavior_on_session_end` (Keep shows the end message, Close closes the tab, Reconnect reconnects at once, Auto closes only on a clean exit); `clear_on_connect` clears the screen once connected; `auth` restricts methods (Password: password only; Key: keys only); empty user asks for it at connect.
 - [x] **Step 1:** `profile_form` tests for the new fields round-trip and validation (empty user allowed for SSH; private keys list).
-- [ ] **Step 2:** Flow checks: `ssh_set_password_then_connects_without_prompt`, `forget_removes_saved_password`, `session_end_close_closes_tab`, `disable_dynamic_title_keeps_name`.
-- [ ] **Step 3:** Implement until tests and flows pass. Commit `feat(app): Tabby's edit profile modal`.
+- [x] **Step 2:** Flow checks: `ssh_set_password_then_connects_without_prompt`, `forget_removes_saved_password`, `session_end_close_closes_tab`, `disable_dynamic_title_keeps_name`.
+- [x] **Step 3:** Implement until tests and flows pass. Commit `feat(app): Tabby's edit profile modal`.
 
 ### Task 7: Settings tab shell and form widgets
 

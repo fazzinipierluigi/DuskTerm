@@ -197,6 +197,38 @@ fn maps_appearance_and_terminal() {
 }
 
 #[test]
+fn maps_window_appearance_and_color_scheme_keys() {
+    let yaml = "accessibility:\n  animations: false\nappearance:\n  frame: native\n  spaciness: 1.2\n  tabsInFullscreen: true\n  colorSchemeMode: auto\nterminal:\n  cursor: beam\n  cursorBlink: false\n  fontWeight: 300\n  fontWeightBold: 800\n  minimumContrastRatio: 7\n  fallbackFont: Noto Sans Mono\n  showTabProfileIcon: true\n  hideCloseButton: true\n  hideTabOptionsButton: true\n  hideTabIndex: true\n  paneResizeStep: 0.2\n  focusFollowsMouse: true\n  paletteGenerate: true\n  paletteHarmonious: true\n  lightColorScheme:\n    name: Dracula\n";
+    let config = plan_import(yaml, &Config::default()).unwrap().config;
+    assert!(!config.appearance.animations);
+    assert_eq!(config.appearance.frame, dt_config::WindowFrame::Native);
+    assert!((config.appearance.spaciness - 1.2).abs() < 1e-6);
+    assert!(config.appearance.tabs_in_fullscreen);
+    assert_eq!(
+        config.appearance.color_scheme_mode,
+        dt_config::SchemeMode::Auto
+    );
+    assert_eq!(config.terminal.cursor, dt_config::CursorStyle::Beam);
+    assert!(!config.terminal.cursor_blink);
+    assert_eq!(config.terminal.font_weight, 300);
+    assert_eq!(config.terminal.font_weight_bold, 800);
+    assert!((config.terminal.minimum_contrast_ratio - 7.0).abs() < f32::EPSILON);
+    assert_eq!(
+        config.terminal.fallback_font.as_deref(),
+        Some("Noto Sans Mono")
+    );
+    assert!(config.terminal.show_tab_profile_icon);
+    assert!(config.terminal.hide_close_button);
+    assert!(config.terminal.hide_tab_options_button);
+    assert!(config.terminal.hide_tab_index);
+    assert!((config.terminal.pane_resize_step - 0.2).abs() < 1e-6);
+    assert!(config.terminal.focus_follows_mouse);
+    assert!(config.terminal.palette_generate);
+    assert!(config.terminal.palette_harmonious);
+    assert_eq!(config.appearance.light_color_scheme, "Dracula");
+}
+
+#[test]
 fn import_is_idempotent() {
     let first = plan_import(FIXTURE, &Config::default()).unwrap().config;
     let second = plan_import(FIXTURE, &first).unwrap().config;

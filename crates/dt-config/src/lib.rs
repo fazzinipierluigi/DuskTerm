@@ -13,7 +13,7 @@ pub use migrate::CURRENT_VERSION;
 pub use paths::config_dir;
 pub use schema::{
     Appearance, Bell, Config, CursorStyle, General, LocalState, LoginScript, ProfileConfig,
-    ProfileGroup, RightClick, SerialProfile, SessionEnd, SshAuth, SshProfile, TabsLocation,
-    TelnetProfile, TerminalSettings,
+    ProfileGroup, RightClick, SchemeMode, SerialProfile, SessionEnd, SshAuth, SshProfile,
+    TabsLocation, TelnetProfile, TerminalSettings, WindowFrame,
 };
 pub use store::{ConfigError, ConfigStore, LoadReport, LoadStatus, write_atomic};

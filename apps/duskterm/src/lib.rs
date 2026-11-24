@@ -47,6 +47,7 @@ mod ssh;
 #[cfg(feature = "auto-sudo")]
 mod sudo;
 mod tab_bar;
+mod tab_menu;
 #[cfg(feature = "telnet")]
 mod telnet;
 mod text_field;

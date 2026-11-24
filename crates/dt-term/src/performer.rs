@@ -62,6 +62,9 @@ pub(crate) struct State {
     cursor_visible: bool,
     cursor_shape: CursorShape,
     cursor_blinking: bool,
+    /// The user's cursor style, used until an application sets one with DECSCUSR.
+    default_cursor: (CursorShape, bool),
+    cursor_custom: bool,
     dirty: Vec<bool>,
     full_damage: bool,
     pub history: History,
@@ -190,6 +193,8 @@ impl State {
             cursor_visible: true,
             cursor_shape: CursorShape::Block,
             cursor_blinking: false,
+            default_cursor: (CursorShape::Block, false),
+            cursor_custom: false,
             dirty: vec![false; rows],
             full_damage: true,
             history: History::new(config.scrollback),
@@ -743,8 +748,8 @@ impl State {
         self.history.clear();
         self.scroll_offset = 0;
         self.cursor_visible = true;
-        self.cursor_shape = CursorShape::Block;
-        self.cursor_blinking = false;
+        self.cursor_custom = false;
+        (self.cursor_shape, self.cursor_blinking) = self.default_cursor;
         self.full_damage = true;
     }
 
@@ -779,9 +784,22 @@ impl State {
         }
     }
 
+    /// Sets the user's cursor style; it shows unless an application chose its own.
+    pub fn set_default_cursor(&mut self, shape: CursorShape, blinking: bool) {
+        self.default_cursor = (shape, blinking);
+        if !self.cursor_custom {
+            (self.cursor_shape, self.cursor_blinking) = self.default_cursor;
+        }
+    }
+
     fn set_cursor_style(&mut self, value: u16) {
+        if value == 0 {
+            self.cursor_custom = false;
+            (self.cursor_shape, self.cursor_blinking) = self.default_cursor;
+            return;
+        }
         let (shape, blinking) = match value {
-            0 | 1 => (CursorShape::Block, true),
+            1 => (CursorShape::Block, true),
             2 => (CursorShape::Block, false),
             3 => (CursorShape::Underline, true),
             4 => (CursorShape::Underline, false),
@@ -789,6 +807,7 @@ impl State {
             6 => (CursorShape::Bar, false),
             _ => return,
         };
+        self.cursor_custom = true;
         self.cursor_shape = shape;
         self.cursor_blinking = blinking;
     }

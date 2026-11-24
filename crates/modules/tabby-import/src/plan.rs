@@ -2,8 +2,8 @@
 
 use crate::vault::{ImportError, StoredVault};
 use dt_config::{
-    Config, LoginScript, ProfileConfig, ProfileGroup, RightClick, SerialProfile, SessionEnd,
-    SshAuth, SshProfile, TabsLocation, TelnetProfile,
+    Config, CursorStyle, LoginScript, ProfileConfig, ProfileGroup, RightClick, SchemeMode,
+    SerialProfile, SessionEnd, SshAuth, SshProfile, TabsLocation, TelnetProfile, WindowFrame,
 };
 use dt_core::commands::action;
 use dt_core::hotkeys::parse_sequence;
@@ -459,19 +459,105 @@ fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
     if let Some(separator) = owned(terminal, "wordSeparator") {
         config.terminal.word_separator = separator;
     }
-    if let Some(name) = terminal
-        .get("colorScheme")
-        .and_then(|scheme| text(scheme, "name"))
-    {
-        if find_scheme(name).is_some() {
-            name.clone_into(&mut config.appearance.color_scheme);
-        } else {
-            report.adapted.push(format!(
-                "Color scheme {name} is not bundled, the current one stays"
-            ));
+    for (key, target) in [
+        ("colorScheme", &mut config.appearance.color_scheme),
+        (
+            "lightColorScheme",
+            &mut config.appearance.light_color_scheme,
+        ),
+    ] {
+        if let Some(name) = terminal.get(key).and_then(|scheme| text(scheme, "name")) {
+            if find_scheme(name).is_some() {
+                name.clone_into(target);
+            } else {
+                report.adapted.push(format!(
+                    "Color scheme {name} is not bundled, the current one stays"
+                ));
+            }
         }
     }
+    import_window_settings(root, appearance, terminal, config);
     config.sanitize();
+}
+
+/// Window, Appearance and Color scheme pages: frame, tab bar, cursor, fonts and palette.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "values are small and clamped afterwards"
+)]
+fn import_window_settings(root: &Value, appearance: &Value, terminal: &Value, config: &mut Config) {
+    if let Some(accessibility) = root.get("accessibility") {
+        set_flag(
+            accessibility,
+            "animations",
+            &mut config.appearance.animations,
+        );
+    }
+    match text(appearance, "frame") {
+        Some("native") => config.appearance.frame = WindowFrame::Native,
+        Some("thin") => config.appearance.frame = WindowFrame::Thin,
+        Some("full") => config.appearance.frame = WindowFrame::Full,
+        _ => {}
+    }
+    match text(appearance, "colorSchemeMode") {
+        Some("auto") => config.appearance.color_scheme_mode = SchemeMode::Auto,
+        Some("dark") => config.appearance.color_scheme_mode = SchemeMode::Dark,
+        Some("light") => config.appearance.color_scheme_mode = SchemeMode::Light,
+        _ => {}
+    }
+    if let Some(spaciness) = appearance.get("spaciness").and_then(Value::as_f64) {
+        config.appearance.spaciness = spaciness as f32;
+    }
+    set_flag(
+        appearance,
+        "tabsInFullscreen",
+        &mut config.appearance.tabs_in_fullscreen,
+    );
+    match text(terminal, "cursor") {
+        Some("block") => config.terminal.cursor = CursorStyle::Block,
+        Some("beam") => config.terminal.cursor = CursorStyle::Beam,
+        Some("underline") => config.terminal.cursor = CursorStyle::Underline,
+        _ => {}
+    }
+    for (key, target) in [
+        ("fontWeight", &mut config.terminal.font_weight),
+        ("fontWeightBold", &mut config.terminal.font_weight_bold),
+    ] {
+        if let Some(weight) = terminal.get(key).and_then(Value::as_f64) {
+            *target = weight.clamp(0.0, f64::from(u16::MAX)) as u16;
+        }
+    }
+    if let Some(ratio) = terminal.get("minimumContrastRatio").and_then(Value::as_f64) {
+        config.terminal.minimum_contrast_ratio = ratio as f32;
+    }
+    if let Some(step) = terminal.get("paneResizeStep").and_then(Value::as_f64) {
+        config.terminal.pane_resize_step = step as f32;
+    }
+    if let Some(font) = owned(terminal, "fallbackFont") {
+        config.terminal.fallback_font = Some(font).filter(|font| !font.trim().is_empty());
+    }
+    for (key, target) in [
+        ("cursorBlink", &mut config.terminal.cursor_blink),
+        (
+            "showTabProfileIcon",
+            &mut config.terminal.show_tab_profile_icon,
+        ),
+        ("hideCloseButton", &mut config.terminal.hide_close_button),
+        (
+            "hideTabOptionsButton",
+            &mut config.terminal.hide_tab_options_button,
+        ),
+        ("hideTabIndex", &mut config.terminal.hide_tab_index),
+        (
+            "focusFollowsMouse",
+            &mut config.terminal.focus_follows_mouse,
+        ),
+        ("paletteGenerate", &mut config.terminal.palette_generate),
+        ("paletteHarmonious", &mut config.terminal.palette_harmonious),
+    ] {
+        set_flag(terminal, key, target);
+    }
 }
 
 /// Plans an import on top of `existing`. Nothing is written.

@@ -230,6 +230,42 @@ fn out_of_range_values_are_clamped() {
 }
 
 #[test]
+fn tabby_window_and_appearance_defaults() {
+    let config = Config::default();
+    assert_eq!(config.appearance.frame, dt_config::WindowFrame::Thin);
+    assert_eq!(
+        config.appearance.color_scheme_mode,
+        dt_config::SchemeMode::Dark
+    );
+    assert!(!config.appearance.tabs_in_fullscreen);
+    assert!(config.appearance.animations);
+    assert_eq!(config.terminal.font_weight, 400);
+    assert_eq!(config.terminal.font_weight_bold, 700);
+    assert!((config.terminal.minimum_contrast_ratio - 4.0).abs() < f32::EPSILON);
+    assert!(!config.terminal.show_tab_profile_icon);
+    assert!(!config.terminal.hide_close_button);
+    assert!(!config.terminal.hide_tab_options_button);
+    assert!(!config.terminal.palette_generate);
+}
+
+#[test]
+fn tabby_ranges_are_enforced() {
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[appearance]\nspaciness = 3.0\nframe = \"native\"\n[terminal]\nfont_weight = 1234\nfont_weight_bold = 449\nminimum_contrast_ratio = 0.0\n",
+    )
+    .unwrap();
+    let (store, _) = ConfigStore::open(&path).unwrap();
+    let config = store.config();
+    assert!((config.appearance.spaciness - 1.4).abs() < f32::EPSILON);
+    assert_eq!(config.appearance.frame, dt_config::WindowFrame::Native);
+    assert_eq!(config.terminal.font_weight, 900);
+    assert_eq!(config.terminal.font_weight_bold, 400);
+    assert!((config.terminal.minimum_contrast_ratio - 1.0).abs() < f32::EPSILON);
+}
+
+#[test]
 fn save_keeps_comments_in_entries_without_id() {
     let path = dir();
     let text = "version = 1\n\n# my snippets\n[[module_settings.quick-cmds.commands]]\n# deploy, careful\nname = \"Deploy\"\ntext = \"make\" # inline note\n";

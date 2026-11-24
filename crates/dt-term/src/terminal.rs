@@ -3,7 +3,7 @@
 use crate::cell::Cell;
 use crate::grid::Row;
 use crate::integration::CommandBlock;
-use crate::modes::{CursorState, Modes};
+use crate::modes::{CursorShape, CursorState, Modes};
 use crate::performer::State;
 use crate::selection::{Point, Selection, SelectionKind, SelectionRange, is_word_char};
 use std::borrow::Cow;
@@ -467,6 +467,11 @@ impl Terminal {
 
     pub fn cursor(&self) -> CursorState {
         self.state.cursor_state()
+    }
+
+    /// The user's cursor style, shown until an application sets one with DECSCUSR.
+    pub fn set_default_cursor(&mut self, shape: CursorShape, blinking: bool) {
+        self.state.set_default_cursor(shape, blinking);
     }
 
     pub const fn modes(&self) -> Modes {

@@ -241,3 +241,23 @@ fn del_is_not_printed() {
     assert_eq!(t.cursor().x, 2);
     assert!(!t.row(0)[0].has_combining());
 }
+
+#[test]
+fn default_cursor_style_applies_until_the_application_sets_one() {
+    let mut t = term(10, 3);
+    t.set_default_cursor(dt_term::CursorShape::Bar, false);
+    assert_eq!(t.cursor().shape, dt_term::CursorShape::Bar);
+    assert!(!t.cursor().blinking);
+    feed(&mut t, "\x1b[4 q");
+    assert_eq!(t.cursor().shape, dt_term::CursorShape::Underline);
+    // A new default does not override the application's choice.
+    t.set_default_cursor(dt_term::CursorShape::Block, true);
+    assert_eq!(t.cursor().shape, dt_term::CursorShape::Underline);
+    // DECSCUSR 0 goes back to the user's default, as xterm.js does.
+    feed(&mut t, "\x1b[0 q");
+    assert_eq!(t.cursor().shape, dt_term::CursorShape::Block);
+    assert!(t.cursor().blinking);
+    feed(&mut t, "\x1b[2 q\x1bc");
+    assert_eq!(t.cursor().shape, dt_term::CursorShape::Block);
+    assert!(t.cursor().blinking);
+}

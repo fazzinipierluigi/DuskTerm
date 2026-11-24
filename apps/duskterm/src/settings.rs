@@ -10,6 +10,7 @@ use crate::profiles_page::BuiltinProfile;
 use crate::selector::Selector;
 use crate::settings_model::{
     Field, Kind, PROFILES_ADVANCED, SECTIONS, Section, bindable_actions, binding_text, fields,
+    step_row,
 };
 use crate::text_field::TextField;
 use dt_config::Config;
@@ -176,7 +177,16 @@ impl Settings {
 
     fn select_section(&mut self, index: usize) {
         self.section = index;
-        self.row = 0;
+        // The first row that is not one of Tabby's headings.
+        let page = fields(self.current());
+        self.row = if page
+            .first()
+            .is_some_and(|f| matches!(f.kind, Kind::Heading))
+        {
+            step_row(page, 0, 0, true)
+        } else {
+            0
+        };
         self.recording = None;
         self.open_choice = None;
         self.page_menu = None;
@@ -341,6 +351,15 @@ impl Settings {
         let fields_page = self.has_fields();
         match key {
             "escape" => cx.emit(SettingsEvent::Close),
+            "up" | "down" if fields_page => {
+                let forward = key == "down";
+                self.row = step_row(
+                    self.current_fields(),
+                    self.fields_offset(),
+                    self.row,
+                    forward,
+                );
+            }
             "up" if count > 0 => self.row = (self.row + count - 1) % count,
             "down" if count > 0 => self.row = (self.row + 1) % count,
             "tab" => {

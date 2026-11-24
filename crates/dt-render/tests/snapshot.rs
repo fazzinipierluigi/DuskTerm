@@ -22,7 +22,39 @@ fn snapshot(text: &str, marks: RowMarks) -> RowSnapshot {
         &Theme::dusk(),
         marks,
         false,
+        1.0,
     )
+}
+
+fn snapshot_with_contrast(text: &str, ratio: f32) -> RowSnapshot {
+    let mut t = Terminal::new(TerminalConfig {
+        cols: 20,
+        rows: 2,
+        scrollback: 0,
+    });
+    t.feed(text.as_bytes());
+    RowSnapshot::from_cells(
+        t.row(0),
+        &|x| t.combining(x as u16, 0),
+        &Theme::dusk(),
+        RowMarks::default(),
+        false,
+        ratio,
+    )
+}
+
+#[test]
+fn minimum_contrast_lifts_dark_text() {
+    let theme = Theme::dusk();
+    // Black on the default background is nearly invisible: Tabby's ratio of 4 lifts it.
+    let plain = snapshot_with_contrast("\x1b[38;2;20;20;20mab", 1.0);
+    assert_eq!(plain.segments[0].runs[0].fg, 0x14_1414);
+    let lifted = snapshot_with_contrast("\x1b[38;2;20;20;20mab", 4.0);
+    let fg = lifted.segments[0].runs[0].fg;
+    assert!(
+        dt_core::theme::contrast_ratio(fg, theme.background) >= 4.0,
+        "{fg:06x}"
+    );
 }
 
 #[test]
@@ -138,4 +170,23 @@ fn font_change_starts_new_segment() {
             .windows(2)
             .all(|pair| (pair[0].bold, pair[0].italic) == (pair[1].bold, pair[1].italic))
     }));
+}
+
+#[test]
+fn weights_pick_the_nearest_embedded_face() {
+    use dt_render::{Face, TextStyle};
+    let style = |weight, bold_weight| TextStyle {
+        font_size: 14.0,
+        line_padding: 0.0,
+        minimum_contrast: 1.0,
+        weight,
+        bold_weight,
+    };
+    // Tabby's defaults: 400 and 700.
+    assert_eq!(style(400, 700).face(false, false), Face::Regular);
+    assert_eq!(style(400, 700).face(true, true), Face::BoldItalic);
+    // CSS matching against faces of 400 and 700: above 500 takes the bold face.
+    assert_eq!(style(600, 700).face(false, false), Face::Bold);
+    assert_eq!(style(400, 500).face(true, false), Face::Regular);
+    assert_eq!(style(100, 900).face(false, true), Face::Italic);
 }

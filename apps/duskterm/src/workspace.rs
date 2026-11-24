@@ -101,6 +101,11 @@ pub struct Workspace {
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
     pub(crate) overlay: Option<(Entity<Palette>, Subscription)>,
+    /// Tabby's tab context menu, when open.
+    pub(crate) tab_menu: Option<crate::tab_menu::TabMenu>,
+    /// The window frame last requested from the platform.
+    /// Whether server decorations (Tabby's native frame) were last requested.
+    frame_applied: Option<bool>,
     /// The SSH target whose password the editor's Set password asks for.
     pub(crate) password_to_save: Option<crate::profile_editor::PasswordTarget>,
     /// The SSH profile waiting for its username ("Ask every time").
@@ -255,6 +260,8 @@ impl Workspace {
             overlay: None,
             selector: None,
             password_to_save: None,
+            tab_menu: None,
+            frame_applied: None,
             #[cfg(feature = "ssh")]
             user_for: None,
             session_path,
@@ -1458,6 +1465,9 @@ impl Workspace {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_tab_menu_key(event, window, cx) {
+            return;
+        }
         if self.overlay.is_some()
             || self.selector.is_some()
             || (self.settings.is_some() && self.settings_selected)
@@ -1551,6 +1561,40 @@ impl Workspace {
 
     pub(crate) const fn settings_open(&self) -> bool {
         self.settings.is_some()
+    }
+
+    /// Asks the platform for the configured frame: Native uses the desktop's decorations, Thin
+    /// and Full draw Tabby's. Compositors without server decorations keep the drawn frame.
+    fn apply_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // The window opens with client decorations (Thin and Full). Asking again without a
+        // compositor would fall back to server ones, so only a change to or from Native asks.
+        let native = self.config.appearance.frame == dt_config::WindowFrame::Native;
+        if self.frame_applied.unwrap_or(false) == native {
+            self.frame_applied = Some(native);
+            return;
+        }
+        self.frame_applied = Some(native);
+        // GPUI's X11 window borrows its callbacks while an event is dispatched: ask from a task
+        // that runs on the event loop, outside any callback.
+        let decorations = if native {
+            gpui::WindowDecorations::Server
+        } else {
+            gpui::WindowDecorations::Client
+        };
+        cx.spawn_in(window, async move |_, cx| {
+            let _ = cx.update(|window, _| window.request_decorations(decorations));
+        })
+        .detach();
+    }
+
+    /// The icon of the profile a tab runs, as Tabby's `tab.icon`.
+    pub(crate) fn tab_icon(&self, tab: &Tab, cx: &gpui::App) -> Option<&'static str> {
+        let pane = tab.tree.focused().and_then(|id| tab.tree.get(id))?;
+        let profile = pane.pane.read(cx).profile_id().map(str::to_owned);
+        let icon = profile
+            .and_then(|id| self.config.profiles.iter().find(|p| p.id == id))
+            .and_then(|p| p.icon.clone());
+        Some(crate::icons::for_font_awesome(icon.as_deref()))
     }
 
     pub(crate) const fn hide_tab_index(&self) -> bool {
@@ -1685,8 +1729,12 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_frame(window, cx);
         let location = self.config.appearance.tabs_location;
-        let bar = self.render_tab_bar(location, window, cx);
+        // Tabby hides the tab bar in fullscreen unless "Show tabs in fullscreen mode" is on.
+        let show_bar = !window.is_fullscreen() || self.config.appearance.tabs_in_fullscreen;
+        let bar = show_bar.then(|| self.render_tab_bar(location, window, cx));
+        let full_frame = self.config.appearance.frame == dt_config::WindowFrame::Full;
         let settings = self
             .settings
             .as_ref()
@@ -1730,24 +1778,40 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(Self::on_key))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up));
-        let side = |root: gpui::Div, row: gpui::Div| {
-            // Side tabs need a title bar for the window controls, as Tabby's thin frame.
-            let title = crate::chrome::client_drawn(window)
-                .then(|| crate::chrome::title_bar(window, self.theme));
-            root.flex_col()
-                .children(title)
-                .child(row.flex_1().min_h_0())
-        };
+        // Side tabs need a title bar for the window controls, as Tabby's thin frame; the full
+        // frame always has one.
+        let vertical = matches!(location, TabsLocation::Left | TabsLocation::Right);
+        let title = (crate::chrome::client_drawn(window)
+            && (vertical || full_frame || bar.is_none()))
+        .then(|| crate::chrome::title_bar(window, self.theme));
+        let root = root.flex_col().children(title);
         let root = match location {
-            TabsLocation::Top => root.flex_col().child(bar).child(content),
-            TabsLocation::Bottom => root.flex_col().child(content).child(bar),
-            TabsLocation::Left => side(root, div().flex().flex_row().child(bar).child(content)),
-            TabsLocation::Right => side(root, div().flex().flex_row().child(content).child(bar)),
+            TabsLocation::Top => root.children(bar).child(content),
+            TabsLocation::Bottom => root.child(content).children(bar),
+            TabsLocation::Left => root.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .children(bar)
+                    .child(content),
+            ),
+            TabsLocation::Right => root.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .child(content)
+                    .children(bar),
+            ),
         };
         let welcome = self.welcome.then(|| self.render_welcome(cx));
         root.children(welcome)
             .children(overlay)
             .children(selector)
+            .children(self.render_tab_menu(cx))
             .children(crate::chrome::resize_handles(window))
     }
 }

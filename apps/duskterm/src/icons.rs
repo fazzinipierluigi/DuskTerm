@@ -42,6 +42,7 @@ pub const FOLDER_OPEN: &str = "icons/folder-open.svg";
 pub const EYE_OFF: &str = "icons/eye-off.svg";
 pub const EYE: &str = "icons/eye.svg";
 pub const DOTS: &str = "icons/dots-vertical.svg";
+pub const DOTS_HORIZONTAL: &str = "icons/dots.svg";
 pub const SEARCH: &str = "icons/search.svg";
 
 /// Tabler icons (MIT), see `assets/icons/LICENSE`.
@@ -90,6 +91,7 @@ const ICONS: &[(&str, &str)] = &[
     (EYE_OFF, include_str!("../assets/icons/eye-off.svg")),
     (EYE, include_str!("../assets/icons/eye.svg")),
     (DOTS, include_str!("../assets/icons/dots-vertical.svg")),
+    (DOTS_HORIZONTAL, include_str!("../assets/icons/dots.svg")),
     (SEARCH, include_str!("../assets/icons/search.svg")),
 ];
 

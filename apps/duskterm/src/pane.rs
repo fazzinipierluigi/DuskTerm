@@ -3,7 +3,7 @@
 use crate::backend::BackendSlot;
 use crate::bridge::TerminalBridge;
 use crate::keys::{chord_input, mods, to_key_input};
-use dt_config::{RightClick, TerminalSettings};
+use dt_config::{CursorStyle, RightClick, TerminalSettings};
 use dt_core::activity::{ActivityTracker, Notification};
 use dt_core::hotkeys::Chord;
 use dt_core::input::{InputModes, Key, KeyInput, Mods, encode_key};
@@ -53,9 +53,24 @@ pub struct PaneSettings {
     pub warn_on_multiline_paste: bool,
     pub scroll_on_input: bool,
     pub shell_integration: bool,
+    pub cursor: CursorStyle,
+    pub cursor_blink: bool,
+    pub minimum_contrast: f32,
+    pub font_weight: u16,
+    pub font_weight_bold: u16,
+    pub focus_follows_mouse: bool,
 }
 
 impl PaneSettings {
+    /// The cursor shape the terminal shows until an application picks one.
+    const fn cursor_shape(&self) -> dt_term::CursorShape {
+        match self.cursor {
+            CursorStyle::Block => dt_term::CursorShape::Block,
+            CursorStyle::Beam => dt_term::CursorShape::Bar,
+            CursorStyle::Underline => dt_term::CursorShape::Underline,
+        }
+    }
+
     /// Reads pane settings from the configuration.
     #[must_use]
     pub const fn from_config(config: &TerminalSettings, theme: Theme, font_size: f32) -> Self {
@@ -71,6 +86,12 @@ impl PaneSettings {
             warn_on_multiline_paste: config.warn_on_multiline_paste,
             scroll_on_input: config.scroll_on_input,
             shell_integration: config.shell_integration,
+            cursor: config.cursor,
+            cursor_blink: config.cursor_blink,
+            minimum_contrast: config.minimum_contrast_ratio,
+            font_weight: config.font_weight,
+            font_weight_bold: config.font_weight_bold,
+            focus_follows_mouse: config.focus_follows_mouse,
         }
     }
 }
@@ -165,6 +186,8 @@ pub struct TerminalPane {
     exit: Option<Option<i32>>,
     cursor_on: bool,
     blink_task: Option<Task<()>>,
+    /// Settings changed: the next render restarts or stops the blink timer.
+    blink_stale: bool,
     wake_watchdog: Option<Task<()>>,
     shaper: Rc<RefCell<GridShaper>>,
     title: String,
@@ -417,6 +440,9 @@ impl TerminalPane {
             })
             .detach();
         }
+        if let Ok(mut term) = terminal.lock() {
+            term.set_default_cursor(settings.cursor_shape(), settings.cursor_blink);
+        }
         let focus = cx.focus_handle();
         window.focus(&focus);
         cx.observe_window_activation(window, |view, window, cx| {
@@ -449,6 +475,7 @@ impl TerminalPane {
             exit: None,
             cursor_on: true,
             blink_task: None,
+            blink_stale: true,
             wake_watchdog: None,
             shaper: Rc::new(RefCell::new(GridShaper::new())),
             title: options.title.unwrap_or_else(|| "DuskTerm".to_owned()),
@@ -579,7 +606,16 @@ impl TerminalPane {
     pub fn apply_settings(&mut self, settings: PaneSettings, cx: &mut Context<Self>) {
         self.settings = settings;
         self.theme = settings.theme;
+        self.apply_cursor_style();
+        // The blink timer needs the window: render restarts it.
+        self.blink_stale = true;
         cx.notify();
+    }
+
+    fn apply_cursor_style(&self) {
+        if let Ok(mut term) = self.terminal.lock() {
+            term.set_default_cursor(self.settings.cursor_shape(), self.settings.cursor_blink);
+        }
     }
 
     /// Sends a key that a partial hotkey held back.
@@ -1005,6 +1041,11 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Tabby's focus follows mouse: hovering an inactive pane activates it.
+        if self.settings.focus_follows_mouse && !self.focus.is_focused(window) {
+            window.focus(&self.focus);
+            cx.emit(PaneEvent::Focused);
+        }
         // While dragging, the window-level listener handles motion, also outside the window.
         if !self.selecting && self.pressed.is_none() {
             self.handle_mouse_move(event, window, cx);
@@ -1180,6 +1221,10 @@ impl Render for TerminalPane {
             self.selection = None;
             self.selecting = false;
         }
+        if self.blink_stale {
+            self.blink_stale = false;
+            self.update_blink(window, cx);
+        }
         let focused = self.focus.is_focused(window) && window.is_window_active();
         self.shaper
             .borrow_mut()
@@ -1193,6 +1238,9 @@ impl Render for TerminalPane {
             dt_render::TextStyle {
                 font_size: self.settings.font_size,
                 line_padding: self.settings.line_padding,
+                minimum_contrast: self.settings.minimum_contrast,
+                weight: self.settings.font_weight,
+                bold_weight: self.settings.font_weight_bold,
             },
             self.geometry.clone(),
             self.on_grid.clone(),

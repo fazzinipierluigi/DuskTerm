@@ -3,7 +3,7 @@
 # a screenshot of every section in /out when mounted.
 T=/tmp
 export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=$T/run
-export DT_PROBE_WINDOW=1100x750 DUSKTERM_CONFIG_DIR=$T/dt-set DUSKTERM_NO_SHELL_INTEGRATION=1 DUSKTERM_TEST_DUMP=$T/dump.txt
+export DT_PROBE_WINDOW=1100x750 DUSKTERM_CONFIG_DIR=$T/dt-set DUSKTERM_NO_SHELL_INTEGRATION=1 DUSKTERM_TEST_DUMP=$T/dump.txt DUSKTERM_TEST_TABS=$T/tabs.txt
 mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1
 echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/o.xml; openbox --config-file /tmp/o.xml >/dev/null 2>&1 & sleep 1
@@ -31,11 +31,31 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 done
 key space; sleep 1
 grep -q 'hide_tab_index = true' "$CONFIG"; check toggle_saves "$?" 0
-# Tabs location is a choice: Enter opens the menu, Down and Enter pick the next entry.
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  [ "$(sed -n 's/^row=//p' $T/dump.txt)" = "Tabs location" ] && break; key Up
-done
-key Return; sleep 0.3; key Down; key Return; sleep 1
-grep -q 'tabs_location = "bottom"' "$CONFIG"; check select_saves_choice "$?" 0
+row() { sed -n 's/^row=//p' $T/dump.txt; }
+goto() { for _ in $(seq 1 30); do [ "$(row)" = "$1" ] && return; key Up; done; }
+# Tabs location is Tabby's button group: Enter picks the next button.
+goto 'Tabs location'
+key Return; sleep 1
+grep -q 'tabs_location = "bottom"' "$CONFIG"; check radio_saves_choice "$?" 0
+key Left; sleep 1
+grep -q 'tabs_location = "top"' "$CONFIG"; check radio_left_goes_back "$?" 0
+# Tabby's headings (Tabs, Panes, Hacks) are never a keyboard row.
+SEEN=""
+for _ in $(seq 1 22); do key Down; SEEN="$SEEN|$(row)"; done
+echo "$SEEN" | grep -qE '\|(Tabs|Panes|Hacks)(\||$)'; check headings_are_skipped "$?" 1
+goto 'Window frame'
+key Left; sleep 1
+grep -q 'frame = "native"' "$CONFIG"; check window_frame_saved "$?" 0
+goto 'Spaciness'
+key Right; sleep 1
+grep -q 'spaciness = 1.1' "$CONFIG"; check spaciness_steps_by_tenth "$?" 0
+key Escape
+# Tabby's tab context menu: right click a tab, then "Close other tabs".
+key ctrl+shift+t; key ctrl+shift+t; sleep 0.5
+BEFORE=$(cat $T/tabs.txt)
+xdotool mousemove --window "$W" 120 19 click 3; sleep 0.5
+key Down; key Return; sleep 1
+check tab_menu_closes_other_tabs "$BEFORE>$(cat $T/tabs.txt)" "3>1"
+[ "$FAILED" -ne 0 ] && { cat $T/dump.txt; grep -A3 -E "^\[appearance\]" "$CONFIG"; tail -5 $T/app.log; }
 kill "$APP" 2>/dev/null
 exit $FAILED

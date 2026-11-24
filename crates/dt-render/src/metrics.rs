@@ -22,6 +22,26 @@ pub struct TextStyle {
     pub font_size: f32,
     /// Extra space above and below each line, in pixels, as Tabby's `terminal.linePadding`.
     pub line_padding: f32,
+    /// Tabby's minimum contrast ratio for text; 1 keeps colors as they are.
+    pub minimum_contrast: f32,
+    /// CSS-style weights of normal and bold text.
+    pub weight: u16,
+    pub bold_weight: u16,
+}
+
+impl TextStyle {
+    /// The weight a run is drawn with.
+    #[must_use]
+    pub const fn weight_of(&self, bold: bool) -> u16 {
+        if bold { self.bold_weight } else { self.weight }
+    }
+
+    /// The embedded face nearest to the run's weight, as CSS font matching picks between faces of
+    /// 400 and 700: weights above 500 take the bold face.
+    #[must_use]
+    pub const fn face(&self, bold: bool, italic: bool) -> crate::shaping::Face {
+        crate::shaping::Face::from_style(self.weight_of(bold) > 500, italic)
+    }
 }
 
 /// Cell size in logical pixels.

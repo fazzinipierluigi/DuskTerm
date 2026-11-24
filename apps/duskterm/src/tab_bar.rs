@@ -57,7 +57,12 @@ fn tab_title(tab: &Tab, cx: &App) -> SharedString {
 }
 
 /// Toolbar button with a centered icon, as Tabby's `.btn-tab-bar`.
-fn toolbar_button(id: &'static str, icon: &'static str, theme: Theme) -> Stateful<Div> {
+fn toolbar_button(
+    id: &'static str,
+    icon: &'static str,
+    height: f32,
+    theme: Theme,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -65,7 +70,7 @@ fn toolbar_button(id: &'static str, icon: &'static str, theme: Theme) -> Statefu
         .items_center()
         .justify_center()
         .px(px(12.0))
-        .h(px(BAR_HEIGHT))
+        .h(px(height))
         .cursor_pointer()
         .hover(|style| style.bg(chrome::hover_overlay()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -90,6 +95,15 @@ impl Workspace {
         let active = self.tabs.active_id();
         let flex = self.config_flex_tabs();
         let hide_index = self.hide_tab_index();
+        // Tabby's spaciness scales the bar height, side tab width and index column.
+        let spaciness = self.config.appearance.spaciness;
+        let (bar_height, bar_width) = (BAR_HEIGHT * spaciness, BAR_WIDTH * spaciness);
+        let terminal = &self.config.terminal;
+        let (hide_close, hide_options, show_icon) = (
+            terminal.hide_close_button,
+            terminal.hide_tab_options_button,
+            terminal.show_tab_profile_icon,
+        );
         let mut tabs = div().id("tabs").flex().min_w_0().min_h_0();
         tabs = if vertical {
             tabs.flex_col().w_full().flex_shrink().overflow_y_scroll()
@@ -113,7 +127,7 @@ impl Workspace {
                 .flex_row()
                 .items_center()
                 .px(px(10.0))
-                .h(px(BAR_HEIGHT))
+                .h(px(bar_height))
                 .min_w_0()
                 .overflow_hidden()
                 .cursor_pointer()
@@ -133,6 +147,13 @@ impl Workspace {
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.open_tab_menu(id, event.position, cx);
+                    }),
                 )
                 .on_drag(dragged, |tab, _, _, cx| cx.new(|_| tab.clone()))
                 .on_drop(cx.listener(move |this, tab: &DraggedTab, _, cx| {
@@ -178,57 +199,96 @@ impl Workspace {
                 item = item.child(
                     div()
                         .flex_none()
-                        .w(px(22.0))
+                        .w(px(22.0 * spaciness))
                         .text_color(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.4))
                         .font_weight(FontWeight::BOLD)
                         .child(SharedString::from((position + 1).to_string())),
                 );
             }
-            tabs = tabs.child(
-                item.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .id(("tab-close", id))
-                        .flex()
+            // Tabby's profile icon, colored as the tab.
+            let icon = show_icon
+                .then(|| self.tab_icon(tab, cx))
+                .flatten()
+                .map(|path| {
+                    svg()
+                        .path(path)
                         .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(26.0))
-                        .rounded(px(4.0))
-                        .text_size(px(20.0))
-                        .text_color(rgb(theme.foreground))
-                        .opacity(0.0)
-                        .group_hover("tab", |style| style.opacity(1.0))
-                        .hover(|style| style.bg(rgb(theme.chrome)))
-                        .child("×")
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
-                        ),
-                ),
+                        .mr(px(6.0))
+                        .size(px(14.0))
+                        .text_color(rgb(color.unwrap_or(theme.foreground)))
+                });
+            let options = (!hide_options).then(|| {
+                div()
+                    .id(("tab-options", id))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(26.0))
+                    .rounded(px(4.0))
+                    .opacity(0.0)
+                    .group_hover("tab", |style| style.opacity(1.0))
+                    .hover(|style| style.bg(rgb(theme.chrome)))
+                    .child(
+                        svg()
+                            .path(icons::DOTS_HORIZONTAL)
+                            .size(px(16.0))
+                            .text_color(rgb(theme.foreground)),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                        this.open_tab_menu(id, event.position(), cx);
+                    }))
+            });
+            let close = (!hide_close).then(|| {
+                div()
+                    .id(("tab-close", id))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(26.0))
+                    .rounded(px(4.0))
+                    .text_size(px(20.0))
+                    .text_color(rgb(theme.foreground))
+                    .opacity(0.0)
+                    .group_hover("tab", |style| style.opacity(1.0))
+                    .hover(|style| style.bg(rgb(theme.chrome)))
+                    .child("×")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
+                    )
+            });
+            tabs = tabs.child(
+                item.children(icon)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(title),
+                    )
+                    .children(options)
+                    .children(close),
             );
         }
         if self.settings_open() {
             tabs = tabs.child(self.render_settings_tab(vertical, flex, settings_selected, cx));
         }
-        let new_tab = toolbar_button("new-tab", icons::PLUS, theme)
+        let new_tab = toolbar_button("new-tab", icons::PLUS, bar_height, theme)
             .on_click(cx.listener(|this, _, window, cx| this.run_action("new-tab", window, cx)));
         // Tabby's profiles button: the selector of profiles and connections.
-        let profiles = toolbar_button("open-profiles", icons::PROFILES, theme).on_click(
-            cx.listener(|this, _, window, cx| this.run_action("profile-selector", window, cx)),
-        );
+        let profiles = toolbar_button("open-profiles", icons::PROFILES, bar_height, theme)
+            .on_click(
+                cx.listener(|this, _, window, cx| this.run_action("profile-selector", window, cx)),
+            );
         // Tabby shows the transfers button next to "+" only while transfers run.
         #[cfg(feature = "sftp")]
         let transfers = self.transfers_running().then(|| {
-            toolbar_button("transfers", icons::TRANSFERS, theme)
+            toolbar_button("transfers", icons::TRANSFERS, bar_height, theme)
                 .gap_1()
                 .text_color(rgb(theme.foreground))
                 .child(self.transfers_progress())
@@ -236,7 +296,7 @@ impl Workspace {
         });
         #[cfg(not(feature = "sftp"))]
         let transfers: Option<Stateful<Div>> = None;
-        let settings = toolbar_button("open-settings", icons::SETTINGS, theme)
+        let settings = toolbar_button("open-settings", icons::SETTINGS, bar_height, theme)
             .on_click(cx.listener(|this, _, window, cx| this.run_action("settings", window, cx)));
         let client_drawn = chrome::client_drawn(window);
         // Side tabs leave the window controls to the title bar, as Tabby.
@@ -251,7 +311,7 @@ impl Workspace {
         if vertical {
             bar = bar
                 .flex_col()
-                .w(px(BAR_WIDTH))
+                .w(px(bar_width))
                 .h_full()
                 .child(tabs)
                 .child(new_tab.w_full())
@@ -263,7 +323,7 @@ impl Workspace {
                 .when(client_drawn, |area| area.min_w(px(chrome::DRAG_MIN_WIDTH)));
             bar = bar
                 .flex_row()
-                .h(px(BAR_HEIGHT))
+                .h(px(bar_height))
                 .w_full()
                 .child(tabs)
                 .child(new_tab)
@@ -296,7 +356,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.0))
             .px(px(10.0))
-            .h(px(BAR_HEIGHT))
+            .h(px(BAR_HEIGHT * self.config.appearance.spaciness))
             .min_w_0()
             .overflow_hidden()
             .cursor_pointer()

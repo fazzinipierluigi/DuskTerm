@@ -66,13 +66,24 @@ impl Config {
         terminal.pane_resize_step = bounded(
             terminal.pane_resize_step,
             defaults.terminal.pane_resize_step,
-            0.01,
-            0.5,
+            0.1,
+            0.9,
         );
         terminal.scrollback = terminal.scrollback.clamp(100, 200_000);
+        terminal.minimum_contrast_ratio = bounded(
+            terminal.minimum_contrast_ratio,
+            defaults.terminal.minimum_contrast_ratio,
+            1.0,
+            21.0,
+        );
+        // Tabby's weight inputs: 100 to 900 in steps of 100.
+        let weight = |value: u16| (value.clamp(100, 900) + 50) / 100 * 100;
+        terminal.font_weight = weight(terminal.font_weight);
+        terminal.font_weight_bold = weight(terminal.font_weight_bold);
         let appearance = &mut self.appearance;
         appearance.opacity = bounded(appearance.opacity, 1.0, 0.1, 1.0);
-        appearance.spaciness = bounded(appearance.spaciness, 1.0, 0.5, 2.0);
+        // Tabby's spaciness slider: 0.6 to 1.4.
+        appearance.spaciness = bounded(appearance.spaciness, 1.0, 0.6, 1.4);
         // Older configs name one key in `key_file`; it is the first private key now.
         for ssh in self.profiles.iter_mut().filter_map(|p| p.ssh.as_mut()) {
             if let Some(key) = ssh.key_file.take()
@@ -114,7 +125,32 @@ pub enum TabsLocation {
     Right,
 }
 
+/// Window frame, as Tabby's `appearance.frame`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowFrame {
+    /// Decorations drawn by the desktop.
+    Native,
+    /// The tab bar holds the window controls.
+    #[default]
+    Thin,
+    /// Thin plus a title bar.
+    Full,
+}
+
+/// Which color scheme applies, as Tabby's `appearance.colorSchemeMode`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SchemeMode {
+    /// Follows the desktop's light or dark appearance.
+    Auto,
+    #[default]
+    Dark,
+    Light,
+}
+
 /// Window and tab appearance.
+#[allow(clippy::struct_excessive_bools, reason = "independent user settings")]
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Appearance {
@@ -122,10 +158,19 @@ pub struct Appearance {
     pub flex_tabs: bool,
     pub cycle_tabs: bool,
     pub last_tab_closes_window: bool,
+    /// The dark color scheme, as Tabby's `terminal.colorScheme`.
     pub color_scheme: String,
+    /// The light color scheme, as Tabby's `terminal.lightColorScheme`.
+    pub light_color_scheme: String,
+    pub color_scheme_mode: SchemeMode,
     pub opacity: f32,
     pub blur: bool,
     pub spaciness: f32,
+    pub frame: WindowFrame,
+    /// Keeps the tab bar in fullscreen, as Tabby's `appearance.tabsInFullscreen`.
+    pub tabs_in_fullscreen: bool,
+    /// Transitions of tabs and overlays, as Tabby's `accessibility.animations`.
+    pub animations: bool,
 }
 
 impl Default for Appearance {
@@ -136,9 +181,14 @@ impl Default for Appearance {
             cycle_tabs: true,
             last_tab_closes_window: true,
             color_scheme: "Dusk".to_owned(),
+            light_color_scheme: "Tabby Default Light".to_owned(),
+            color_scheme_mode: SchemeMode::Dark,
             opacity: 1.0,
             blur: false,
             spaciness: 1.0,
+            frame: WindowFrame::Thin,
+            tabs_in_fullscreen: false,
+            animations: true,
         }
     }
 }
@@ -203,6 +253,22 @@ pub struct TerminalSettings {
     pub show_recent_profiles: usize,
     /// Detected shells appear in the selector, as Tabby's `showBuiltinProfiles`.
     pub show_builtin_profiles: bool,
+    /// CSS-style weights, as Tabby's `terminal.fontWeight` and `terminal.fontWeightBold`.
+    pub font_weight: u16,
+    pub font_weight_bold: u16,
+    /// Family for characters missing from the main font, as Tabby's `terminal.fallbackFont`.
+    pub fallback_font: Option<String>,
+    /// Text is lightened or darkened up to this contrast, as Tabby's `minimumContrastRatio`.
+    pub minimum_contrast_ratio: f32,
+    /// Tab bar options, as Tabby's `terminal.showTabProfileIcon`, `hideCloseButton` and
+    /// `hideTabOptionsButton`.
+    pub show_tab_profile_icon: bool,
+    pub hide_close_button: bool,
+    pub hide_tab_options_button: bool,
+    /// Generated 256-color palette, as Tabby's `terminal.paletteGenerate` and
+    /// `paletteHarmonious`.
+    pub palette_generate: bool,
+    pub palette_harmonious: bool,
 }
 
 impl Default for TerminalSettings {
@@ -231,6 +297,15 @@ impl Default for TerminalSettings {
             default_profile: None,
             show_recent_profiles: 3,
             show_builtin_profiles: true,
+            font_weight: 400,
+            font_weight_bold: 700,
+            fallback_font: None,
+            minimum_contrast_ratio: 4.0,
+            show_tab_profile_icon: false,
+            hide_close_button: false,
+            hide_tab_options_button: false,
+            palette_generate: false,
+            palette_harmonious: false,
         }
     }
 }

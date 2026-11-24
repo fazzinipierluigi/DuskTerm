@@ -128,8 +128,11 @@ impl RowSnapshot {
         theme: &Theme,
         marks: RowMarks,
         reverse_video: bool,
+        contrast: f32,
     ) -> Self {
         let mut row = Self::default();
+        // Most cells share colors: remember the last adjusted pair.
+        let mut memo: Option<(u32, u32, u32)> = None;
         let last_text = cells
             .iter()
             .rposition(|cell| cell.ch != ' ' || cell.is_wide())
@@ -138,7 +141,22 @@ impl RowSnapshot {
         let mut buffer = [0; 4];
         for (index, cell) in cells.iter().enumerate() {
             let x = index as u16;
-            let (fg, bg) = cell_colors(cell, x, theme, marks, reverse_video);
+            let (mut fg, bg) = cell_colors(cell, x, theme, marks, reverse_video);
+            let painted_bg = bg.unwrap_or(theme.background);
+            let adjustable = marks.block_cursor != Some(x)
+                && !marks
+                    .selected
+                    .is_some_and(|(start, end)| (start..end).contains(&x));
+            if contrast > 1.0 && adjustable {
+                fg = match memo {
+                    Some((from, under, to)) if from == fg && under == painted_bg => to,
+                    _ => {
+                        let to = dt_core::theme::ensure_contrast(fg, painted_bg, contrast);
+                        memo = Some((fg, painted_bg, to));
+                        to
+                    }
+                };
+            }
             if let Some(color) = bg {
                 match row.backgrounds.last_mut() {
                     Some(last) if last.color == color && last.col + last.cols == x => {

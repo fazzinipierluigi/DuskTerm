@@ -3,7 +3,8 @@
 use super::super::{Settings, SettingsEvent};
 use crate::settings_model::{Field, Kind};
 use crate::settings_ui::{
-    MenuEntry, any, form_line, number_input, select_button, select_menu, toggle, unsupported,
+    MenuEntry, any, form_line, number_input, radio_button, radio_group, select_button, select_menu,
+    toggle, unsupported,
 };
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, ParentElement, SharedString,
@@ -27,7 +28,18 @@ impl Settings {
                 set(&mut self.config, !on);
             }
             Kind::Number { step: change, .. } => change(&mut self.config, step),
-            Kind::Unsupported => return,
+            Kind::Unsupported | Kind::Heading => return,
+            Kind::Radio { options, get, set } => {
+                // Enter and Right pick the next button, Left the previous one.
+                let count = options.len();
+                let current = get(&self.config);
+                let next = if step < 0 {
+                    (current + count - 1) % count
+                } else {
+                    (current + 1) % count
+                };
+                set(&mut self.config, next);
+            }
             Kind::Choice { options, get, set } => {
                 if step == 0 {
                     // Enter or a click opens the dropdown, as a select does.
@@ -50,6 +62,21 @@ impl Settings {
         cx.notify();
     }
 
+    /// Picks one button of a radio group, as a click does.
+    pub(in crate::settings) fn pick_radio(
+        &mut self,
+        index: usize,
+        choice: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.row = index + self.fields_offset();
+        if let Some(Kind::Radio { set, .. }) = self.current_fields().get(index).map(|f| &f.kind) {
+            set(&mut self.config, choice);
+            cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
+        }
+        cx.notify();
+    }
+
     /// Picks a choice of the open dropdown.
     pub(in crate::settings) fn pick_choice(&mut self, choice: usize, cx: &mut Context<Self>) {
         let Some(index) = self.open_choice.take() else {
@@ -62,6 +89,7 @@ impl Settings {
         cx.notify();
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm per kind of control")]
     pub(in crate::settings) fn render_fields(
         &self,
         fields: &'static [Field],
@@ -70,6 +98,13 @@ impl Settings {
         let theme = self.theme;
         let mut list = div().flex().flex_col();
         for (index, field) in fields.iter().enumerate() {
+            if matches!(field.kind, Kind::Heading) {
+                list = list.child(
+                    crate::settings_ui::section_header(field.title, theme)
+                        .when(index > 0, gpui::Styled::mt_4),
+                );
+                continue;
+            }
             // Rows before the fields (such as Tabby's nav tabs) shift the keyboard row.
             let selected = index + self.fields_offset() == self.row;
             let description = match &field.kind {
@@ -77,7 +112,31 @@ impl Settings {
                 _ => field.description.map(SharedString::from),
             };
             let control: AnyElement = match &field.kind {
+                Kind::Heading => continue,
                 Kind::Unsupported => any(select_button(("unsupported", index), "—", false, theme)),
+                Kind::Radio { options, get, .. } => {
+                    let current = get(&self.config);
+                    let buttons = options
+                        .iter()
+                        .enumerate()
+                        .map(|(choice, label)| {
+                            radio_button(
+                                ("radio", index * 16 + choice),
+                                *label,
+                                None,
+                                choice == current,
+                                true,
+                                theme,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.pick_radio(index, choice, cx);
+                                },
+                            ))
+                        })
+                        .collect();
+                    any(radio_group(buttons))
+                }
                 Kind::Toggle { get, .. } => {
                     any(
                         toggle(("toggle", index), get(&self.config), true, theme).on_click(

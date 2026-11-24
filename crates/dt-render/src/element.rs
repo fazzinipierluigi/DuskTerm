@@ -141,7 +141,14 @@ fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
         };
         snapshots.push(term.with_display_row(y, |cells, extra| {
             let width = usize::from(cols.min(term_cols)).min(cells.len());
-            RowSnapshot::from_cells(&cells[..width], extra, &element.theme, marks, reverse)
+            RowSnapshot::from_cells(
+                &cells[..width],
+                extra,
+                &element.theme,
+                marks,
+                reverse,
+                element.text.minimum_contrast,
+            )
         }));
     }
     let background = if reverse {
@@ -156,13 +163,11 @@ fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
     })
 }
 
-fn text_runs(runs: &[Run]) -> Vec<TextRun> {
+fn text_runs(runs: &[Run], style: &TextStyle) -> Vec<TextRun> {
     runs.iter()
         .map(|run| {
             let mut face = font(FONT_FAMILY);
-            if run.bold {
-                face.weight = FontWeight::BOLD;
-            }
+            face.weight = FontWeight(f32::from(style.weight_of(run.bold)));
             if run.italic {
                 face.style = FontStyle::Italic;
             }
@@ -261,6 +266,7 @@ fn paint_segment(
     segment: &Segment,
     at: gpui::Point<Pixels>,
     metrics: CellMetrics,
+    style: &TextStyle,
     shaper: &mut GridShaper,
     window: &mut Window,
     cx: &mut App,
@@ -268,13 +274,13 @@ fn paint_segment(
     let Some(first) = segment.runs.first() else {
         return;
     };
-    let face = Face::from_style(first.bold, first.italic);
+    let face = style.face(first.bold, first.italic);
     if let Some(glyphs) = shaper.shape(face, &segment.text, metrics.font_size) {
         paint_glyphs(segment, &glyphs, face, at, metrics, window);
         return;
     }
     // Characters outside the embedded font use the system font fallback.
-    let runs = text_runs(&segment.runs);
+    let runs = text_runs(&segment.runs, style);
     let shaped = window.text_system().shape_line(
         SharedString::from(segment.text.clone()),
         px(metrics.font_size),
@@ -349,7 +355,7 @@ fn paint(element: &TerminalElement, bounds: Bounds<Pixels>, window: &mut Window,
         let top = y as f32 * metrics.height;
         for segment in &row.segments {
             let at = bounds.origin + point(px(f32::from(segment.col) * metrics.width), px(top));
-            paint_segment(segment, at, metrics, &mut shaper, window, cx);
+            paint_segment(segment, at, metrics, &element.text, &mut shaper, window, cx);
         }
     }
     paint_cursor(&frame, element, bounds, metrics, window);
