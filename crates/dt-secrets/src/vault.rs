@@ -242,8 +242,10 @@ impl Vault {
             .try_into()
             .map_err(|_| VaultError::Corrupt("truncated"))?;
         let key = derive_key(passphrase, &salt, kdf)?;
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(key.as_ref()));
-        let nonce = XNonce::from_slice(&header[NONCE_AT..HEADER_LEN]);
+        let cipher =
+            XChaCha20Poly1305::new(<&Key>::try_from(&key[..]).map_err(|_| VaultError::Crypto)?);
+        let nonce = <&XNonce>::try_from(&header[NONCE_AT..HEADER_LEN])
+            .map_err(|_| VaultError::Corrupt("bad nonce"))?;
         let plain = cipher
             .decrypt(
                 nonce,
@@ -279,10 +281,12 @@ impl Vault {
         out.extend_from_slice(&self.salt);
         out.extend_from_slice(&nonce);
         let plain = encode(&self.entries)?;
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(self.key.as_ref()));
+        let cipher = XChaCha20Poly1305::new(
+            <&Key>::try_from(&self.key[..]).map_err(|_| VaultError::Crypto)?,
+        );
         let sealed = cipher
             .encrypt(
-                XNonce::from_slice(&nonce),
+                <&XNonce>::try_from(&nonce[..]).map_err(|_| VaultError::Crypto)?,
                 Payload {
                     msg: plain.as_slice(),
                     aad: &out,

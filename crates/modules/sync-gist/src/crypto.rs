@@ -91,7 +91,9 @@ impl SyncCrypto {
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into(self.passphrase.as_bytes(), salt, key.as_mut())
             .map_err(|_| SyncError::Crypto)?;
-        Ok(Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key.as_ref())))
+        Ok(Aes256Gcm::new(
+            <&Key<Aes256Gcm>>::try_from(&key[..]).map_err(|_| SyncError::Crypto)?,
+        ))
     }
 
     /// Encrypts with a fresh salt and nonce.
@@ -111,7 +113,7 @@ impl SyncCrypto {
         let sealed = self
             .cipher(&salt, self.cost)?
             .encrypt(
-                Nonce::from_slice(&nonce),
+                <&Nonce<_>>::try_from(&nonce[..]).map_err(|_| SyncError::Crypto)?,
                 Payload {
                     msg: plain,
                     aad: &out,
@@ -143,7 +145,8 @@ impl SyncCrypto {
         }
         self.cipher(&header[SALT_AT..NONCE_AT], cost)?
             .decrypt(
-                Nonce::from_slice(&header[NONCE_AT..HEADER_LEN]),
+                <&Nonce<_>>::try_from(&header[NONCE_AT..HEADER_LEN])
+                    .map_err(|_| SyncError::Corrupt("bad nonce"))?,
                 Payload {
                     msg: &sealed[HEADER_LEN..],
                     aad: header,
