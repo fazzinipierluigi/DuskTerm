@@ -44,7 +44,7 @@ fn parse_args(
 pub fn run() -> anyhow::Result<()> {
     crate::probe::mark("main");
     let filter = tracing_subscriber::EnvFilter::try_from_env("DUSKTERM_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,zbus=error"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

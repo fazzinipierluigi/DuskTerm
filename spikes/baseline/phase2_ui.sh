@@ -64,6 +64,7 @@ sleep 0.5
 key ctrl+shift+w
 sleep 1
 kill -0 "$APP" 2>/dev/null; check last_tab_closes_window "$?" 1
+check close_logs_no_window_errors "$(grep -c 'window not found' /tmp/app.log)" 0
 kill "$APP" 2>/dev/null
 sleep 0.5
 
