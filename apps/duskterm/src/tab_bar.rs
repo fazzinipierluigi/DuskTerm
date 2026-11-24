@@ -1,17 +1,21 @@
 //! The tab bar, on any side of the window.
 
 use crate::workspace::{Tab, Workspace};
+use crate::{chrome, icons};
 use dt_config::TabsLocation;
+use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use dt_ui::tabs::TabId;
 use gpui::{
-    App, AppContext, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, font, px, rgb,
+    App, AppContext, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    font, prelude::FluentBuilder, px, rgb, svg,
 };
 
-const BAR_HEIGHT: f32 = 34.0;
-const BAR_WIDTH: f32 = 190.0;
-const TAB_WIDTH: f32 = 190.0;
+/// Tab bar height and tab width, as Tabby at spaciness 1.
+const BAR_HEIGHT: f32 = 38.0;
+const BAR_WIDTH: f32 = 200.0;
+const TAB_WIDTH: f32 = 200.0;
 
 /// Payload of a tab being dragged.
 #[derive(Clone)]
@@ -52,31 +56,45 @@ fn tab_title(tab: &Tab, cx: &App) -> SharedString {
         )
 }
 
+/// Toolbar button with a centered icon, as Tabby's `.btn-tab-bar`.
+fn toolbar_button(id: &'static str, icon: &'static str, theme: Theme) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .px(px(12.0))
+        .h(px(BAR_HEIGHT))
+        .cursor_pointer()
+        .hover(|style| style.bg(chrome::hover_overlay()))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            svg()
+                .path(icon)
+                .size(px(16.0))
+                .text_color(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.75)),
+        )
+}
+
 impl Workspace {
     #[allow(clippy::too_many_lines, reason = "one declarative element tree")]
     pub(crate) fn render_tab_bar(
         &self,
         location: TabsLocation,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let vertical = matches!(location, TabsLocation::Left | TabsLocation::Right);
         let theme = self.theme;
         let active = self.tabs.active_id();
         let flex = self.config_flex_tabs();
-        let mut bar = div()
-            .id("tab-bar")
-            .flex()
-            .flex_none()
-            .bg(rgb(theme.panel))
-            .font(font(FONT_FAMILY))
-            .text_size(px(13.0));
-        bar = if vertical {
-            bar.flex_col().w(px(BAR_WIDTH)).h_full().overflow_y_scroll()
+        let hide_index = self.hide_tab_index();
+        let mut tabs = div().id("tabs").flex().min_w_0().min_h_0();
+        tabs = if vertical {
+            tabs.flex_col().w_full().flex_shrink().overflow_y_scroll()
         } else {
-            bar.flex_row()
-                .h(px(BAR_HEIGHT))
-                .w_full()
-                .overflow_x_scroll()
+            tabs.flex_row().h_full().flex_shrink().overflow_x_scroll()
         };
         for (position, (id, tab)) in self.tabs.iter().enumerate() {
             let selected = active == Some(id);
@@ -85,31 +103,28 @@ impl Workspace {
                 id,
                 title: title.clone(),
             };
-            let accent = tab
-                .color
-                .as_deref()
-                .and_then(parse_color)
-                .unwrap_or(theme.accent);
+            let color = tab.color.as_deref().and_then(parse_color);
             let mut item = div()
                 .id(("tab", id))
                 .group("tab")
+                .relative()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
-                .px_3()
+                .px(px(10.0))
                 .h(px(BAR_HEIGHT))
-                .flex_none()
+                .min_w_0()
                 .overflow_hidden()
                 .cursor_pointer()
                 .text_color(rgb(if selected {
                     theme.foreground
                 } else {
-                    theme.muted
+                    theme.chrome_text
                 }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
                         this.tabs.activate(id);
                         this.after_change(window, cx);
                     }),
@@ -124,36 +139,74 @@ impl Workspace {
                     cx.notify();
                 }));
             item = if vertical {
-                item.w_full()
+                item.w_full().flex_none()
             } else if flex {
-                item.flex_1().min_w(px(80.0))
+                item.flex_grow()
+                    .flex_shrink()
+                    .flex_basis(px(0.0))
+                    .min_w(px(80.0))
             } else {
-                item.w(px(TAB_WIDTH))
+                item.flex_shrink()
+                    .flex_basis(px(TAB_WIDTH))
+                    .w(px(TAB_WIDTH))
             };
             if selected {
-                item = item.bg(rgb(theme.background));
-                item = if vertical {
-                    item.border_l_2()
-                } else {
-                    item.border_b_2()
-                };
-                item = item.border_color(rgb(accent));
+                item = item.bg(rgb(theme.background)).child(
+                    // Tabby's current-tab indicator: 2 px on the top edge.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .when(vertical, |bar| bar.bottom_0().w(px(2.0)))
+                        .when(!vertical, |bar| bar.right_0().h(px(2.0)))
+                        .bg(rgb(theme.chrome_text)),
+                );
             }
-            bar = bar.child(
+            if let Some(color) = color {
+                item = item.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(3.0))
+                        .bg(rgb(color)),
+                );
+            }
+            if !hide_index {
+                item = item.child(
+                    div()
+                        .flex_none()
+                        .w(px(22.0))
+                        .text_color(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.4))
+                        .font_weight(FontWeight::BOLD)
+                        .child(SharedString::from((position + 1).to_string())),
+                );
+            }
+            tabs = tabs.child(
                 item.child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .child(title),
                 )
                 .child(
                     div()
                         .id(("tab-close", id))
+                        .flex()
                         .flex_none()
-                        .px_1()
-                        .text_color(rgb(theme.muted))
+                        .items_center()
+                        .justify_center()
+                        .size(px(26.0))
+                        .rounded(px(4.0))
+                        .text_size(px(20.0))
+                        .text_color(rgb(theme.foreground))
+                        .opacity(0.0)
+                        .group_hover("tab", |style| style.opacity(1.0))
+                        .hover(|style| style.bg(rgb(theme.chrome)))
                         .child("×")
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(
@@ -162,21 +215,42 @@ impl Workspace {
                 ),
             );
         }
-        bar.child(
-            div()
-                .id("new-tab")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .w(px(BAR_HEIGHT))
+        let new_tab = toolbar_button("new-tab", icons::PLUS, theme)
+            .on_click(cx.listener(|this, _, window, cx| this.run_action("new-tab", window, cx)));
+        let settings = toolbar_button("open-settings", icons::SETTINGS, theme)
+            .on_click(cx.listener(|this, _, window, cx| this.run_action("settings", window, cx)));
+        let client_drawn = chrome::client_drawn(window);
+        // Side tabs leave the window controls to the title bar, as Tabby.
+        let controls = (client_drawn && !vertical).then(|| chrome::window_controls(window, theme));
+        let mut bar = div()
+            .id("tab-bar")
+            .flex()
+            .flex_none()
+            .bg(rgb(theme.chrome))
+            .font(font(FONT_FAMILY))
+            .text_size(px(13.0));
+        if vertical {
+            bar = bar
+                .flex_col()
+                .w(px(BAR_WIDTH))
+                .h_full()
+                .child(tabs)
+                .child(new_tab.w_full())
+                .child(div().flex_1())
+                .child(settings.w_full());
+        } else {
+            let drag = chrome::drag_area("tab-bar-drag")
+                .when(client_drawn, |area| area.min_w(px(chrome::DRAG_MIN_WIDTH)));
+            bar = bar
+                .flex_row()
                 .h(px(BAR_HEIGHT))
-                .cursor_pointer()
-                .text_color(rgb(theme.muted))
-                .child("+")
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.run_action("new-tab", window, cx)),
-                ),
-        )
+                .w_full()
+                .child(tabs)
+                .child(new_tab)
+                .child(drag)
+                .child(settings)
+                .children(controls);
+        }
+        bar
     }
 }

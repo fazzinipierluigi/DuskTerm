@@ -1145,6 +1145,10 @@ impl Workspace {
         self.config.appearance.flex_tabs
     }
 
+    pub(crate) const fn hide_tab_index(&self) -> bool {
+        self.config.terminal.hide_tab_index
+    }
+
     fn render_content(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let content = self.content.clone();
         let mut root = div().relative().flex_1().min_w_0().min_h_0().child(
@@ -1223,9 +1227,9 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let location = self.config.appearance.tabs_location;
-        let bar = self.render_tab_bar(location, cx);
+        let bar = self.render_tab_bar(location, window, cx);
         let content = self.render_content(cx);
         let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
         let settings = self.settings.as_ref().map(|(settings, _)| settings.clone());
@@ -1237,13 +1241,24 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(Self::on_key))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up));
+        let side = |root: gpui::Div, row: gpui::Div| {
+            // Side tabs need a title bar for the window controls, as Tabby's thin frame.
+            let title = crate::chrome::client_drawn(window)
+                .then(|| crate::chrome::title_bar(window, self.theme));
+            root.flex_col()
+                .children(title)
+                .child(row.flex_1().min_h_0())
+        };
         let root = match location {
             TabsLocation::Top => root.flex_col().child(bar).child(content),
             TabsLocation::Bottom => root.flex_col().child(content).child(bar),
-            TabsLocation::Left => root.flex_row().child(bar).child(content),
-            TabsLocation::Right => root.flex_row().child(content).child(bar),
+            TabsLocation::Left => side(root, div().flex().flex_row().child(bar).child(content)),
+            TabsLocation::Right => side(root, div().flex().flex_row().child(content).child(bar)),
         };
         let welcome = self.welcome.then(|| self.render_welcome(cx));
-        root.children(welcome).children(settings).children(overlay)
+        root.children(welcome)
+            .children(settings)
+            .children(overlay)
+            .children(crate::chrome::resize_handles(window))
     }
 }

@@ -7,6 +7,10 @@ use crate::schemes::Scheme;
 pub struct Theme {
     pub background: u32,
     pub panel: u32,
+    /// Tab bar and title bar background, as Tabby's `--theme-bg-more-2`.
+    pub chrome: u32,
+    /// Inactive tab text and window control glyphs on `chrome`.
+    pub chrome_text: u32,
     pub foreground: u32,
     pub muted: u32,
     pub accent: u32,
@@ -25,6 +29,8 @@ impl Theme {
         Self {
             background: 0x12_14_2B,
             panel: 0x1C_1F_3D,
+            chrome: 0x0A_0B_18,
+            chrome_text: 0x89_8A_9D,
             foreground: 0xDD_DF_F5,
             muted: 0xA3_A8_CF,
             accent: 0xF5_B2_5C,
@@ -56,9 +62,13 @@ impl Theme {
             } else {
                 0
             };
+        // Tabby darkens a dark background twice by 25% of its lightness, and lightens a light one.
+        let chrome = scale_lightness(scheme.background, if dark { 0.5625 } else { 1.5625 });
         Self {
             background: scheme.background,
             panel: mix(scheme.background, toward, 0.07),
+            chrome,
+            chrome_text: dimmed(scheme.foreground, chrome),
             foreground: scheme.foreground,
             muted: mix(scheme.foreground, scheme.background, 0.3),
             accent: self.accent,
@@ -125,6 +135,60 @@ fn mix(from: u32, to: u32, amount: f32) -> u32 {
         ((a + (b - a) * amount).round() as u32) << shift
     };
     channel(16) | channel(8) | channel(0)
+}
+
+/// Moves `fg` toward `bg` by up to 40%, keeping WCAG AA contrast.
+fn dimmed(fg: u32, bg: u32) -> u32 {
+    [0.4, 0.3, 0.2, 0.1]
+        .into_iter()
+        .map(|amount| mix(fg, bg, amount))
+        .find(|color| contrast_ratio(*color, bg) >= 4.5)
+        .unwrap_or(fg)
+}
+
+/// Multiplies the HSL lightness of `color` by `factor`, as the `color` library's darken and lighten.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::many_single_char_names,
+    reason = "channels stay in 0..=255; HSL names are conventional"
+)]
+fn scale_lightness(color: u32, factor: f32) -> u32 {
+    let [r, g, b] = [16, 8, 0].map(|shift| ((color >> shift) & 0xff) as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let lightness = f32::midpoint(max, min);
+    let delta = max - min;
+    let (hue, saturation) = if delta == 0.0 {
+        (0.0, 0.0)
+    } else {
+        let saturation = delta / (1.0 - (2.0 * lightness - 1.0).abs());
+        let hue = if (max - r).abs() < f32::EPSILON {
+            ((g - b) / delta).rem_euclid(6.0)
+        } else if (max - g).abs() < f32::EPSILON {
+            (b - r) / delta + 2.0
+        } else {
+            (r - g) / delta + 4.0
+        };
+        (hue, saturation)
+    };
+    let lightness = (lightness * factor).clamp(0.0, 1.0);
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let x = chroma * (1.0 - (hue.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match hue as u32 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let base = lightness - chroma / 2.0;
+    [r, g, b]
+        .iter()
+        .zip([16, 8, 0])
+        .map(|(value, shift)| (((value + base) * 255.0).round().clamp(0.0, 255.0) as u32) << shift)
+        .fold(0, |acc, channel| acc | channel)
 }
 
 /// WCAG contrast ratio between two colors.

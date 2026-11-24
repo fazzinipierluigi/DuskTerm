@@ -43,7 +43,7 @@ impl Workspace {
                     .child(
                         div()
                             .text_color(rgb(theme.muted))
-                            .child("Tabby import is coming soon."),
+                            .child("Import from Tabby: duskterm --import-tabby"),
                     ),
             )
             .child(

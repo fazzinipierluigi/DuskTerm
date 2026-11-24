@@ -173,6 +173,8 @@ pub struct TerminalSettings {
     pub shell_integration: bool,
     pub pane_resize_step: f32,
     pub focus_follows_mouse: bool,
+    /// Hides the tab number, as Tabby's `terminal.hideTabIndex`.
+    pub hide_tab_index: bool,
 }
 
 impl Default for TerminalSettings {
@@ -195,6 +197,7 @@ impl Default for TerminalSettings {
             shell_integration: true,
             pane_resize_step: 0.1,
             focus_follows_mouse: false,
+            hide_tab_index: false,
         }
     }
 }

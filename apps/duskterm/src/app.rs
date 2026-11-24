@@ -6,7 +6,8 @@ use anyhow::{Context as _, bail};
 use dt_pty::CommandSpec;
 use dt_render::register_fonts;
 use gpui::{
-    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowDecorations,
+    WindowOptions, px, size,
 };
 
 const USAGE: &str = "Usage: duskterm [-e COMMAND [ARGS...]]\n\nOptions:\n  -e, --command  Run a command instead of the default shell\n  -h, --help     Show this help\n  -V, --version  Show the version";
@@ -63,40 +64,44 @@ pub fn run() -> anyhow::Result<()> {
     gpu_check::install_panic_hook();
     crate::probe::mark("gpu_check");
 
-    Application::new().run(move |cx: &mut App| {
-        crate::probe::mark("app_ready");
-        if let Err(error) = register_fonts(cx) {
-            tracing::error!(%error, "continuing with system fonts");
-        }
-        crate::probe::mark("fonts_registered");
-        let (width, height) = crate::probe::window_size().unwrap_or((1280.0, 800.0));
-        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("DuskTerm".into()),
-                ..TitlebarOptions::default()
-            }),
-            app_id: Some("duskterm".to_owned()),
-            window_min_size: Some(size(px(240.0), px(120.0))),
-            ..WindowOptions::default()
-        };
-        let opened = cx.open_window(options, |window, cx| {
-            cx.new(|cx| Workspace::new(command, window, cx))
-        });
-        if let Err(error) = opened {
-            eprintln!("DuskTerm could not open a window: {error}");
-            cx.quit();
-            return;
-        }
-        crate::probe::mark("window_opened");
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
+    Application::new()
+        .with_assets(crate::icons::Icons)
+        .run(move |cx: &mut App| {
+            crate::probe::mark("app_ready");
+            if let Err(error) = register_fonts(cx) {
+                tracing::error!(%error, "continuing with system fonts");
             }
-        })
-        .detach();
-        cx.activate(true);
-    });
+            crate::probe::mark("fonts_registered");
+            let (width, height) = crate::probe::window_size().unwrap_or((1280.0, 800.0));
+            let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("DuskTerm".into()),
+                    ..TitlebarOptions::default()
+                }),
+                app_id: Some("duskterm".to_owned()),
+                window_min_size: Some(size(px(240.0), px(120.0))),
+                // DuskTerm draws Tabby's thin frame. Compositors without server decorations need it.
+                window_decorations: Some(WindowDecorations::Client),
+                ..WindowOptions::default()
+            };
+            let opened = cx.open_window(options, |window, cx| {
+                cx.new(|cx| Workspace::new(command, window, cx))
+            });
+            if let Err(error) = opened {
+                eprintln!("DuskTerm could not open a window: {error}");
+                cx.quit();
+                return;
+            }
+            crate::probe::mark("window_opened");
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
     Ok(())
 }

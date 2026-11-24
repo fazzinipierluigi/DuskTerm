@@ -110,3 +110,17 @@ Format: decision, reason, alternative, cost to reverse.
 | HTTP/TLS dependency | Approved. Choice of library is delegated |
 | WASM plugins | Keep them in the first release |
 | Vault and sync formats | Not yet approved: the owner wants to try them first |
+
+## Tabby window chrome (after the 2026-11-24 review)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| DuskTerm always requests client-side decorations and draws Tabby's thin frame: tabs, `+`, drag area, settings gear, minimize, maximize and close | The owner wants Tabby's interface. GNOME Wayland draws no frame at all | Server decorations where offered | Low |
+| X11 window managers that do not announce `_GTK_FRAME_EXTENTS` keep their own frame. GPUI decides this | Without that hint the compositor cannot place a client frame correctly | Patch GPUI | Low |
+| Side tabs get Tabby's 30 px title bar with the window controls | Same rule as Tabby's `isTitleBarNeeded` on Linux | Controls in the side bar | Low |
+| Tab bar colors follow Tabby's formulas: bar = background lightness × 0.5625 on dark themes, × 1.5625 on light ones | Tabby derives `--theme-bg-more-2` this way | Fixed colors | Low |
+| **Deviation:** inactive tab text mixes foreground toward the bar by up to 40%, keeping WCAG AA contrast. Tabby uses HSL lightness × 0.5 | With Dusk's bluish white the Tabby formula gives a saturated blue at 2.2:1 contrast | Tabby's formula | Low |
+| Window and toolbar buttons get Tabby's `rgba(0,0,0,.125)` hover. The close button is not red | Tabby's toolbar hover. Tabby's window controls show no hover color | Red close hover | Low |
+| Icons are drawn for DuskTerm. Tabby's toolbar icons come from Font Awesome, which needs attribution | Avoids a license obligation | Bundle Font Awesome with attribution | Low |
+| A window move starts on the first drag motion, not on press | Starting on press lets the window manager take the pointer and breaks double click to maximize | Start on press | Low |
+| Not yet like Tabby: settings open as an overlay, not a tab. There is no activity dot or progress bar on tabs, no tab context menu and no profile icon | Next steps | — | — |

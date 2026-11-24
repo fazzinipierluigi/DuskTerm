@@ -4,6 +4,9 @@ export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=/tmp/
 export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=/tmp/dt-config DUSKTERM_NO_SHELL_INTEGRATION=1
 mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR" /tmp/t; chmod 700 "$XDG_RUNTIME_DIR"
 Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1; echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/openbox.xml; openbox --config-file /tmp/openbox.xml >/dev/null 2>&1 & sleep 1
+# A compositor and _GTK_FRAME_EXTENTS make GPUI draw its own chrome, as under GNOME.
+xcompmgr >/dev/null 2>&1 & sleep 0.5
+gcc -O1 -o /tmp/csd_hint /scripts/csd_hint.c -lX11 && /tmp/csd_hint >/dev/null
 FAILED=0
 check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got '$2', want '$3')"; FAILED=1; fi; }
 window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done; xdotool windowfocus "$W" 2>/dev/null; sleep 0.5; }
@@ -144,6 +147,44 @@ APP=$!; window; sleep 0.5
 check missing_cwd_opens "$(shells)" 1
 run 'pwd > /tmp/t/gone'
 [ -s /tmp/t/gone ]; check missing_cwd_shell_works "$?" 0
+kill "$APP" 2>/dev/null
+sleep 0.5
+
+# --- window chrome (Tabby thin frame) ---
+rm -f "$SESSION"; printf 'version = 1\n' > "$CONFIG"
+geometry() { eval "$(xdotool getwindowgeometry --shell "$W")"; }
+click_at() { xdotool mousemove "$1" "$2" click 1; sleep 0.6; }
+state() { xprop -id "$W" _NET_WM_STATE; }
+duskterm >/tmp/app.log 2>&1 &
+APP=$!; window
+# Leave room on screen for the move and resize flows.
+xdotool windowsize "$W" 900 600; xdotool windowmove "$W" 50 50; sleep 0.6; geometry
+check chrome_drawn_by_app "$(xprop -id "$W" _MOTIF_WM_HINTS | grep -c '0x2, 0x0, 0x0')" 1
+click_at $((X + 200 + 20)) $((Y + 19))
+check plus_button_opens_tab "$(shells)" 2
+click_at $((X + WIDTH - 150)) $((Y + 19)); key Return; key Escape
+grep -q 'tabs_location = "bottom"' "$CONFIG"; check settings_button_opens_settings "$?" 0
+printf 'version = 1\n' > "$CONFIG"; sleep 1; geometry
+click_at $((X + WIDTH - 60)) $((Y + 19))
+state | grep -q MAXIMIZED_VERT; check maximize_button "$?" 0
+geometry; click_at $((X + WIDTH - 60)) $((Y + 19))
+state | grep -q MAXIMIZED_VERT; check restore_button "$?" 1
+geometry; xdotool mousemove $((X + WIDTH - 250)) $((Y + 19)) click --repeat 2 --delay 80 1; sleep 0.8
+state | grep -q MAXIMIZED_VERT; check double_click_maximizes "$?" 0
+geometry; xdotool mousemove $((X + WIDTH - 250)) $((Y + 19)) click --repeat 2 --delay 80 1; sleep 0.8
+geometry; BEFORE_X=$X
+xdotool mousemove $((X + WIDTH - 250)) $((Y + 19)) mousedown 1; sleep 0.2
+for _ in 1 2 3 4 5 6; do xdotool mousemove_relative --sync 10 8; sleep 0.05; done; xdotool mouseup 1; sleep 0.6
+geometry; [ "$X" -gt "$BEFORE_X" ]; check drag_area_moves_window "$?" 0
+BEFORE_WIDTH=$WIDTH
+xdotool mousemove $((X + WIDTH - 2)) $((Y + HEIGHT / 2)) mousedown 1; sleep 0.2
+xdotool mousemove_relative --sync -- -80 0; sleep 0.2; xdotool mouseup 1; sleep 0.6
+geometry; [ "$WIDTH" -lt "$BEFORE_WIDTH" ]; check right_border_resizes "$?" 0
+click_at $((X + WIDTH - 100)) $((Y + 19))
+state | grep -q HIDDEN; check minimize_button "$?" 0
+xdotool windowactivate "$W" 2>/dev/null; sleep 0.6; geometry
+click_at $((X + WIDTH - 20)) $((Y + 19))
+kill -0 "$APP" 2>/dev/null; check close_button_closes_window "$?" 1
 kill "$APP" 2>/dev/null
 sleep 0.5
 

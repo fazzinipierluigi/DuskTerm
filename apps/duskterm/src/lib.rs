@@ -7,7 +7,9 @@
 mod app;
 mod backend;
 pub mod bridge;
+mod chrome;
 pub mod gpu_check;
+mod icons;
 mod ime;
 #[cfg(feature = "tabby-import")]
 mod import;
