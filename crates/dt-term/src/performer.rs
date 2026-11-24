@@ -1002,6 +1002,18 @@ impl State {
                 self.shell_mark(params);
                 return;
             }
+            b"1337" => {
+                // iTerm2's `CurrentDir=<path>`, which Tabby reads for its SFTP panel.
+                let joined = params[1..].join(&b';');
+                if let Some(path) = joined
+                    .strip_prefix(b"CurrentDir=")
+                    .and_then(|path| std::str::from_utf8(path).ok())
+                    .filter(|path| path.starts_with('/') && path.len() <= MAX_TITLE_BYTES)
+                {
+                    self.event(TermEvent::Cwd(path.to_owned()));
+                }
+                return;
+            }
             _ => {}
         }
         if matches!(code, b"0" | b"2") && params.len() > 1 {

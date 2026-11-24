@@ -38,6 +38,17 @@ fn osc_7_reports_cwd() {
     assert!(t.take_events().is_empty());
 }
 
+/// Tabby's way: `OSC 1337 ; CurrentDir=<path>`, as iTerm2 defines it.
+#[test]
+fn osc_1337_current_dir_reports_cwd() {
+    let mut t = term();
+    t.feed(b"\x1b]1337;CurrentDir=/srv/my app\x07");
+    assert_eq!(t.take_events(), [TermEvent::Cwd("/srv/my app".to_owned())]);
+    // Other 1337 commands and relative paths are ignored.
+    t.feed(b"\x1b]1337;SetMark\x07\x1b]1337;CurrentDir=relative\x07");
+    assert!(t.take_events().is_empty());
+}
+
 #[test]
 fn osc_8_links_cells() {
     let mut t = term();
