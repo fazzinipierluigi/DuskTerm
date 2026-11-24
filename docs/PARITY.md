@@ -36,25 +36,25 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Module or feature | Origin | Tabby evidence | Phase | Status |
 |---|---|---|---|---|
 | `quake` dropdown window | built-in | `tabby-core/src/configDefaults.yaml:4` | 7 | todo |
-| `ssh` client | built-in | `tabby-ssh/src/services/ssh.service.ts` | 4 | todo |
+| `ssh` client | built-in | `tabby-ssh/src/services/ssh.service.ts` | 4 | in-progress (shell, password and key auth, host keys; feature off by default) |
 | SSH jump hosts | built-in | `tabby-core/src/services/config.service.ts:376` | 4 | todo |
 | SSH port forwarding | built-in | `tabby-electron/src/sshImporters.ts:32` | 4 | todo |
 | SSH X11 forwarding | built-in | `tabby-electron/src/sshImporters.ts:24` | 4 | todo |
 | SSH agent forwarding | built-in | `tabby-electron/src/sshImporters.ts:30` | 4 | todo |
 | Pageant | built-in | `tabby-ssh/src/components/sshSettingsTab.component.pug:39` | 4 | todo |
 | Keyboard-interactive auth | built-in | `tabby-ssh/src/components/keyboardInteractiveAuthPanel.component.ts:16` | 4 | todo |
-| Known hosts | built-in | `tabby-ssh/src/components/hostKeyPromptModal.component.pug:13` | 4 | todo |
+| Known hosts | built-in | `tabby-ssh/src/components/hostKeyPromptModal.component.pug:13` | 4 | done |
 | Login scripts | built-in | `tabby-terminal/src/middleware/loginScriptProcessing.ts:5` | 4 | todo |
-| `sftp` | built-in | `tabby-ssh/src/session/sftp.ts:45` | 4 | todo |
-| `zmodem` | built-in | `tabby-terminal/src/features/zmodem.ts:329` | 4 | todo |
-| `telnet` | built-in | `tabby-telnet/src/session.ts:61` | 4 | todo |
-| `serial` connections | built-in | `tabby-serial/src/api.ts:44` | 4 | todo |
+| `sftp` | built-in | `tabby-ssh/src/session/sftp.ts:45` | 4 | in-progress (client only, no browser tab) |
+| `zmodem` | built-in | `tabby-terminal/src/features/zmodem.ts:329` | 4 | in-progress (framing only, no transfer) |
+| `telnet` | built-in | `tabby-telnet/src/session.ts:61` | 4 | in-progress (protocol and session, not selectable yet) |
+| `serial` connections | built-in | `tabby-serial/src/api.ts:44` | 4 | in-progress (session, not selectable yet) |
 | Serial readline and hex input | built-in | `tabby-serial/src/profiles.ts:27` | 4 | todo |
-| Serial hexdump output | built-in | `tabby-serial/src/profiles.ts:28` | 4 | todo |
-| Serial newline conversion | built-in | `tabby-serial/src/profiles.ts:29` | 4 | todo |
+| Serial hexdump output | built-in | `tabby-serial/src/profiles.ts:28` | 4 | in-progress (core only) |
+| Serial newline conversion | built-in | `tabby-serial/src/profiles.ts:29` | 4 | in-progress (core only) |
 | Serial auto-reconnect | built-in | `tabby-serial/src/components/serialTab.component.ts:42` | 4 | todo |
-| Serial timestamps | new | Not found in Tabby at this commit | 4 | todo |
-| `vault` | built-in | `tabby-core/src/services/vault.service.ts:106` | 4 | todo |
+| Serial timestamps | new | Not found in Tabby at this commit | 4 | in-progress (core only) |
+| `vault` | built-in | `tabby-core/src/services/vault.service.ts:106` | 4 | in-progress (encrypted store, not wired to the UI) |
 | `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | todo |
 | `auto-sudo` | built-in | `tabby-auto-sudo-password/src/decorator.ts:6` | 7 | todo |
 | `quick-cmds` | plugin | README, `tabby-quick-cmds` | 7 | in-progress (config-driven picker, no editor UI) |

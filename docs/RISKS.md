@@ -58,6 +58,15 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 - **Registry edge cases, not reachable with the shipped module:** a dependency stays active if its dependent fails, a command can activate a module without a declared event, a hot-enabled `OnStartup` module waits for the next start, and `Drop` passes the wrong settings to `deactivate`.
 - **Open picker:** a module picker stays usable if the module is disabled through a config reload.
 
+## Phase 4 open issues
+
+- **Binary budget:** the `ssh` build is 31.73 MB against 30 MB. The owner must choose.
+- **Not wired to the UI:** vault, Telnet, serial, SFTP browser and ZMODEM transfers.
+- **Not tested against real systems:** OpenSSH servers, serial hardware, Telnet devices, Windows paths.
+- **Passwords in memory:** the prompt keeps the password in plain strings until they are dropped.
+- **Hosts in config:** a host containing whitespace could add a line to `known_hosts`.
+- **Smaller defects:** Telnet window-size state after repeated DO/DONT, a serial writer thread after a stalled write, and a stale vault instance can replace a newer file.
+
 ## Tabby vault format
 
 Verified from `tabby-core/src/services/vault.service.ts` at commit `467ce8e`:
