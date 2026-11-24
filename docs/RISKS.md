@@ -35,13 +35,12 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 
 ## Phase 1 open issues
 
-- **Memory:** idle private memory is 46.27 MiB and a full history adds 10.67 MiB. Optimize after product evaluation, as the owner decided.
-- **Cold start:** 233 ms median, with outliers up to 661 ms. It needs profiling.
-- **Ligatures:** GPUI's Linux shaping does not form `->` and `!=`. `=>`, `==`, `<=` and `>=` work.
-- **Idle CPU:** 0.25% median against 0% for Alacritty. The source of the wakeups is not yet identified.
+- **Scrollback memory:** a full history adds 11.84 MiB against a 6 MB target.
+- **GPU memory:** 110.3 MiB resident, about four times Alacritty. It matters on the office PC's integrated GPU and is the next memory target.
+- **Vendored GPUI:** four patches must be reapplied on upgrades. See `vendor/gpui/DUSKTERM-PATCHES.md`.
 - **Not tested:** real IME composition, Wayland keyboard input, Windows and macOS builds, `vttest` menus 3-12, `esctest`.
 - **132-column mode:** DECCOLM is not supported.
-- **Resize:** reflow runs on the UI thread, so resizing with a full history can drop frames.
+- **Resize:** reflow runs on the UI thread.
 - **Notifications:** implemented through `notify-send` on Linux only.
 
 ## Tabby vault format

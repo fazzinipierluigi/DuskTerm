@@ -4,3 +4,4 @@ target/
 reference/
 results/raw/
 dist/
+.private/
