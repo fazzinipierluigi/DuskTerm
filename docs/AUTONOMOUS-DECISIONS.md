@@ -176,3 +176,14 @@ Format: decision, reason, alternative, cost to reverse.
 | An invalid regular expression in a login script is skipped. Tabby throws | Avoids breaking the connection | — | Low |
 | Login scripts run on SSH only for now. Tabby also runs them on Telnet and serial | Those connections are not wired yet | — | — |
 | The import reaches the keychain through a headless GPUI app (GPUI patch 6) instead of calling `oo7` | Calling `oo7` from the app compiled a second copy of the D-Bus stack (1.3 MB). Writing now also works on macOS and Windows. Reading Tabby's entries on macOS and Windows was added on owner request and is **not compiled or tested there yet** | Call `oo7` directly | Low |
+
+## SFTP panel (2026-11-24)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| Icons are Tabler Icons (MIT), embedded as SVG | Owner request | Own drawings | Low |
+| SFTP runs on the tab's SSH connection, as Tabby, with no second login | Tabby's behavior | Second connection | Low |
+| **Beyond Tabby:** arrow keys, Enter and Delete work in the listing, and the panel actions are also palette commands (`SFTP: Upload files`, ...) | Keyboard use, and testable with real keys | Mouse only | Low |
+| The context menu and the delete confirmation use the palette overlay, with Cancel first. Tabby uses a native menu and a dialog with Delete as default | One overlay style in DuskTerm. Enter alone never deletes | Native menu | Low |
+| Dates are shown in UTC | No time zone dependency yet | Local time | Low |
+| `DUSKTERM_TEST_PICK` answers file dialogs in the test container, which has no desktop portal | Test hook only | Portal in the container | Low |

@@ -21,11 +21,11 @@
 
 ### Task 2: SFTP panel
 
-- [ ] "SFTP" button on SSH tabs and the `open-sftp` hotkey.
-- [ ] Overlay over the bottom 80% of the tab: breadcrumb with editable path, Refresh, Filter, Create directory, Upload files, Upload folder, close.
-- [ ] Rows: icon, name, size, date, mode. Directories first. Click opens a directory or downloads a file. "Go up" row.
-- [ ] Context menu: Create directory, Download directory, Download, Delete with confirmation.
-- [ ] Opens at the shell's directory when reported (OSC 1337 `CurrentDir`, OSC 7).
+- [x] "SFTP" button on SSH tabs and the `open-sftp` hotkey.
+- [x] Overlay over the bottom 80% of the tab: breadcrumb with editable path, Refresh, Filter, Create directory, Upload files, Upload folder, close.
+- [x] Rows: icon, name, size, date, mode. Directories first. Click opens a directory or downloads a file. "Go up" row.
+- [x] Context menu: Create directory, Download directory, Download, Delete with confirmation.
+- [x] Opens at the shell's directory when reported (OSC 1337 `CurrentDir`, OSC 7).
 
 ### Task 2b: SFTP additions requested by the owner (2026-11-24)
 
@@ -35,7 +35,7 @@
 
 ### Task 3: Transfers button
 
-- [ ] Tab-bar button shown while transfers run, with progress and cancel.
+- [x] Tab-bar button shown while transfers run, with progress and cancel.
 
 ### Task 4: Telnet profiles
 
