@@ -136,7 +136,8 @@ fn parse(text: &str) -> Parsed {
                     _ => {}
                 }
             }
-            ';' | '\n' | '&' => {
+            // Enter arrives as a carriage return when text is typed into a terminal.
+            ';' | '\n' | '\r' | '&' => {
                 end_word(&mut words, &mut word);
                 end_command(&mut pipeline, &mut words);
                 parsed.pipelines.push(std::mem::take(&mut pipeline));

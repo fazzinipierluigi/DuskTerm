@@ -86,3 +86,12 @@ Format: decision, reason, alternative, cost to reverse.
 | Environment variables of Tabby profiles are not imported. The report lists their names only | They often hold tokens, and `config.toml` is not a secret store | Move them to the vault | Low |
 | Existing DuskTerm vault entries are never overwritten by an import | Protects newer secrets | Ask per entry | Low |
 | Sync uses an authenticated generation counter and refuses older payloads | Blocks replay from Gist history | Trust the latest revision | Low |
+
+## Phase 6: AI
+
+| Decision | Reason | Alternative | Cost to reverse |
+|---|---|---|---|
+| The default is `ask_always`. The blocklist cannot be disabled and also checks commands edited in the dialog | Kickoff safety requirement | Let the user override a block | Low |
+| The blocklist is a safety net, not a sandbox. Anything it cannot parse is never auto-run | Shell syntax cannot be fully analyzed | Run commands in a sandbox | Medium |
+| Terminal output is fenced as untrusted data, and redacted before it reaches a provider | Limits prompt injection from programs and remote hosts. It cannot fully prevent it, so approval remains the real control | No fencing | Low |
+| Real providers (Anthropic, OpenAI, compatible endpoints, Gemini) and the chat panel are **not implemented** | They need an HTTP/TLS dependency and a real key, which only the owner can provide. **Owner decision needed** | Add them with `ureq` | Medium |
