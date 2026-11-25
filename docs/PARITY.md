@@ -69,7 +69,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `highlight` | plugin | README, `tabby-highlight` | 7 | done |
 | `title-control` | plugin | README, `terminus-title-control` | 7 | done |
 | `workspaces` | plugin | README, `tabby-workspace-manager` | 7 | done |
-| `background` | plugin | README, `tabby-background` | 7 | todo |
+| `background` | plugin | README, `tabby-background` | 7 | done |
 | `docker` | plugin | README, `tabby-docker` | 7 | done (palette command; not in the profile selector) |
 | `search-web` | plugin | README, `tabby-search-in-browser` | 7 | done |
 | `mcp-server` | plugin | README, `tabby-mcp-server` | 7 | done (stdio bridge, see docs/mcp-server.md) |

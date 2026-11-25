@@ -97,7 +97,7 @@
 **Files:** `crates/modules/mcp-server` (stdio and local socket MCP server exposing the AI module's tools with the same approval card); feature `mcp-server`, off by default.
 
 - [x] **Step 1:** Test: JSON-RPC `initialize`, `tools/list`, `tools/call run_command` waiting for approval.
-- [ ] **Step 2:** Implement; verify.sh, commit.
+- [x] **Step 2:** Implement; verify.sh, commit.
 
 ### Task 9: `background` module
 

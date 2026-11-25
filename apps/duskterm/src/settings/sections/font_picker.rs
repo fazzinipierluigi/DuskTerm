@@ -81,6 +81,7 @@ impl Settings {
                 self.show_picker("Word separators", options, picker, window, cx);
             }
             Picker::TitlePrefix | Picker::TitleSuffix => self.title_list_picker(picker, window, cx),
+            Picker::BackgroundImage => self.background_picker(window, cx),
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -139,6 +140,78 @@ impl Settings {
             "Remove suffix"
         };
         self.show_picker(title, options, picker, window, cx);
+    }
+
+    /// The background module's image: a typed path, or None.
+    fn background_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = vec![
+            SelectorOption {
+                id: String::new(),
+                name: tr("None").to_owned(),
+                ..SelectorOption::default()
+            },
+            SelectorOption {
+                id: "free".to_owned(),
+                free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
+                weight: 10,
+                ..SelectorOption::default()
+            },
+        ];
+        self.show_picker(
+            "Image file path",
+            options,
+            Picker::BackgroundImage,
+            window,
+            cx,
+        );
+    }
+
+    /// Saves a module picker's answer: the background image, or a title prefix or suffix list.
+    fn apply_module_picker(
+        &mut self,
+        picker: Picker,
+        id: &str,
+        query: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let this = self;
+        if picker == Picker::BackgroundImage {
+            let path = if id == "free" { query.trim() } else { "" };
+            // `~/` is the home directory, as typed in a shell.
+            let path = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+                (Some(rest), Some(home)) => {
+                    std::path::Path::new(&home).join(rest).display().to_string()
+                }
+                _ => path.to_owned(),
+            };
+            crate::settings_model::set_module_value(
+                &mut this.config,
+                "background",
+                "image",
+                toml::Value::String(path),
+            );
+            cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
+            return;
+        }
+        let text = if id == "free" { query } else { "" };
+        let items = text
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(|item| toml::Value::String(item.to_owned()))
+            .collect();
+        let key = if picker == Picker::TitlePrefix {
+            "remove_prefix"
+        } else {
+            "remove_suffix"
+        };
+        crate::settings_model::set_module_value(
+            &mut this.config,
+            "title-control",
+            key,
+            toml::Value::Array(items),
+        );
+        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
     }
 
     fn show_picker(
@@ -203,26 +276,8 @@ impl Settings {
                         this.config.terminal.word_separator = value;
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
-                    Picker::TitlePrefix | Picker::TitleSuffix => {
-                        let text = if id == "free" { query.as_str() } else { "" };
-                        let items = text
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|item| !item.is_empty())
-                            .map(|item| toml::Value::String(item.to_owned()))
-                            .collect();
-                        let key = if picker == Picker::TitlePrefix {
-                            "remove_prefix"
-                        } else {
-                            "remove_suffix"
-                        };
-                        crate::settings_model::set_module_value(
-                            &mut this.config,
-                            "title-control",
-                            key,
-                            toml::Value::Array(items),
-                        );
-                        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
+                    Picker::BackgroundImage | Picker::TitlePrefix | Picker::TitleSuffix => {
+                        this.apply_module_picker(picker, id, query, cx);
                     }
                     Picker::SyncToken
                     | Picker::SyncPassphrase

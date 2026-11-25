@@ -14,18 +14,21 @@ window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class du
 key() { xdotool key --clearmodifiers "$1"; sleep 0.4; }
 # The dump is rewritten on every change: retry a read that lands between truncate and write.
 selected() { for _ in 1 2 3 4 5; do v=$(sed -n 's/^selected=//p' $T/dump.txt); [ -n "$v" ] && break; sleep 0.2; done; echo "$v"; }
+# Heavy pages (previews, scheme lists) render slowly under llvmpipe: Tab until the section shows,
+# then let the queued keys settle.
+goto_section() { for _ in $(seq 1 30); do [ "$(selected)" = "$1" ] && break; key Tab; done; sleep 0.5; }
 printf 'version = 1\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
 
 key ctrl+comma; sleep 0.3
-check sidebar_order_matches_tabby "$(grep -v '=' $T/dump.txt | tr '\n' ',')" "Application,Appearance,Profiles & connections,Terminal,|,Color scheme,Config sync,Hotkeys,Plugins,SSH,Vault,Window,Config file,AI assistant,Quick commands,Highlight,Title control,"
+check sidebar_order_matches_tabby "$(grep -v '=' $T/dump.txt | tr '\n' ',')" "Application,Appearance,Profiles & connections,Terminal,|,Color scheme,Config sync,Hotkeys,Plugins,SSH,Vault,Window,Config file,AI assistant,Quick commands,Highlight,Title control,Background,"
 # Screenshots of every section, moving down the sidebar with Tab.
 if [ -d /out ]; then
-  for i in $(seq 0 15); do import -window root "/out/settings-$(printf %02d "$i").png"; key Tab; done
+  for i in $(seq 0 16); do import -window root "/out/settings-$(printf %02d "$i").png"; key Tab; done
 fi
 key Escape; key ctrl+comma
 # Window: "Hide tab index" is a toggle; Space flips it on the selected row.
-for _ in 1 2 3 4 5 6 7 8 9 10; do key Tab; done
+goto_section "Window"
 SECTION=$(selected)
 check reached_window_section "$SECTION" Window
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -54,7 +57,7 @@ grep -q 'spaciness = 1.1' "$CONFIG"; check spaciness_steps_by_tenth "$?" 0
 key Escape
 # Color scheme: Tabby's mode switch and palette toggles, then a screenshot of the lists.
 key ctrl+comma
-for _ in 1 2 3 4; do key Tab; done
+goto_section "Color scheme"
 check reached_color_scheme "$(selected)" "Color scheme"
 check scheme_first_row "$(row)" "Switch color scheme"
 key Right; sleep 1
@@ -82,12 +85,12 @@ key Down; key Return; sleep 1
 check tab_menu_closes_other_tabs "$BEFORE>$(cat $T/tabs.txt)" "3>1"
 # Hotkeys: Tabby's table. Enter records a key added to the first action; Delete removes it.
 key ctrl+comma
-for _ in 1 2 3 4 5 6; do key Tab; done
+goto_section "Hotkeys"
 check reached_hotkeys "$(selected)" "Hotkeys"
 key Return; key F7; sleep 1.5
 check hotkey_recorded_in_table "$(grep -c '"F7"' "$CONFIG")" 1
 # A sequence: two chords pressed within a second become one hotkey.
-key Down; key Return; key ctrl+k; key ctrl+s; sleep 1.5
+key Down; key Return; xdotool key --clearmodifiers ctrl+k ctrl+s; sleep 1.8
 check hotkey_sequence_recorded "$(grep -c '"Ctrl-K Ctrl-S"' "$CONFIG")" 1
 key Up
 [ -d /out ] && import -window root /out/hotkeys.png
@@ -96,13 +99,13 @@ check hotkey_removed "$(grep -c '"F7"' "$CONFIG")" 0
 key Escape
 # Plugins: Tabby's Installed list; Enter turns the selected module on or off.
 key ctrl+comma
-for _ in 1 2 3 4 5 6 7; do key Tab; done
+goto_section "Plugins"
 check reached_plugins "$(selected)" "Plugins"
 key Return; sleep 1
 check module_toggle_from_plugins "$(grep -c '^\[modules\]' "$CONFIG")" 1
 [ -d /out ] && import -window root /out/plugins.png
 # Config file: the page shows the file and whether it parses.
-for _ in 1 2 3 4; do key Tab; done
+goto_section "Config file"
 check reached_config_file "$(selected)" "Config file"
 check config_file_valid "$(sed -n 's/^config_check=//p' $T/dump.txt)" ok
 [ -d /out ] && import -window root /out/config-file.png

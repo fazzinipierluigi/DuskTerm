@@ -441,9 +441,11 @@ impl Workspace {
         let pane = cx.new(|cx| TerminalPane::new(options, window, cx));
         let highlighter = self.highlighter.clone();
         let separators = self.config.terminal.word_separator.clone();
+        let background = self.background_image();
         pane.update(cx, |pane, cx| {
             pane.set_highlighter(highlighter, cx);
             pane.set_word_separators(&separators);
+            pane.set_background(background, cx);
         });
         let events = cx.subscribe_in(&pane, window, Self::on_pane_event);
         PaneSlot {
@@ -474,13 +476,16 @@ impl Workspace {
     fn apply_panes(&mut self, cx: &mut Context<Self>) {
         let settings = self.pane_settings();
         self.highlighter = self.build_highlighter();
+        let background = self.background_image();
         for pane in self.all_panes() {
             let highlighter = self.highlighter.clone();
             let separators = self.config.terminal.word_separator.clone();
+            let background = background.clone();
             pane.update(cx, |pane, cx| {
                 pane.apply_settings(settings, cx);
                 pane.set_highlighter(highlighter, cx);
                 pane.set_word_separators(&separators);
+                pane.set_background(background, cx);
             });
         }
     }
@@ -524,6 +529,24 @@ impl Workspace {
                 })
                 .collect()
         })
+    }
+
+    /// The background module's image and opacity, while the module is on and the file exists.
+    #[cfg_attr(not(feature = "background"), allow(clippy::unused_self))]
+    pub(crate) fn background_image(&self) -> Option<(std::path::PathBuf, f32)> {
+        #[cfg(feature = "background")]
+        {
+            if !self.module_enabled(dt_mod_background::ID) {
+                return None;
+            }
+            let table = self.config.module_settings.get(dt_mod_background::ID)?;
+            let path = std::path::PathBuf::from(table.get("image")?.as_str()?);
+            let opacity =
+                dt_mod_background::opacity(table.get("opacity").and_then(toml::Value::as_float));
+            path.is_file().then_some((path, opacity))
+        }
+        #[cfg(not(feature = "background"))]
+        None
     }
 
     /// Whether a compiled module is enabled in the current config.

@@ -251,6 +251,8 @@ pub struct TerminalPane {
     bell_flash: bool,
     /// The highlight module's rules, when it is on.
     highlighter: Option<dt_render::Highlighter>,
+    /// The background module's image and its opacity.
+    background: Option<(std::path::PathBuf, f32)>,
     wake_watchdog: Option<Task<()>>,
     shaper: Rc<RefCell<GridShaper>>,
     title: String,
@@ -541,6 +543,7 @@ impl TerminalPane {
             blink_stale: true,
             bell_flash: false,
             highlighter: None,
+            background: None,
             wake_watchdog: None,
             shaper: Rc::new(RefCell::new(GridShaper::new())),
             title: options.title.unwrap_or_else(|| "DuskTerm".to_owned()),
@@ -719,6 +722,37 @@ impl TerminalPane {
     }
 
     /// Uses new highlight rules; `None` turns highlighting off.
+    /// With an image, the terminal's own background fill is transparent so the image shows;
+    /// the pane below still paints the scheme's color, and colored cells stay opaque.
+    fn background_layer(&self) -> (dt_core::theme::Theme, Option<gpui::Img>) {
+        use gpui::StyledImage;
+        let Some((path, opacity)) = self.background.clone() else {
+            return (self.theme, None);
+        };
+        let theme = dt_core::theme::Theme {
+            alpha: 0,
+            ..self.theme
+        };
+        let image = gpui::img(path)
+            .absolute()
+            .size_full()
+            .object_fit(gpui::ObjectFit::Cover)
+            .opacity(opacity);
+        (theme, Some(image))
+    }
+
+    /// Shows an image behind the text, or the scheme's background alone with `None`.
+    pub(crate) fn set_background(
+        &mut self,
+        background: Option<(std::path::PathBuf, f32)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.background != background {
+            self.background = background;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_highlighter(
         &mut self,
         highlighter: Option<dt_render::Highlighter>,
@@ -1392,9 +1426,10 @@ impl Render for TerminalPane {
         self.shaper
             .borrow_mut()
             .set_ligatures(self.settings.ligatures);
+        let (element_theme, image) = self.background_layer();
         let element = TerminalElement::new(
             self.terminal.clone(),
-            self.theme,
+            element_theme,
             self.selection,
             focused,
             self.cursor_on,
@@ -1467,6 +1502,7 @@ impl Render for TerminalPane {
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .children(image)
             .child(element)
             .child(input)
             .children(self.preedit_overlay())

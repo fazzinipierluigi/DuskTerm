@@ -670,3 +670,21 @@ msgstr "Eliminare?"
 
 msgid "An MCP client asks"
 msgstr "Un client MCP chiede"
+
+msgid "Background"
+msgstr "Sfondo"
+
+msgid "An image behind the terminal text. Turn the module on under Plugins."
+msgstr "Un'immagine dietro il testo del terminale. Attiva il modulo in Plugin."
+
+msgid "Image"
+msgstr "Immagine"
+
+msgid "A PNG, JPEG or WebP file"
+msgstr "Un file PNG, JPEG o WebP"
+
+msgid "How much of the image shows through, in percent"
+msgstr "Quanto si vede l'immagine, in percentuale"
+
+msgid "Image file path"
+msgstr "Percorso del file immagine"

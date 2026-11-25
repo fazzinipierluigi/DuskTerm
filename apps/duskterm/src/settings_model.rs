@@ -34,12 +34,13 @@ pub enum Section {
     QuickCommands,
     Highlight,
     TitleControl,
+    Background,
 }
 
 /// Tabby's sidebar: Application, the prioritized pages, the other pages by title, Config file.
 /// Shell exists only on Windows, as in Tabby.
 #[cfg(not(windows))]
-pub const SECTIONS: [Section; 16] = [
+pub const SECTIONS: [Section; 17] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -56,10 +57,11 @@ pub const SECTIONS: [Section; 16] = [
     Section::QuickCommands,
     Section::Highlight,
     Section::TitleControl,
+    Section::Background,
 ];
 
 #[cfg(windows)]
-pub const SECTIONS: [Section; 17] = [
+pub const SECTIONS: [Section; 18] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -77,6 +79,7 @@ pub const SECTIONS: [Section; 17] = [
     Section::QuickCommands,
     Section::Highlight,
     Section::TitleControl,
+    Section::Background,
 ];
 
 impl Section {
@@ -100,6 +103,7 @@ impl Section {
             Self::QuickCommands => "Quick commands",
             Self::Highlight => "Highlight",
             Self::TitleControl => "Title control",
+            Self::Background => "Background",
         }
     }
 
@@ -132,6 +136,7 @@ impl Section {
             Self::QuickCommands => icons::RUN,
             Self::Highlight => icons::EYE,
             Self::TitleControl => icons::PENCIL,
+            Self::Background => icons::DESKTOP,
         }
     }
 
@@ -156,6 +161,9 @@ impl Section {
                 Some("Words and patterns colored in terminal output. Enter on a rule deletes it.")
             }
             Self::TitleControl => Some("Shortens tab titles. Turn the module on under Plugins."),
+            Self::Background => {
+                Some("An image behind the terminal text. Turn the module on under Plugins.")
+            }
             _ => None,
         }
     }
@@ -219,6 +227,7 @@ pub enum Picker {
     WordSeparators,
     TitlePrefix,
     TitleSuffix,
+    BackgroundImage,
 }
 
 /// One `form-line` of a page.
@@ -1040,6 +1049,53 @@ const TITLE_CONTROL: &[Field] = &[
     },
 ];
 
+/// The `background` module's settings: the image file and its opacity.
+const BACKGROUND: &[Field] = &[
+    Field {
+        title: "Image",
+        description: Some("A PNG, JPEG or WebP file"),
+        kind: Kind::Picker {
+            picker: Picker::BackgroundImage,
+            get: |c| {
+                c.module_settings
+                    .get("background")
+                    .and_then(|table| table.get("image"))
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            },
+        },
+    },
+    Field {
+        title: "Opacity",
+        description: Some("How much of the image shows through, in percent"),
+        kind: Kind::Number {
+            get: |c| background_percent(c).to_string(),
+            step: |c, step| {
+                let next = (background_percent(c) + step * 5).clamp(0, 100);
+                set_module_value(
+                    c,
+                    "background",
+                    "opacity",
+                    toml::Value::Float(f64::from(next) / 100.0),
+                );
+            },
+        },
+    },
+];
+
+fn background_percent(config: &Config) -> i32 {
+    let opacity = config
+        .module_settings
+        .get("background")
+        .and_then(|table| table.get("opacity"))
+        .and_then(toml::Value::as_float)
+        .unwrap_or(0.25);
+    #[allow(clippy::cast_possible_truncation, reason = "a percentage")]
+    let percent = (opacity * 100.0).round() as i32;
+    percent
+}
+
 /// A list of strings in `[module_settings.<module>]`.
 pub fn module_list(config: &Config, module: &str, key: &str) -> Vec<String> {
     config
@@ -1090,6 +1146,7 @@ pub const fn fields(section: Section) -> &'static [Field] {
         Section::Ai => AI,
         Section::Shell => SHELL,
         Section::TitleControl => TITLE_CONTROL,
+        Section::Background => BACKGROUND,
         _ => &[],
     }
 }
@@ -1156,13 +1213,14 @@ mod tests {
         assert_eq!(titles[0], "Application");
         // Tabby ends with Config file; DuskTerm's AI page and the module pages follow it.
         assert_eq!(
-            titles[titles.len() - 5..],
+            titles[titles.len() - 6..],
             [
                 "Config file",
                 "AI assistant",
                 "Quick commands",
                 "Highlight",
-                "Title control"
+                "Title control",
+                "Background"
             ]
         );
         let prioritized: Vec<&str> = SECTIONS

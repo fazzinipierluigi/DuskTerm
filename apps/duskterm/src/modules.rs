@@ -35,6 +35,8 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     modules.push(&dt_mod_workspaces::MODULE);
     #[cfg(feature = "mcp-server")]
     modules.push(&dt_mod_mcp_server::MODULE);
+    #[cfg(feature = "background")]
+    modules.push(&dt_mod_background::MODULE);
     modules
 }
 
