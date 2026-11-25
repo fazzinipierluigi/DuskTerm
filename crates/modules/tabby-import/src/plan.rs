@@ -2,8 +2,9 @@
 
 use crate::vault::{ImportError, StoredVault};
 use dt_config::{
-    Bell, Config, CursorStyle, LoginScript, ProfileConfig, ProfileGroup, RightClick, SchemeMode,
-    SerialProfile, SessionEnd, SshAuth, SshProfile, TabsLocation, TelnetProfile, WindowFrame,
+    Bell, Config, CursorStyle, LinkModifier, LoginScript, ProfileConfig, ProfileGroup, RightClick,
+    SchemeMode, SerialProfile, SessionEnd, SshAuth, SshProfile, TabsLocation, TelnetProfile,
+    WindowFrame,
 };
 use dt_core::commands::action;
 use dt_core::hotkeys::parse_sequence;
@@ -524,6 +525,21 @@ fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
 }
 
 /// Window, Appearance and Color scheme pages: frame, tab bar, cursor, fonts and palette.
+/// Tabby's `clickableLinks.modifier`.
+fn import_link_modifier(root: &Value, config: &mut Config) {
+    let modifier = root
+        .get("clickableLinks")
+        .and_then(|links| links.get("modifier"))
+        .and_then(Value::as_str);
+    config.terminal.link_modifier = match modifier {
+        Some("ctrlKey") => LinkModifier::Ctrl,
+        Some("altKey") => LinkModifier::Alt,
+        Some("shiftKey") => LinkModifier::Shift,
+        Some("metaKey") => LinkModifier::Meta,
+        _ => config.terminal.link_modifier,
+    };
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -616,6 +632,7 @@ fn import_window_settings(root: &Value, appearance: &Value, terminal: &Value, co
     ] {
         set_flag(terminal, key, target);
     }
+    import_link_modifier(root, config);
     if let Some(ssh) = root.get("ssh") {
         set_flag(ssh, "warnOnClose", &mut config.ssh.warn_on_close);
     }

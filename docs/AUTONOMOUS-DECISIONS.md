@@ -261,3 +261,12 @@ Format: decision, reason, alternative, cost to reverse.
 | A conflict asks once for all sections: keep this device's settings or the synced ones. **Differs from kickoff:** no per-section diff dialog yet | Time | Diff dialog | Low |
 | Not done for sync: interval sync with backoff, pause, toolbar button, palette commands, restore from snapshot in the UI (snapshots are written), GitHub device flow login | Time | — | — |
 | **The sync UI has no end-to-end flow**: the container has no keychain for the token, and DuskTerm has no test hook that bypasses secrets. The engine and Gist transport are covered by Rust tests with two devices on a fake GitHub | No secret bypass in the product | Add a vault-based flow | — |
+
+## Phase 7 work (2026-11-25)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| Linkifier module (on by default, as in Tabby): URLs, IP addresses, Unix and Windows file paths with Tabby's patterns; OSC 8 hyperlinks first. "Require a key to click links" works (No modifier by default, as Tabby), imported from `clickableLinks.modifier` | Links were not clickable; Tabby built-in | — | Low |
+| **Differs from Tabby:** OSC 8 links used to need Ctrl in DuskTerm; they now follow the same setting, so a plain click opens them by default | One rule, as Tabby | Keep Ctrl for OSC 8 | Low |
+| Tabby's Windows path pattern uses `+` instead of `{1,1024}`; links are not underlined on hover yet | Rust's `regex` size limit; time | — | Low |
+| File links open only if the file exists, relative paths against the pane's working directory | Tabby's `verify` | — | Low |

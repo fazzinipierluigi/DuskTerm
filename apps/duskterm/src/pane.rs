@@ -3,7 +3,7 @@
 use crate::backend::BackendSlot;
 use crate::bridge::TerminalBridge;
 use crate::keys::{chord_input, mods, to_key_input};
-use dt_config::{Bell, CursorStyle, RightClick, TerminalSettings};
+use dt_config::{Bell, CursorStyle, LinkModifier, RightClick, TerminalSettings};
 use dt_core::activity::{ActivityTracker, Notification};
 use dt_core::hotkeys::Chord;
 use dt_core::input::{InputModes, Key, KeyInput, Mods, encode_key};
@@ -63,6 +63,9 @@ pub struct PaneSettings {
     pub replace_line_breaks_on_paste: bool,
     pub trim_whitespace_on_paste: bool,
     pub bell: Bell,
+    /// The linkifier module is on: text that looks like a link opens on click.
+    pub links: bool,
+    pub link_modifier: LinkModifier,
 }
 
 impl PaneSettings {
@@ -100,6 +103,8 @@ impl PaneSettings {
             replace_line_breaks_on_paste: config.replace_line_breaks_on_paste,
             trim_whitespace_on_paste: config.trim_whitespace_on_paste,
             bell: config.bell,
+            links: false,
+            link_modifier: config.link_modifier,
         }
     }
 }
@@ -108,6 +113,35 @@ impl Default for PaneSettings {
     fn default() -> Self {
         let config = TerminalSettings::default();
         Self::from_config(&config, Theme::dusk(), config.font_size)
+    }
+}
+
+/// The URL to open for a link the linkifier finds at `col`: web addresses as they are, IP
+/// addresses over `http://`, and file paths that exist (relative to `cwd` when not absolute).
+fn text_link(line: &str, col: usize, cwd: Option<&str>) -> Option<String> {
+    #[cfg(feature = "linkifier")]
+    {
+        use dt_mod_linkifier::Target;
+        match dt_mod_linkifier::link_at(line, col)?.target {
+            Target::Url(url) => Some(url),
+            Target::Ip(ip) => Some(format!("http://{ip}")),
+            Target::File(path) => {
+                let expanded = match path.strip_prefix('~') {
+                    Some(rest) => std::env::var("HOME").ok()? + rest,
+                    None => path,
+                };
+                let mut full = std::path::PathBuf::from(&expanded);
+                if full.is_relative() {
+                    full = std::path::Path::new(cwd?).join(full);
+                }
+                full.exists().then(|| format!("file://{}", full.display()))
+            }
+        }
+    }
+    #[cfg(not(feature = "linkifier"))]
+    {
+        let _ = (line, col, cwd);
+        None
     }
 }
 
@@ -1105,14 +1139,39 @@ impl TerminalPane {
                     return;
                 };
                 let point = term.point_at(col, row);
-                if (event.modifiers.control || event.modifiers.platform)
-                    && let Some(url) = term.hyperlink_at(point).map(str::to_owned)
-                {
-                    drop(term);
-                    cx.open_url(&url);
+                let held = match self.settings.link_modifier {
+                    LinkModifier::None => true,
+                    LinkModifier::Ctrl => event.modifiers.control,
+                    LinkModifier::Alt => event.modifiers.alt,
+                    LinkModifier::Shift => event.modifiers.shift,
+                    LinkModifier::Meta => event.modifiers.platform,
+                };
+                // OSC 8 hyperlinks first, then text the linkifier recognizes, as Tabby.
+                let url = held
+                    .then(|| term.hyperlink_at(point).map(str::to_owned))
+                    .flatten()
+                    .or_else(|| {
+                        (held && self.settings.links)
+                            .then(|| {
+                                text_link(
+                                    &term.display_text(row),
+                                    usize::from(col),
+                                    self.cwd.as_deref(),
+                                )
+                            })
+                            .flatten()
+                    });
+                drop(term);
+                if let Some(url) = url {
+                    // Real-key flows have no browser: the test hook records the URL instead.
+                    match std::env::var_os("DUSKTERM_TEST_OPEN_URL") {
+                        Some(path) => {
+                            let _ = std::fs::write(path, &url);
+                        }
+                        None => cx.open_url(&url),
+                    }
                     return;
                 }
-                drop(term);
                 self.selection = Some(Selection::start(point, Self::selection_kind(event)));
                 self.selecting = true;
                 cx.notify();

@@ -414,7 +414,10 @@ impl Workspace {
     }
 
     pub(crate) fn pane_settings(&self) -> PaneSettings {
-        PaneSettings::from_config(&self.config.terminal, self.theme, self.font_size)
+        let mut settings =
+            PaneSettings::from_config(&self.config.terminal, self.theme, self.font_size);
+        settings.links = self.module_enabled("linkifier");
+        settings
     }
 
     pub(crate) fn all_panes(&self) -> Vec<Entity<TerminalPane>> {
@@ -478,7 +481,6 @@ impl Workspace {
     }
 
     /// Whether a compiled module is enabled in the current config.
-    #[cfg(feature = "auto-sudo")]
     pub(crate) fn module_enabled(&self, id: &str) -> bool {
         self.modules.as_ref().is_some_and(|registry| {
             registry

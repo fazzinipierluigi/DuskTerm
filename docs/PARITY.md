@@ -35,7 +35,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Tabby's settings pages, in Tabby's order | built-in | `tabby-settings/src/components/settingsTab.component.pug` | 2 | done (rows DuskTerm cannot support yet are shown disabled) |
 | Font picker with Nerd Fonts downloads | new | none | 2 | done |
 | Interface languages (Italian from Tabby's catalog) | built-in | `locale/it-IT.po` | 2 | in-progress (settings, menus and palette; profile editor and dialogs still English) |
-| Clickable links | built-in | `tabby-linkifier/src/api.ts:3` | 7 | todo |
+| Clickable links | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done |
 
 ## Modules
 
@@ -61,7 +61,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Serial auto-reconnect | built-in | `tabby-serial/src/components/serialTab.component.ts:42` | 4 | in-progress (reconnect on session end; no automatic retry loop) |
 | Serial timestamps | new | Not found in Tabby at this commit | 4 | done |
 | `vault` | built-in | `tabby-core/src/services/vault.service.ts:106` | 4 | done (settings page, SSH passwords, secrets, import) |
-| `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | todo |
+| `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done (no hover underline yet) |
 | `auto-sudo` | built-in | `tabby-auto-sudo-password/src/decorator.ts:6` | 7 | done |
 | `quick-cmds` | plugin | README, `tabby-quick-cmds` | 7 | in-progress (config-driven picker, no editor UI) |
 | `save-output` | plugin | README, `tabby-save-output` | 7 | todo |

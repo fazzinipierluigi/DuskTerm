@@ -1,11 +1,15 @@
 [package]
 name = "dt-mod-linkifier"
-description = "DuskTerm linkifier module."
+description = "DuskTerm linkifier module: URLs, IP addresses and file paths in terminal text."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+
+[dependencies]
+dt-module-api = { path = "../../dt-module-api" }
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl"] }
 
 [lints]
 workspace = true

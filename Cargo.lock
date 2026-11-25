@@ -1793,6 +1793,10 @@ version = "0.0.0"
 [[package]]
 name = "dt-mod-linkifier"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+ "regex",
+]
 
 [[package]]
 name = "dt-mod-mcp-server"
@@ -2030,6 +2034,7 @@ dependencies = [
  "dt-http",
  "dt-mod-ai",
  "dt-mod-auto-sudo",
+ "dt-mod-linkifier",
  "dt-mod-quick-cmds",
  "dt-mod-serial",
  "dt-mod-sftp",

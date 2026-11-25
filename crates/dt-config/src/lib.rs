@@ -12,9 +12,9 @@ mod store;
 pub use migrate::CURRENT_VERSION;
 pub use paths::{config_dir, data_dir};
 pub use schema::{
-    Appearance, Bell, Config, CursorStyle, General, LocalState, LoginScript, ProfileConfig,
-    ProfileGroup, RightClick, SchemeMode, SerialProfile, SessionEnd, SshAuth, SshProfile,
-    SshSettings, TabsLocation, TelnetProfile, TerminalSettings, WindowFrame,
+    Appearance, Bell, Config, CursorStyle, General, LinkModifier, LocalState, LoginScript,
+    ProfileConfig, ProfileGroup, RightClick, SchemeMode, SerialProfile, SessionEnd, SshAuth,
+    SshProfile, SshSettings, TabsLocation, TelnetProfile, TerminalSettings, WindowFrame,
 };
 pub use store::{ConfigError, ConfigStore, LoadReport, LoadStatus, write_atomic};
 

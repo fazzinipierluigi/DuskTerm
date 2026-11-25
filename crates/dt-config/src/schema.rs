@@ -220,6 +220,19 @@ pub enum RightClick {
     Off,
 }
 
+/// The key that must be held to open a link, as Tabby's `clickableLinks.modifier`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkModifier {
+    /// Tabby's default: a plain click opens the link.
+    #[default]
+    None,
+    Ctrl,
+    Alt,
+    Shift,
+    Meta,
+}
+
 /// Bell behavior.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -296,6 +309,7 @@ pub struct TerminalSettings {
     pub bell_flash_frame: bool,
     /// Opens a terminal tab at start, as Tabby's `terminal.autoOpen`.
     pub auto_open: bool,
+    pub link_modifier: LinkModifier,
 }
 
 impl Default for TerminalSettings {
@@ -339,6 +353,7 @@ impl Default for TerminalSettings {
             trim_whitespace_on_paste: true,
             bell_flash_frame: false,
             auto_open: true,
+            link_modifier: LinkModifier::None,
         }
     }
 }

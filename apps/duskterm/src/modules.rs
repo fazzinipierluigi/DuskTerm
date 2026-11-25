@@ -19,6 +19,8 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     modules.push(&dt_mod_auto_sudo::MODULE);
     #[cfg(feature = "ai")]
     modules.push(&dt_mod_ai::MODULE);
+    #[cfg(feature = "linkifier")]
+    modules.push(&dt_mod_linkifier::MODULE);
     modules
 }
 

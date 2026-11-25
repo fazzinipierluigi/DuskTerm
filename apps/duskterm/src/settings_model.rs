@@ -2,7 +2,9 @@
 #![allow(clippy::semicolon_if_nothing_returned, reason = "compact field tables")]
 
 use crate::icons;
-use dt_config::{Bell, Config, CursorStyle, RightClick, SchemeMode, TabsLocation, WindowFrame};
+use dt_config::{
+    Bell, Config, CursorStyle, LinkModifier, RightClick, SchemeMode, TabsLocation, WindowFrame,
+};
 use dt_core::commands::Action;
 use dt_core::i18n::Language;
 
@@ -408,6 +410,14 @@ fn weight_step(weight: u16, step: i32) -> u16 {
     }
 }
 
+const LINK_KEYS: [LinkModifier; 5] = [
+    LinkModifier::None,
+    LinkModifier::Ctrl,
+    LinkModifier::Alt,
+    LinkModifier::Shift,
+    LinkModifier::Meta,
+];
+
 const BELLS: [Bell; 3] = [Bell::Off, Bell::Visual, Bell::Notify];
 
 const TERMINAL: &[Field] = &[
@@ -466,10 +476,20 @@ const TERMINAL: &[Field] = &[
         "Word separators",
         Some("Edit word_separator in the config file; double click uses it"),
     ),
-    unsupported(
-        "Require a key to click links",
-        Some("Links are not clickable yet"),
-    ),
+    Field {
+        title: "Require a key to click links",
+        description: Some("When enabled, links are only clickable while holding this key"),
+        kind: Kind::Choice {
+            options: &["No modifier", "Ctrl", "Alt", "Shift", "Meta"],
+            get: |c| {
+                LINK_KEYS
+                    .iter()
+                    .position(|v| *v == c.terminal.link_modifier)
+                    .unwrap_or(0)
+            },
+            set: |c, index| c.terminal.link_modifier = LINK_KEYS[index.min(4)],
+        },
+    },
     heading("Clipboard"),
     toggle(
         "Copy on select",
