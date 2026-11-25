@@ -16,7 +16,7 @@ name = "duskterm"
 path = "src/main.rs"
 
 [features]
-default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem"]
+default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ai = ["dep:dt-mod-ai"]
 sync = ["dep:dt-mod-sync-gist"]
@@ -26,6 +26,7 @@ save-output = ["dep:dt-mod-save-output"]
 docker = ["dep:dt-mod-docker"]
 title-control = ["dep:dt-mod-title-control"]
 highlight = ["dep:dt-mod-highlight"]
+workspaces = ["dep:dt-mod-workspaces"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
 sftp = ["ssh", "dep:dt-mod-sftp"]
 telnet = ["dep:dt-mod-telnet"]
@@ -51,6 +52,7 @@ dt-mod-save-output = { path = "../../crates/modules/save-output", optional = tru
 dt-mod-docker = { path = "../../crates/modules/docker", optional = true }
 dt-mod-title-control = { path = "../../crates/modules/title-control", optional = true }
 dt-mod-highlight = { path = "../../crates/modules/highlight", optional = true }
+dt-mod-workspaces = { path = "../../crates/modules/workspaces", optional = true }
 dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }
 dt-mod-sftp = { path = "../../crates/modules/sftp", optional = true }
 dt-mod-telnet = { path = "../../crates/modules/telnet", optional = true }

@@ -31,6 +31,8 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     modules.push(&dt_mod_title_control::MODULE);
     #[cfg(feature = "highlight")]
     modules.push(&dt_mod_highlight::MODULE);
+    #[cfg(feature = "workspaces")]
+    modules.push(&dt_mod_workspaces::MODULE);
     modules
 }
 

@@ -1063,7 +1063,7 @@ impl Workspace {
     }
 
     /// Starts the panes of a stored tab. A profile that no longer exists falls back to the default shell.
-    fn add_stored_tab(
+    pub(crate) fn add_stored_tab(
         &mut self,
         state: TabState,
         window: &mut Window,
@@ -1158,7 +1158,7 @@ impl Workspace {
         true
     }
 
-    fn session_snapshot(&self, cx: &gpui::App) -> SessionSnapshot {
+    pub(crate) fn session_snapshot(&self, cx: &gpui::App) -> SessionSnapshot {
         SessionSnapshot {
             active: self.tabs.active_position().unwrap_or(0),
             tabs: self
@@ -1598,6 +1598,18 @@ impl Workspace {
             (PaletteEvent::Text(text), PaletteKind::SyncPassphrase) => {
                 let value = zeroize::Zeroizing::new(text.clone());
                 self.store_secret(crate::sync_ui::PASSPHRASE_KEY.to_owned(), value, window, cx);
+            }
+            #[cfg(feature = "workspaces")]
+            (PaletteEvent::Text(text), PaletteKind::WorkspaceName) => {
+                self.save_workspace(text, window, cx);
+            }
+            #[cfg(feature = "workspaces")]
+            (PaletteEvent::Chosen(id), PaletteKind::WorkspaceOpen) => {
+                self.open_workspace(id, window, cx);
+            }
+            #[cfg(feature = "workspaces")]
+            (PaletteEvent::Chosen(id), PaletteKind::WorkspaceDelete) => {
+                let _ = std::fs::remove_file(id);
             }
             #[cfg(feature = "docker")]
             (PaletteEvent::Chosen(id), PaletteKind::DockerPick) => {

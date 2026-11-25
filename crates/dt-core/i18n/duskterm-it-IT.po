@@ -510,3 +510,21 @@ msgstr "Il vault è bloccato. Passphrase principale"
 
 msgid "Vault secret"
 msgstr "Segreto del vault"
+
+msgid "Workspace name"
+msgstr "Nome dell'area di lavoro"
+
+msgid "Open a workspace"
+msgstr "Apri un'area di lavoro"
+
+msgid "Delete a workspace"
+msgstr "Elimina un'area di lavoro"
+
+msgid "Workspace saved:"
+msgstr "Area di lavoro salvata:"
+
+msgid "Could not save the workspace"
+msgstr "Impossibile salvare l'area di lavoro"
+
+msgid "No saved workspaces."
+msgstr "Nessuna area di lavoro salvata."

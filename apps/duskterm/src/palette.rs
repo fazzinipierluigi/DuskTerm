@@ -59,6 +59,13 @@ pub enum PaletteKind {
     /// Running Docker containers to open.
     #[cfg_attr(not(feature = "docker"), allow(dead_code))]
     DockerPick,
+    /// Workspaces: the name to save under, and the saved ones to open or delete.
+    #[cfg_attr(not(feature = "workspaces"), allow(dead_code))]
+    WorkspaceName,
+    #[cfg_attr(not(feature = "workspaces"), allow(dead_code))]
+    WorkspaceOpen,
+    #[cfg_attr(not(feature = "workspaces"), allow(dead_code))]
+    WorkspaceDelete,
 }
 
 impl PaletteKind {
@@ -78,7 +85,11 @@ impl PaletteKind {
     }
 
     const fn is_text(self) -> bool {
-        self.is_secret() || matches!(self, Self::Rename | Self::SftpNewDirectory | Self::SshUser)
+        self.is_secret()
+            || matches!(
+                self,
+                Self::Rename | Self::SftpNewDirectory | Self::SshUser | Self::WorkspaceName
+            )
     }
 }
 
@@ -228,6 +239,9 @@ impl Palette {
             PaletteKind::SyncPassphrase => "Sync passphrase, the same on every device",
             PaletteKind::SyncConflict => "Settings changed on both sides",
             PaletteKind::DockerPick => "Choose a container",
+            PaletteKind::WorkspaceName => "Workspace name",
+            PaletteKind::WorkspaceOpen => "Open a workspace",
+            PaletteKind::WorkspaceDelete => "Delete a workspace",
             PaletteKind::SshUser => "Username",
         }
     }

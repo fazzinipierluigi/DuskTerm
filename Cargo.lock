@@ -1942,6 +1942,9 @@ version = "0.0.0"
 [[package]]
 name = "dt-mod-workspaces"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+]
 
 [[package]]
 name = "dt-mod-zmodem"
@@ -2063,6 +2066,7 @@ dependencies = [
  "dt-mod-tabby-import",
  "dt-mod-telnet",
  "dt-mod-title-control",
+ "dt-mod-workspaces",
  "dt-mod-zmodem",
  "dt-module-api",
  "dt-pty",

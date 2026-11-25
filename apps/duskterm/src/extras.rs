@@ -1,17 +1,32 @@
 //! Module commands whose work happens in the app: searching the selection on the web and
 //! saving a pane's output.
 
-#[cfg(any(feature = "search-web", feature = "save-output", feature = "docker"))]
+#[cfg(any(
+    feature = "search-web",
+    feature = "save-output",
+    feature = "docker",
+    feature = "workspaces"
+))]
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
-#[cfg(any(feature = "search-web", feature = "save-output", feature = "docker"))]
+#[cfg(any(
+    feature = "search-web",
+    feature = "save-output",
+    feature = "docker",
+    feature = "workspaces"
+))]
 use dt_core::i18n::tr;
 use gpui::{Context, Window};
 
 impl Workspace {
     /// Runs a module command handled by the app. Returns whether `id` was one.
     #[cfg_attr(
-        not(any(feature = "search-web", feature = "save-output", feature = "docker")),
+        not(any(
+            feature = "search-web",
+            feature = "save-output",
+            feature = "docker",
+            feature = "workspaces"
+        )),
         allow(clippy::unused_self)
     )]
     pub(crate) fn run_extra_command(
@@ -24,6 +39,27 @@ impl Workspace {
             #[cfg(feature = "search-web")]
             dt_mod_search_web::SEARCH => {
                 self.search_web(window, cx);
+                true
+            }
+            #[cfg(feature = "workspaces")]
+            dt_mod_workspaces::SAVE => {
+                self.open_overlay(
+                    PaletteKind::WorkspaceName,
+                    Vec::new(),
+                    String::new(),
+                    window,
+                    cx,
+                );
+                true
+            }
+            #[cfg(feature = "workspaces")]
+            dt_mod_workspaces::OPEN | dt_mod_workspaces::DELETE => {
+                let kind = if id == dt_mod_workspaces::OPEN {
+                    PaletteKind::WorkspaceOpen
+                } else {
+                    PaletteKind::WorkspaceDelete
+                };
+                self.pick_workspace(kind, window, cx);
                 true
             }
             #[cfg(feature = "docker")]
@@ -43,7 +79,12 @@ impl Workspace {
         }
     }
 
-    #[cfg(any(feature = "search-web", feature = "save-output", feature = "docker"))]
+    #[cfg(any(
+        feature = "search-web",
+        feature = "save-output",
+        feature = "docker",
+        feature = "workspaces"
+    ))]
     fn extra_notice(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let items = vec![PaletteItem {
             id: String::new(),
@@ -265,5 +306,67 @@ impl Workspace {
         {
             None
         }
+    }
+
+    /// Where saved workspaces live.
+    #[cfg(feature = "workspaces")]
+    fn workspaces_dir() -> std::path::PathBuf {
+        dt_config::data_dir().join("workspaces")
+    }
+
+    /// Saves the open tabs under `name`, in the session file format.
+    #[cfg(feature = "workspaces")]
+    pub(crate) fn save_workspace(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = Self::workspaces_dir();
+        let Some(path) = dt_mod_workspaces::file_for(&dir, name) else {
+            return;
+        };
+        let snapshot = self.session_snapshot(cx);
+        let result = std::fs::create_dir_all(&dir)
+            .map_err(|error| error.to_string())
+            .and_then(|()| snapshot.save(&path).map_err(|error| error.to_string()));
+        let message = match result {
+            Ok(()) => format!("{} \"{}\"", tr("Workspace saved:"), name.trim()),
+            Err(error) => format!("{}: {error}", tr("Could not save the workspace")),
+        };
+        self.extra_notice(&message, window, cx);
+    }
+
+    #[cfg(feature = "workspaces")]
+    fn pick_workspace(&mut self, kind: PaletteKind, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = dt_mod_workspaces::list(&Self::workspaces_dir());
+        if saved.is_empty() {
+            self.extra_notice(tr("No saved workspaces."), window, cx);
+            return;
+        }
+        let items = saved
+            .into_iter()
+            .map(|(name, path)| PaletteItem {
+                id: path.to_string_lossy().into_owned(),
+                title: name,
+                detail: None,
+            })
+            .collect();
+        self.open_overlay(kind, items, String::new(), window, cx);
+    }
+
+    /// Opens a saved workspace's tabs next to the open ones.
+    #[cfg(feature = "workspaces")]
+    pub(crate) fn open_workspace(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = dt_ui::session::SessionSnapshot::load(std::path::Path::new(path));
+        for state in snapshot.tabs {
+            self.add_stored_tab(state, window, cx);
+        }
+        self.after_change(window, cx);
     }
 }
