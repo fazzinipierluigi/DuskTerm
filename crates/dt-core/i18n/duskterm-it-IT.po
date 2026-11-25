@@ -444,3 +444,69 @@ msgstr "Ricorda la cartella corrente"
 
 msgid "Terminal type"
 msgstr "Tipo di terminale"
+
+msgid "Check the server key"
+msgstr "Verifica la chiave del server"
+
+msgid "Choose a container"
+msgstr "Scegli un container"
+
+msgid "Choose an item"
+msgstr "Scegli un elemento"
+
+msgid "Directory name"
+msgstr "Nome della cartella"
+
+msgid "GitHub token with the gist scope"
+msgstr "Token GitHub con permesso gist"
+
+msgid "Master passphrase. You can change it later, but it's unrecoverable if forgotten"
+msgstr "Passphrase principale. Potrai cambiarla, ma se la dimentichi non è recuperabile"
+
+msgid "Parent Group"
+msgstr "Gruppo padre"
+
+msgid "Password for sudo"
+msgstr "Password per sudo"
+
+msgid "Password to save in the keychain"
+msgstr "Password da salvare nel portachiavi"
+
+msgid "Refresh"
+msgstr "Aggiorna"
+
+msgid "SFTP"
+msgstr "SFTP"
+
+msgid "SFTP (root)"
+msgstr "SFTP (root)"
+
+msgid "Settings changed on both sides"
+msgstr "Impostazioni modificate su entrambi i lati"
+
+msgid "Sudo"
+msgstr "Sudo"
+
+msgid "Sync passphrase, the same on every device"
+msgstr "Passphrase di sincronizzazione, uguale su ogni dispositivo"
+
+msgid "Tab name, empty to reset"
+msgstr "Nome della scheda, vuoto per ripristinare"
+
+msgid "Transfers"
+msgstr "Trasferimenti"
+
+msgid "Type a command"
+msgstr "Digita un comando"
+
+msgid "Upload files"
+msgstr "Carica file"
+
+msgid "Upload folder"
+msgstr "Carica cartella"
+
+msgid "Vault is locked. Master passphrase"
+msgstr "Il vault è bloccato. Passphrase principale"
+
+msgid "Vault secret"
+msgstr "Segreto del vault"

@@ -3,6 +3,7 @@
 
 use crate::text_field::{TextField, TextFieldEvent};
 use dt_config::ProfileGroup;
+use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
@@ -141,12 +142,12 @@ impl Render for GroupEditor {
             div()
                 .text_size(px(12.0))
                 .text_color(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.6))
-                .child(text)
+                .child(tr(text))
         };
         let parent_name = self
             .parent
             .and_then(|index| self.parents.get(index))
-            .map_or_else(|| "Ungrouped".to_owned(), |(_, name)| name.clone());
+            .map_or_else(|| tr("Ungrouped").to_owned(), |(_, name)| name.clone());
         let parent_focused = self.parent_focus.is_focused(window);
         let parent = crate::settings_ui::select_button("group-parent", parent_name, true, theme)
             .track_focus(&self.parent_focus)
@@ -160,7 +161,7 @@ impl Render for GroupEditor {
                 cx.notify();
             }));
         let title = if self.group.name.is_empty() {
-            "New profile group".to_owned()
+            tr("New profile group").to_owned()
         } else {
             self.group.name.clone()
         };
@@ -177,7 +178,7 @@ impl Render for GroupEditor {
                 .when(!primary, |b| {
                     b.bg(rgb(theme.ansi[1])).text_color(rgb(theme.background))
                 })
-                .child(text)
+                .child(tr(text))
         };
         div()
             .absolute()

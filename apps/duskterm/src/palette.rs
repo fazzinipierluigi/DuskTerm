@@ -1,5 +1,6 @@
 //! Command palette, profile selector and single-line prompts.
 
+use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use dt_ui::fuzzy::fuzzy_rank;
@@ -274,7 +275,7 @@ impl Render for Palette {
             list = list.child(entry);
         }
         let shown = if self.query.is_empty() {
-            self.placeholder().to_owned()
+            tr(self.placeholder()).to_owned()
         } else if self.kind.is_secret() {
             "•".repeat(self.query.chars().count())
         } else {

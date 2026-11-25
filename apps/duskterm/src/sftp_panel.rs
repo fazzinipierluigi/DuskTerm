@@ -3,6 +3,7 @@
 
 use crate::icons;
 use crate::sftp_format;
+use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 use dt_mod_sftp::{RemoteEntry, SftpClient};
 use dt_render::FONT_FAMILY;
@@ -67,7 +68,7 @@ impl SftpPanel {
             path,
             entries: Vec::new(),
             selected: 0,
-            status: Some("Connecting".to_owned()),
+            status: Some(tr("Connecting").to_owned()),
             filter: None,
             editing: None,
             theme,
@@ -111,7 +112,7 @@ impl SftpPanel {
         };
         self.generation += 1;
         let generation = self.generation;
-        self.status = Some("Loading".to_owned());
+        self.status = Some(tr("Loading").to_owned());
         self.editing = None;
         cx.notify();
         let listed = path.clone();
@@ -326,7 +327,7 @@ impl SftpPanel {
             .cursor_pointer()
             .text_color(rgb(self.theme.foreground))
             .hover(|style| style.bg(crate::chrome::hover_overlay()))
-            .child(label)
+            .child(tr(label))
             .on_click(cx.listener(move |this, _, _, cx| {
                 action(this, cx);
                 cx.notify();
@@ -435,7 +436,7 @@ impl SftpPanel {
     ) -> impl IntoElement + use<> {
         let theme = self.theme;
         let (icon, name, details) = match row {
-            Row::GoUp => (icons::LEVEL_UP, "Go up".to_owned(), None),
+            Row::GoUp => (icons::LEVEL_UP, tr("Go up").to_owned(), None),
             Row::Entry(entry) => {
                 let icon = if entry.is_dir {
                     icons::FOLDER
