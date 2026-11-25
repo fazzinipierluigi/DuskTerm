@@ -136,8 +136,8 @@
 
 **Files:** `apps/duskterm/src/quake.rs`; X11 global hotkey (Tabby's `toggle-window`), dock to the top edge; Wayland: documented limitation (no global hotkeys).
 
-- [ ] **Step 1:** Flow on X11: hotkey shows and hides the docked window.
-- [ ] **Step 2:** Implement; verify.sh, commit.
+- [x] **Step 1:** Flow on X11: hotkey shows and hides the docked window.
+- [x] **Step 2:** Implement; verify.sh, commit.
 
 ### Task 12: Optimization round and report
 
