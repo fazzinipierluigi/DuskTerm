@@ -640,14 +640,14 @@ impl TerminalPane {
         }
     }
 
-    /// The terminal state, for the AI tools' reads.
-    #[cfg(feature = "ai")]
+    /// The terminal state, for reads outside the pane (AI tools, save output).
+    #[cfg(any(feature = "ai", feature = "save-output"))]
     pub(crate) fn terminal_handle(&self) -> SharedTerminal {
         self.terminal.clone()
     }
 
     /// The selected text, if any.
-    #[cfg(feature = "ai")]
+    #[cfg(any(feature = "ai", feature = "search-web"))]
     pub(crate) fn selected_text(&self) -> Option<String> {
         let selection = self.selection?;
         let text = self
@@ -1163,13 +1163,7 @@ impl TerminalPane {
                     });
                 drop(term);
                 if let Some(url) = url {
-                    // Real-key flows have no browser: the test hook records the URL instead.
-                    match std::env::var_os("DUSKTERM_TEST_OPEN_URL") {
-                        Some(path) => {
-                            let _ = std::fs::write(path, &url);
-                        }
-                        None => cx.open_url(&url),
-                    }
+                    crate::open_external(&url, cx);
                     return;
                 }
                 self.selection = Some(Selection::start(point, Self::selection_kind(event)));

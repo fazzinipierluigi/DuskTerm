@@ -7,6 +7,18 @@
 #[cfg(feature = "ai")]
 mod ai;
 mod app;
+mod extras;
+
+/// Opens a URL in the system's browser or file manager. Real-key flows have no browser, so the
+/// `DUSKTERM_TEST_OPEN_URL` hook records the URL in a file instead.
+pub(crate) fn open_external(url: &str, cx: &gpui::App) {
+    match std::env::var_os("DUSKTERM_TEST_OPEN_URL") {
+        Some(path) => {
+            let _ = std::fs::write(path, url);
+        }
+        None => cx.open_url(url),
+    }
+}
 mod backend;
 pub mod bridge;
 mod chrome;

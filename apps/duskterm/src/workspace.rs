@@ -509,6 +509,9 @@ impl Workspace {
         let outcome = registry
             .run_command(id)
             .unwrap_or_else(|error| CommandOutcome::Message(error.to_string()));
+        if matches!(outcome, CommandOutcome::None) && self.run_extra_command(id, window, cx) {
+            return;
+        }
         #[cfg(feature = "ai")]
         if id.starts_with("ai.") && matches!(outcome, CommandOutcome::None) {
             self.run_ai_command(id, window, cx);

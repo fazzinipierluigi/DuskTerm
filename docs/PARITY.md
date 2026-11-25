@@ -64,13 +64,13 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done (no hover underline yet) |
 | `auto-sudo` | built-in | `tabby-auto-sudo-password/src/decorator.ts:6` | 7 | done |
 | `quick-cmds` | plugin | README, `tabby-quick-cmds` | 7 | in-progress (config-driven picker, no editor UI) |
-| `save-output` | plugin | README, `tabby-save-output` | 7 | todo |
+| `save-output` | plugin | README, `tabby-save-output` | 7 | in-progress (one-shot save, no continuous logging) |
 | `highlight` | plugin | README, `tabby-highlight` | 7 | todo |
 | `title-control` | plugin | README, `terminus-title-control` | 7 | todo |
 | `workspaces` | plugin | README, `tabby-workspace-manager` | 7 | todo |
 | `background` | plugin | README, `tabby-background` | 7 | todo |
 | `docker` | plugin | README, `tabby-docker` | 7 | todo |
-| `search-web` | plugin | README, `tabby-search-in-browser` | 7 | todo |
+| `search-web` | plugin | README, `tabby-search-in-browser` | 7 | done |
 | `mcp-server` | plugin | README, `tabby-mcp-server` | 7 | todo |
 | `ai` | new | Inspired by iTerm2 AI Chat, no code reuse | 6 | done (Anthropic, OpenAI-compatible and Gemini providers, chat, approval, audit; not yet tested against a real provider) |
 | `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | in-progress (Gist transport, settings page, conflicts per side; no diff dialog, interval sync or restore UI) |

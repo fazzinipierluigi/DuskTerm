@@ -270,3 +270,6 @@ Format: decision, reason, alternative, cost to reverse.
 | **Differs from Tabby:** OSC 8 links used to need Ctrl in DuskTerm; they now follow the same setting, so a plain click opens them by default | One rule, as Tabby | Keep Ctrl for OSC 8 | Low |
 | Tabby's Windows path pattern uses `+` instead of `{1,1024}`; links are not underlined on hover yet | Rust's `regex` size limit; time | — | Low |
 | File links open only if the file exists, relative paths against the pane's working directory | Tabby's `verify` | — | Low |
+| search-web module (on): "Search the selection on the web" opens `[module_settings.search-web] url` with `%s`, Google by default | Community plugin `tabby-search-in-browser` | Another default engine | Low |
+| save-output module (on): "Save the output to a file" writes the focused pane's scrollback and screen as text to a file the user picks. **Differs from the plugin:** a one-shot save, not continuous logging | Continuous logging needs a tap in the output path | Stream to a file | Low |
+| **Needs the owner:** WASM plugin host. ADR 0003 chose wasmtime behind a separate feature; it adds 15.09 MB, which would take the default binary to about 48 MB against the 35 MB budget. Options: a separate plugin-enabled build, a higher budget, or wasmi (2.97 MB, no component model) | Budget changes and big dependencies need the owner | — | — |

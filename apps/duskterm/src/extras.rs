@@ -1,0 +1,112 @@
+//! Module commands whose work happens in the app: searching the selection on the web and
+//! saving a pane's output.
+
+#[cfg(any(feature = "search-web", feature = "save-output"))]
+use crate::palette::{PaletteItem, PaletteKind};
+use crate::workspace::Workspace;
+#[cfg(any(feature = "search-web", feature = "save-output"))]
+use dt_core::i18n::tr;
+use gpui::{Context, Window};
+
+impl Workspace {
+    /// Runs a module command handled by the app. Returns whether `id` was one.
+    #[cfg_attr(
+        not(any(feature = "search-web", feature = "save-output")),
+        allow(clippy::unused_self)
+    )]
+    pub(crate) fn run_extra_command(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match id {
+            #[cfg(feature = "search-web")]
+            dt_mod_search_web::SEARCH => {
+                self.search_web(window, cx);
+                true
+            }
+            #[cfg(feature = "save-output")]
+            dt_mod_save_output::SAVE => {
+                self.save_output(window, cx);
+                true
+            }
+            _ => {
+                let _ = (window, &cx);
+                false
+            }
+        }
+    }
+
+    #[cfg(any(feature = "search-web", feature = "save-output"))]
+    fn extra_notice(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let items = vec![PaletteItem {
+            id: String::new(),
+            title: message.to_owned(),
+            detail: None,
+        }];
+        self.open_overlay(PaletteKind::ModulePick, items, String::new(), window, cx);
+    }
+
+    #[cfg(feature = "search-web")]
+    fn search_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self
+            .active_pane()
+            .and_then(|pane| pane.read(cx).selected_text());
+        let Some(query) = selection.filter(|text| !text.trim().is_empty()) else {
+            self.extra_notice(tr("Select text in the terminal first."), window, cx);
+            return;
+        };
+        let template = self
+            .config
+            .module_settings
+            .get("search-web")
+            .and_then(|table| table.get("url"))
+            .and_then(toml::Value::as_str)
+            .filter(|url| url.contains("%s"))
+            .unwrap_or(dt_mod_search_web::DEFAULT_URL)
+            .to_owned();
+        crate::open_external(&dt_mod_search_web::search_url(&template, &query), cx);
+    }
+
+    #[cfg(feature = "save-output")]
+    fn save_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.active_pane() else {
+            return;
+        };
+        let lines = pane
+            .read(cx)
+            .terminal_handle()
+            .lock()
+            .map_or_else(|_| Vec::new(), |term| term.logical_lines());
+        let text = dt_mod_save_output::output_text(&lines);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_secs());
+        let name = format!("terminal-output-{stamp}.txt");
+        let test_dir = std::env::var_os("DUSKTERM_TEST_PICK").map(std::path::PathBuf::from);
+        cx.spawn_in(window, async move |this, cx| {
+            let target = if let Some(dir) = test_dir {
+                Some(dir.join(&name))
+            } else {
+                let home = std::env::var_os("HOME")
+                    .map_or_else(std::path::PathBuf::new, std::path::PathBuf::from);
+                match cx.update(|_, cx| cx.prompt_for_new_path(&home, Some(&name))) {
+                    Ok(receiver) => receiver.await.ok().and_then(Result::ok).flatten(),
+                    Err(_) => None,
+                }
+            };
+            let Some(target) = target else {
+                return;
+            };
+            let message = match std::fs::write(&target, text) {
+                Ok(()) => format!("{} {}", tr("Output saved to"), target.display()),
+                Err(error) => format!("{}: {error}", tr("Could not save the output")),
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.extra_notice(&message, window, cx);
+            });
+        })
+        .detach();
+    }
+}

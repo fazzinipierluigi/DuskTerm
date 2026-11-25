@@ -21,6 +21,10 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     modules.push(&dt_mod_ai::MODULE);
     #[cfg(feature = "linkifier")]
     modules.push(&dt_mod_linkifier::MODULE);
+    #[cfg(feature = "search-web")]
+    modules.push(&dt_mod_search_web::MODULE);
+    #[cfg(feature = "save-output")]
+    modules.push(&dt_mod_save_output::MODULE);
     modules
 }
 

@@ -399,3 +399,12 @@ msgstr "Mantieni le impostazioni di questo dispositivo"
 
 msgid "Keep the synced settings"
 msgstr "Mantieni le impostazioni sincronizzate"
+
+msgid "Select text in the terminal first."
+msgstr "Seleziona prima del testo nel terminale."
+
+msgid "Output saved to"
+msgstr "Output salvato in"
+
+msgid "Could not save the output"
+msgstr "Impossibile salvare l'output"

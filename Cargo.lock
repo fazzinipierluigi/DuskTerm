@@ -1818,10 +1818,16 @@ dependencies = [
 [[package]]
 name = "dt-mod-save-output"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+]
 
 [[package]]
 name = "dt-mod-search-web"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+]
 
 [[package]]
 name = "dt-mod-serial"
@@ -2036,6 +2042,8 @@ dependencies = [
  "dt-mod-auto-sudo",
  "dt-mod-linkifier",
  "dt-mod-quick-cmds",
+ "dt-mod-save-output",
+ "dt-mod-search-web",
  "dt-mod-serial",
  "dt-mod-sftp",
  "dt-mod-ssh",
