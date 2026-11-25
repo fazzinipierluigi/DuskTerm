@@ -48,6 +48,14 @@ impl TextField {
         &self.text
     }
 
+    /// Replaces the text and puts the cursor at its end.
+    #[cfg_attr(not(feature = "ai"), allow(dead_code, reason = "used by the AI chat"))]
+    pub(crate) fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        text.clone_into(&mut self.text);
+        self.cursor = self.text.len();
+        cx.notify();
+    }
+
     pub(crate) fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }

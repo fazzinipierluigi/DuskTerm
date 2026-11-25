@@ -606,6 +606,23 @@ impl TerminalPane {
         }
     }
 
+    /// The terminal state, for the AI tools' reads.
+    #[cfg(feature = "ai")]
+    pub(crate) fn terminal_handle(&self) -> SharedTerminal {
+        self.terminal.clone()
+    }
+
+    /// The selected text, if any.
+    #[cfg(feature = "ai")]
+    pub(crate) fn selected_text(&self) -> Option<String> {
+        let selection = self.selection?;
+        let text = self
+            .terminal
+            .lock()
+            .map_or_default(|term| term.selection_text(&selection));
+        (!text.is_empty()).then_some(text)
+    }
+
     /// Whether an SSH connection of this pane is open.
     #[cfg(feature = "ssh")]
     pub(crate) fn has_live_ssh(&self) -> bool {

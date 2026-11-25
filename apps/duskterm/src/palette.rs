@@ -45,6 +45,9 @@ pub enum PaletteKind {
     /// Password for `sudo` in the SFTP panel.
     #[cfg_attr(not(feature = "sftp"), allow(dead_code))]
     SudoPassword,
+    /// The AI provider's API key, from the AI settings page.
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
+    AiKey,
 }
 
 impl PaletteKind {
@@ -57,6 +60,7 @@ impl PaletteKind {
                 | Self::VaultNew
                 | Self::SudoPassword
                 | Self::SavePassword
+                | Self::AiKey
         )
     }
 
@@ -206,6 +210,7 @@ impl Palette {
             PaletteKind::Transfers => "Transfers",
             PaletteKind::SudoPassword => "Password for sudo",
             PaletteKind::SavePassword => "Password to save in the keychain",
+            PaletteKind::AiKey => "API key",
             PaletteKind::SshUser => "Username",
         }
     }

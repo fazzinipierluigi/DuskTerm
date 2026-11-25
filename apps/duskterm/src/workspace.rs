@@ -126,6 +126,12 @@ pub struct Workspace {
     welcome: bool,
     modules: Option<Registry>,
     module_picks: Vec<String>,
+    /// The AI chat panel, while open.
+    #[cfg(feature = "ai")]
+    pub(crate) ai: Option<crate::ai::AiSession>,
+    /// What to do once the AI agent starts, such as sending "Explain the last error".
+    #[cfg(feature = "ai")]
+    pub(crate) ai_after_start: Option<crate::ai::AfterStart>,
     #[cfg(feature = "ssh")]
     pub(crate) pending_ssh: Option<Profile>,
     #[cfg(feature = "ssh")]
@@ -250,6 +256,7 @@ fn profile_options(profile: Profile, cwd: Option<PathBuf>) -> PaneOptions {
 
 impl Workspace {
     /// Opens the first tab. `command` replaces the shell in that tab only.
+    #[allow(clippy::too_many_lines, reason = "one initializer per workspace part")]
     pub fn new(command: Option<CommandSpec>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let command_mode = command.is_some();
         let dir = config_dir();
@@ -318,6 +325,10 @@ impl Workspace {
             welcome,
             modules,
             module_picks: Vec::new(),
+            #[cfg(feature = "ai")]
+            ai: None,
+            #[cfg(feature = "ai")]
+            ai_after_start: None,
             #[cfg(feature = "ssh")]
             pending_ssh: None,
             #[cfg(feature = "ssh")]
@@ -383,7 +394,7 @@ impl Workspace {
         PaneSettings::from_config(&self.config.terminal, self.theme, self.font_size)
     }
 
-    fn all_panes(&self) -> Vec<Entity<TerminalPane>> {
+    pub(crate) fn all_panes(&self) -> Vec<Entity<TerminalPane>> {
         self.tabs
             .iter()
             .flat_map(|(_, tab)| {
@@ -473,6 +484,11 @@ impl Workspace {
         let outcome = registry
             .run_command(id)
             .unwrap_or_else(|error| CommandOutcome::Message(error.to_string()));
+        #[cfg(feature = "ai")]
+        if id.starts_with("ai.") && matches!(outcome, CommandOutcome::None) {
+            self.run_ai_command(id, window, cx);
+            return;
+        }
         match outcome {
             CommandOutcome::None => {}
             CommandOutcome::SendText(text) => self.send_text(text, cx),
@@ -680,6 +696,9 @@ impl Workspace {
             SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
             SettingsEvent::RunProfile(id) => self.open_profile(id, window, cx),
+            SettingsEvent::SetAiKey => {
+                self.open_overlay(PaletteKind::AiKey, Vec::new(), String::new(), window, cx);
+            }
             #[cfg(feature = "ssh")]
             SettingsEvent::SetSshPassword(target) => {
                 self.password_to_save = Some(target.clone());
@@ -1496,6 +1515,10 @@ impl Workspace {
                 }
             }
             (PaletteEvent::Dismissed, PaletteKind::SavePassword) => self.password_to_save = None,
+            #[cfg(feature = "ai")]
+            (PaletteEvent::Text(text), PaletteKind::AiKey) => {
+                self.save_ai_key(zeroize::Zeroizing::new(text.clone()), window, cx);
+            }
             #[cfg(feature = "ssh")]
             (PaletteEvent::Text(text), PaletteKind::SshUser) => self.on_ssh_user(text, window, cx),
             #[cfg(feature = "ssh")]
@@ -1849,6 +1872,10 @@ impl Render for Workspace {
                 });
                 #[cfg(not(feature = "sftp"))]
                 let panel: Option<gpui::AnyElement> = None;
+                #[cfg(feature = "ai")]
+                let chat = self.ai.as_ref().map(|session| session.chat.clone());
+                #[cfg(not(feature = "ai"))]
+                let chat: Option<gpui::AnyElement> = None;
                 div()
                     .relative()
                     .flex()
@@ -1857,6 +1884,7 @@ impl Render for Workspace {
                     .min_h_0()
                     .child(self.render_content(cx))
                     .children(panel)
+                    .children(chat)
                     .into_any_element()
             }
         };

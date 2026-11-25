@@ -1762,6 +1762,7 @@ name = "dt-mod-ai"
 version = "0.0.0"
 dependencies = [
  "dt-http",
+ "dt-module-api",
  "regex",
  "serde",
  "serde_json",
@@ -2025,6 +2026,7 @@ dependencies = [
  "dt-core",
  "dt-fonts",
  "dt-http",
+ "dt-mod-ai",
  "dt-mod-auto-sudo",
  "dt-mod-quick-cmds",
  "dt-mod-serial",
@@ -2046,6 +2048,7 @@ dependencies = [
  "rpassword",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "zeroize",

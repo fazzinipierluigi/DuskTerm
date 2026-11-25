@@ -228,3 +228,117 @@ msgstr "Predefiniti"
 
 msgid "Config file"
 msgstr "File di configurazione"
+
+msgid "AI assistant"
+msgstr "Assistente AI"
+
+msgid "Ask about the terminal"
+msgstr "Chiedi qualcosa sul terminale"
+
+msgid "The AI assistant is not ready."
+msgstr "L'assistente AI non è pronto."
+
+msgid "The AI assistant stopped."
+msgstr "L'assistente AI si è fermato."
+
+msgid "Stopped: too many steps in one request."
+msgstr "Interrotto: troppi passaggi in una richiesta."
+
+msgid "Stopped: the token limit was reached."
+msgstr "Interrotto: raggiunto il limite di token."
+
+msgid "Approve"
+msgstr "Approva"
+
+msgid "Pane"
+msgstr "Pannello"
+
+msgid "this computer"
+msgstr "questo computer"
+
+msgid "Hidden characters"
+msgstr "Caratteri nascosti"
+
+msgid "Model's reason"
+msgstr "Motivazione del modello"
+
+msgid "Run"
+msgstr "Esegui"
+
+msgid "Deny"
+msgstr "Rifiuta"
+
+msgid "You"
+msgstr "Tu"
+
+msgid "Assistant"
+msgstr "Assistente"
+
+msgid "Notice"
+msgstr "Avviso"
+
+msgid "Thinking…"
+msgstr "Sto pensando…"
+
+msgid "Choose a model under Settings, AI assistant."
+msgstr "Scegli un modello in Impostazioni, Assistente AI."
+
+msgid "Set the API key under Settings, AI assistant."
+msgstr "Imposta la chiave API in Impostazioni, Assistente AI."
+
+msgid "Provider"
+msgstr "Provider"
+
+msgid "Base URL"
+msgstr "URL di base"
+
+msgid "Model"
+msgstr "Modello"
+
+msgid "API key"
+msgstr "Chiave API"
+
+msgid "Approval"
+msgstr "Approvazione"
+
+msgid "Ask every time"
+msgstr "Chiedi ogni volta"
+
+msgid "Allowlist"
+msgstr "Elenco consentiti"
+
+msgid "Automatic with blocklist"
+msgstr "Automatica con elenco bloccati"
+
+msgid "For OpenAI-compatible servers such as Ollama, LM Studio or OpenRouter"
+msgstr "Per server compatibili OpenAI come Ollama, LM Studio o OpenRouter"
+
+msgid "Stored in the vault when it is set up, else in the system keychain"
+msgstr "Salvata nel vault se configurato, altrimenti nel portachiavi di sistema"
+
+msgid "Commands and keys always need approval on hosts marked as production"
+msgstr "Comandi e tasti richiedono sempre approvazione sugli host di produzione"
+
+msgid "Turn the module on under Plugins. Nothing is sent until you ask, and commands run only after you approve them."
+msgstr "Attiva il modulo in Plugin. Nulla viene inviato finché non lo chiedi, e i comandi partono solo dopo la tua approvazione."
+
+msgid "Choose a model"
+msgstr "Scegli un modello"
+
+msgid "Set..."
+msgstr "Imposta..."
+
+msgid "Default"
+msgstr "Predefinito"
+
+msgid "Use \"%s\""
+msgstr "Usa \"%s\""
+
+msgid "Ollama on this computer"
+msgstr "Ollama su questo computer"
+
+msgid "LM Studio on this computer"
+msgstr "LM Studio su questo computer"
+
+msgid "Default (OpenAI)"
+msgstr "Predefinito (OpenAI)"

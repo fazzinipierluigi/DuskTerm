@@ -14,8 +14,8 @@ key() { xdotool key --clearmodifiers "$1"; sleep 0.5; }
 run() { xdotool type --delay 15 "$1"; xdotool key Return; sleep 0.4; }
 shells() { pgrep -P "$APP" -c bash; }
 # Window, Tabs location: Enter opens the dropdown, Down and Enter pick the next location.
-# Window page: Tabs location is the sixth row (Tabby's Tabs heading is skipped); Return picks the next button.
-next_tabs_location() { for _ in 1 2 3 4 5 6 7 8 9 10; do xdotool key Tab; sleep 0.05; done; for _ in 1 2 3 4 5; do key Down; done; key Return; }
+# Window page: Tabs location is the eighth row (Tabby's Tabs heading is skipped); Return picks the next button.
+next_tabs_location() { for _ in 1 2 3 4 5 6 7 8 9 10; do xdotool key Tab; sleep 0.05; done; for _ in 1 2 3 4 5 6 7; do key Down; done; key Return; }
 threads() { ls "/proc/$APP/task" | wc -l; }
 
 duskterm >/tmp/app.log 2>&1 &

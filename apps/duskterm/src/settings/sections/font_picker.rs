@@ -23,6 +23,20 @@ impl Settings {
     ) {
         let system = cx.text_system().all_font_names();
         match picker {
+            #[cfg(feature = "ai")]
+            Picker::AiBaseUrl | Picker::AiModel => {
+                let options = ai_options(picker, &self.config);
+                let title = if picker == Picker::AiModel {
+                    "Model"
+                } else {
+                    "Base URL"
+                };
+                self.show_picker(title, options, picker, window, cx);
+            }
+            #[cfg(feature = "ai")]
+            Picker::AiKey => cx.emit(SettingsEvent::SetAiKey),
+            #[cfg(not(feature = "ai"))]
+            Picker::AiBaseUrl | Picker::AiModel | Picker::AiKey => {}
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -73,8 +87,29 @@ impl Settings {
         let subscription = cx.subscribe_in(&selector, window, move |this, _, event, window, cx| {
             this.base_selector = None;
             window.focus(&this.focus);
-            if let SelectorEvent::Chosen { id, .. } = event {
+            if let SelectorEvent::Chosen { id, query } = event {
+                #[cfg(not(feature = "ai"))]
+                let _ = query;
                 match picker {
+                    #[cfg(feature = "ai")]
+                    Picker::AiBaseUrl | Picker::AiModel => {
+                        let value = if id == FREE {
+                            query.trim()
+                        } else {
+                            id.as_str()
+                        };
+                        let key = if picker == Picker::AiModel {
+                            "model"
+                        } else {
+                            "base_url"
+                        };
+                        crate::ai::set_text(&mut this.config, key, value);
+                        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
+                    }
+                    #[cfg(feature = "ai")]
+                    Picker::AiKey => {}
+                    #[cfg(not(feature = "ai"))]
+                    Picker::AiBaseUrl | Picker::AiModel | Picker::AiKey => {}
                     Picker::FallbackFont => {
                         this.config.terminal.fallback_font = (!id.is_empty()).then(|| id.clone());
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
@@ -146,4 +181,47 @@ impl Settings {
             None => {}
         }
     }
+}
+
+/// The selector row that takes the typed text as the value.
+#[cfg(feature = "ai")]
+const FREE: &str = "free";
+
+/// Suggestions for the AI base URL and model, plus a row for any typed value.
+#[cfg(feature = "ai")]
+fn ai_options(picker: Picker, config: &dt_config::Config) -> Vec<SelectorOption> {
+    use dt_mod_ai::providers::ProviderKind;
+    let provider = crate::ai::AiSettings::read(config).provider;
+    let suggestions: &[(&str, &str)] = match (picker, provider) {
+        (Picker::AiModel, ProviderKind::Anthropic) => &[
+            ("claude-opus-5-5", "Claude Opus 5.5"),
+            ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            ("claude-haiku-5-5", "Claude Haiku 5.5"),
+        ],
+        (Picker::AiBaseUrl, ProviderKind::OpenAi) => &[
+            ("", "Default (OpenAI)"),
+            ("http://localhost:11434/v1", "Ollama on this computer"),
+            ("http://localhost:1234/v1", "LM Studio on this computer"),
+            ("https://openrouter.ai/api/v1", "OpenRouter"),
+        ],
+        (Picker::AiBaseUrl, _) => &[("", "Default")],
+        _ => &[],
+    };
+    let mut options: Vec<SelectorOption> = suggestions
+        .iter()
+        .map(|(id, name)| SelectorOption {
+            id: (*id).to_owned(),
+            name: tr(name).to_owned(),
+            description: (!id.is_empty()).then(|| (*id).to_owned()),
+            ..SelectorOption::default()
+        })
+        .collect();
+    options.push(SelectorOption {
+        id: FREE.to_owned(),
+        name: String::new(),
+        free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
+        weight: 10,
+        ..SelectorOption::default()
+    });
+    options
 }

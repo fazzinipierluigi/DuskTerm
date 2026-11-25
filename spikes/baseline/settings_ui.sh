@@ -16,10 +16,10 @@ printf 'version = 1\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
 
 key ctrl+comma; sleep 0.3
-check sidebar_order_matches_tabby "$(grep -v '=' $T/dump.txt | tr '\n' ',')" "Application,Appearance,Profiles & connections,Terminal,|,Color scheme,Config sync,Hotkeys,Plugins,SSH,Vault,Window,Config file,"
+check sidebar_order_matches_tabby "$(grep -v '=' $T/dump.txt | tr '\n' ',')" "Application,Appearance,Profiles & connections,Terminal,|,Color scheme,Config sync,Hotkeys,Plugins,SSH,Vault,Window,Config file,AI assistant,"
 # Screenshots of every section, moving down the sidebar with Tab.
 if [ -d /out ]; then
-  for i in $(seq 0 11); do import -window root "/out/settings-$(printf %02d "$i").png"; key Tab; done
+  for i in $(seq 0 12); do import -window root "/out/settings-$(printf %02d "$i").png"; key Tab; done
 fi
 key Escape; key ctrl+comma
 # Window: "Hide tab index" is a toggle; Space flips it on the selected row.

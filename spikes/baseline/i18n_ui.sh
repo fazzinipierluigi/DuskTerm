@@ -17,7 +17,7 @@ xdotool windowfocus "$W"; sleep 0.5
 key ctrl+comma
 check italian_page_title "$(sed -n 's/^page_title=//p' $T/dump.txt)" "Applicazione"
 if [ -d /out ]; then
-  for i in $(seq 0 11); do import -window root "/out/it-$(printf %02d "$i").png"; key Tab; done
+  for i in $(seq 0 12); do import -window root "/out/it-$(printf %02d "$i").png"; key Tab; done
 fi
 # The Language row switches back to English at once.
 key Escape; key ctrl+comma; key Return; key Up; key Return; sleep 1

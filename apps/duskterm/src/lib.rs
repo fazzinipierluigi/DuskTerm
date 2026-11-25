@@ -4,6 +4,8 @@
     reason = "outer None means running, inner None means no exit code"
 )]
 
+#[cfg(feature = "ai")]
+mod ai;
 mod app;
 mod backend;
 pub mod bridge;

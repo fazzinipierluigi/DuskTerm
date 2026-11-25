@@ -28,6 +28,9 @@ pub enum SettingsEvent {
     Changed(Box<Config>),
     OpenConfig,
     ToggleModule(String),
+    /// The AI page's "API key" row: ask for the key and store it.
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
+    SetAiKey,
     /// Opens a tab with this profile, as the Run button of Tabby's profile list.
     RunProfile(String),
     /// Groups collapsed in the profiles page, kept in the local state.

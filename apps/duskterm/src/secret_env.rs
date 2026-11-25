@@ -118,6 +118,38 @@ impl Workspace {
         .detach();
     }
 
+    /// Stores a secret under `key`: in the vault when one exists (unlocking it if needed), else
+    /// in the system keychain.
+    #[cfg(feature = "ai")]
+    pub(crate) fn store_secret(
+        &mut self,
+        key: String,
+        value: Zeroizing<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(feature = "vault")]
+        if self.vault.exists() {
+            return self.with_vault(
+                Box::new(move |this, open, window, cx| {
+                    if open {
+                        this.vault_update(window, cx, |vault| vault.set(&key, &value));
+                    }
+                }),
+                window,
+                cx,
+            );
+        }
+        let _ = window;
+        let write = cx.write_credentials(&keychain_url(&key), "duskterm", value.as_bytes());
+        cx.spawn(async move |_, _| {
+            if let Err(error) = write.await {
+                tracing::warn!(%error, "could not save a secret in the keychain");
+            }
+        })
+        .detach();
+    }
+
     /// Reads the secret values of `env`, unlocking the vault if needed, then calls `done`.
     pub(crate) fn resolve_env(
         &mut self,

@@ -12,6 +12,7 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 serde.workspace = true
 serde_json = "1"
 dt-http = { path = "../../dt-http" }
+dt-module-api = { path = "../../dt-module-api" }
 thiserror.workspace = true
 tracing.workspace = true
 

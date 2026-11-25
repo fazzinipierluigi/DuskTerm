@@ -26,12 +26,14 @@ pub enum Section {
     Vault,
     Window,
     ConfigFile,
+    /// `DuskTerm`'s AI assistant settings; Tabby has no such page.
+    Ai,
 }
 
 /// Tabby's sidebar: Application, the prioritized pages, the other pages by title, Config file.
 /// Shell exists only on Windows, as in Tabby.
 #[cfg(not(windows))]
-pub const SECTIONS: [Section; 12] = [
+pub const SECTIONS: [Section; 13] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -44,10 +46,11 @@ pub const SECTIONS: [Section; 12] = [
     Section::Vault,
     Section::Window,
     Section::ConfigFile,
+    Section::Ai,
 ];
 
 #[cfg(windows)]
-pub const SECTIONS: [Section; 13] = [
+pub const SECTIONS: [Section; 14] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -61,6 +64,7 @@ pub const SECTIONS: [Section; 13] = [
     Section::Vault,
     Section::Window,
     Section::ConfigFile,
+    Section::Ai,
 ];
 
 impl Section {
@@ -80,6 +84,7 @@ impl Section {
             Self::Vault => "Vault",
             Self::Window => "Window",
             Self::ConfigFile => "Config file",
+            Self::Ai => "AI assistant",
         }
     }
 
@@ -108,6 +113,7 @@ impl Section {
             Self::Ssh => icons::WORLD,
             Self::Vault => icons::KEY,
             Self::ConfigFile => icons::CODE,
+            Self::Ai => icons::CPU,
         }
     }
 
@@ -122,6 +128,9 @@ impl Section {
     pub const fn note(self) -> Option<&'static str> {
         match self {
             Self::Hotkeys => Some("Press Enter, then the new keys. Escape cancels."),
+            Self::Ai => Some(
+                "Turn the module on under Plugins. Nothing is sent until you ask, and commands run only after you approve them.",
+            ),
             _ => None,
         }
     }
@@ -166,6 +175,12 @@ pub enum Kind {
 pub enum Picker {
     Font,
     FallbackFont,
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
+    AiBaseUrl,
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
+    AiModel,
+    #[cfg_attr(not(feature = "ai"), allow(dead_code))]
+    AiKey,
 }
 
 /// One `form-line` of a page.
@@ -562,6 +577,77 @@ const CONFIG_SYNC: &[Field] = &[
     unsupported("Sync Vault", None),
 ];
 
+/// `DuskTerm`'s AI assistant page.
+#[cfg(feature = "ai")]
+const AI: &[Field] = &[
+    Field {
+        title: "Provider",
+        description: None,
+        kind: Kind::Choice {
+            options: &["Anthropic", "OpenAI or compatible", "Google Gemini"],
+            get: crate::ai::provider_index,
+            set: |c, index| {
+                let (_, id, _) = crate::ai::PROVIDERS[index.min(2)];
+                if crate::ai::provider_index(c) != index.min(2) {
+                    crate::ai::set_text(c, "model", "");
+                    crate::ai::set_text(c, "base_url", "");
+                }
+                crate::ai::set_text(c, "provider", id);
+            },
+        },
+    },
+    Field {
+        title: "Base URL",
+        description: Some("For OpenAI-compatible servers such as Ollama, LM Studio or OpenRouter"),
+        kind: Kind::Picker {
+            picker: Picker::AiBaseUrl,
+            get: |c| {
+                let base = crate::ai::AiSettings::read(c).base_url;
+                if base.is_empty() {
+                    "Default".to_owned()
+                } else {
+                    base
+                }
+            },
+        },
+    },
+    Field {
+        title: "Model",
+        description: None,
+        kind: Kind::Picker {
+            picker: Picker::AiModel,
+            get: |c| {
+                let model = crate::ai::AiSettings::read(c).model;
+                if model.is_empty() {
+                    "Choose a model".to_owned()
+                } else {
+                    model
+                }
+            },
+        },
+    },
+    Field {
+        title: "API key",
+        description: Some("Stored in the vault when it is set up, else in the system keychain"),
+        kind: Kind::Picker {
+            picker: Picker::AiKey,
+            get: |_| "Set...".to_owned(),
+        },
+    },
+    Field {
+        title: "Approval",
+        description: Some("Commands and keys always need approval on hosts marked as production"),
+        kind: Kind::Choice {
+            options: &["Ask every time", "Allowlist", "Automatic with blocklist"],
+            get: crate::ai::mode_index,
+            set: |c, index| {
+                let (_, id, _) = crate::ai::MODES[index.min(2)];
+                crate::ai::set_text(c, "approval", id);
+            },
+        },
+    },
+];
+
 const SHELL: &[Field] = &[unsupported(
     "Use bundled ConPTY",
     Some("Windows only. DuskTerm uses the system ConPTY"),
@@ -779,6 +865,8 @@ pub const fn fields(section: Section) -> &'static [Field] {
         Section::ColorScheme => COLOR_SCHEME,
         Section::Ssh => SSH,
         Section::ConfigSync => CONFIG_SYNC,
+        #[cfg(feature = "ai")]
+        Section::Ai => AI,
         Section::Shell => SHELL,
         _ => &[],
     }
@@ -844,7 +932,9 @@ mod tests {
     fn sidebar_order_is_tabbys() {
         let titles: Vec<&str> = SECTIONS.iter().map(|s| s.title()).collect();
         assert_eq!(titles[0], "Application");
-        assert_eq!(titles.last(), Some(&"Config file"));
+        // Tabby ends with Config file; DuskTerm's own AI page follows it.
+        assert_eq!(titles[titles.len() - 2], "Config file");
+        assert_eq!(titles.last(), Some(&"AI assistant"));
         let prioritized: Vec<&str> = SECTIONS
             .iter()
             .filter(|s| s.prioritized())
