@@ -51,7 +51,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Pageant | built-in | `tabby-ssh/src/components/sshSettingsTab.component.pug:39` | 4 | todo |
 | Keyboard-interactive auth | built-in | `tabby-ssh/src/components/keyboardInteractiveAuthPanel.component.ts:16` | 4 | done |
 | Known hosts | built-in | `tabby-ssh/src/components/hostKeyPromptModal.component.pug:13` | 4 | done |
-| Login scripts | built-in | `tabby-terminal/src/middleware/loginScriptProcessing.ts:5` | 4 | in-progress (SSH; not yet Telnet and serial) |
+| Login scripts | built-in | `tabby-terminal/src/middleware/loginScriptProcessing.ts:5` | 4 | done (SSH, Telnet and serial) |
 | `sftp` | built-in | `tabby-ssh/src/session/sftp.ts:45` | 4 | done (panel on the SSH connection, transfers, sudo, edit) |
 | `zmodem` | built-in | `tabby-terminal/src/features/zmodem.ts:329` | 4 | done (send and receive, tested with lrzsz) |
 | `telnet` | built-in | `tabby-telnet/src/session.ts:61` | 4 | done |

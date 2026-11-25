@@ -76,9 +76,9 @@
 **Files:** `client.rs` passes prompts it cannot answer with the saved password to a callback; `apps/duskterm/src/ssh.rs` shows Tabby's prompt panel (one field per prompt, echo per prompt).
 
 - [x] **Step 1:** Test `otp_prompt_is_answered_by_the_callback` with a test server asking "Verification code:".
-- [ ] **Step 2:** Implement and add a flow step; verify.sh, commit.
+- [x] **Step 2:** Implement and add a flow step; verify.sh, commit.
 
-### Task 6: Login scripts on Telnet and serial
+### Task 6: Login scripts on Telnet and serial (already done before this plan; checked 2026-11-25)
 
 **Files:** `dt-config` `TelnetProfile.login_scripts`, `SerialProfile.login_scripts`; `apps/duskterm/src/telnet.rs`, `serial.rs` wrap their sinks with `login_tee::wrap`; editor Login scripts page for both kinds; import.
 
