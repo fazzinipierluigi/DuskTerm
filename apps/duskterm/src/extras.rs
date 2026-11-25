@@ -175,4 +175,42 @@ impl Workspace {
         };
         self.open_tab(options, window, cx);
     }
+
+    /// Title rules from `[module_settings.title-control]` while the module is on.
+    #[cfg_attr(not(feature = "title-control"), allow(clippy::unused_self))]
+    pub(crate) fn title_rules(&self) -> crate::tab_bar::TitleRules {
+        #[cfg(feature = "title-control")]
+        {
+            if !self.module_enabled("title-control") {
+                return None;
+            }
+            let table = self.config.module_settings.get("title-control");
+            let list = |key: &str| -> Vec<String> {
+                table
+                    .and_then(|table| table.get(key))
+                    .and_then(toml::Value::as_array)
+                    .map_or_else(Vec::new, |items| {
+                        items
+                            .iter()
+                            .filter_map(toml::Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+            };
+            let max_length = table
+                .and_then(|table| table.get("max_length"))
+                .and_then(toml::Value::as_integer)
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(0);
+            Some(dt_mod_title_control::Rules {
+                remove_prefix: list("remove_prefix"),
+                remove_suffix: list("remove_suffix"),
+                max_length,
+            })
+        }
+        #[cfg(not(feature = "title-control"))]
+        {
+            None
+        }
+    }
 }

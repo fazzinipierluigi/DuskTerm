@@ -44,17 +44,34 @@ fn parse_color(text: &str) -> Option<u32> {
         .flatten()
 }
 
-fn tab_title(tab: &Tab, cx: &App) -> SharedString {
+/// The title rules of the title-control module, when it is on.
+#[cfg(feature = "title-control")]
+pub(crate) type TitleRules = Option<dt_mod_title_control::Rules>;
+#[cfg(not(feature = "title-control"))]
+pub(crate) type TitleRules = Option<()>;
+
+#[cfg_attr(
+    not(feature = "title-control"),
+    allow(clippy::trivially_copy_pass_by_ref)
+)]
+fn tab_title(tab: &Tab, rules: &TitleRules, cx: &App) -> SharedString {
     if let Some(title) = &tab.custom_title {
         return title.clone().into();
     }
-    tab.tree
+    let title = tab
+        .tree
         .focused()
         .and_then(|id| tab.tree.get(id))
         .map_or_else(
-            || "DuskTerm".into(),
-            |slot| slot.pane.read(cx).title().to_owned().into(),
-        )
+            || "DuskTerm".to_owned(),
+            |slot| slot.pane.read(cx).title().to_owned(),
+        );
+    #[cfg(feature = "title-control")]
+    if let Some(rules) = rules {
+        return dt_mod_title_control::apply(&title, rules).into();
+    }
+    let _ = rules;
+    title.into()
 }
 
 /// Toolbar button with a centered icon, as Tabby's `.btn-tab-bar`.
@@ -112,9 +129,10 @@ impl Workspace {
             tabs.flex_row().h_full().flex_shrink().overflow_x_scroll()
         };
         let settings_selected = self.settings_selected && self.settings_open();
+        let rules = self.title_rules();
         for (position, (id, tab)) in self.tabs.iter().enumerate() {
             let selected = active == Some(id) && !settings_selected;
-            let title = tab_title(tab, cx);
+            let title = tab_title(tab, &rules, cx);
             let dragged = DraggedTab {
                 id,
                 title: title.clone(),

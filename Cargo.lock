@@ -1923,6 +1923,9 @@ dependencies = [
 [[package]]
 name = "dt-mod-title-control"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+]
 
 [[package]]
 name = "dt-mod-updater"
@@ -2054,6 +2057,7 @@ dependencies = [
  "dt-mod-sync-gist",
  "dt-mod-tabby-import",
  "dt-mod-telnet",
+ "dt-mod-title-control",
  "dt-mod-zmodem",
  "dt-module-api",
  "dt-pty",

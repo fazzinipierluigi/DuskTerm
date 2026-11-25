@@ -27,6 +27,8 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     modules.push(&dt_mod_save_output::MODULE);
     #[cfg(feature = "docker")]
     modules.push(&dt_mod_docker::MODULE);
+    #[cfg(feature = "title-control")]
+    modules.push(&dt_mod_title_control::MODULE);
     modules
 }
 
