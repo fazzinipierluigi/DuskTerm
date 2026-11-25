@@ -57,6 +57,36 @@ impl russh::server::Handler for Server {
         }
     }
 
+    /// User `otp`: keyboard-interactive with the password, then a one-time code shown as typed.
+    async fn auth_keyboard_interactive<'a>(
+        &'a mut self,
+        user: &str,
+        _: &str,
+        response: Option<russh::server::Response<'a>>,
+    ) -> Result<Auth, Self::Error> {
+        if user != "otp" {
+            return Ok(Auth::reject());
+        }
+        let first = response.and_then(|mut answers| answers.next());
+        Ok(match first.as_deref() {
+            None => Auth::Partial {
+                name: "".into(),
+                instructions: "".into(),
+                prompts: vec![("Password: ".into(), false)].into(),
+            },
+            Some(b"pw") => Auth::Partial {
+                name: "".into(),
+                instructions: "".into(),
+                prompts: vec![("Verification code: ".into(), true)].into(),
+            },
+            Some(b"123456") => {
+                self.log("auth-otp");
+                Auth::Accept
+            }
+            _ => Auth::reject(),
+        })
+    }
+
     async fn auth_publickey_offered(
         &mut self,
         user: &str,

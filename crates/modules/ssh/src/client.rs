@@ -62,7 +62,34 @@ pub enum SshAuth {
     Agent {
         socket: std::path::PathBuf,
     },
+    /// Tabby's "Interactive" method: every server prompt goes to the [`Prompter`].
+    Interactive,
 }
+
+/// A keyboard-interactive round the client cannot answer alone, such as a one-time code.
+#[derive(Clone, Debug)]
+pub struct PromptRequest {
+    pub name: String,
+    pub instructions: String,
+    /// Each prompt with whether its answer may be shown while typed.
+    pub prompts: Vec<(String, bool)>,
+}
+
+/// Where the user's answers to a [`PromptRequest`] go.
+pub type PromptReply = oneshot::Sender<Option<Vec<Zeroizing<String>>>>;
+
+/// A reply channel for a [`Prompter`]: the sender goes to the UI, the receiver back to the client.
+#[must_use]
+pub fn prompt_reply() -> (
+    PromptReply,
+    oneshot::Receiver<Option<Vec<Zeroizing<String>>>>,
+) {
+    oneshot::channel()
+}
+
+/// Asks the user. The answers come back on the receiver, one per prompt; `None` cancels.
+pub type Prompter =
+    Arc<dyn Fn(PromptRequest) -> oneshot::Receiver<Option<Vec<Zeroizing<String>>>> + Send + Sync>;
 
 /// The running SSH agent's socket, from `SSH_AUTH_SOCK`.
 #[must_use]
@@ -191,6 +218,8 @@ pub struct SshConfig {
     /// Tabby's X11 forwarding: the local display the server's X clients reach. `None` refuses
     /// the server's X11 channels.
     pub x11: Option<crate::x11::X11Display>,
+    /// Answers keyboard-interactive prompts the saved password cannot, as Tabby's prompt panel.
+    pub prompter: Option<Prompter>,
 }
 
 /// A host the connection goes through, with the keys trusted for it.
@@ -394,6 +423,7 @@ async fn authenticate(
     handle: &mut Handle<Client>,
     user: &str,
     auth: &SshAuth,
+    prompter: Option<&Prompter>,
 ) -> Result<(), SshError> {
     let connect = |error: russh::Error| SshError::Connect(error.to_string());
     let result = match auth {
@@ -421,13 +451,24 @@ async fn authenticate(
             }
             return Err(SshError::AuthFailed);
         }
+        SshAuth::Interactive => {
+            if keyboard_interactive(handle, user, None, prompter).await? {
+                return Ok(());
+            }
+            return Err(SshError::AuthFailed);
+        }
     };
     if result.success() {
         return Ok(());
     }
-    // Many servers (PAM) ask for the password through keyboard-interactive instead.
-    if let SshAuth::Password(password) = auth
-        && keyboard_interactive(handle, user, password).await?
+    // Many servers (PAM) ask for the password through keyboard-interactive instead, and some
+    // ask for a second factor such as a one-time code.
+    let password = match auth {
+        SshAuth::Password(password) => Some(password.as_str()),
+        _ => None,
+    };
+    if (password.is_some() || prompter.is_some())
+        && keyboard_interactive(handle, user, password, prompter).await?
     {
         return Ok(());
     }
@@ -439,7 +480,8 @@ async fn authenticate(
 async fn keyboard_interactive(
     handle: &mut Handle<Client>,
     user: &str,
-    password: &str,
+    password: Option<&str>,
+    prompter: Option<&Prompter>,
 ) -> Result<bool, SshError> {
     use russh::client::KeyboardInteractiveAuthResponse as Reply;
     let connect = |error: russh::Error| SshError::Connect(error.to_string());
@@ -447,19 +489,44 @@ async fn keyboard_interactive(
         .authenticate_keyboard_interactive_start(user, None::<String>)
         .await
         .map_err(connect)?;
-    // A server may ask a few rounds; more than this is not a password exchange.
-    for _ in 0..4 {
+    // The saved password answers one hidden password prompt; the rest go to the prompter.
+    let mut password = password;
+    for _ in 0..8 {
         match reply {
             Reply::Success => return Ok(true),
             Reply::Failure { .. } => return Ok(false),
-            Reply::InfoRequest { prompts, .. } => {
-                let mut answers = Vec::with_capacity(prompts.len());
-                for prompt in &prompts {
-                    if prompt.echo || !prompt.prompt.to_lowercase().contains("password") {
-                        return Ok(false);
+            Reply::InfoRequest {
+                name,
+                instructions,
+                prompts,
+            } => {
+                let hidden_password = |prompt: &russh::client::Prompt| {
+                    !prompt.echo && prompt.prompt.to_lowercase().contains("password")
+                };
+                let answers: Vec<String> = if prompts.is_empty() {
+                    Vec::new()
+                } else if let Some(saved) = password.filter(|_| prompts.iter().all(hidden_password))
+                {
+                    password = None;
+                    prompts.iter().map(|_| saved.to_owned()).collect()
+                } else if let Some(prompter) = prompter {
+                    let request = PromptRequest {
+                        name,
+                        instructions,
+                        prompts: prompts
+                            .iter()
+                            .map(|prompt| (prompt.prompt.clone(), prompt.echo))
+                            .collect(),
+                    };
+                    match prompter(request).await {
+                        Ok(Some(answers)) if answers.len() == prompts.len() => {
+                            answers.iter().map(|answer| answer.to_string()).collect()
+                        }
+                        _ => return Err(SshError::Cancelled),
                     }
-                    answers.push(password.to_owned());
-                }
+                } else {
+                    return Ok(false);
+                };
                 reply = handle
                     .authenticate_keyboard_interactive_respond(answers)
                     .await
@@ -536,7 +603,13 @@ fn authenticated<'a>(
         if cancelled() {
             return Err(SshError::Cancelled);
         }
-        authenticate(&mut handle, &config.target.user, &config.auth).await?;
+        authenticate(
+            &mut handle,
+            &config.target.user,
+            &config.auth,
+            config.prompter.as_ref(),
+        )
+        .await?;
         Ok(handle)
     })
 }
@@ -801,6 +874,7 @@ pub fn probe_host_key_via(
             forwards: Vec::new(),
             agent_forward: None,
             x11: None,
+            prompter: None,
             jump: jump.map(|jump| {
                 Box::new(JumpHost {
                     config: jump.config.clone(),

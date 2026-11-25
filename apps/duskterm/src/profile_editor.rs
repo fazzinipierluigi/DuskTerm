@@ -90,7 +90,7 @@ const AUTH: [(Option<SshAuth>, &str, &str, bool); 5] = [
         Some(SshAuth::KeyboardInteractive),
         "Interactive",
         icons::KEYBOARD,
-        false,
+        true,
     ),
 ];
 

@@ -46,6 +46,23 @@ xdotool type --delay 15 'pw'; key Return
 wait_for /tmp/ssh-x11.log '^x11-reply' 1
 check x11_requested "$(grep -c '^x11-req' /tmp/ssh-x11.log)" 1
 check x11_client_reaches_the_display "$(grep -c '^x11-reply 1' /tmp/ssh-x11.log)" 1
+kill "$APP" "$SRV" 2>/dev/null; sleep 0.5
+
+# --- Keyboard-interactive, as Tabby's prompt: the password, then the server's own code prompt ---
+export DUSKTERM_CONFIG_DIR=/tmp/dt-otp; mkdir -p "$DUSKTERM_CONFIG_DIR"
+printf 'version = 1\n[ssh]\nverify_host_keys = false\n[[profiles]]\nid = "o"\nname = "otp box"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2233\nuser = "otp"\n[[profiles]]\nid = "i"\nname = "interactive box"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2233\nuser = "otp"\nauth = "keyboard_interactive"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+test_server 2233 /tmp/ssh-otp.log & SRV=$!; sleep 0.5
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+key ctrl+shift+e; xdotool type --delay 15 'otp box'; sleep 0.3; key Return; settle
+xdotool type --delay 15 'pw'; key Return; settle                   # DuskTerm's password prompt
+xdotool type --delay 15 '123456'; key Return                       # the server's code prompt
+wait_for /tmp/ssh-otp.log '^auth-otp' 1
+check otp_code_prompt_logs_in "$(grep -c '^auth-otp' /tmp/ssh-otp.log)" 1
+key ctrl+shift+e; xdotool type --delay 15 'interactive box'; sleep 0.3; key Return; settle
+xdotool type --delay 15 'pw'; key Return; settle                   # the server's password prompt
+xdotool type --delay 15 '123456'; key Return
+wait_for /tmp/ssh-otp.log '^auth-otp' 2
+check interactive_method_asks_server_prompts "$(grep -c '^auth-otp' /tmp/ssh-otp.log)" 2
 kill "$APP" "$SRV" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

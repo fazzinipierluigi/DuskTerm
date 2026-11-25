@@ -82,6 +82,7 @@ impl Workspace {
                     forwards: Vec::new(),
                     agent_forward: None,
                     x11: None,
+                    prompter: None,
                     jump: chain.map(Box::new),
                 },
                 known: known.clone(),

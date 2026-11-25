@@ -595,3 +595,6 @@ msgstr "Crea un nuovo gruppo: %s"
 
 msgid "Password of the jump host"
 msgstr "Password del jump host"
+
+msgid "Answer the server"
+msgstr "Rispondi al server"

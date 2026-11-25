@@ -74,6 +74,12 @@ pub enum PaletteKind {
     /// The password of a jump host the connection goes through.
     #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
     JumpPassword,
+    /// A keyboard-interactive prompt from the server, such as a one-time code: hidden, or
+    /// shown while typed when the server allows it.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    SshPrompt,
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    SshPromptShown,
 }
 
 impl PaletteKind {
@@ -83,6 +89,7 @@ impl PaletteKind {
             self,
             Self::Password
                 | Self::JumpPassword
+                | Self::SshPrompt
                 | Self::VaultUnlock
                 | Self::VaultNew
                 | Self::SudoPassword
@@ -97,7 +104,11 @@ impl PaletteKind {
         self.is_secret()
             || matches!(
                 self,
-                Self::Rename | Self::SftpNewDirectory | Self::SshUser | Self::WorkspaceName
+                Self::Rename
+                    | Self::SftpNewDirectory
+                    | Self::SshUser
+                    | Self::WorkspaceName
+                    | Self::SshPromptShown
             )
     }
 }
@@ -133,6 +144,8 @@ pub struct Palette {
     /// Vault unlock: index of the remember time.
     #[cfg_attr(not(feature = "vault"), allow(dead_code))]
     pub(crate) remember_index: usize,
+    /// The server's own prompt text, shown in place of the placeholder.
+    pub(crate) prompt: Option<String>,
 }
 
 impl EventEmitter<PaletteEvent> for Palette {}
@@ -157,6 +170,7 @@ impl Palette {
             theme,
             remember: false,
             remember_index: 1,
+            prompt: None,
         };
         palette.refilter();
         palette
@@ -232,6 +246,7 @@ impl Palette {
             PaletteKind::SshTrust => "Check the server key",
             PaletteKind::Password => "Password",
             PaletteKind::JumpPassword => "Password of the jump host",
+            PaletteKind::SshPrompt | PaletteKind::SshPromptShown => "Answer the server",
             PaletteKind::Rename => "Tab name, empty to reset",
             PaletteKind::VaultUnlock => "Vault is locked. Master passphrase",
             PaletteKind::VaultNew => {
@@ -301,7 +316,9 @@ impl Render for Palette {
             list = list.child(entry);
         }
         let shown = if self.query.is_empty() {
-            tr(self.placeholder()).to_owned()
+            self.prompt
+                .clone()
+                .unwrap_or_else(|| tr(self.placeholder()).to_owned())
         } else if self.kind.is_secret() {
             "•".repeat(self.query.chars().count())
         } else {

@@ -149,6 +149,8 @@ pub struct Workspace {
     pub(crate) ssh_probes: crate::ssh::ProbeTracker,
     #[cfg(feature = "ssh")]
     pub(crate) ssh_queue: crate::ssh::SshQueue,
+    #[cfg(feature = "ssh")]
+    pub(crate) ssh_prompt: crate::ssh_prompt::PromptState,
     #[cfg(feature = "vault")]
     pub(crate) vault: crate::vault::VaultSession,
     #[cfg(feature = "sftp")]
@@ -377,6 +379,8 @@ impl Workspace {
             ssh_probes: crate::ssh::ProbeTracker::default(),
             #[cfg(feature = "ssh")]
             ssh_queue: crate::ssh::SshQueue::default(),
+            #[cfg(feature = "ssh")]
+            ssh_prompt: crate::ssh_prompt::PromptState::default(),
             #[cfg(feature = "vault")]
             vault: crate::vault::VaultSession::default(),
             #[cfg(feature = "sftp")]
@@ -1684,6 +1688,14 @@ impl Workspace {
             (PaletteEvent::Text(text), PaletteKind::Password) => {
                 let remember = palette.read(cx).remember;
                 self.on_ssh_password(text, remember, window, cx);
+            }
+            #[cfg(feature = "ssh")]
+            (PaletteEvent::Text(text), PaletteKind::SshPrompt | PaletteKind::SshPromptShown) => {
+                self.on_ssh_prompt_answer(text, window, cx);
+            }
+            #[cfg(feature = "ssh")]
+            (PaletteEvent::Dismissed, PaletteKind::SshPrompt | PaletteKind::SshPromptShown) => {
+                self.on_ssh_prompt_dismissed(window, cx);
             }
             #[cfg(feature = "ssh")]
             (PaletteEvent::Text(text), PaletteKind::JumpPassword) => {

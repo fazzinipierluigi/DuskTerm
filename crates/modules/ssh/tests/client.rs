@@ -10,8 +10,8 @@
 )]
 
 use dt_mod_ssh::{
-    HostKeyStatus, JumpHost, KnownHosts, LocalForward, SshAuth, SshConfig, SshError, SshSession,
-    SshTarget, X11Display, X11Target, probe_host_key_via,
+    HostKeyStatus, JumpHost, KnownHosts, LocalForward, PromptRequest, Prompter, SshAuth, SshConfig,
+    SshError, SshSession, SshTarget, X11Display, X11Target, probe_host_key_via,
 };
 use dt_pty::PtySink;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
@@ -41,6 +41,7 @@ struct Shared {
     x11_cookie: Mutex<Option<String>>,
     /// What came back through the X11 channel, or "refused".
     x11_reply: Mutex<Option<String>>,
+    otp_round: AtomicUsize,
 }
 
 #[derive(Clone)]
@@ -56,6 +57,25 @@ impl russh::server::Handler for Server {
         _: &str,
         response: Option<russh::server::Response<'a>>,
     ) -> Result<Auth, Self::Error> {
+        if user == "otp" {
+            // Two rounds: the password, then a one-time code shown as typed.
+            let round = self.0.otp_round.fetch_add(1, Ordering::SeqCst);
+            let first = response.and_then(|mut answers| answers.next());
+            return Ok(match (round, first.as_deref()) {
+                (0, None) => Auth::Partial {
+                    name: "".into(),
+                    instructions: "".into(),
+                    prompts: vec![("Password: ".into(), false)].into(),
+                },
+                (1, Some(b"pw")) => Auth::Partial {
+                    name: "".into(),
+                    instructions: "Two-factor login".into(),
+                    prompts: vec![("Verification code: ".into(), true)].into(),
+                },
+                (2, Some(b"123456")) => Auth::Accept,
+                _ => Auth::reject(),
+            });
+        }
         if user != "pam" {
             return Ok(Auth::reject());
         }
@@ -409,6 +429,7 @@ fn config(port: u16, auth: SshAuth) -> SshConfig {
         agent_forward: None,
         x11: None,
         jump: None,
+        prompter: None,
     }
 }
 
@@ -681,6 +702,89 @@ fn x11_channel_refused_when_off() {
     .unwrap();
     assert!(sink.wait("ready"));
     assert_eq!(x11_reply(&server).as_deref(), Some("refused"));
+}
+
+/// Answers "123456" to the code prompt and records what it was asked.
+fn otp_prompter(asked: Arc<Mutex<Vec<(String, bool)>>>) -> Prompter {
+    Arc::new(move |request: PromptRequest| {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        asked
+            .lock()
+            .unwrap()
+            .extend(request.prompts.iter().cloned());
+        let answers = request
+            .prompts
+            .iter()
+            .map(|(prompt, _)| {
+                Zeroizing::new(
+                    if prompt.contains("code") {
+                        "123456"
+                    } else {
+                        "pw"
+                    }
+                    .to_owned(),
+                )
+            })
+            .collect();
+        let _ = reply.send(Some(answers));
+        answer
+    })
+}
+
+fn otp_config(port: u16, auth: SshAuth, prompter: Option<Prompter>) -> SshConfig {
+    let mut config = config(port, auth);
+    "otp".clone_into(&mut config.target.user);
+    config.prompter = prompter;
+    config
+}
+
+#[test]
+fn otp_prompt_is_answered_by_the_callback() {
+    let server = server();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let config = otp_config(
+        server.port,
+        password("pw"),
+        Some(otp_prompter(asked.clone())),
+    );
+    let sink = Arc::new(Recorder::default());
+    let _session = SshSession::connect(config, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    // The saved password answered the first round; only the code was asked.
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [("Verification code: ".to_owned(), true)]
+    );
+}
+
+#[test]
+fn interactive_method_asks_every_prompt() {
+    let server = server();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let config = otp_config(
+        server.port,
+        SshAuth::Interactive,
+        Some(otp_prompter(asked.clone())),
+    );
+    let sink = Arc::new(Recorder::default());
+    let _session = SshSession::connect(config, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn unanswered_prompt_fails_the_login() {
+    let server = server();
+    let result = SshSession::connect(
+        otp_config(server.port, password("pw"), None),
+        &trusted(&server),
+        Arc::new(Recorder::default()),
+    );
+    assert!(
+        matches!(result, Err(SshError::AuthFailed)),
+        "{:?}",
+        result.err()
+    );
 }
 
 #[test]

@@ -75,7 +75,7 @@
 
 **Files:** `client.rs` passes prompts it cannot answer with the saved password to a callback; `apps/duskterm/src/ssh.rs` shows Tabby's prompt panel (one field per prompt, echo per prompt).
 
-- [ ] **Step 1:** Test `otp_prompt_is_answered_by_the_callback` with a test server asking "Verification code:".
+- [x] **Step 1:** Test `otp_prompt_is_answered_by_the_callback` with a test server asking "Verification code:".
 - [ ] **Step 2:** Implement and add a flow step; verify.sh, commit.
 
 ### Task 6: Login scripts on Telnet and serial

@@ -49,7 +49,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | SSH agent authentication | built-in | `tabby-ssh` auth "agent" | 4 | done |
 | SSH agent forwarding | built-in | `tabby-electron/src/sshImporters.ts:30` | 4 | done |
 | Pageant | built-in | `tabby-ssh/src/components/sshSettingsTab.component.pug:39` | 4 | todo |
-| Keyboard-interactive auth | built-in | `tabby-ssh/src/components/keyboardInteractiveAuthPanel.component.ts:16` | 4 | in-progress (password prompts answered; no panel for other prompts such as OTP) |
+| Keyboard-interactive auth | built-in | `tabby-ssh/src/components/keyboardInteractiveAuthPanel.component.ts:16` | 4 | done |
 | Known hosts | built-in | `tabby-ssh/src/components/hostKeyPromptModal.component.pug:13` | 4 | done |
 | Login scripts | built-in | `tabby-terminal/src/middleware/loginScriptProcessing.ts:5` | 4 | in-progress (SSH; not yet Telnet and serial) |
 | `sftp` | built-in | `tabby-ssh/src/session/sftp.ts:45` | 4 | done (panel on the SSH connection, transfers, sudo, edit) |

@@ -60,6 +60,8 @@ enum LoginMethod {
     KeyFile(String),
     Agent(std::path::PathBuf),
     Password,
+    /// Tabby's "Interactive": every server prompt is asked.
+    Interactive,
 }
 
 /// The running SSH session of a pane, for channels such as SFTP. Weak, so it never keeps a
@@ -157,6 +159,7 @@ fn connector(
     agent_forward: bool,
     x11: bool,
     jump: Option<JumpHost>,
+    prompter: dt_mod_ssh::Prompter,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
@@ -179,6 +182,7 @@ fn connector(
                     socket: socket.clone(),
                 },
                 LoginMethod::Password => SshAuth::Password(password.clone().unwrap_or_default()),
+                LoginMethod::Interactive => SshAuth::Interactive,
             };
             // The store is read again here, so a key changed since the first check is still refused.
             let known = if verify_host_keys {
@@ -199,6 +203,7 @@ fn connector(
                     None
                 },
                 jump: jump.clone().map(Box::new),
+                prompter: Some(prompter.clone()),
                 // A fresh fake cookie each connection; no display means no X11, as OpenSSH.
                 x11: if x11 {
                     dt_mod_ssh::X11Display::local()
@@ -463,7 +468,10 @@ impl Workspace {
             .as_ref()
             .and_then(|p| p.ssh.as_ref())
             .is_some_and(|s| match s.auth {
-                Some(dt_config::SshAuth::PublicKey) => true,
+                // Interactive asks the server's own prompts once connected.
+                Some(dt_config::SshAuth::PublicKey | dt_config::SshAuth::KeyboardInteractive) => {
+                    true
+                }
                 Some(dt_config::SshAuth::Password) => false,
                 _ => !s.private_keys.is_empty(),
             });
@@ -699,6 +707,11 @@ impl Workspace {
             (PasswordSource::Agent { .. }, _) => {
                 LoginMethod::Agent(dt_mod_ssh::agent_socket().unwrap_or_default())
             }
+            _ if profile.ssh.as_ref().and_then(|ssh| ssh.auth)
+                == Some(dt_config::SshAuth::KeyboardInteractive) =>
+            {
+                LoginMethod::Interactive
+            }
             (_, Some(file)) => LoginMethod::KeyFile(file),
             (_, None) => LoginMethod::Password,
         };
@@ -715,24 +728,7 @@ impl Workspace {
         };
         #[cfg(not(feature = "auto-sudo"))]
         let wrap: Option<SinkWrap> = None;
-        // Tabby's forwarded ports (Local, Remote, Dynamic) open with the session.
-        let forwards = profile.ssh.as_ref().map_or_else(Vec::new, |ssh| {
-            ssh.forwarded_ports
-                .iter()
-                .map(|port| dt_mod_ssh::LocalForward {
-                    bind_host: if port.host.is_empty() {
-                        "127.0.0.1".to_owned()
-                    } else {
-                        port.host.clone()
-                    },
-                    bind_port: port.port,
-                    target_host: port.target_address.clone(),
-                    target_port: port.target_port,
-                    dynamic: port.kind == dt_config::ForwardKind::Dynamic,
-                    remote: port.kind == dt_config::ForwardKind::Remote,
-                })
-                .collect()
-        });
+        let forwards = forwards_of(&profile);
         let connector = connector(
             target.clone(),
             forwards,
@@ -746,6 +742,7 @@ impl Workspace {
             profile.ssh.as_ref().is_some_and(|ssh| ssh.agent_forward),
             profile.ssh.as_ref().is_some_and(|ssh| ssh.x11),
             self.jump_host(),
+            self.ssh_prompter(window, cx),
         );
         // The jump hosts' credentials now live only in this pane's connector.
         self.ssh_queue.jump = None;
@@ -866,6 +863,27 @@ impl Workspace {
             self.queue_ssh(profile, Some(target), window, cx);
         }
     }
+}
+
+/// Tabby's forwarded ports (Local, Remote, Dynamic), opened with the session.
+fn forwards_of(profile: &Profile) -> Vec<dt_mod_ssh::LocalForward> {
+    profile.ssh.as_ref().map_or_else(Vec::new, |ssh| {
+        ssh.forwarded_ports
+            .iter()
+            .map(|port| dt_mod_ssh::LocalForward {
+                bind_host: if port.host.is_empty() {
+                    "127.0.0.1".to_owned()
+                } else {
+                    port.host.clone()
+                },
+                bind_port: port.port,
+                target_host: port.target_address.clone(),
+                target_port: port.target_port,
+                dynamic: port.kind == dt_config::ForwardKind::Dynamic,
+                remote: port.kind == dt_config::ForwardKind::Remote,
+            })
+            .collect()
+    })
 }
 
 pub(crate) fn pending_target(profile: &Profile) -> Option<SshTarget> {
