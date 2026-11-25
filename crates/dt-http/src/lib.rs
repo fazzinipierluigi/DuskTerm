@@ -131,6 +131,42 @@ impl Client {
         })
     }
 
+    /// Sends a JSON body with `method` (`POST`, `PATCH` or `PUT`) and returns the answer's text,
+    /// up to `limit` bytes.
+    ///
+    /// # Errors
+    /// Network failures, a non-success status, or an unsupported method.
+    pub fn send_json(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+        limit: u64,
+    ) -> Result<String, HttpError> {
+        let mut request = match method {
+            "POST" => self.agent.post(url),
+            "PATCH" => self.agent.patch(url),
+            "PUT" => self.agent.put(url),
+            other => {
+                return Err(HttpError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("unsupported method {other}"),
+                )));
+            }
+        }
+        .header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = check(request.send(body)?)?;
+        Ok(response
+            .into_body()
+            .with_config()
+            .limit(limit)
+            .read_to_string()?)
+    }
+
     /// POSTs a JSON body and returns the answer as a stream of lines.
     ///
     /// # Errors

@@ -1866,7 +1866,9 @@ version = "0.0.0"
 dependencies = [
  "aes-gcm",
  "argon2",
+ "base64 0.22.1",
  "dt-config",
+ "dt-http",
  "getrandom 0.3.4",
  "serde",
  "serde_json",
