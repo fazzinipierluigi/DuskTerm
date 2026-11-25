@@ -103,8 +103,15 @@
 
 **Files:** `crates/modules/background`; terminal background image with opacity, as Tabby's `terminal.background` "image"; Appearance row enabled.
 
-- [ ] **Step 1:** Flow step: set an image, screenshot check of a known pixel.
-- [ ] **Step 2:** Implement; verify.sh, commit.
+- [x] **Step 1:** Flow step: set an image, screenshot check of a known pixel.
+- [x] **Step 2:** Implement; verify.sh, commit.
+
+### Task 9b: Tabby custom color schemes and known hosts (owner's office config, 2026-11-25)
+
+**Files:** `dt-config` `appearance.custom_color_schemes` (name, foreground, background, cursor, 16 colors); theme lookup searches them before the built-in list; Color scheme page lists them; `tabby-import` reads `terminal.customColorSchemes` and `ssh.knownHosts` (Tabby's base64 SHA-256 `digest` becomes `SHA256:<digest without padding>` in `known_hosts`).
+
+- [ ] **Step 1:** Tests: import of a custom scheme selected as `colorScheme`; `knownHosts` digest conversion and merge without duplicates.
+- [ ] **Step 2:** Implement, flow check on the Color scheme page, verify.sh, commit.
 
 ### Task 10: WASM plugin host
 
