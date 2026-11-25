@@ -89,14 +89,14 @@
 
 **Files:** `apps/duskterm/src/settings/sections/modules.rs` (new): each module's page under Plugins → module, editing its `module_settings` table: quick commands (name, text, append Enter), highlight rules (pattern, regex, colors), title rules (prefix, suffix, max length).
 
-- [ ] **Step 1:** Flow `module_settings_ui.sh`: add a quick command, a highlight rule and a title rule from the UI; assert the config tables.
-- [ ] **Step 2:** Implement; verify.sh, commit.
+- [x] **Step 1:** Flow `module_settings_ui.sh`: add a quick command, a highlight rule and a title rule from the UI; assert the config tables.
+- [x] **Step 2:** Implement; verify.sh, commit.
 
 ### Task 8: `mcp-server` module
 
 **Files:** `crates/modules/mcp-server` (stdio and local socket MCP server exposing the AI module's tools with the same approval card); feature `mcp-server`, off by default.
 
-- [ ] **Step 1:** Test: JSON-RPC `initialize`, `tools/list`, `tools/call run_command` waiting for approval.
+- [x] **Step 1:** Test: JSON-RPC `initialize`, `tools/list`, `tools/call run_command` waiting for approval.
 - [ ] **Step 2:** Implement; verify.sh, commit.
 
 ### Task 9: `background` module

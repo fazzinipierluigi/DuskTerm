@@ -1,1 +1,276 @@
-//! `DuskTerm` mcp-server module.
+//! `DuskTerm` mcp-server module: lets MCP clients (Claude Desktop, Cursor, ...) use the
+//! terminal tools of the AI module, as the community plugin `tabby-mcp-server`.
+//!
+//! The client starts `duskterm mcp`, which bridges its stdio to the running app through a unix
+//! socket in the user's runtime directory (mode 0700), so only the same user reaches it and
+//! nothing listens on the network. Every command waits for the user's approval in `DuskTerm`.
+
+use dt_module_api::{ActiveModule, CommandOutcome, Module, ModuleContext, ModuleManifest};
+pub use serde_json::Value;
+use serde_json::json;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+pub const ID: &str = "mcp-server";
+
+static MANIFEST: ModuleManifest = ModuleManifest {
+    id: ID,
+    name: "MCP server",
+    description: "Let MCP clients such as Claude Desktop read terminals and run approved commands",
+    depends_on: &[],
+    activation: &[],
+    commands: &[],
+    default_enabled: false,
+    estimated_kib: 64,
+};
+
+pub static MODULE: McpServer = McpServer;
+
+pub struct McpServer;
+
+struct Active;
+
+impl Module for McpServer {
+    fn manifest(&self) -> &ModuleManifest {
+        &MANIFEST
+    }
+
+    fn activate(&self, _: &mut ModuleContext) -> Result<Box<dyn ActiveModule>, String> {
+        Ok(Box::new(Active))
+    }
+}
+
+impl ActiveModule for Active {
+    fn run_command(&mut self, _: &str, _: &mut ModuleContext) -> Result<CommandOutcome, String> {
+        Ok(CommandOutcome::None)
+    }
+}
+
+/// The protocol version answered when the client asks for one this server does not know.
+const PROTOCOL_VERSION: &str = "2025-06-18";
+
+/// A tool's answer: its text, and whether it is an error.
+pub type ToolAnswer = (String, bool);
+
+fn error(id: &Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn result(id: &Value, result: &Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+/// Answers one JSON-RPC message. `call` runs a tool by name with its arguments. Notifications
+/// get no answer.
+pub fn respond(message: &Value, call: &mut dyn FnMut(&str, &Value) -> ToolAnswer) -> Option<Value> {
+    let id = message.get("id")?.clone();
+    let method = message
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    Some(match method {
+        "initialize" => {
+            let version = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(PROTOCOL_VERSION);
+            result(
+                &id,
+                &json!({
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "duskterm", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": "Terminal tools of DuskTerm. Reading a pane and running a command each wait for the user's approval in DuskTerm.",
+                }),
+            )
+        }
+        "ping" => result(&id, &json!({})),
+        "tools/list" => {
+            let tools: Vec<Value> = dt_mod_ai::tools::tool_specs()
+                .into_iter()
+                .map(|spec| {
+                    json!({
+                        "name": spec.name,
+                        "description": spec.description,
+                        "inputSchema": spec.parameters,
+                    })
+                })
+                .collect();
+            result(&id, &json!({"tools": tools}))
+        }
+        "tools/call" => {
+            let Some(name) = params.get("name").and_then(Value::as_str) else {
+                return Some(error(&id, -32602, "missing tool name"));
+            };
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let (text, is_error) = call(name, &arguments);
+            result(
+                &id,
+                &json!({"content": [{"type": "text", "text": text}], "isError": is_error}),
+            )
+        }
+        _ => error(&id, -32601, "method not found"),
+    })
+}
+
+/// Serves newline-delimited JSON-RPC until the client closes the stream.
+///
+/// # Errors
+/// When the stream fails.
+pub fn serve(
+    reader: impl BufRead,
+    mut writer: impl Write,
+    call: &mut dyn FnMut(&str, &Value) -> ToolAnswer,
+) -> std::io::Result<()> {
+    for line in reader.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let answer = match serde_json::from_str::<Value>(&line) {
+            Ok(message) => respond(&message, call),
+            Err(_) => Some(error(&Value::Null, -32700, "parse error")),
+        };
+        if let Some(answer) = answer {
+            writeln!(writer, "{answer}")?;
+            writer.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// Where the running app listens: `$XDG_RUNTIME_DIR/duskterm/mcp.sock`, or a private directory
+/// in the temporary directory when there is no runtime directory.
+#[must_use]
+pub fn socket_path() -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(
+        || {
+            let user = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
+            std::env::temp_dir().join(format!("duskterm-{user}"))
+        },
+        |dir| PathBuf::from(dir).join("duskterm"),
+    );
+    base.join("mcp.sock")
+}
+
+/// `duskterm mcp`: copies stdin to the app's socket and the socket to stdout.
+///
+/// # Errors
+/// When the app is not running with the module on, or a stream fails.
+#[cfg(unix)]
+pub fn bridge_stdio() -> std::io::Result<()> {
+    use std::os::unix::net::UnixStream;
+    let path = socket_path();
+    let stream = UnixStream::connect(&path).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "DuskTerm is not listening at {}: start it and turn on the MCP server under Settings, Plugins ({error})",
+                path.display()
+            ),
+        )
+    })?;
+    let mut to_app = stream.try_clone()?;
+    let upstream = std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut to_app);
+        let _ = to_app.shutdown(std::net::Shutdown::Write);
+    });
+    let mut from_app = stream;
+    std::io::copy(&mut from_app, &mut std::io::stdout().lock())?;
+    let _ = upstream.join();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn ask(message: &Value, calls: &mut Vec<(String, Value)>) -> Option<Value> {
+        respond(message, &mut |name, args| {
+            calls.push((name.to_owned(), args.clone()));
+            ("done".to_owned(), false)
+        })
+    }
+
+    #[test]
+    fn initialize_offers_tools() {
+        let mut calls = Vec::new();
+        let answer = ask(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
+            &mut calls,
+        )
+        .unwrap();
+        assert_eq!(answer["result"]["protocolVersion"], "2025-03-26");
+        assert!(answer["result"]["capabilities"]["tools"].is_object());
+        assert_eq!(answer["result"]["serverInfo"]["name"], "duskterm");
+    }
+
+    #[test]
+    fn tools_are_the_ai_modules() {
+        let answer = ask(
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let names: Vec<&str> = answer["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"list_panes"));
+        assert!(names.contains(&"run_command"));
+        assert!(answer["result"]["tools"][0]["inputSchema"].is_object());
+    }
+
+    #[test]
+    fn tool_calls_reach_the_runner() {
+        let mut calls = Vec::new();
+        let answer = ask(
+            &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_command", "arguments": {"pane": "1", "command": "ls"}}}),
+            &mut calls,
+        )
+        .unwrap();
+        assert_eq!(calls[0].0, "run_command");
+        assert_eq!(calls[0].1["command"], "ls");
+        assert_eq!(answer["result"]["content"][0]["text"], "done");
+        assert_eq!(answer["result"]["isError"], false);
+    }
+
+    #[test]
+    fn notifications_and_unknown_methods() {
+        let mut calls = Vec::new();
+        assert!(
+            ask(
+                &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                &mut calls
+            )
+            .is_none()
+        );
+        let answer = ask(
+            &json!({"jsonrpc": "2.0", "id": 4, "method": "resources/list"}),
+            &mut calls,
+        )
+        .unwrap();
+        assert_eq!(answer["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn serve_answers_line_by_line() {
+        let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\nnot json\n";
+        let mut output = Vec::new();
+        serve(&input[..], &mut output, &mut |_, _| (String::new(), false)).unwrap();
+        let lines: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0]["result"], json!({}));
+        assert_eq!(lines[1]["error"]["code"], -32700);
+    }
+}

@@ -2,8 +2,10 @@
 //! connects until the module is on and the user opens the chat.
 
 mod bridge;
+#[cfg(feature = "mcp-server")]
+pub(crate) mod mcp;
 mod panel;
-mod serve;
+pub(crate) mod serve;
 
 pub(crate) use panel::{AiChat, AiChatEvent};
 pub(crate) use serve::AiSession;

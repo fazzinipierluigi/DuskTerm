@@ -7,5 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+dt-mod-ai = { path = "../ai" }
+dt-module-api = { path = "../../dt-module-api" }
+serde_json = "1"
+
 [lints]
 workspace = true

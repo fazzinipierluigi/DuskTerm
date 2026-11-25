@@ -19,9 +19,11 @@ path = "src/main.rs"
 # Profiling with hotpath, never on by default: `cargo run -p duskterm --features hotpath`.
 hotpath = ["hotpath/hotpath", "dt-term/hotpath", "dt-render/hotpath"]
 hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc", "dt-term/hotpath-alloc", "dt-render/hotpath-alloc"]
-default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem"]
+default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem", "mcp-server"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ai = ["dep:dt-mod-ai"]
+# MCP clients use the AI module's tools, so the module needs it.
+mcp-server = ["ai", "dep:dt-mod-mcp-server"]
 sync = ["dep:dt-mod-sync-gist"]
 linkifier = ["dep:dt-mod-linkifier"]
 search-web = ["dep:dt-mod-search-web"]
@@ -48,6 +50,7 @@ dt-fonts = { path = "../../crates/dt-fonts" }
 dt-http = { path = "../../crates/dt-http" }
 dt-mod-quick-cmds = { path = "../../crates/modules/quick-cmds", optional = true }
 dt-mod-ai = { path = "../../crates/modules/ai", optional = true }
+dt-mod-mcp-server = { path = "../../crates/modules/mcp-server", optional = true }
 dt-mod-sync-gist = { path = "../../crates/modules/sync-gist", optional = true }
 dt-mod-linkifier = { path = "../../crates/modules/linkifier", optional = true }
 dt-mod-search-web = { path = "../../crates/modules/search-web", optional = true }

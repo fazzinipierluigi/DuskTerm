@@ -151,6 +151,8 @@ pub struct Workspace {
     pub(crate) ssh_queue: crate::ssh::SshQueue,
     #[cfg(feature = "ssh")]
     pub(crate) ssh_prompt: crate::ssh_prompt::PromptState,
+    #[cfg(feature = "mcp-server")]
+    pub(crate) mcp: crate::ai::mcp::McpState,
     #[cfg(feature = "vault")]
     pub(crate) vault: crate::vault::VaultSession,
     #[cfg(feature = "sftp")]
@@ -381,6 +383,8 @@ impl Workspace {
             ssh_queue: crate::ssh::SshQueue::default(),
             #[cfg(feature = "ssh")]
             ssh_prompt: crate::ssh_prompt::PromptState::default(),
+            #[cfg(feature = "mcp-server")]
+            mcp: crate::ai::mcp::McpState::default(),
             #[cfg(feature = "vault")]
             vault: crate::vault::VaultSession::default(),
             #[cfg(feature = "sftp")]
@@ -1616,6 +1620,14 @@ impl Workspace {
             }
             #[cfg(feature = "ssh")]
             (PaletteEvent::Chosen(id), PaletteKind::SshTrust) => self.on_ssh_trust(id, window, cx),
+            #[cfg(feature = "mcp-server")]
+            (PaletteEvent::Chosen(id), PaletteKind::McpApproval) => {
+                self.on_mcp_approval(id, window, cx);
+            }
+            #[cfg(feature = "mcp-server")]
+            (PaletteEvent::Dismissed, PaletteKind::McpApproval) => {
+                self.on_mcp_approval("", window, cx);
+            }
             #[cfg(feature = "ssh")]
             (PaletteEvent::Text(text), PaletteKind::SavePassword) => {
                 if let Some(target) = self.password_to_save.take() {
@@ -2039,6 +2051,8 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_frame(window, cx);
         self.apply_background(window);
+        #[cfg(feature = "mcp-server")]
+        self.sync_mcp(window, cx);
         let location = self.config.appearance.tabs_location;
         // Tabby hides the tab bar in fullscreen unless "Show tabs in fullscreen mode" is on.
         let show_bar = !window.is_fullscreen() || self.config.appearance.tabs_in_fullscreen;

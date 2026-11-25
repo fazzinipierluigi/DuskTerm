@@ -667,3 +667,6 @@ msgstr "Aggiungi una regola"
 
 msgid "Delete?"
 msgstr "Eliminare?"
+
+msgid "An MCP client asks"
+msgstr "Un client MCP chiede"

@@ -80,6 +80,9 @@ pub enum PaletteKind {
     SshPrompt,
     #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
     SshPromptShown,
+    /// An MCP client asks to read a pane or run a command: Deny first, then Approve.
+    #[cfg_attr(not(feature = "mcp-server"), allow(dead_code))]
+    McpApproval,
 }
 
 impl PaletteKind {
@@ -247,6 +250,7 @@ impl Palette {
             PaletteKind::Password => "Password",
             PaletteKind::JumpPassword => "Password of the jump host",
             PaletteKind::SshPrompt | PaletteKind::SshPromptShown => "Answer the server",
+            PaletteKind::McpApproval => "An MCP client asks",
             PaletteKind::Rename => "Tab name, empty to reset",
             PaletteKind::VaultUnlock => "Vault is locked. Master passphrase",
             PaletteKind::VaultNew => {

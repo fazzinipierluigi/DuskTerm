@@ -1848,6 +1848,11 @@ dependencies = [
 [[package]]
 name = "dt-mod-mcp-server"
 version = "0.0.0"
+dependencies = [
+ "dt-mod-ai",
+ "dt-module-api",
+ "serde_json",
+]
 
 [[package]]
 name = "dt-mod-quake"
@@ -2100,6 +2105,7 @@ dependencies = [
  "dt-mod-docker",
  "dt-mod-highlight",
  "dt-mod-linkifier",
+ "dt-mod-mcp-server",
  "dt-mod-quick-cmds",
  "dt-mod-save-output",
  "dt-mod-search-web",

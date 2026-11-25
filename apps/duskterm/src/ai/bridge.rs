@@ -49,7 +49,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// Approvals wait for the user, but not forever.
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
 
-struct ChannelHost {
+pub(crate) struct ChannelHost {
     requests: UnboundedSender<HostRequest>,
 }
 
@@ -126,7 +126,7 @@ impl TerminalHost for ChannelHost {
     }
 }
 
-struct ChannelApprover {
+pub(crate) struct ChannelApprover {
     requests: UnboundedSender<HostRequest>,
 }
 
@@ -139,6 +139,44 @@ impl Approver for ChannelApprover {
         )
         .unwrap_or(Approval::Deny)
     }
+}
+
+/// The tools an MCP client uses, under the same rules as the chat: the terminal through the UI
+/// thread, approvals asked there, redaction and the audit log.
+#[cfg(feature = "mcp-server")]
+pub(crate) type McpRunner = ToolRunner<ChannelHost, ChannelApprover>;
+
+/// Builds an MCP client's runner and an approver for its read requests.
+///
+/// # Errors
+/// When the audit log cannot be opened: no MCP client is served without it.
+#[cfg(feature = "mcp-server")]
+pub(crate) fn mcp_runner(
+    requests: &UnboundedSender<HostRequest>,
+    audit: &std::path::Path,
+) -> Result<(McpRunner, impl Approver), String> {
+    let env: Vec<(String, String)> = std::env::vars().collect();
+    let redactor = Redactor::new(&[], &env);
+    let audit = AuditLog::open(audit, redactor.clone())
+        .map_err(|error| format!("the MCP audit log cannot be opened: {error}"))?;
+    let runner = ToolRunner::new(
+        ChannelHost {
+            requests: requests.clone(),
+        },
+        ChannelApprover {
+            requests: requests.clone(),
+        },
+        ApprovalMode::AskAlways,
+        Vec::new(),
+        redactor,
+        audit,
+    );
+    Ok((
+        runner,
+        ChannelApprover {
+            requests: requests.clone(),
+        },
+    ))
 }
 
 /// Everything the agent thread needs.

@@ -269,7 +269,12 @@ impl Workspace {
             .collect()
     }
 
-    fn serve_ai(&mut self, request: HostRequest, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn serve_ai(
+        &mut self,
+        request: HostRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let missing = || "no such pane".to_owned();
         match request {
             HostRequest::Panes(reply) => {
