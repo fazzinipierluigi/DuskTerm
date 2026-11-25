@@ -1,0 +1,19 @@
+[package]
+name = "dt-http"
+description = "Blocking HTTPS client for font downloads, AI providers and sync. Created only when used."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# rustls and ring are already in the tree through russh and GPUI; the platform verifier uses the
+# operating system's certificate store, so corporate roots work as in a browser.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+thiserror.workspace = true
+tracing.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
+
+[lints]
+workspace = true

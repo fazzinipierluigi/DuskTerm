@@ -8,7 +8,12 @@ version = 2
 version = 2
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "MPL-2.0", "CC0-1.0", "NCSA"]
 # Permissive and MIT-compatible. Limited to the one crate that needs it, through `notify`.
-exceptions = [{ allow = ["BSL-1.0"], crate = "xxhash-rust" }]
+# CDLA-Permissive-2.0 is a permissive data license for Mozilla's root certificate list, used by
+# the platform verifier of `dt-http`.
+exceptions = [
+    { allow = ["BSL-1.0"], crate = "xxhash-rust" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+]
 
 [bans]
 multiple-versions = "warn"
