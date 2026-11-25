@@ -67,7 +67,13 @@ pub struct LocalForward {
     pub target_port: u16,
     /// Tabby's "Dynamic": a SOCKS5 proxy whose clients choose the target; `target_*` unused.
     pub dynamic: bool,
+    /// Tabby's "Remote": the server listens on `bind_*` and connections reach `target_*` from
+    /// this machine.
+    pub remote: bool,
 }
+
+/// Where connections to a remote forwarded port go: `(server port) -> (local host, port)`.
+type RemoteTargets = Arc<Mutex<std::collections::HashMap<u32, (String, u16)>>>;
 
 /// Reads a SOCKS5 CONNECT request (no authentication) and returns its target. Replies to the
 /// greeting; the caller sends the final reply once the channel is open.
@@ -148,10 +154,41 @@ type SubsystemRequest = (ChannelKind, oneshot::Sender<Result<SshStream, SshError
 struct Client {
     expected: Option<String>,
     rejection: Arc<Mutex<Option<SshError>>>,
+    remote_targets: RemoteTargets,
 }
 
 impl client::Handler for Client {
     type Error = russh::Error;
+
+    /// A connection to a remote forwarded port: relay it to its local target.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _: &str,
+        connected_port: u32,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let target = self
+            .remote_targets
+            .lock()
+            .ok()
+            .and_then(|targets| targets.get(&connected_port).cloned());
+        let Some((host, port)) = target else {
+            // Unknown ports are refused by dropping the reply.
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            if let Ok(mut local) = tokio::net::TcpStream::connect((host.as_str(), port)).await {
+                let mut stream = channel.into_stream();
+                let _ = tokio::io::copy_bidirectional(&mut local, &mut stream).await;
+            }
+        });
+        Ok(())
+    }
 
     #[allow(
         clippy::unused_async_trait_impl,
@@ -232,9 +269,19 @@ async fn authenticated(
     cancelled: &CancelCheck,
 ) -> Result<Handle<Client>, SshError> {
     let rejection = Arc::new(Mutex::new(None));
+    let remote_targets: RemoteTargets = Arc::default();
+    if let Ok(mut targets) = remote_targets.lock() {
+        for forward in config.forwards.iter().filter(|forward| forward.remote) {
+            targets.insert(
+                u32::from(forward.bind_port),
+                (forward.target_host.clone(), forward.target_port),
+            );
+        }
+    }
     let handler = Client {
         expected,
         rejection: rejection.clone(),
+        remote_targets,
     };
     let settings = Arc::new(client::Config::default());
     let address = (config.target.host.as_str(), config.target.port);
@@ -468,6 +515,7 @@ pub fn probe_host_key(host: &str, port: u16) -> Result<String, SshError> {
         let handler = Client {
             expected: None,
             rejection: rejection.clone(),
+            remote_targets: Arc::default(),
         };
         let attempt = client::connect(Arc::new(client::Config::default()), (host, port), handler);
         let outcome = tokio::time::timeout(CONNECT_TIMEOUT, attempt)
@@ -558,7 +606,23 @@ impl SshSession {
                     match opened {
                         Ok(Ok((handle, channel))) => {
                             if ready.send(Ok(())).is_ok() {
-                                for forward in forwards {
+                                for forward in forwards.iter().filter(|forward| forward.remote) {
+                                    if let Err(error) = handle
+                                        .tcpip_forward(
+                                            forward.bind_host.as_str(),
+                                            u32::from(forward.bind_port),
+                                        )
+                                        .await
+                                    {
+                                        let _ = notes.send(format!(
+                                            "Remote port forwarding {}:{} failed: {error}",
+                                            forward.bind_host, forward.bind_port
+                                        ));
+                                    }
+                                }
+                                for forward in
+                                    forwards.into_iter().filter(|forward| !forward.remote)
+                                {
                                     tokio::spawn(forward_local(
                                         forward,
                                         forward_requests.clone(),

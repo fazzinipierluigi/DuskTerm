@@ -625,11 +625,10 @@ impl Workspace {
         };
         #[cfg(not(feature = "auto-sudo"))]
         let wrap: Option<SinkWrap> = None;
-        // Tabby's Local and Dynamic forwarded ports open with the session; Remote is not yet.
+        // Tabby's forwarded ports (Local, Remote, Dynamic) open with the session.
         let forwards = profile.ssh.as_ref().map_or_else(Vec::new, |ssh| {
             ssh.forwarded_ports
                 .iter()
-                .filter(|port| port.kind != dt_config::ForwardKind::Remote)
                 .map(|port| dt_mod_ssh::LocalForward {
                     bind_host: if port.host.is_empty() {
                         "127.0.0.1".to_owned()
@@ -640,6 +639,7 @@ impl Workspace {
                     target_host: port.target_address.clone(),
                     target_port: port.target_port,
                     dynamic: port.kind == dt_config::ForwardKind::Dynamic,
+                    remote: port.kind == dt_config::ForwardKind::Remote,
                 })
                 .collect()
         });

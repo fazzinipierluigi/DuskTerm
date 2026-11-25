@@ -96,17 +96,6 @@ fn ssh_profile(
             "private key stored in the Tabby vault",
         ),
         (text(options, "jumpHost").is_some(), "jump host"),
-        (
-            options
-                .get("forwardedPorts")
-                .and_then(Value::as_array)
-                .is_some_and(|ports| {
-                    ports
-                        .iter()
-                        .any(|port| text(port, "type") == Some("Remote"))
-                }),
-            "remote port forwarding (kept, not active yet)",
-        ),
         (flag(options, "agentForward"), "agent forwarding"),
         (flag(options, "x11"), "X11 forwarding"),
         (text(options, "proxyCommand").is_some(), "proxy command"),

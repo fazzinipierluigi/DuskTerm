@@ -1192,45 +1192,29 @@ impl ProfileEditor {
                     ),
             );
         }
-        column
-            .child(
-                self.clickable(
-                    Control::AddPort,
-                    div()
-                        .id("port-add")
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_1()
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .bg(rgb(theme.chrome))
-                        .child(
-                            svg()
-                                .path(icons::PLUS)
-                                .size(px(14.0))
-                                .text_color(rgb(theme.foreground)),
-                        )
-                        .child(tr("Add a port")),
-                    cx,
-                ),
-            )
-            .when(
-                self.form
-                    .options()
-                    .forwarded_ports
-                    .iter()
-                    .any(|port| port.kind == ForwardKind::Remote),
-                |column| {
-                    column.child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(Hsla::from(rgb(theme.foreground)).opacity(0.5))
-                            .child(tr("Remote forwarding is saved but not opened yet.")),
+        column.child(
+            self.clickable(
+                Control::AddPort,
+                div()
+                    .id("port-add")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .bg(rgb(theme.chrome))
+                    .child(
+                        svg()
+                            .path(icons::PLUS)
+                            .size(px(14.0))
+                            .text_color(rgb(theme.foreground)),
                     )
-                },
-            )
+                    .child(tr("Add a port")),
+                cx,
+            ),
+        )
     }
 
     fn render_right(&self, cx: &mut Context<Self>) -> Div {

@@ -37,6 +37,42 @@ struct Server(Arc<Shared>);
 impl russh::server::Handler for Server {
     type Error = russh::Error;
 
+    /// Remote forwarding: the server listens and opens a channel to the client per connection.
+    async fn tcpip_forward(
+        &mut self,
+        address: &str,
+        port: &mut u32,
+        session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        let Ok(listener) =
+            tokio::net::TcpListener::bind((address.to_owned(), u16::try_from(*port).unwrap()))
+                .await
+        else {
+            return Ok(false);
+        };
+        let handle = session.handle();
+        let (address, port) = (address.to_owned(), *port);
+        tokio::spawn(async move {
+            while let Ok((mut socket, origin)) = listener.accept().await {
+                let channel = handle
+                    .channel_open_forwarded_tcpip(
+                        address.clone(),
+                        port,
+                        origin.ip().to_string(),
+                        u32::from(origin.port()),
+                    )
+                    .await;
+                if let Ok(channel) = channel {
+                    tokio::spawn(async move {
+                        let mut stream = channel.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+                    });
+                }
+            }
+        });
+        Ok(true)
+    }
+
     /// Port forwarding: the server connects to the target and relays bytes.
     async fn channel_open_direct_tcpip(
         &mut self,
@@ -513,10 +549,10 @@ fn local_port_forwarding_reaches_a_service_through_the_server() {
         buffer.reverse();
         socket.write_all(&buffer).unwrap();
     });
+    let server = server();
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let local_port = free.local_addr().unwrap().port();
     drop(free);
-    let server = server();
     let sink = Arc::new(Recorder::default());
     let mut settings = config(server.port, password("pw"));
     settings.forwards = vec![LocalForward {
@@ -525,6 +561,7 @@ fn local_port_forwarding_reaches_a_service_through_the_server() {
         target_host: "127.0.0.1".to_owned(),
         target_port: service_port,
         dynamic: false,
+        remote: false,
     }];
     let _session = SshSession::connect(settings, &trusted(&server), sink.clone()).unwrap();
     assert!(sink.wait("ready"));
@@ -547,10 +584,10 @@ fn dynamic_forwarding_is_a_socks5_proxy_through_the_server() {
         let (mut socket, _) = service.accept().unwrap();
         socket.write_all(b"hi from target").unwrap();
     });
+    let server = server();
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy_port = free.local_addr().unwrap().port();
     drop(free);
-    let server = server();
     let sink = Arc::new(Recorder::default());
     let mut settings = config(server.port, password("pw"));
     settings.forwards = vec![LocalForward {
@@ -559,6 +596,7 @@ fn dynamic_forwarding_is_a_socks5_proxy_through_the_server() {
         target_host: String::new(),
         target_port: 0,
         dynamic: true,
+        remote: false,
     }];
     let _session = SshSession::connect(settings, &trusted(&server), sink.clone()).unwrap();
     assert!(sink.wait("ready"));
@@ -582,4 +620,41 @@ fn dynamic_forwarding_is_a_socks5_proxy_through_the_server() {
     let mut answer = [0; 14];
     client.read_exact(&mut answer).unwrap();
     assert_eq!(&answer, b"hi from target");
+}
+
+#[test]
+fn remote_forwarding_reaches_a_service_on_this_machine() {
+    use std::io::{Read, Write};
+    // The service runs "here"; the server's port reaches it through the SSH connection.
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let service_port = service.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut socket, _) = service.accept().unwrap();
+        socket.write_all(b"local service").unwrap();
+    });
+    let server = server();
+    // Chosen after the SSH server started, so the two can never share a port.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let server_side_port = free.local_addr().unwrap().port();
+    drop(free);
+    let sink = Arc::new(Recorder::default());
+    let mut settings = config(server.port, password("pw"));
+    settings.forwards = vec![LocalForward {
+        bind_host: "127.0.0.1".to_owned(),
+        bind_port: server_side_port,
+        target_host: "127.0.0.1".to_owned(),
+        target_port: service_port,
+        dynamic: false,
+        remote: true,
+    }];
+    let _session = SshSession::connect(settings, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    std::thread::sleep(Duration::from_millis(200));
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", server_side_port)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut answer = [0; 13];
+    client.read_exact(&mut answer).unwrap();
+    assert_eq!(&answer, b"local service");
 }
