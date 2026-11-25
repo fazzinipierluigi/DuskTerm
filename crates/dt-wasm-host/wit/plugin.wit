@@ -1,0 +1,37 @@
+/// The interface between DuskTerm and a third-party plugin. A breaking change bumps the
+/// version; DuskTerm refuses plugins built for another major version.
+package duskterm:plugin@0.1.0;
+
+interface host {
+  /// Writes a line to DuskTerm's log.
+  log: func(message: string);
+}
+
+interface types {
+  /// A command the plugin adds to the command palette.
+  record command {
+    id: string,
+    title: string,
+  }
+
+  /// What DuskTerm does after a plugin call.
+  variant action {
+    none,
+    /// Shows a message to the user.
+    notify(string),
+    /// Types text into the active pane. Needs the `terminal-input` permission.
+    type-text(string),
+  }
+}
+
+world plugin {
+  use types.{command, action};
+  import host;
+
+  /// The commands the plugin offers.
+  export commands: func() -> list<command>;
+  /// Runs one of its commands.
+  export run-command: func(id: string) -> action;
+  /// Output of a finished command. Called only with the `terminal-output` permission.
+  export on-output: func(text: string) -> action;
+}

@@ -688,3 +688,18 @@ msgstr "Quanto si vede l'immagine, in percentuale"
 
 msgid "Image file path"
 msgstr "Percorso del file immagine"
+
+msgid "types into the terminal"
+msgstr "scrive nel terminale"
+
+msgid "reads command output"
+msgstr "legge l'output dei comandi"
+
+msgid "no permissions"
+msgstr "nessun permesso"
+
+msgid "Error"
+msgstr "Errore"
+
+msgid "Enabled"
+msgstr "Attivo"

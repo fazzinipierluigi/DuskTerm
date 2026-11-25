@@ -209,6 +209,8 @@ pub enum PaneEvent {
     CloseRequested,
     /// The user pressed a key in a closed reconnectable session.
     ReconnectRequested,
+    /// A command finished, with its output; sent only while a plugin may read output.
+    CommandFinished(String),
     /// A sudo prompt appeared. The workspace looks up the saved password.
     #[cfg(feature = "auto-sudo")]
     SudoPrompt {
@@ -253,6 +255,8 @@ pub struct TerminalPane {
     highlighter: Option<dt_render::Highlighter>,
     /// The background module's image and its opacity.
     background: Option<(std::path::PathBuf, f32)>,
+    /// A plugin reads finished commands' output; otherwise nothing is copied.
+    report_output: bool,
     wake_watchdog: Option<Task<()>>,
     shaper: Rc<RefCell<GridShaper>>,
     title: String,
@@ -544,6 +548,7 @@ impl TerminalPane {
             bell_flash: false,
             highlighter: None,
             background: None,
+            report_output: false,
             wake_watchdog: None,
             shaper: Rc::new(RefCell::new(GridShaper::new())),
             title: options.title.unwrap_or_else(|| "DuskTerm".to_owned()),
@@ -741,6 +746,11 @@ impl TerminalPane {
         (theme, Some(image))
     }
 
+    /// Copies each finished command's output to the workspace, for plugins that read it.
+    pub(crate) fn set_report_output(&mut self, report: bool) {
+        self.report_output = report;
+    }
+
     /// Shows an image behind the text, or the scheme's background alone with `None`.
     pub(crate) fn set_background(
         &mut self,
@@ -874,13 +884,18 @@ impl TerminalPane {
                     cx.emit(PaneEvent::CwdChanged);
                 }
                 TermEvent::CommandEnd { exit } => {
-                    let duration = self
+                    let block = self
                         .terminal
                         .lock()
                         .ok()
-                        .and_then(|term| term.last_command_block())
-                        .and_then(|b| b.duration);
+                        .and_then(|term| term.last_command_block());
+                    let duration = block.as_ref().and_then(|b| b.duration);
                     notes.extend(self.activity.on_command_end(exit, duration));
+                    if self.report_output
+                        && let Some(block) = block
+                    {
+                        cx.emit(PaneEvent::CommandFinished(block.output));
+                    }
                 }
                 TermEvent::Bell => match self.settings.bell {
                     Bell::Visual => self.flash(cx),

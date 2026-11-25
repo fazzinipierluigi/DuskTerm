@@ -19,7 +19,7 @@ path = "src/main.rs"
 # Profiling with hotpath, never on by default: `cargo run -p duskterm --features hotpath`.
 hotpath = ["hotpath/hotpath", "dt-term/hotpath", "dt-render/hotpath"]
 hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc", "dt-term/hotpath-alloc", "dt-render/hotpath-alloc"]
-default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem", "mcp-server", "background"]
+default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem", "mcp-server", "background", "wasm"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ai = ["dep:dt-mod-ai"]
 # MCP clients use the AI module's tools, so the module needs it.
@@ -31,6 +31,8 @@ save-output = ["dep:dt-mod-save-output"]
 docker = ["dep:dt-mod-docker"]
 title-control = ["dep:dt-mod-title-control"]
 background = ["dep:dt-mod-background"]
+# Third-party plugins in the wasmtime sandbox (ADR 0003).
+wasm = ["dep:dt-wasm-host"]
 highlight = ["dep:dt-mod-highlight"]
 workspaces = ["dep:dt-mod-workspaces"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
@@ -59,6 +61,7 @@ dt-mod-save-output = { path = "../../crates/modules/save-output", optional = tru
 dt-mod-docker = { path = "../../crates/modules/docker", optional = true }
 dt-mod-title-control = { path = "../../crates/modules/title-control", optional = true }
 dt-mod-background = { path = "../../crates/modules/background", optional = true }
+dt-wasm-host = { path = "../../crates/dt-wasm-host", optional = true }
 dt-mod-highlight = { path = "../../crates/modules/highlight", optional = true }
 dt-mod-workspaces = { path = "../../crates/modules/workspaces", optional = true }
 dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }

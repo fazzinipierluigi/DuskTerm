@@ -117,7 +117,7 @@
 
 **Files:** `crates/dt-wasm-host` (wasmtime, component model per ADR), feature `wasm`; plugins list under Plugins → Installed.
 
-- [ ] **Step 1:** Test: load a tiny component exporting `on-output`, call it, assert result; disabled host costs no threads.
+- [x] **Step 1:** Test: load a tiny component exporting `on-output`, call it, assert result; disabled host costs no threads.
 - [ ] **Step 2:** Implement; binary size and idle memory measured; verify.sh, commit.
 
 ### Task 11: `quake` dropdown window

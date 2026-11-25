@@ -38,6 +38,8 @@ mod message_box;
 pub mod modules;
 mod palette;
 pub mod pane;
+#[cfg(feature = "wasm")]
+mod plugins;
 mod probe;
 mod profile_editor;
 mod profile_launcher;

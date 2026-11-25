@@ -77,4 +77,4 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | in-progress (Gist transport, settings page, automatic and periodic sync with backoff, conflicts per side; no diff dialog or restore UI) |
 | `tabby-import` | new | Vault format in `docs/RISKS.md` | 5 | done (in-app preview and import; CLI for Tabby vault and keychain passwords) |
 | `updater` | new | none | 8 | todo |
-| WASM plugin host | new | Tabby uses JavaScript plugins | 7 | todo |
+| WASM plugin host | new | Tabby uses JavaScript plugins | 7 | done (see plugins/README.md) |

@@ -153,6 +153,8 @@ pub struct Workspace {
     pub(crate) ssh_prompt: crate::ssh_prompt::PromptState,
     #[cfg(feature = "mcp-server")]
     pub(crate) mcp: crate::ai::mcp::McpState,
+    #[cfg(feature = "wasm")]
+    pub(crate) plugins: crate::plugins::PluginState,
     #[cfg(feature = "vault")]
     pub(crate) vault: crate::vault::VaultSession,
     #[cfg(feature = "sftp")]
@@ -385,6 +387,8 @@ impl Workspace {
             ssh_prompt: crate::ssh_prompt::PromptState::default(),
             #[cfg(feature = "mcp-server")]
             mcp: crate::ai::mcp::McpState::default(),
+            #[cfg(feature = "wasm")]
+            plugins: crate::plugins::PluginState::default(),
             #[cfg(feature = "vault")]
             vault: crate::vault::VaultSession::default(),
             #[cfg(feature = "sftp")]
@@ -399,6 +403,8 @@ impl Workspace {
             edits: Vec::new(),
         };
         workspace.highlighter = workspace.build_highlighter();
+        #[cfg(feature = "wasm")]
+        workspace.sync_plugins();
         let options = PaneOptions {
             command,
             ..PaneOptions::default()
@@ -442,10 +448,12 @@ impl Workspace {
         let highlighter = self.highlighter.clone();
         let separators = self.config.terminal.word_separator.clone();
         let background = self.background_image();
+        let report = self.plugins_read_output();
         pane.update(cx, |pane, cx| {
             pane.set_highlighter(highlighter, cx);
             pane.set_word_separators(&separators);
             pane.set_background(background, cx);
+            pane.set_report_output(report);
         });
         let events = cx.subscribe_in(&pane, window, Self::on_pane_event);
         PaneSlot {
@@ -477,6 +485,7 @@ impl Workspace {
         let settings = self.pane_settings();
         self.highlighter = self.build_highlighter();
         let background = self.background_image();
+        let report = self.plugins_read_output();
         for pane in self.all_panes() {
             let highlighter = self.highlighter.clone();
             let separators = self.config.terminal.word_separator.clone();
@@ -486,6 +495,7 @@ impl Workspace {
                 pane.set_highlighter(highlighter, cx);
                 pane.set_word_separators(&separators);
                 pane.set_background(background, cx);
+                pane.set_report_output(report);
             });
         }
     }
@@ -510,12 +520,22 @@ impl Workspace {
             crate::modules::apply_config(registry, &config);
         }
         self.config = config;
+        #[cfg(feature = "wasm")]
+        self.sync_plugins();
         self.apply_panes(cx);
         self.sync_settings(cx);
         cx.notify();
     }
 
     fn module_rows(&self) -> Vec<ModuleRow> {
+        #[allow(unused_mut, reason = "plugin rows are added with the wasm feature")]
+        let mut rows = self.builtin_module_rows();
+        #[cfg(feature = "wasm")]
+        rows.extend(self.plugin_rows());
+        rows
+    }
+
+    fn builtin_module_rows(&self) -> Vec<ModuleRow> {
         self.modules.as_ref().map_or_else(Vec::new, |registry| {
             registry
                 .status()
@@ -549,6 +569,15 @@ impl Workspace {
         None
     }
 
+    /// Whether an enabled plugin reads command output, so panes copy it.
+    #[cfg_attr(not(feature = "wasm"), allow(clippy::unused_self))]
+    fn plugins_read_output(&self) -> bool {
+        #[cfg(feature = "wasm")]
+        return self.plugins.reads_output();
+        #[cfg(not(feature = "wasm"))]
+        false
+    }
+
     /// Whether a compiled module is enabled in the current config.
     pub(crate) fn module_enabled(&self, id: &str) -> bool {
         self.modules.as_ref().is_some_and(|registry| {
@@ -560,6 +589,14 @@ impl Workspace {
     }
 
     fn toggle_module(&mut self, id: &str, cx: &mut Context<Self>) {
+        // A plugin is off until the user turns it on; its choice is kept with the modules'.
+        if id.starts_with("plugin:") {
+            let mut config = self.config.clone();
+            let on = config.modules.get(id).copied().unwrap_or(false);
+            config.modules.insert(id.to_owned(), !on);
+            self.commit_config(config, cx);
+            return;
+        }
         let enabled = self.modules.as_ref().is_some_and(|registry| {
             registry
                 .status()
@@ -963,6 +1000,12 @@ impl Workspace {
             return;
         };
         match event {
+            PaneEvent::CommandFinished(output) => {
+                #[cfg(feature = "wasm")]
+                self.plugins_on_output(pane, output, window, cx);
+                #[cfg(not(feature = "wasm"))]
+                let _ = output;
+            }
             PaneEvent::TitleChanged(title) => {
                 let custom = self
                     .tabs
@@ -1508,6 +1551,8 @@ impl Workspace {
                 detail: None,
             }));
         }
+        #[cfg(feature = "wasm")]
+        items.extend(self.plugin_commands());
         self.open_overlay(PaletteKind::Commands, items, String::new(), window, cx);
     }
 
@@ -1627,6 +1672,11 @@ impl Workspace {
             (PaletteEvent::Chosen(id), PaletteKind::Commands) => {
                 if let Some(command) = id.strip_prefix(MODULE_PREFIX) {
                     self.run_module_command(command, window, cx);
+                } else if let Some(command) = id.strip_prefix("plugin:") {
+                    #[cfg(feature = "wasm")]
+                    self.run_plugin_command(command, window, cx);
+                    #[cfg(not(feature = "wasm"))]
+                    let _ = command;
                 } else {
                     self.run_action(id, window, cx);
                 }

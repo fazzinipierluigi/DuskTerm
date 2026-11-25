@@ -16,9 +16,25 @@ fn main() -> anyhow::Result<()> {
         Some("ci-gate") => ci_gate(args),
         Some("win-bundle") => win_bundle(args),
         Some("install-desktop") => install_desktop(args),
+        Some("plugin-component") => plugin_component(args),
         Some(command) => bail!("unknown xtask command: {command}"),
         None => bail!("usage: cargo xtask <command>"),
     }
+}
+
+/// `cargo xtask plugin-component <core.wasm> <plugin.wasm>`: turns a plugin built for
+/// `wasm32-unknown-unknown` with `wit-bindgen` into the component `DuskTerm` loads.
+fn plugin_component(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let input = PathBuf::from(args.next().context("missing the core .wasm path")?);
+    let output = PathBuf::from(args.next().context("missing the output path")?);
+    let core = std::fs::read(&input).with_context(|| format!("reading {}", input.display()))?;
+    let component = wit_component::ComponentEncoder::default()
+        .module(&core)?
+        .validate(true)
+        .encode()?;
+    std::fs::write(&output, &component).with_context(|| format!("writing {}", output.display()))?;
+    println!("{} ({} bytes)", output.display(), component.len());
+    Ok(())
 }
 
 /// `cargo xtask install-desktop [--binary PATH]`: the desktop entry and icons for this user.

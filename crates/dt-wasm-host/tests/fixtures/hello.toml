@@ -1,0 +1,4 @@
+name = "hello"
+version = "0.1.0"
+description = "Example plugin: types a greeting, watches output for errors"
+permissions = ["terminal-input", "terminal-output"]
