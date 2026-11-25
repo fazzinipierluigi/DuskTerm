@@ -197,3 +197,18 @@ Format: decision, reason, alternative, cost to reverse.
 | The context menu and the delete confirmation use the palette overlay, with Cancel first. Tabby uses a native menu and a dialog with Delete as default | One overlay style in DuskTerm. Enter alone never deletes | Native menu | Low |
 | Dates are shown in UTC | No time zone dependency yet | Local time | Low |
 | `DUSKTERM_TEST_PICK` answers file dialogs in the test container, which has no desktop portal | Test hook only | Portal in the container | Low |
+
+## Second night (2026-11-25)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| Color scheme page follows Tabby: mode switch, Generate 256-color palette, Harmonious palette, Dark mode and Light mode lists, current scheme preview, search, two rows of swatches per scheme | Tabby's `colorSchemeSettingsTab` | — | Low |
+| **Differs from Tabby:** the list rows show swatches only, not a full preview each. Only the current scheme has the `ls` preview | About 190 schemes × a 5-line preview is thousands of elements laid out on every settings repaint | Preview on every row | Low |
+| **Not done:** Tabby's Edit, Save and Delete of custom schemes (color pickers). Imported custom schemes still apply | Needs a color picker widget; later | — | — |
+| The old scheme picker in the command palette is removed; the settings list replaces it | One way to choose a scheme, as Tabby | Keep both | Low |
+| "From system" follows GPUI's window appearance and re-applies the scheme when the desktop switches | Tabby's `colorSchemeMode: auto` | — | Low |
+| Tabby's own "Tabby Default" and "Tabby Default Light" are built-in schemes, listed after Dusk | The light mode default named them but they were missing, so light mode fell back to Dusk. The owner uses "Tabby Default" | — | Low |
+| Generated 256-color palettes are stored once per distinct palette for the life of the process, and `Theme` keeps a reference | `Theme` is `Copy` and passed by value everywhere. 960 more bytes inside it would be copied on every use | `Arc` or a larger `Theme` | Low |
+| HTTP/TLS client: `ureq` 3 (blocking, no runtime) in a new `dt-http` crate, with `rustls` + `ring` and the platform verifier | `rustls` and `ring` were already in the tree. The platform verifier uses the OS certificate store, so corporate proxies with their own roots work, which matters for the office PC. No thread or state until a `Client` is created. GPUI's `reqwest` would add `hyper` and `h2` to a binary close to its budget | GPUI's `reqwest`, `webpki-roots` only | Low |
+| `cargo-deny`: `CDLA-Permissive-2.0` allowed for `webpki-root-certs` only | Mozilla's root list used by the platform verifier; a permissive data license | — | Low |
+| Font picker logic is in a new `dt-fonts` crate (release asset list, zip extraction, font check with `swash`, install directory) with no network or UI | Testable without the network | Inside the app | Low |
