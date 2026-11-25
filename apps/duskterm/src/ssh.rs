@@ -629,7 +629,7 @@ impl Workspace {
         let forwards = profile.ssh.as_ref().map_or_else(Vec::new, |ssh| {
             ssh.forwarded_ports
                 .iter()
-                .filter(|port| port.kind == dt_config::ForwardKind::Local)
+                .filter(|port| port.kind != dt_config::ForwardKind::Remote)
                 .map(|port| dt_mod_ssh::LocalForward {
                     bind_host: if port.host.is_empty() {
                         "127.0.0.1".to_owned()
@@ -639,6 +639,7 @@ impl Workspace {
                     bind_port: port.port,
                     target_host: port.target_address.clone(),
                     target_port: port.target_port,
+                    dynamic: port.kind == dt_config::ForwardKind::Dynamic,
                 })
                 .collect()
         });
