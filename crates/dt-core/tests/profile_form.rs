@@ -252,3 +252,18 @@ fn private_keys_keep_their_order_when_edited() {
         ["a"]
     );
 }
+
+#[test]
+fn port_addresses() {
+    use dt_core::profile_form::{format_address, parse_address};
+    assert_eq!(parse_address("8080"), Some((String::new(), 8080)));
+    assert_eq!(
+        parse_address("0.0.0.0:2222"),
+        Some(("0.0.0.0".to_owned(), 2222))
+    );
+    assert_eq!(parse_address("[::1]:22"), Some(("::1".to_owned(), 22)));
+    assert_eq!(parse_address("db:0"), None);
+    assert_eq!(parse_address("db:http"), None);
+    assert_eq!(format_address("::1", 22), "[::1]:22");
+    assert_eq!(format_address("", 80), "80");
+}

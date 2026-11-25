@@ -528,3 +528,13 @@ msgstr "Impossibile salvare l'area di lavoro"
 
 msgid "No saved workspaces."
 msgstr "Nessuna area di lavoro salvata."
+
+msgid "Description"
+msgstr "Descrizione"
+
+msgid "Add a port"
+msgstr "Aggiungi una porta"
+
+
+msgid "Remote forwarding is saved but not opened yet."
+msgstr "L'inoltro remoto viene salvato ma non ancora aperto."

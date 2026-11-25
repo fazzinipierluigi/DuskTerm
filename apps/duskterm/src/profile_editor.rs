@@ -8,9 +8,12 @@
 use crate::icons;
 use crate::settings_ui::{NOT_SUPPORTED, radio_button, radio_group, select_button, toggle};
 use crate::text_field::{TextField, TextFieldEvent};
+use dt_config::ForwardKind;
 use dt_config::{Config, LoginScript, ProfileConfig, SessionEnd, SshAuth};
 use dt_core::i18n::tr;
-use dt_core::profile_form::{FieldId, FormError, ProfileForm, ProfileKind, fields};
+use dt_core::profile_form::{
+    FieldId, FormError, ProfileForm, ProfileKind, fields, format_address, parse_address,
+};
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
@@ -76,6 +79,12 @@ enum Control {
     ScriptOptional(usize),
     RemoveScript(usize),
     AddScript,
+    PortKind(usize),
+    PortBind(usize),
+    PortTarget(usize),
+    PortDescription(usize),
+    RemovePort(usize),
+    AddPort,
     Save,
     Cancel,
 }
@@ -102,6 +111,12 @@ impl Control {
             Self::ScriptOptional(index) => format!("optional:{index}"),
             Self::RemoveScript(index) => format!("remove-script:{index}"),
             Self::AddScript => "Add".to_owned(),
+            Self::PortKind(index) => format!("port-kind:{index}"),
+            Self::PortBind(index) => format!("port-bind:{index}"),
+            Self::PortTarget(index) => format!("port-target:{index}"),
+            Self::PortDescription(index) => format!("port-description:{index}"),
+            Self::RemovePort(index) => format!("remove-port:{index}"),
+            Self::AddPort => "Add port".to_owned(),
             Self::Save => "Save".to_owned(),
             Self::Cancel => "Cancel".to_owned(),
         }
@@ -163,6 +178,8 @@ pub(crate) struct ProfileEditor {
     icon: Entity<TextField>,
     color: Entity<TextField>,
     scripts: Vec<(Entity<TextField>, Entity<TextField>)>,
+    /// Ports page: listen address, target address and description of each forwarded port.
+    ports: Vec<[Entity<TextField>; 3]>,
     tab: usize,
     ring: usize,
     focus: FocusHandle,
@@ -192,6 +209,7 @@ impl ProfileEditor {
             icon,
             color,
             scripts: Vec::new(),
+            ports: Vec::new(),
             tab: 0,
             ring: 0,
             focus: cx.focus_handle(),
@@ -238,8 +256,34 @@ impl ProfileEditor {
                 (expect, send)
             })
             .collect();
+        self.ports = self
+            .form
+            .options()
+            .forwarded_ports
+            .iter()
+            .map(|port| {
+                let bind = if port.port == 0 {
+                    String::new()
+                } else {
+                    format_address(&port.host, port.port)
+                };
+                let target = if port.target_port == 0 {
+                    String::new()
+                } else {
+                    format_address(&port.target_address, port.target_port)
+                };
+                [
+                    cx.new(|cx| TextField::new(&bind, "127.0.0.1:8080", theme, cx)),
+                    cx.new(|cx| TextField::new(&target, "host:port", theme, cx)),
+                    cx.new(|cx| TextField::new(&port.description, tr("Description"), theme, cx)),
+                ]
+            })
+            .collect();
         let mut text_fields: Vec<Entity<TextField>> =
             self.inputs.iter().map(|(_, input)| input.clone()).collect();
+        for fields in &self.ports {
+            text_fields.extend(fields.iter().cloned());
+        }
         text_fields.push(self.icon.clone());
         text_fields.push(self.color.clone());
         for (expect, send) in &self.scripts {
@@ -273,10 +317,36 @@ impl ProfileEditor {
                 ..script
             })
             .collect();
+        let ports: Vec<dt_config::ForwardedPort> = self
+            .ports
+            .iter()
+            .zip(self.form.options().forwarded_ports.clone())
+            .map(|([bind, target, description], mut port)| {
+                if let Some((host, number)) = parse_address(bind.read(cx).text()) {
+                    port.host = if host.is_empty() {
+                        "127.0.0.1".to_owned()
+                    } else {
+                        host
+                    };
+                    port.port = number;
+                }
+                if let Some((host, number)) = parse_address(target.read(cx).text()) {
+                    port.target_address = host;
+                    port.target_port = number;
+                }
+                description
+                    .read(cx)
+                    .text()
+                    .trim()
+                    .clone_into(&mut port.description);
+                port
+            })
+            .collect();
         let options = self.form.options_mut();
         options.icon = icon;
         options.color = color;
         options.login_scripts = scripts;
+        options.forwarded_ports = ports;
     }
 
     fn connectable(&self) -> bool {
@@ -347,6 +417,18 @@ impl ProfileEditor {
                 }
                 ring.push(Control::AddScript);
             }
+            "Ports" => {
+                for index in 0..self.ports.len() {
+                    ring.extend([
+                        Control::PortKind(index),
+                        Control::PortBind(index),
+                        Control::PortTarget(index),
+                        Control::PortDescription(index),
+                        Control::RemovePort(index),
+                    ]);
+                }
+                ring.push(Control::AddPort);
+            }
             _ => {}
         }
         ring.extend([Control::Save, Control::Cancel]);
@@ -364,6 +446,11 @@ impl ProfileEditor {
             Control::Color => Some(self.color.clone()),
             Control::ScriptExpect(index) => self.scripts.get(index).map(|(e, _)| e.clone()),
             Control::ScriptSend(index) => self.scripts.get(index).map(|(_, s)| s.clone()),
+            Control::PortBind(index) => self.ports.get(index).map(|fields| fields[0].clone()),
+            Control::PortTarget(index) => self.ports.get(index).map(|fields| fields[1].clone()),
+            Control::PortDescription(index) => {
+                self.ports.get(index).map(|fields| fields[2].clone())
+            }
             _ => None,
         }
     }
@@ -512,13 +599,45 @@ impl ProfileEditor {
                     .push(LoginScript::default());
                 self.build_inputs(window, cx);
             }
+            Control::PortKind(index) => {
+                self.sync(cx);
+                if let Some(port) = self.form.options_mut().forwarded_ports.get_mut(index) {
+                    port.kind = match port.kind {
+                        ForwardKind::Local => ForwardKind::Remote,
+                        ForwardKind::Remote => ForwardKind::Dynamic,
+                        ForwardKind::Dynamic => ForwardKind::Local,
+                    };
+                }
+            }
+            Control::RemovePort(index) => {
+                self.sync(cx);
+                let ports = &mut self.form.options_mut().forwarded_ports;
+                if index < ports.len() {
+                    ports.remove(index);
+                    self.build_inputs(window, cx);
+                }
+            }
+            Control::AddPort => {
+                self.sync(cx);
+                self.form
+                    .options_mut()
+                    .forwarded_ports
+                    .push(dt_config::ForwardedPort {
+                        host: "127.0.0.1".to_owned(),
+                        ..dt_config::ForwardedPort::default()
+                    });
+                self.build_inputs(window, cx);
+            }
             Control::Save => return self.save(window, cx),
             Control::Cancel => return cx.emit(ProfileEditorEvent::Cancelled),
             Control::Text(_)
             | Control::Icon
             | Control::Color
             | Control::ScriptExpect(_)
-            | Control::ScriptSend(_) => {}
+            | Control::ScriptSend(_)
+            | Control::PortBind(_)
+            | Control::PortTarget(_)
+            | Control::PortDescription(_) => {}
         }
         let count = self.controls().len().max(1);
         self.ring = self.ring.min(count - 1);
@@ -1018,6 +1137,102 @@ impl ProfileEditor {
         )
     }
 
+    /// Tabby's Ports page: kind, listen address, target, description, and remove, per port.
+    fn render_ports(&self, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme;
+        let mut column = div().flex().flex_col().gap_2();
+        for (index, (fields, port)) in self
+            .ports
+            .iter()
+            .zip(&self.form.options().forwarded_ports)
+            .enumerate()
+        {
+            let kind = match port.kind {
+                ForwardKind::Local => "Local",
+                ForwardKind::Remote => "Remote",
+                ForwardKind::Dynamic => "Dynamic",
+            };
+            let target = if port.kind == ForwardKind::Dynamic {
+                div()
+                    .flex_1()
+                    .text_color(Hsla::from(rgb(theme.foreground)).opacity(0.5))
+                    .child(tr("SOCKS proxy"))
+            } else {
+                div().flex_1().child(fields[1].clone())
+            };
+            column = column.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.clickable(
+                        Control::PortKind(index),
+                        select_button(("port-kind", index), tr(kind), true, theme).w(px(100.0)),
+                        cx,
+                    ))
+                    .child(div().w(px(150.0)).child(fields[0].clone()))
+                    .child(div().child("\u{2192}"))
+                    .child(target)
+                    .child(div().w(px(130.0)).child(fields[2].clone()))
+                    .child(
+                        self.clickable(
+                            Control::RemovePort(index),
+                            div()
+                                .id(("port-remove", index))
+                                .p_1()
+                                .cursor_pointer()
+                                .child(
+                                    svg()
+                                        .path(icons::DELETE)
+                                        .size(px(14.0))
+                                        .text_color(rgb(theme.ansi[1])),
+                                ),
+                            cx,
+                        ),
+                    ),
+            );
+        }
+        column
+            .child(
+                self.clickable(
+                    Control::AddPort,
+                    div()
+                        .id("port-add")
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .bg(rgb(theme.chrome))
+                        .child(
+                            svg()
+                                .path(icons::PLUS)
+                                .size(px(14.0))
+                                .text_color(rgb(theme.foreground)),
+                        )
+                        .child(tr("Add a port")),
+                    cx,
+                ),
+            )
+            .when(
+                self.form
+                    .options()
+                    .forwarded_ports
+                    .iter()
+                    .any(|port| port.kind == ForwardKind::Remote),
+                |column| {
+                    column.child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(Hsla::from(rgb(theme.foreground)).opacity(0.5))
+                            .child(tr("Remote forwarding is saved but not opened yet.")),
+                    )
+                },
+            )
+    }
+
     fn render_right(&self, cx: &mut Context<Self>) -> Div {
         let theme = self.theme;
         let titles = tabs(self.form.kind());
@@ -1039,6 +1254,7 @@ impl ProfileEditor {
         let content: AnyElement = match self.tab_title() {
             "General" => self.render_general(cx).into_any_element(),
             "Login scripts" => self.render_scripts(cx).into_any_element(),
+            "Ports" => self.render_ports(cx).into_any_element(),
             other => {
                 let mut list = div().flex().flex_col();
                 for (index, title) in unsupported_items(other).iter().enumerate() {

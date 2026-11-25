@@ -169,6 +169,32 @@ pub struct FormOptions {
     pub auth: Option<SshAuth>,
     pub private_keys: Vec<String>,
     pub login_scripts: Vec<LoginScript>,
+    /// SSH forwarded ports, as Tabby's Ports page.
+    pub forwarded_ports: Vec<dt_config::ForwardedPort>,
+}
+
+/// Reads `host:port` or `port` as typed on the Ports page. The host may be empty.
+#[must_use]
+pub fn parse_address(text: &str) -> Option<(String, u16)> {
+    let text = text.trim();
+    let (host, port) = match text.rsplit_once(':') {
+        Some((host, port)) => (host.trim_matches(['[', ']']), port),
+        None => ("", text),
+    };
+    let port = port.trim().parse::<u16>().ok().filter(|port| *port > 0)?;
+    Some((host.to_owned(), port))
+}
+
+/// The text the Ports page shows for an address.
+#[must_use]
+pub fn format_address(host: &str, port: u16) -> String {
+    if host.is_empty() {
+        port.to_string()
+    } else if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 /// A profile being created or edited.
@@ -196,6 +222,7 @@ impl ProfileForm {
                 auth: None,
                 private_keys: Vec::new(),
                 login_scripts: Vec::new(),
+                forwarded_ports: Vec::new(),
             },
             original: None,
         }
@@ -230,6 +257,10 @@ impl ProfileForm {
         form.options.session_end = profile.behavior_on_session_end;
         form.options.clear_on_connect = profile.clear_on_connect;
         form.options.login_scripts = scripts_of(profile);
+        form.options.forwarded_ports = profile
+            .ssh
+            .as_ref()
+            .map_or_else(Vec::new, |ssh| ssh.forwarded_ports.clone());
         form.original = Some(profile.clone());
         form
     }
@@ -336,12 +367,7 @@ impl ProfileForm {
                 let host = self.text(FieldId::Host).ok_or(FormError::MissingHost)?;
                 // Empty is Tabby's "Ask every time".
                 let user = self.text(FieldId::User).unwrap_or_default();
-                // The editor has no port forwarding page yet: keep what the profile had.
-                let forwarded_ports = self
-                    .original
-                    .as_ref()
-                    .and_then(|original| original.ssh.as_ref())
-                    .map_or_else(Vec::new, |ssh| ssh.forwarded_ports.clone());
+                let forwarded_ports = self.options.forwarded_ports.clone();
                 profile.ssh = Some(SshProfile {
                     host,
                     port: self.port(SSH_PORT)?,
