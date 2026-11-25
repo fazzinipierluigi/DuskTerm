@@ -1,7 +1,7 @@
 #!/bin/bash
 # Phase 2 UI flows driven with real X11 input. Needs the duskterm-smoke image and the probe binary.
 export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=/tmp/run
-export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=/tmp/dt-config DUSKTERM_NO_SHELL_INTEGRATION=1
+export DT_PROBE_WINDOW=900x600 DUSKTERM_CONFIG_DIR=/tmp/dt-config DUSKTERM_NO_SHELL_INTEGRATION=1 DUSKTERM_TEST_DUMP=/tmp/dump.txt
 mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR" /tmp/t; chmod 700 "$XDG_RUNTIME_DIR"
 Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1; echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/openbox.xml; openbox --config-file /tmp/openbox.xml >/dev/null 2>&1 & sleep 1
 # A compositor and _GTK_FRAME_EXTENTS make GPUI draw its own chrome, as under GNOME.
@@ -14,8 +14,23 @@ key() { xdotool key --clearmodifiers "$1"; sleep 0.5; }
 run() { xdotool type --delay 15 "$1"; xdotool key Return; sleep 0.4; }
 shells() { pgrep -P "$APP" -c bash; }
 # Window, Tabs location: Enter opens the dropdown, Down and Enter pick the next location.
-# Window page: Tabs location is the eighth row (Tabby's Tabs heading is skipped); Return picks the next button.
-next_tabs_location() { for _ in 1 2 3 4 5 6 7 8 9 10; do xdotool key Tab; sleep 0.05; done; for _ in 1 2 3 4 5 6 7; do key Down; done; key Return; }
+# Window page: Down until the dump names the Tabs location row (Tabby's headings are skipped and
+# rows such as Docking come before it); Return picks the next button.
+row() { sed -n 's/^row=//p' /tmp/dump.txt 2>/dev/null; }
+selected() { sed -n 's/^selected=//p' /tmp/dump.txt 2>/dev/null; }
+# Each Down waits for the dump to show the new row, so a slow frame never lets keys pile up.
+next_tabs_location() {
+  rm -f /tmp/dump.txt
+  for _ in 1 2 3 4 5 6 7 8 9 10; do xdotool key Tab; sleep 0.05; done
+  for _ in $(seq 1 100); do [ "$(selected)" = Window ] && break; sleep 0.1; done
+  for _ in $(seq 1 30); do
+    local before; before=$(row)
+    [ "$before" = 'Tabs location' ] && break
+    xdotool key Down
+    for _ in $(seq 1 100); do now=$(row); [ -n "$now" ] && [ "$now" != "$before" ] && break; sleep 0.05; done
+  done
+  key Return
+}
 threads() { ls "/proc/$APP/task" | wc -l; }
 
 duskterm >/tmp/app.log 2>&1 &

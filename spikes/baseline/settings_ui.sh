@@ -14,9 +14,17 @@ window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class du
 key() { xdotool key --clearmodifiers "$1"; sleep 0.4; }
 # The dump is rewritten on every change: retry a read that lands between truncate and write.
 selected() { for _ in 1 2 3 4 5; do v=$(sed -n 's/^selected=//p' $T/dump.txt); [ -n "$v" ] && break; sleep 0.2; done; echo "$v"; }
-# Heavy pages (previews, scheme lists) render slowly under llvmpipe: Tab until the section shows,
-# then let the queued keys settle.
-goto_section() { for _ in $(seq 1 30); do [ "$(selected)" = "$1" ] && break; key Tab; done; sleep 0.5; }
+# Heavy pages (previews, scheme lists) render slowly under llvmpipe: each Tab waits for the dump
+# to show the next section, so keys never pile up and overshoot the wanted one.
+goto_section() {
+  for _ in $(seq 1 30); do
+    local before; before=$(selected)
+    [ "$before" = "$1" ] && break
+    xdotool key --clearmodifiers Tab
+    for _ in $(seq 1 100); do now=$(selected); [ -n "$now" ] && [ "$now" != "$before" ] && break; sleep 0.05; done
+  done
+  sleep 0.3
+}
 printf 'version = 1\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
 
