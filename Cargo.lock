@@ -1732,6 +1732,7 @@ version = "0.0.0"
 dependencies = [
  "dt-config",
  "regex-lite",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1868,6 +1869,8 @@ version = "0.0.0"
 dependencies = [
  "dt-config",
  "dt-pty",
+ "futures",
+ "getrandom 0.3.4",
  "rand 0.10.4",
  "russh",
  "russh-sftp",

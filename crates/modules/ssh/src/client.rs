@@ -188,6 +188,9 @@ pub struct SshConfig {
     pub agent_forward: Option<std::path::PathBuf>,
     /// Tabby's jump host: the target is reached through this host's `direct-tcpip` channel.
     pub jump: Option<Box<JumpHost>>,
+    /// Tabby's X11 forwarding: the local display the server's X clients reach. `None` refuses
+    /// the server's X11 channels.
+    pub x11: Option<crate::x11::X11Display>,
 }
 
 /// A host the connection goes through, with the keys trusted for it.
@@ -247,6 +250,8 @@ struct Client {
     agent: Option<std::path::PathBuf>,
     /// The jump host's connection, kept open while this one lives.
     hop: Option<Handle<Client>>,
+    /// The display X11 channels reach, when forwarding is on.
+    x11: Option<crate::x11::X11Display>,
 }
 
 impl client::Handler for Client {
@@ -273,6 +278,44 @@ impl client::Handler for Client {
         tokio::spawn(async move {
             let mut stream = channel.into_stream();
             let _ = tokio::io::copy_bidirectional(&mut stream, &mut agent).await;
+        });
+        Ok(())
+    }
+
+    /// Tabby's X11 forwarding: an X client on the server reaches the local display. Without
+    /// forwarding, russh would accept the channel; it is refused instead.
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some(display) = self.x11.clone() else {
+            drop(reply);
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            let stream = channel.into_stream();
+            let relayed = match &display.target {
+                crate::x11::X11Target::Unix(path) => {
+                    match tokio::net::UnixStream::connect(path).await {
+                        Ok(local) => crate::x11::relay(stream, local, &display).await,
+                        Err(error) => Err(error),
+                    }
+                }
+                crate::x11::X11Target::Tcp(host, port) => {
+                    match tokio::net::TcpStream::connect((host.as_str(), *port)).await {
+                        Ok(local) => crate::x11::relay(stream, local, &display).await,
+                        Err(error) => Err(error),
+                    }
+                }
+            };
+            if let Err(error) = relayed {
+                tracing::debug!(%error, "X11 channel closed");
+            }
         });
         Ok(())
     }
@@ -480,6 +523,7 @@ fn authenticated<'a>(
             remote_targets,
             agent: config.agent_forward.clone(),
             hop: None,
+            x11: config.x11.clone(),
         };
         let mut handle = match transport(config, handler, cancelled).await? {
             Ok(handle) => handle,
@@ -520,6 +564,18 @@ async fn establish(
     if config.agent_forward.is_some() {
         // As OpenSSH: a server without agent forwarding just does not use it.
         let _ = channel.agent_forward(false).await;
+    }
+    if let Some(display) = &config.x11 {
+        // As OpenSSH: a server without X11 forwarding keeps the session without it.
+        let _ = channel
+            .request_x11(
+                false,
+                false,
+                crate::x11::PROTOCOL,
+                display.fake_hex(),
+                display.screen,
+            )
+            .await;
     }
     channel.request_shell(true).await.map_err(connect)?;
     Ok((handle, channel))
@@ -730,6 +786,7 @@ pub fn probe_host_key_via(
             remote_targets: Arc::default(),
             agent: None,
             hop: None,
+            x11: None,
         };
         let never: CancelCheck = Arc::new(|| false);
         let probe = SshConfig {
@@ -743,6 +800,7 @@ pub fn probe_host_key_via(
             rows: 0,
             forwards: Vec::new(),
             agent_forward: None,
+            x11: None,
             jump: jump.map(|jump| {
                 Box::new(JumpHost {
                     config: jump.config.clone(),

@@ -11,7 +11,7 @@
 
 use dt_mod_ssh::{
     HostKeyStatus, JumpHost, KnownHosts, LocalForward, SshAuth, SshConfig, SshError, SshSession,
-    SshTarget, probe_host_key_via,
+    SshTarget, X11Display, X11Target, probe_host_key_via,
 };
 use dt_pty::PtySink;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
@@ -35,6 +35,12 @@ struct Shared {
     agent_requested: std::sync::atomic::AtomicBool,
     /// The agent's first reply type (12 is the identities answer), or 0 when refused.
     agent_answer: Mutex<Option<u8>>,
+    /// Opens an X11 channel after the shell starts, as an X client on the server would.
+    open_x11: std::sync::atomic::AtomicBool,
+    /// The cookie of the client's `x11-req`, in hex.
+    x11_cookie: Mutex<Option<String>>,
+    /// What came back through the X11 channel, or "refused".
+    x11_reply: Mutex<Option<String>>,
 }
 
 #[derive(Clone)]
@@ -192,6 +198,39 @@ impl russh::server::Handler for Server {
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
         session.data(channel, b"ready".to_vec())?;
+        if self.0.open_x11.load(Ordering::SeqCst) {
+            let (handle, shared) = (session.handle(), self.0.clone());
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                // The x11-req arrives before the shell request.
+                let cookie = shared
+                    .x11_cookie
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_default();
+                let fake: Vec<u8> = (0..cookie.len() / 2)
+                    .map(|i| u8::from_str_radix(&cookie[i * 2..i * 2 + 2], 16).unwrap())
+                    .collect();
+                let reply = match handle.channel_open_x11("127.0.0.1", 6010).await {
+                    Ok(x11) => {
+                        let mut stream = x11.into_stream();
+                        // A little-endian X11 setup packet with MIT-MAGIC-COOKIE-1.
+                        let mut setup = vec![b'l', 0, 11, 0, 0, 0, 18, 0, 16, 0, 0, 0];
+                        setup.extend_from_slice(b"MIT-MAGIC-COOKIE-1\0\0");
+                        setup.extend_from_slice(&fake);
+                        stream.write_all(&setup).await.unwrap();
+                        let mut answer = [0u8; 5];
+                        match stream.read_exact(&mut answer).await {
+                            Ok(_) => String::from_utf8_lossy(&answer).into_owned(),
+                            Err(_) => "closed".to_owned(),
+                        }
+                    }
+                    Err(_) => "refused".to_owned(),
+                };
+                *shared.x11_reply.lock().unwrap() = Some(reply);
+            });
+        }
         if self.0.open_agent.load(Ordering::SeqCst) {
             let (handle, shared) = (session.handle(), self.0.clone());
             tokio::spawn(async move {
@@ -210,6 +249,20 @@ impl russh::server::Handler for Server {
                 *shared.agent_answer.lock().unwrap() = Some(answer);
             });
         }
+        Ok(())
+    }
+
+    async fn x11_request(
+        &mut self,
+        channel: ChannelId,
+        _: bool,
+        _: &str,
+        cookie: &str,
+        _: u32,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        *self.0.x11_cookie.lock().unwrap() = Some(cookie.to_owned());
+        session.channel_success(channel)?;
         Ok(())
     }
 
@@ -354,6 +407,7 @@ fn config(port: u16, auth: SshAuth) -> SshConfig {
         rows: 24,
         forwards: Vec::new(),
         agent_forward: None,
+        x11: None,
         jump: None,
     }
 }
@@ -552,6 +606,81 @@ fn agent_channel_refused_when_off() {
     assert!(sink.wait("ready"));
     assert_eq!(agent_answer(&server), Some(0));
     assert!(!server.shared.agent_requested.load(Ordering::SeqCst));
+}
+
+/// A local X server on a unix socket: records the setup packet and answers "X11OK".
+fn fake_x_server() -> (std::path::PathBuf, Arc<Mutex<Vec<u8>>>) {
+    use std::io::{Read, Write};
+    let socket = std::env::temp_dir().join(format!(
+        "dt-x11-{}-{}.sock",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let seen = received.clone();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut setup = [0u8; 48];
+            stream.read_exact(&mut setup).unwrap();
+            seen.lock().unwrap().extend_from_slice(&setup);
+            stream.write_all(b"X11OK").unwrap();
+        }
+    });
+    (socket, received)
+}
+
+fn x11_reply(server: &TestServer) -> Option<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Some(reply) = server.shared.x11_reply.lock().unwrap().clone() {
+            return Some(reply);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+#[test]
+fn x11_channel_reaches_local_display() {
+    let server = server();
+    server.shared.open_x11.store(true, Ordering::SeqCst);
+    let (socket, received) = fake_x_server();
+    let display = X11Display {
+        target: X11Target::Unix(socket),
+        screen: 0,
+        cookie: Some(vec![7; 16]),
+        fake_cookie: [9; 16],
+    };
+    let mut config = config(server.port, password("pw"));
+    config.x11 = Some(display);
+    let sink = Arc::new(Recorder::default());
+    let _session = SshSession::connect(config, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    assert_eq!(x11_reply(&server).as_deref(), Some("X11OK"));
+    // The server saw only the fake cookie; the display got the real one.
+    assert_eq!(
+        server.shared.x11_cookie.lock().unwrap().as_deref(),
+        Some("09".repeat(16).as_str())
+    );
+    let setup = received.lock().unwrap().clone();
+    assert_eq!(&setup[12..30], b"MIT-MAGIC-COOKIE-1");
+    assert_eq!(&setup[32..48], &[7; 16]);
+}
+
+#[test]
+fn x11_channel_refused_when_off() {
+    let server = server();
+    server.shared.open_x11.store(true, Ordering::SeqCst);
+    let sink = Arc::new(Recorder::default());
+    let _session = SshSession::connect(
+        config(server.port, password("pw")),
+        &trusted(&server),
+        sink.clone(),
+    )
+    .unwrap();
+    assert!(sink.wait("ready"));
+    assert_eq!(x11_reply(&server).as_deref(), Some("refused"));
 }
 
 #[test]

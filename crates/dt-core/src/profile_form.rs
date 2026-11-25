@@ -159,6 +159,10 @@ impl std::error::Error for FormError {}
 
 /// The editor's options that are not text fields, as Tabby's editor shows them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Tabby's independent profile toggles"
+)]
 pub struct FormOptions {
     pub color: Option<String>,
     pub icon: Option<String>,
@@ -175,6 +179,8 @@ pub struct FormOptions {
     pub agent_forward: bool,
     /// The SSH profile id this one connects through, as Tabby's Jump host.
     pub jump_host: Option<String>,
+    /// SSH X11 forwarding, on Tabby's Advanced page.
+    pub x11: bool,
 }
 
 /// Reads `host:port` or `port` as typed on the Ports page. The host may be empty.
@@ -229,6 +235,7 @@ impl ProfileForm {
                 forwarded_ports: Vec::new(),
                 agent_forward: false,
                 jump_host: None,
+                x11: false,
             },
             original: None,
         }
@@ -250,6 +257,7 @@ impl ProfileForm {
             form.options.private_keys.clone_from(&ssh.private_keys);
             form.options.agent_forward = ssh.agent_forward;
             form.options.jump_host.clone_from(&ssh.jump_host);
+            form.options.x11 = ssh.x11;
         }
         if let Some(telnet) = &profile.telnet {
             form.set(FieldId::Host, &telnet.host);
@@ -395,6 +403,7 @@ impl ProfileForm {
                     forwarded_ports,
                     agent_forward: self.options.agent_forward,
                     jump_host: self.options.jump_host.clone(),
+                    x11: self.options.x11,
                 });
             }
             ProfileKind::Telnet => {

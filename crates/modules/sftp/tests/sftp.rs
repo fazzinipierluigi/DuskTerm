@@ -517,6 +517,7 @@ fn config(port: u16) -> SshConfig {
         rows: 24,
         forwards: Vec::new(),
         agent_forward: None,
+        x11: None,
         jump: None,
     }
 }

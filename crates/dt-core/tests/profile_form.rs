@@ -113,6 +113,7 @@ fn editing_keeps_what_the_form_does_not_show() {
             }],
             agent_forward: true,
             jump_host: Some("tabby:bastion".to_owned()),
+            x11: true,
         }),
         ..ProfileConfig::default()
     };
@@ -139,6 +140,7 @@ fn editing_keeps_what_the_form_does_not_show() {
     assert_eq!(ssh.forwarded_ports.len(), 1);
     assert!(ssh.agent_forward);
     assert_eq!(ssh.jump_host.as_deref(), Some("tabby:bastion"));
+    assert!(ssh.x11);
 }
 
 #[test]

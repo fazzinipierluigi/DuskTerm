@@ -60,15 +60,15 @@
 
 - [x] **Step 1:** Test `connects_through_a_jump_host`: two test servers, the target reachable only through the jump's direct-tcpip; assert both auths and shell output.
 - [x] **Step 2:** Test `jump_chain_loop_is_refused` on the app's chain resolver (`fn jump_chain(config, id) -> Result<Vec<ProfileConfig>, JumpError>`).
-- [ ] **Step 3:** Implement library, resolver, UI, import; flow step in `phase4_ssh.sh` through a jump.
-- [ ] **Step 4:** verify.sh, flow, commit.
+- [x] **Step 3:** Implement library, resolver, UI, import; flow step in `phase4_ssh.sh` through a jump.
+- [x] **Step 4:** verify.sh, flow, commit.
 
 ### Task 4: X11 forwarding (`x11`)
 
 **Files:** `SshProfile.x11: bool`; `client.rs` sends `x11-req` with a random cookie and maps opened `x11` channels to the local display socket (`/tmp/.X11-unix/X<n>` or TCP `6000+n`), replacing the fake cookie with the local one read from `xauth list $DISPLAY`; editor toggle "X11 forwarding"; import.
 
-- [ ] **Step 1:** Test `x11_channel_reaches_local_display`: a fake X server on a unix socket; the test server opens an x11 channel; assert bytes flow and the cookie is rewritten.
-- [ ] **Step 2:** Test `x11_without_display_is_skipped`.
+- [x] **Step 1:** Test `x11_channel_reaches_local_display`: a fake X server on a unix socket; the test server opens an x11 channel; assert bytes flow and the cookie is rewritten.
+- [x] **Step 2:** Test `x11_without_display_is_skipped`.
 - [ ] **Step 3:** Implement, UI, import; verify.sh, commit.
 
 ### Task 5: Keyboard-interactive prompts

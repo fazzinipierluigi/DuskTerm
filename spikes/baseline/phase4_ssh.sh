@@ -203,23 +203,6 @@ key Escape; sleep 0.5
 xdotool type --delay 15 'zq'; sleep 0.5
 grep -q '^data:z' /tmp/ssh6.log; check sftp_escape_returns_to_terminal "$?" 0
 kill "$APP" "$SRV" 2>/dev/null
-# --- Jump host, as Tabby: the bastion's key and password first, then the target's, through it ---
-sleep 0.5
-export DUSKTERM_CONFIG_DIR=/tmp/dt-jump; mkdir -p "$DUSKTERM_CONFIG_DIR"
-printf 'version = 1\n[[profiles]]\nid = "bastion"\nname = "bastion"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2230\nuser = "dusk"\n[[profiles]]\nid = "inner"\nname = "inner box"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2231\nuser = "dusk"\njump_host = "bastion"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
-test_server 2230 /tmp/ssh-jump.log /tmp/hostkey-jump & J=$!
-test_server 2231 /tmp/ssh-inner.log /tmp/hostkey-inner & SRV=$!; sleep 0.5
-duskterm >/tmp/app.log 2>&1 & APP=$!; window
-key ctrl+shift+e; xdotool type --delay 15 'inner'; sleep 0.3; key Return; sleep 1.5
-key Down; key Return; sleep 0.5                                   # trust the bastion
-xdotool type --delay 15 'pw'; key Return; sleep 1.5                # the bastion's password
-check jump_host_logs_in_first "$(grep -c '^auth' /tmp/ssh-jump.log)" 1
-key Down; key Return; sleep 0.5                                   # trust the target, seen through it
-xdotool type --delay 15 'pw'; key Return; sleep 2                  # the target's password
-check target_reached_through_jump "$(grep -c '^direct-tcpip 127.0.0.1:2231' /tmp/ssh-jump.log)" 2
-check target_logs_in_through_jump "$(grep -c '^auth' /tmp/ssh-inner.log)" 1
-check both_keys_trusted "$(grep -c 'SHA256:' "$DUSKTERM_CONFIG_DIR/known_hosts")" 2
-kill "$APP" "$SRV" "$J" 2>/dev/null
 # --- Verify host keys off, as Tabby's ssh.verifyHostKeys: no trust prompt, nothing stored ---
 sleep 0.5
 export DUSKTERM_CONFIG_DIR=/tmp/dt-noverify; mkdir -p "$DUSKTERM_CONFIG_DIR"

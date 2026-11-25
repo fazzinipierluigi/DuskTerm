@@ -155,6 +155,7 @@ fn connector(
     link: SshLink,
     verify_host_keys: bool,
     agent_forward: bool,
+    x11: bool,
     jump: Option<JumpHost>,
 ) -> Connector {
     Arc::new(
@@ -198,6 +199,12 @@ fn connector(
                     None
                 },
                 jump: jump.clone().map(Box::new),
+                // A fresh fake cookie each connection; no display means no X11, as OpenSSH.
+                x11: if x11 {
+                    dt_mod_ssh::X11Display::local()
+                } else {
+                    None
+                },
             };
             let report = |accepted: bool| {
                 if let Some(outcome) = &outcome {
@@ -737,6 +744,7 @@ impl Workspace {
             link.clone(),
             self.config.ssh.verify_host_keys,
             profile.ssh.as_ref().is_some_and(|ssh| ssh.agent_forward),
+            profile.ssh.as_ref().is_some_and(|ssh| ssh.x11),
             self.jump_host(),
         );
         // The jump hosts' credentials now live only in this pane's connector.

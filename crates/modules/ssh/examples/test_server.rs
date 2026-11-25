@@ -26,6 +26,9 @@ struct Server(
     Arc<Mutex<HashSet<ChannelId>>>,
 );
 
+/// The fake cookie of the last `x11-req`, in hex.
+static X11_COOKIE: Mutex<Option<String>> = Mutex::new(None);
+
 /// Whether `key` is the one in `DT_TEST_AUTHORIZED_KEY`.
 fn authorized(key: &russh::keys::PublicKey) -> bool {
     std::env::var("DT_TEST_AUTHORIZED_KEY")
@@ -211,6 +214,46 @@ impl russh::server::Handler for Server {
         self.3.lock().unwrap().insert(channel);
         session.channel_success(channel)?;
         session.data(channel, b"ssh-ok$ ".to_vec())?;
+        // With X11 forwarding, play an X client: open a window channel and log the display's
+        // first reply byte (1 is success).
+        if let Some(cookie) = X11_COOKIE.lock().unwrap().take() {
+            let (handle, server) = (session.handle(), self.clone());
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let fake: Vec<u8> = (0..cookie.len() / 2)
+                    .filter_map(|i| u8::from_str_radix(cookie.get(i * 2..i * 2 + 2)?, 16).ok())
+                    .collect();
+                let Ok(x11) = handle.channel_open_x11("127.0.0.1", 6010).await else {
+                    server.log("x11-refused");
+                    return;
+                };
+                let mut stream = x11.into_stream();
+                let mut setup = vec![b'l', 0, 11, 0, 0, 0, 18, 0, 16, 0, 0, 0];
+                setup.extend_from_slice(b"MIT-MAGIC-COOKIE-1\0\0");
+                setup.extend_from_slice(&fake);
+                let _ = stream.write_all(&setup).await;
+                let mut reply = [0u8; 1];
+                match stream.read_exact(&mut reply).await {
+                    Ok(_) => server.log(&format!("x11-reply {}", reply[0])),
+                    Err(_) => server.log("x11-closed"),
+                }
+            });
+        }
+        Ok(())
+    }
+
+    async fn x11_request(
+        &mut self,
+        channel: ChannelId,
+        _: bool,
+        _: &str,
+        cookie: &str,
+        _: u32,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.log("x11-req");
+        *X11_COOKIE.lock().unwrap() = Some(cookie.to_owned());
+        session.channel_success(channel)?;
         Ok(())
     }
 

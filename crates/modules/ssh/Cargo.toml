@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 dt-config = { path = "../../dt-config" }
 dt-pty.workspace = true
+getrandom = "0.3"
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 thiserror.workspace = true
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }

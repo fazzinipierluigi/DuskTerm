@@ -505,6 +505,9 @@ pub struct SshProfile {
     /// The SSH profile this one connects through, as Tabby's `jumpHost` (a profile id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_host: Option<String>,
+    /// Lets X clients on the server open windows here, as Tabby's `x11`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub x11: bool,
 }
 
 impl Default for SshProfile {
@@ -520,6 +523,7 @@ impl Default for SshProfile {
             forwarded_ports: Vec::new(),
             agent_forward: false,
             jump_host: None,
+            x11: false,
         }
     }
 }

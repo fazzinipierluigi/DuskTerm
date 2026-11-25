@@ -71,6 +71,7 @@ profiles:
       privateKeys: ['file:///keys/id_ed25519', 'file:///keys/second']
       jumpHost: ssh-2
       agentForward: true
+      x11: true
       forwardedPorts:
         - { type: Local, host: 127.0.0.1, port: 8080, targetAddress: db, targetPort: 5432, description: db }
       scripts:
@@ -146,7 +147,8 @@ fn reports_unsupported_options() {
     assert!(!adapted.contains("agent forwarding"), "{adapted}");
     let config = plan_import(FIXTURE, &Config::default()).unwrap().config;
     let ssh = profile(&config, "tabby:ssh-1").ssh.as_ref().unwrap();
-    assert!(ssh.agent_forward);
+    assert!(ssh.agent_forward && ssh.x11);
+    assert!(!adapted.contains("X11"), "{adapted}");
     assert_eq!(ssh.jump_host.as_deref(), Some("tabby:ssh-2"));
     // Every usable private key is kept now.
     assert!(!adapted.contains("extra private keys"), "{adapted}");

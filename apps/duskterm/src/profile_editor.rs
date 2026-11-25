@@ -105,6 +105,7 @@ enum Control {
     SessionEnd,
     ClearOnConnect,
     AgentForward,
+    X11,
     Connection,
     JumpHost,
     Tab(usize),
@@ -140,6 +141,7 @@ impl Control {
             Self::SessionEnd => "When a session ends".to_owned(),
             Self::ClearOnConnect => "Clear terminal after connection".to_owned(),
             Self::AgentForward => "Agent forwarding".to_owned(),
+            Self::X11 => "X11 forwarding".to_owned(),
             Self::Connection => "Connection".to_owned(),
             Self::JumpHost => "Jump host".to_owned(),
             Self::Tab(index) => format!("tab:{index}"),
@@ -188,7 +190,6 @@ fn unsupported_items(tab: &str) -> &'static [&'static str] {
     match tab {
         "Ports" => &["Port forwarding"],
         "Advanced" => &[
-            "X11 forwarding",
             "Skip MoTD/banner",
             "Reuse session for multiple tabs",
             "Remember current directory",
@@ -481,7 +482,9 @@ impl ProfileEditor {
                 }
                 ring.push(Control::AddPort);
             }
-            "Advanced" if self.form.kind() == ProfileKind::Ssh => ring.push(Control::AgentForward),
+            "Advanced" if self.form.kind() == ProfileKind::Ssh => {
+                ring.extend([Control::X11, Control::AgentForward]);
+            }
             _ => {}
         }
         ring.extend([Control::Save, Control::Cancel]);
@@ -756,6 +759,10 @@ impl ProfileEditor {
             Control::AgentForward => {
                 let options = self.form.options_mut();
                 options.agent_forward = !options.agent_forward;
+            }
+            Control::X11 => {
+                let options = self.form.options_mut();
+                options.x11 = !options.x11;
             }
             Control::SessionEnd => {
                 let choices: Vec<SessionEnd> = SESSION_END
@@ -1490,6 +1497,15 @@ impl ProfileEditor {
             other => {
                 let mut list = div().flex().flex_col();
                 if other == "Advanced" && self.form.kind() == ProfileKind::Ssh {
+                    list = list.child(self.form_line(
+                        "X11 forwarding",
+                        None,
+                        self.clickable(
+                            Control::X11,
+                            toggle("editor-x11", self.form.options().x11, true, theme),
+                            cx,
+                        ),
+                    ));
                     list = list.child(self.form_line(
                         "Agent forwarding",
                         None,
