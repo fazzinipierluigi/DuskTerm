@@ -14,6 +14,7 @@ use dt_core::i18n::tr;
 use dt_core::profile_form::{
     FieldId, FormError, ProfileForm, ProfileKind, fields, format_address, parse_address,
 };
+use dt_core::selector::SelectorOption;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
@@ -36,7 +37,19 @@ pub(crate) enum ProfileEditorEvent {
     ForgetPassword(PasswordTarget),
     /// The focused control changed; the settings page writes its test dump.
     Focused,
+    /// Open the dropdown of a field; the settings page shows it over the editor.
+    Pick(EditorPick),
 }
+
+/// A field chosen from a dropdown with search, as Tabby's typeahead inputs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EditorPick {
+    Group,
+    Icon,
+}
+
+/// The free-text choice of a dropdown.
+const NEW_GROUP: &str = "\u{0}free";
 
 const SESSION_END: [(SessionEnd, &str); 4] = [
     (SessionEnd::Auto, "Auto"),
@@ -442,7 +455,6 @@ impl ProfileEditor {
                 .iter()
                 .find(|(i, _)| *i == id)
                 .map(|(_, e)| e.clone()),
-            Control::Icon => Some(self.icon.clone()),
             Control::Color => Some(self.color.clone()),
             Control::ScriptExpect(index) => self.scripts.get(index).map(|(e, _)| e.clone()),
             Control::ScriptSend(index) => self.scripts.get(index).map(|(_, s)| s.clone()),
@@ -510,6 +522,104 @@ impl ProfileEditor {
             .collect()
     }
 
+    /// The Icon dropdown's label: the catalog name, the stored name, or Default.
+    fn icon_label(&self) -> String {
+        let icon = self.form.options().icon.clone().unwrap_or_default();
+        if icon.is_empty() {
+            return tr("Default").to_owned();
+        }
+        icons::PROFILE_ICONS
+            .iter()
+            .find(|(name, ..)| *name == icon)
+            .map_or(icon.clone(), |(_, label, _)| (*label).to_owned())
+    }
+
+    /// The choices of a dropdown, with the current one first.
+    pub(crate) fn pick_options(&self, pick: EditorPick) -> Vec<SelectorOption> {
+        match pick {
+            EditorPick::Group => {
+                let current = self.form.value(FieldId::Group).to_owned();
+                let mut options = vec![SelectorOption {
+                    id: String::new(),
+                    name: tr("Ungrouped").to_owned(),
+                    icon: Some("fas fa-folder".to_owned()),
+                    weight: i32::from(!current.is_empty()),
+                    ..SelectorOption::default()
+                }];
+                let mut groups = self.groups();
+                groups.sort_by_key(|name| name.to_lowercase());
+                groups.dedup();
+                options.extend(groups.into_iter().map(|name| SelectorOption {
+                    weight: if name == current { 0 } else { 2 },
+                    id: name.clone(),
+                    name,
+                    icon: Some("fas fa-folder".to_owned()),
+                    ..SelectorOption::default()
+                }));
+                options.push(SelectorOption {
+                    id: NEW_GROUP.to_owned(),
+                    free_input_pattern: Some(tr("Create a new group: %s").to_owned()),
+                    weight: 10,
+                    ..SelectorOption::default()
+                });
+                options
+            }
+            EditorPick::Icon => {
+                let current = self.form.options().icon.clone().unwrap_or_default();
+                let mut options = vec![SelectorOption {
+                    id: String::new(),
+                    name: tr("Default").to_owned(),
+                    weight: i32::from(!current.is_empty()),
+                    ..SelectorOption::default()
+                }];
+                options.extend(icons::PROFILE_ICONS.iter().map(|(name, label, _)| {
+                    SelectorOption {
+                        id: (*name).to_owned(),
+                        name: (*label).to_owned(),
+                        description: Some((*name).to_owned()),
+                        icon: Some((*name).to_owned()),
+                        weight: if *name == current { 0 } else { 2 },
+                        ..SelectorOption::default()
+                    }
+                }));
+                // Tabby accepts any Font Awesome name; unknown ones show the terminal icon.
+                options.push(SelectorOption {
+                    id: NEW_GROUP.to_owned(),
+                    free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
+                    weight: 10,
+                    ..SelectorOption::default()
+                });
+                options
+            }
+        }
+    }
+
+    /// Gives the keyboard back to the editor after a dropdown closes.
+    pub(crate) fn refocus(&self, window: &mut Window) {
+        window.focus(&self.focus);
+    }
+
+    /// Applies a dropdown choice. `query` is the typed text, for the free option.
+    pub(crate) fn apply_pick(
+        &mut self,
+        pick: EditorPick,
+        id: &str,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = if id == NEW_GROUP { query.trim() } else { id };
+        match pick {
+            EditorPick::Group => self.form.set(FieldId::Group, value),
+            EditorPick::Icon => {
+                self.icon.update(cx, |field, cx| field.set_text(value, cx));
+                self.form.options_mut().icon = (!value.is_empty()).then(|| value.to_owned());
+            }
+        }
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
     /// Activates a control: Enter or Space, a click, or Left and Right on a choice.
     #[allow(clippy::too_many_lines, reason = "one arm per control")]
     fn activate(
@@ -542,21 +652,8 @@ impl ProfileEditor {
                     .unwrap_or(0);
                 self.form.options_mut().session_end = choices[cycle(current, choices.len(), step)];
             }
-            Control::Group => {
-                let groups = self.groups();
-                let current = self.form.value(FieldId::Group).to_owned();
-                let index = groups
-                    .iter()
-                    .position(|g| *g == current)
-                    .map_or(0, |i| i + 1);
-                let next = cycle(index, groups.len() + 1, step);
-                let name = next
-                    .checked_sub(1)
-                    .and_then(|i| groups.get(i))
-                    .cloned()
-                    .unwrap_or_default();
-                self.form.set(FieldId::Group, &name);
-            }
+            Control::Group => cx.emit(ProfileEditorEvent::Pick(EditorPick::Group)),
+            Control::Icon => cx.emit(ProfileEditorEvent::Pick(EditorPick::Icon)),
             Control::Tab(index) => self.tab = index,
             Control::Auth => {
                 let enabled: Vec<Option<SshAuth>> =
@@ -631,7 +728,6 @@ impl ProfileEditor {
             Control::Save => return self.save(window, cx),
             Control::Cancel => return cx.emit(ProfileEditorEvent::Cancelled),
             Control::Text(_)
-            | Control::Icon
             | Control::Color
             | Control::ScriptExpect(_)
             | Control::ScriptSend(_)
@@ -674,10 +770,7 @@ impl ProfileEditor {
         let Some(control) = self.controls().get(self.ring).copied() else {
             return;
         };
-        let choice = matches!(
-            control,
-            Control::SessionEnd | Control::Group | Control::Auth
-        );
+        let choice = matches!(control, Control::SessionEnd | Control::Auth);
         match event.keystroke.key.as_str() {
             "tab" => self.move_ring(event.keystroke.modifiers.shift, window, cx),
             "escape" => cx.emit(ProfileEditorEvent::Cancelled),
@@ -789,17 +882,30 @@ impl ProfileEditor {
             )))
             .child(
                 div().child(self.label("Icon")).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().child(self.icon.clone()))
-                        .child(
-                            svg()
-                                .path(icons::for_font_awesome(self.form.options().icon.as_deref()))
-                                .size(px(16.0))
-                                .text_color(rgb(theme.foreground)),
-                        ),
+                    self.clickable(
+                        Control::Icon,
+                        div()
+                            .id("editor-icon-row")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                svg()
+                                    .flex_none()
+                                    .path(icons::for_font_awesome(
+                                        self.form.options().icon.as_deref(),
+                                    ))
+                                    .size(px(16.0))
+                                    .text_color(rgb(theme.foreground)),
+                            )
+                            .child(div().flex_1().child(select_button(
+                                "editor-icon",
+                                self.icon_label(),
+                                true,
+                                theme,
+                            ))),
+                        cx,
+                    ),
                 ),
             )
             .child(div().child(self.label("Color")).child(self.color.clone()))

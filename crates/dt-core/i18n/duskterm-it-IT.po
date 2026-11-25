@@ -583,3 +583,12 @@ msgstr "La selezione con doppio clic si ferma a questi caratteri"
 
 msgid "Tabby's default"
 msgstr "Predefinito di Tabby"
+
+msgid "Search groups"
+msgstr "Cerca gruppi"
+
+msgid "Search icons"
+msgstr "Cerca icone"
+
+msgid "Create a new group: %s"
+msgstr "Crea un nuovo gruppo: %s"

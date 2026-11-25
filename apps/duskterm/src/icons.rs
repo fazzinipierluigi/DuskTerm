@@ -104,18 +104,285 @@ pub fn for_font_awesome(name: Option<&str>) -> &'static str {
         .next()
         .unwrap_or(name)
         .trim_start_matches("fa-");
+    let suffix = |icon: &&(&str, &str, &str)| {
+        icon.0
+            .rsplit(' ')
+            .next()
+            .map(|n| n.trim_start_matches("fa-"))
+            == Some(key)
+    };
     match key {
-        "history" => HISTORY,
+        // Tabby's built-in profiles use icons outside the catalog.
         "eraser" => ERASER,
-        "network-wired" | "globe" | "server" => NETWORK,
-        "window-restore" | "window-maximize" => APP_WINDOW,
+        "window-restore" => APP_WINDOW,
         "arrow-right" => ARROW_RIGHT,
-        "desktop" => DESKTOP,
-        "microchip" => CPU,
-        "folder" | "folder-open" => FOLDER,
-        _ => TERMINAL,
+        "folder-open" => FOLDER,
+        _ => PROFILE_ICONS
+            .iter()
+            .find(suffix)
+            .map_or(TERMINAL, |icon| icon.2),
     }
 }
+
+/// Icons offered for profiles and groups, as Tabby's Font Awesome names, with their label and
+/// the Tabler icon drawn for them. The name is what the configuration stores, so Tabby's
+/// profiles keep their icons.
+pub const PROFILE_ICONS: &[(&str, &str, &str)] = &[
+    (
+        "fas fa-terminal",
+        "Terminal",
+        "icons/profile/terminal-2.svg",
+    ),
+    ("fas fa-server", "Server", "icons/profile/server.svg"),
+    ("fas fa-hdd", "Disk", "icons/profile/server-2.svg"),
+    ("fas fa-database", "Database", "icons/profile/database.svg"),
+    (
+        "fas fa-network-wired",
+        "Network",
+        "icons/profile/network.svg",
+    ),
+    ("fas fa-globe", "Globe", "icons/profile/world.svg"),
+    ("fas fa-cloud", "Cloud", "icons/profile/cloud.svg"),
+    (
+        "fas fa-desktop",
+        "Desktop",
+        "icons/profile/device-desktop.svg",
+    ),
+    ("fas fa-laptop", "Laptop", "icons/profile/device-laptop.svg"),
+    ("fas fa-microchip", "Chip", "icons/profile/cpu.svg"),
+    ("fas fa-wifi", "Wi-Fi", "icons/profile/wifi.svg"),
+    ("fas fa-plug", "Plug", "icons/profile/plug.svg"),
+    ("fas fa-folder", "Folder", "icons/profile/folder.svg"),
+    ("fas fa-home", "Home", "icons/profile/home.svg"),
+    ("fas fa-building", "Building", "icons/profile/building.svg"),
+    ("fas fa-lock", "Lock", "icons/profile/lock.svg"),
+    ("fas fa-key", "Key", "icons/profile/key.svg"),
+    ("fas fa-shield-alt", "Shield", "icons/profile/shield.svg"),
+    ("fas fa-code", "Code", "icons/profile/code.svg"),
+    ("fas fa-cog", "Settings", "icons/profile/settings.svg"),
+    ("fas fa-tools", "Tools", "icons/profile/tool.svg"),
+    ("fas fa-bug", "Bug", "icons/profile/bug.svg"),
+    ("fas fa-flask", "Flask", "icons/profile/flask.svg"),
+    ("fas fa-rocket", "Rocket", "icons/profile/rocket.svg"),
+    ("fas fa-robot", "Robot", "icons/profile/robot.svg"),
+    ("fas fa-user", "User", "icons/profile/user.svg"),
+    ("fas fa-users", "Users", "icons/profile/users.svg"),
+    ("fas fa-star", "Star", "icons/profile/star.svg"),
+    ("fas fa-heart", "Heart", "icons/profile/heart.svg"),
+    ("fas fa-box", "Box", "icons/profile/box.svg"),
+    ("fas fa-archive", "Archive", "icons/profile/archive.svg"),
+    ("fas fa-history", "History", "icons/profile/history.svg"),
+    (
+        "fas fa-window-maximize",
+        "Window",
+        "icons/profile/app-window.svg",
+    ),
+    ("fab fa-ubuntu", "Ubuntu", "icons/profile/brand-ubuntu.svg"),
+    ("fab fa-debian", "Debian", "icons/profile/brand-debian.svg"),
+    ("fab fa-redhat", "Red Hat", "icons/profile/brand-redhat.svg"),
+    ("fab fa-apple", "Apple", "icons/profile/brand-apple.svg"),
+    (
+        "fab fa-windows",
+        "Windows",
+        "icons/profile/brand-windows.svg",
+    ),
+    ("fab fa-docker", "Docker", "icons/profile/brand-docker.svg"),
+    ("fab fa-github", "GitHub", "icons/profile/brand-github.svg"),
+    ("fab fa-gitlab", "GitLab", "icons/profile/brand-gitlab.svg"),
+    ("fab fa-git-alt", "Git", "icons/profile/brand-git.svg"),
+    ("fab fa-aws", "AWS", "icons/profile/brand-aws.svg"),
+    ("fab fa-microsoft", "Azure", "icons/profile/brand-azure.svg"),
+    ("fab fa-google", "Google", "icons/profile/brand-google.svg"),
+    ("fab fa-python", "Python", "icons/profile/brand-python.svg"),
+];
+
+/// The files behind [`PROFILE_ICONS`].
+const PROFILE_ICON_FILES: &[(&str, &str)] = &[
+    (
+        "icons/profile/terminal-2.svg",
+        include_str!("../assets/icons/terminal-2.svg"),
+    ),
+    (
+        "icons/profile/server.svg",
+        include_str!("../assets/icons/server.svg"),
+    ),
+    (
+        "icons/profile/server-2.svg",
+        include_str!("../assets/icons/server-2.svg"),
+    ),
+    (
+        "icons/profile/database.svg",
+        include_str!("../assets/icons/database.svg"),
+    ),
+    (
+        "icons/profile/network.svg",
+        include_str!("../assets/icons/network.svg"),
+    ),
+    (
+        "icons/profile/world.svg",
+        include_str!("../assets/icons/world.svg"),
+    ),
+    (
+        "icons/profile/cloud.svg",
+        include_str!("../assets/icons/cloud.svg"),
+    ),
+    (
+        "icons/profile/device-desktop.svg",
+        include_str!("../assets/icons/device-desktop.svg"),
+    ),
+    (
+        "icons/profile/device-laptop.svg",
+        include_str!("../assets/icons/device-laptop.svg"),
+    ),
+    (
+        "icons/profile/cpu.svg",
+        include_str!("../assets/icons/cpu.svg"),
+    ),
+    (
+        "icons/profile/wifi.svg",
+        include_str!("../assets/icons/wifi.svg"),
+    ),
+    (
+        "icons/profile/plug.svg",
+        include_str!("../assets/icons/plug.svg"),
+    ),
+    (
+        "icons/profile/folder.svg",
+        include_str!("../assets/icons/folder.svg"),
+    ),
+    (
+        "icons/profile/home.svg",
+        include_str!("../assets/icons/home.svg"),
+    ),
+    (
+        "icons/profile/building.svg",
+        include_str!("../assets/icons/building.svg"),
+    ),
+    (
+        "icons/profile/lock.svg",
+        include_str!("../assets/icons/lock.svg"),
+    ),
+    (
+        "icons/profile/key.svg",
+        include_str!("../assets/icons/key.svg"),
+    ),
+    (
+        "icons/profile/shield.svg",
+        include_str!("../assets/icons/shield.svg"),
+    ),
+    (
+        "icons/profile/code.svg",
+        include_str!("../assets/icons/code.svg"),
+    ),
+    (
+        "icons/profile/settings.svg",
+        include_str!("../assets/icons/settings.svg"),
+    ),
+    (
+        "icons/profile/tool.svg",
+        include_str!("../assets/icons/tool.svg"),
+    ),
+    (
+        "icons/profile/bug.svg",
+        include_str!("../assets/icons/bug.svg"),
+    ),
+    (
+        "icons/profile/flask.svg",
+        include_str!("../assets/icons/flask.svg"),
+    ),
+    (
+        "icons/profile/rocket.svg",
+        include_str!("../assets/icons/rocket.svg"),
+    ),
+    (
+        "icons/profile/robot.svg",
+        include_str!("../assets/icons/robot.svg"),
+    ),
+    (
+        "icons/profile/user.svg",
+        include_str!("../assets/icons/user.svg"),
+    ),
+    (
+        "icons/profile/users.svg",
+        include_str!("../assets/icons/users.svg"),
+    ),
+    (
+        "icons/profile/star.svg",
+        include_str!("../assets/icons/star.svg"),
+    ),
+    (
+        "icons/profile/heart.svg",
+        include_str!("../assets/icons/heart.svg"),
+    ),
+    (
+        "icons/profile/box.svg",
+        include_str!("../assets/icons/box.svg"),
+    ),
+    (
+        "icons/profile/archive.svg",
+        include_str!("../assets/icons/archive.svg"),
+    ),
+    (
+        "icons/profile/history.svg",
+        include_str!("../assets/icons/history.svg"),
+    ),
+    (
+        "icons/profile/app-window.svg",
+        include_str!("../assets/icons/app-window.svg"),
+    ),
+    (
+        "icons/profile/brand-ubuntu.svg",
+        include_str!("../assets/icons/brand-ubuntu.svg"),
+    ),
+    (
+        "icons/profile/brand-debian.svg",
+        include_str!("../assets/icons/brand-debian.svg"),
+    ),
+    (
+        "icons/profile/brand-redhat.svg",
+        include_str!("../assets/icons/brand-redhat.svg"),
+    ),
+    (
+        "icons/profile/brand-apple.svg",
+        include_str!("../assets/icons/brand-apple.svg"),
+    ),
+    (
+        "icons/profile/brand-windows.svg",
+        include_str!("../assets/icons/brand-windows.svg"),
+    ),
+    (
+        "icons/profile/brand-docker.svg",
+        include_str!("../assets/icons/brand-docker.svg"),
+    ),
+    (
+        "icons/profile/brand-github.svg",
+        include_str!("../assets/icons/brand-github.svg"),
+    ),
+    (
+        "icons/profile/brand-gitlab.svg",
+        include_str!("../assets/icons/brand-gitlab.svg"),
+    ),
+    (
+        "icons/profile/brand-git.svg",
+        include_str!("../assets/icons/brand-git.svg"),
+    ),
+    (
+        "icons/profile/brand-aws.svg",
+        include_str!("../assets/icons/brand-aws.svg"),
+    ),
+    (
+        "icons/profile/brand-azure.svg",
+        include_str!("../assets/icons/brand-azure.svg"),
+    ),
+    (
+        "icons/profile/brand-google.svg",
+        include_str!("../assets/icons/brand-google.svg"),
+    ),
+    (
+        "icons/profile/brand-python.svg",
+        include_str!("../assets/icons/brand-python.svg"),
+    ),
+];
 
 /// Serves the embedded icons to GPUI.
 pub struct Icons;
@@ -124,6 +391,7 @@ impl AssetSource for Icons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         Ok(ICONS
             .iter()
+            .chain(PROFILE_ICON_FILES)
             .find(|(name, _)| *name == path)
             .map(|(_, svg)| Cow::Borrowed(svg.as_bytes())))
     }
@@ -131,6 +399,7 @@ impl AssetSource for Icons {
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         Ok(ICONS
             .iter()
+            .chain(PROFILE_ICON_FILES)
             .filter(|(name, _)| name.starts_with(path))
             .map(|(name, _)| SharedString::from(*name))
             .collect())
@@ -179,7 +448,25 @@ mod tests {
         assert!(Icons.load("icons/missing.svg").ok().flatten().is_none());
         assert_eq!(
             Icons.list("icons/").map(|list| list.len()).ok(),
-            Some(ICONS.len())
+            Some(ICONS.len() + PROFILE_ICON_FILES.len())
         );
+    }
+
+    #[test]
+    fn profile_icons_load_and_match_tabby_names() {
+        for (name, _, path) in PROFILE_ICONS {
+            let bytes = Icons.load(path).ok().flatten().unwrap_or_default();
+            assert!(
+                std::str::from_utf8(&bytes).is_ok_and(|t| t.contains("<svg")),
+                "{path}"
+            );
+            assert_eq!(for_font_awesome(Some(name)), *path, "{name}");
+        }
+        assert_eq!(
+            for_font_awesome(Some("fas fa-database")),
+            "icons/profile/database.svg"
+        );
+        assert_eq!(for_font_awesome(Some("fas fa-unknown")), TERMINAL);
+        assert_eq!(for_font_awesome(None), TERMINAL);
     }
 }

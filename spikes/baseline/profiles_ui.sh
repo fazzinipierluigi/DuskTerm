@@ -90,10 +90,22 @@ goto_row New; key Return; key Down; key Return; sleep 0.3; type_text 'Servers'; 
 goto_row New; key Return; key Down; key Return; sleep 0.3; type_text 'Web'; key Tab; key Down; key Return; sleep 0.5
 SERVERS=$(grep -B1 'name = "Servers"' "$CONFIG" | sed -n 's/^id = "\(.*\)"/\1/p')
 grep -A3 'name = "Web"' "$CONFIG" | grep -q "parent = \"$SERVERS\""; check group_editor_sets_parent "$?" 0
-goto_row 'profile:dusk@127.0.0.1:2222'; key Return; sleep 0.3; editor_to Group; key Right; editor_to Save; key Return; sleep 0.5
-goto_row 'group:Servers'; key Delete; key Left; key Return; sleep 0.3; key Return; sleep 0.5
+# Group and Icon are dropdowns with search, as Tabby: any group can be picked, not only the first.
+goto_row 'profile:dusk@127.0.0.1:2222'; key Return; sleep 0.3; editor_to Group; key Return; sleep 0.5
+type_text 'Web'; key Return; sleep 0.3
+editor_to Icon; key Return; sleep 0.5; type_text 'docker'; key Return; sleep 0.3
+editor_to Save; key Return; sleep 0.5
+WEB=$(grep -B1 'name = "Web"' "$CONFIG" | sed -n 's/^id = "\(.*\)"/\1/p')
+check group_dropdown_picks_any_group "$(count "^group = \"$WEB\"")" 1
+check icon_dropdown_saves_tabby_name "$(count '^icon = "fab fa-docker"')" 1
+goto_row 'group:Web'; key Delete; key Left; key Return; sleep 0.3; key Return; sleep 0.5
 check group_delete_moves_profiles "$(count '^group = ')" 0
 check group_delete_keeps_profiles "$(count '^\[\[profiles\]\]')" 1
+# A name typed in the Group dropdown creates the group.
+goto_row 'profile:dusk@127.0.0.1:2222'; key Return; sleep 0.3; editor_to Group; key Return; sleep 0.5
+type_text 'Lab'; key Return; sleep 0.3; editor_to Save; key Return; sleep 0.5
+LAB=$(grep -B1 'name = "Lab"' "$CONFIG" | sed -n 's/^id = "\(.*\)"/\1/p')
+[ -n "$LAB" ] && [ "$(count "^group = \"$LAB\"")" = 1 ]; check typed_group_is_created "$?" 0
 goto_row 'Default profile for new tabs'; key Return; key Return; sleep 0.5
 grep -q '^default_profile = ' "$CONFIG"; check default_profile_saved "$?" 0
 key Escape; key ctrl+shift+t; sleep 1; type_text 'pw'; key Return; sleep 1.2

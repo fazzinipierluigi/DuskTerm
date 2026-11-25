@@ -5,7 +5,7 @@ use super::super::{Settings, SettingsEvent};
 use crate::group_editor::{GroupEditor, GroupEditorEvent};
 use crate::icons;
 use crate::message_box::{MessageBox, MessageBoxEvent};
-use crate::profile_editor::{ProfileEditor, ProfileEditorEvent};
+use crate::profile_editor::{EditorPick, ProfileEditor, ProfileEditorEvent};
 use crate::profiles_page::{BUILT_IN, TreeRow, delete_group, parent_choices, tree_rows};
 use crate::selector::{Selector, SelectorEvent};
 use crate::settings_model::PROFILES_ADVANCED;
@@ -144,14 +144,29 @@ impl Settings {
                     cx.emit(SettingsEvent::ForgetSshPassword(target.clone()));
                     return;
                 }
+                ProfileEditorEvent::Pick(pick) => {
+                    this.open_editor_pick(*pick, window, cx);
+                    return;
+                }
                 _ => {}
             }
             if let ProfileEditorEvent::Saved(profile) = event {
                 let mut profile = (**profile).clone();
-                if let Some(name) = profile.group.clone()
-                    && let Some(group) = this.config.groups.iter().find(|g| g.name == name)
-                {
-                    profile.group = Some(group.id.clone());
+                if let Some(name) = profile.group.clone().filter(|name| !name.is_empty()) {
+                    let existing = this.config.groups.iter().find(|g| g.name == name);
+                    let id = if let Some(group) = existing {
+                        group.id.clone()
+                    } else {
+                        // A name typed in the Group dropdown creates the group, as Tabby.
+                        let id = new_group_id(&this.config, &name);
+                        this.config.groups.push(dt_config::ProfileGroup {
+                            id: id.clone(),
+                            name,
+                            ..dt_config::ProfileGroup::default()
+                        });
+                        id
+                    };
+                    profile.group = Some(id);
                 }
                 profile_form::save(&mut this.config, profile);
                 cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
@@ -162,6 +177,33 @@ impl Settings {
             cx.notify();
         });
         self.editor = Some((editor, subscription));
+        cx.notify();
+    }
+
+    /// The editor's Group or Icon dropdown, shown over the editor with Tabby's search.
+    fn open_editor_pick(&mut self, pick: EditorPick, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((editor, _)) = &self.editor else {
+            return;
+        };
+        let editor = editor.clone();
+        let options = editor.read(cx).pick_options(pick);
+        let placeholder = match pick {
+            EditorPick::Group => "Search groups",
+            EditorPick::Icon => "Search icons",
+        };
+        let theme = self.theme;
+        let selector = cx.new(|cx| Selector::new(placeholder, options, theme, window, cx));
+        let subscription = cx.subscribe_in(&selector, window, move |this, _, event, window, cx| {
+            this.base_selector = None;
+            editor.update(cx, |editor, cx| match event {
+                SelectorEvent::Chosen { id, query } => {
+                    editor.apply_pick(pick, id, query, window, cx);
+                }
+                SelectorEvent::Dismissed => editor.refocus(window),
+            });
+            cx.notify();
+        });
+        self.base_selector = Some((selector, subscription));
         cx.notify();
     }
 
