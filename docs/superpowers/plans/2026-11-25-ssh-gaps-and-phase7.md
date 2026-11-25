@@ -155,15 +155,15 @@ optimizations, check compatibility and above all pick the build method.
 `bench-telemetry` feature that logs memory (private, working set), CPU, GPU adapter and frame
 times to a local JSONL file only (never sent anywhere; off in normal builds).
 
-- [ ] **Step 1:** Decide how the `.exe` is built without a public CI: cross-compile from Linux
+- [x] **Step 1:** Decide how the `.exe` is built without a public CI: cross-compile from Linux
   (`x86_64-pc-windows-msvc` with `cargo-xwin`, or `-gnu` with mingw; GPUI's DirectX shaders must
   compile without `fxc.exe`), or a `build.ps1` that builds on the laptop. Build each candidate
   and record size and what failed.
-- [ ] **Step 2:** `run.ps1` levels Low, Medium, High, Extreme: tabs (1/5/20/50), splits, modules
+- [x] **Step 2:** `run.ps1` levels Low, Medium, High, Extreme: tabs (1/5/20/50), splits, modules
   off/on one by one (RAM delta per module), large output (`cat`-like 10/100/500 MB), many
   short commands, scrollback fill, resize storm; startup to first prompt (cold and warm), idle
   RAM after each level, machine load (CPU, RAM, GPU) sampled during the run.
-- [ ] **Step 3:** One result file per machine (`duskterm-bench-<machine>-<date>.json` plus a
+- [x] **Step 3:** One result file per machine (`duskterm-bench-<machine>-<date>.json` plus a
   readable summary): hardware, Windows version, GPU and renderer, build variant, every
   measurement with min/median/p95, failures and logs. No personal data (no user name, host
   names or paths in the file).

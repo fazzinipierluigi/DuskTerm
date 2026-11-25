@@ -21,10 +21,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             macos::build();
         }
-        Ok("windows") => {
-            #[cfg(target_os = "windows")]
-            windows::build();
-        }
+        // DuskTerm: the Windows steps run for a Windows target on any host, so the `.exe`
+        // cross-compiles from Linux (shaders through `GPUI_SHADER_COMPILER`).
+        Ok("windows") => windows::build(),
         _ => (),
     };
 }
@@ -245,7 +244,6 @@ mod macos {
     }
 }
 
-#[cfg(target_os = "windows")]
 mod windows {
     use std::{
         fs,
@@ -276,6 +274,8 @@ mod windows {
     }
 
     /// You can set the `GPUI_FXC_PATH` environment variable to specify the path to the fxc.exe compiler.
+    /// DuskTerm: `GPUI_SHADER_COMPILER=vkd3d-compiler` compiles them with vkd3d-shader instead,
+    /// which runs on Linux, so a cross-compiled `.exe` needs no Windows SDK.
     fn compile_shaders() {
         let shader_path = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
             .join("src/platform/windows/shaders.hlsl");
@@ -283,8 +283,12 @@ mod windows {
 
         println!("cargo:rerun-if-changed={}", shader_path.display());
 
-        // Check if fxc.exe is available
-        let fxc_path = find_fxc_compiler();
+        println!("cargo:rerun-if-env-changed=GPUI_SHADER_COMPILER");
+        println!("cargo:rerun-if-env-changed=GPUI_FXC_PATH");
+        let fxc_path = match std::env::var("GPUI_SHADER_COMPILER") {
+            Ok(vkd3d) if !vkd3d.is_empty() => format!("vkd3d:{vkd3d}"),
+            _ => find_fxc_compiler(),
+        };
 
         // Define all modules
         let modules = [
@@ -363,6 +367,29 @@ mod windows {
         shader_path: &str,
         rust_binding_path: &str,
     ) {
+        if let Some(vkd3d) = fxc_path.strip_prefix("vkd3d:") {
+            for (suffix, kind, target) in [("vs", "VERTEX", "vs_4_1"), ("ps", "FRAGMENT", "ps_4_1")] {
+                let entry = if kind == "VERTEX" {
+                    format!("{module}_vertex")
+                } else {
+                    format!("{module}_fragment")
+                };
+                let output_file = format!("{out_dir}/{module}_{suffix}.dxbc");
+                let const_name = format!("{}_{kind}_BYTES", module.to_uppercase());
+                compile_shader_vkd3d(vkd3d, &entry, &output_file, shader_path, target);
+                let bytes = fs::read(&output_file).expect("Failed to read compiled shader");
+                let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+                let mut options = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(rust_binding_path)
+                    .expect("Failed to open Rust binding file");
+                writeln!(options, "const {const_name}: &[u8] = &[{}];", list.join(","))
+                    .expect("Failed to write Rust binding file");
+            }
+            return;
+        }
+
         // Compile vertex shader
         let output_file = format!("{}/{}_vs.h", out_dir, module);
         let const_name = format!("{}_VERTEX_BYTES", module.to_uppercase());
@@ -427,6 +454,39 @@ mod windows {
             }
             Err(e) => {
                 println!("cargo::error=Failed to run fxc for {}: {}", entry_point, e);
+                process::exit(1);
+            }
+        }
+    }
+
+    /// DuskTerm: HLSL to DXBC (shader model 4.1) with vkd3d-shader, optimizations as fxc's default.
+    fn compile_shader_vkd3d(
+        compiler: &str,
+        entry_point: &str,
+        output_path: &str,
+        shader_path: &str,
+        target: &str,
+    ) {
+        // vkd3d resolves `#include` from the working directory, not from the shader's.
+        let shader = Path::new(shader_path);
+        let output = Command::new(compiler)
+            .current_dir(shader.parent().unwrap_or(Path::new(".")))
+            .args(["-x", "hlsl", "-b", "dxbc-tpf", "-p", target, "-e", entry_point, "-o"])
+            .arg(output_path)
+            .arg(shader)
+            .output();
+        match output {
+            Ok(result) if result.status.success() => {}
+            Ok(result) => {
+                println!(
+                    "cargo::error=vkd3d shader compilation failed for {}:\n{}",
+                    entry_point,
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                process::exit(1);
+            }
+            Err(e) => {
+                println!("cargo::error=Failed to run {compiler} for {entry_point}: {e}");
                 process::exit(1);
             }
         }

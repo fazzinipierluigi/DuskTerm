@@ -1,4 +1,7 @@
 //! `DuskTerm` binary.
+// A GUI app on Windows: no console window opens next to it. Redirected stdout and stderr
+// (benchmark kit, `duskterm mcp` pipes) still work; debug builds keep the console for logs.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[hotpath::main]
 fn main() -> anyhow::Result<()> {

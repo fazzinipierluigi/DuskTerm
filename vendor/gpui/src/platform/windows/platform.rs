@@ -875,6 +875,17 @@ struct PlatformWindowCreateContext {
     directx_devices: Option<DirectXDevices>,
 }
 
+/// DuskTerm patch: the keytar `service` and `account` among keychain attributes.
+fn keytar_entry(attributes: &[(String, String)]) -> Option<(String, String)> {
+    let find = |name: &str| {
+        attributes
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    };
+    Some((find("service")?, find("account")?))
+}
+
 fn open_target(target: impl AsRef<OsStr>) -> Result<()> {
     let target = target.as_ref();
     let ret = unsafe {

@@ -25,3 +25,8 @@ the same two features, chained from `apps/duskterm/Cargo.toml`. Never add them t
 Example, 200,000 lines through `cat` in the Xvfb container (flow profile, llvmpipe), 2026-11-25:
 `Terminal::feed` 6,830 calls, 12.5 µs average, 85.7 ms in all; `paint` 52 frames, 486 µs
 average, 3.25 ms at P95; `shape` 1,102 calls, 9.5 µs average.
+
+On Windows, the benchmark kit can carry a profiling build: `cargo xtask win-kit --build gnu
+--hotpath` adds `duskterm-hotpath.exe` (features `bench-telemetry,hotpath,hotpath-alloc`), and
+`run.ps1 -Exe .\duskterm-hotpath.exe` saves one JSON report per level, with the metrics server
+off. See `bench/windows/README.md`.

@@ -52,6 +52,7 @@ pub(crate) fn private_dir(base: Option<PathBuf>) -> std::io::Result<PathBuf> {
 }
 
 fn create_private(dir: &Path) -> std::io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut, reason = "the mode is set on Unix only"))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

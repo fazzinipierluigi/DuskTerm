@@ -1,5 +1,8 @@
 # DuskTerm Phase 0: Windows benchmark
 
+> Phase 0 spike checklist, kept for history. The benchmark of the real app is the Windows kit
+> in `bench/windows` (`cargo xtask win-kit`, guide in `bench/windows/README.md`).
+
 Run this on the **personal Windows PC only**. Do not run it on the office PC.
 
 ## Requirements

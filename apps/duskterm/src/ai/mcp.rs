@@ -1,6 +1,10 @@
 //! The mcp-server module in the app: a listener on the user's private unix socket while the
 //! module is on, a thread per MCP client running the AI module's tools, and Tabby-style
 //! approvals in the palette. Off, it has no thread and no socket.
+//!
+//! Windows has no listener yet (the bridge talks over a Unix socket), so the serving half is
+//! compiled but unused there.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use super::bridge::{self, HostRequest};
 use crate::palette::{PaletteItem, PaletteKind};
@@ -12,7 +16,9 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{Context, Window};
 use std::collections::{HashSet, VecDeque};
 use std::io::BufReader;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +35,7 @@ impl Drop for McpListener {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         // Wakes the blocking accept so the thread sees `stop`.
+        #[cfg(unix)]
         let _ = UnixStream::connect(&self.path);
         let _ = std::fs::remove_file(&self.path);
     }
@@ -46,6 +53,7 @@ pub(crate) struct McpState {
 }
 
 /// Binds the socket in a directory only this user can open.
+#[cfg(unix)]
 fn bind(path: &PathBuf) -> std::io::Result<UnixListener> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -61,6 +69,7 @@ fn bind(path: &PathBuf) -> std::io::Result<UnixListener> {
 }
 
 /// Serves one MCP client until it disconnects.
+#[cfg(unix)]
 fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>) {
     let audit = dt_config::data_dir().join("mcp-audit.log");
     let (mut runner, mut approver) = match bridge::mcp_runner(requests, &audit) {
@@ -124,6 +133,19 @@ impl Workspace {
         if std::mem::replace(&mut self.mcp.tried, true) {
             return;
         }
+        self.listen_mcp(window, cx);
+    }
+
+    /// Windows has no listener yet: the bridge and the app talk over a Unix socket.
+    #[cfg(not(unix))]
+    #[allow(clippy::unused_self, reason = "same signature as the Unix listener")]
+    fn listen_mcp(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        tracing::warn!("the MCP server is not available on this system yet");
+    }
+
+    /// Binds the socket and serves each client on its own thread.
+    #[cfg(unix)]
+    fn listen_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = dt_mod_mcp_server::socket_path();
         let listener = match bind(&path) {
             Ok(listener) => listener,

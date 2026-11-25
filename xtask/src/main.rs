@@ -15,6 +15,7 @@ fn main() -> anyhow::Result<()> {
         Some("release-check") => release_check(args),
         Some("ci-gate") => ci_gate(args),
         Some("win-bundle") => win_bundle(args),
+        Some("win-kit") => win_kit(args),
         Some("install-desktop") => install_desktop(args),
         Some("plugin-component") => plugin_component(args),
         Some(command) => bail!("unknown xtask command: {command}"),
@@ -57,6 +58,73 @@ fn install_desktop(mut args: impl Iterator<Item = String>) -> anyhow::Result<()>
     for file in xtask::desktop::install(&repo, &data_home, &binary)? {
         println!("{}", file.display());
     }
+    Ok(())
+}
+
+/// `cargo xtask win-kit [--build gnu | --exe PATH --variant NAME --target TRIPLE]
+/// [--hotpath | --profile-exe PATH] [--jobs N] [--out PATH]`: the Windows benchmark kit zip.
+/// `cargo xtask win-kit check FILE [--personal WORD,...]`: checks a result file.
+fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    use xtask::winkit;
+    let repo = std::env::current_dir()?;
+    let mut out = PathBuf::from("dist/duskterm-bench-kit-windows.zip");
+    let (mut exe, mut profile_exe, mut build) = (None, None, None::<String>);
+    let mut variant = None;
+    let mut target = winkit::GNU_TARGET.to_owned();
+    let (mut hotpath, mut jobs) = (false, 4_u32);
+    let mut check = None;
+    let mut personal = String::new();
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "check" => check = Some(PathBuf::from(value()?)),
+            "--personal" => personal = value()?,
+            "--out" => out = PathBuf::from(value()?),
+            "--exe" => exe = Some(PathBuf::from(value()?)),
+            "--profile-exe" => profile_exe = Some(PathBuf::from(value()?)),
+            "--build" => build = Some(value()?),
+            "--variant" => variant = Some(value()?),
+            "--target" => target = value()?,
+            "--jobs" => jobs = value()?.parse().context("invalid --jobs")?,
+            "--hotpath" => hotpath = true,
+            _ => bail!("unknown win-kit flag: {flag}"),
+        }
+    }
+    if let Some(file) = check {
+        let text = std::fs::read_to_string(&file)?;
+        let words: Vec<&str> = personal.split(',').filter(|w| !w.is_empty()).collect();
+        winkit::check_result(&text, &words)?;
+        println!("{}: valid duskterm-bench/1 result", file.display());
+        return Ok(());
+    }
+    match build.as_deref() {
+        Some("gnu") => {
+            if hotpath {
+                let profiled = winkit::cross_build_gnu(&repo, winkit::PROFILE_FEATURES, jobs)?;
+                let kept = profiled.with_file_name("duskterm-hotpath.exe");
+                std::fs::rename(&profiled, &kept)?;
+                profile_exe = Some(kept);
+            }
+            exe = Some(winkit::cross_build_gnu(&repo, winkit::KIT_FEATURES, jobs)?);
+            variant.get_or_insert_with(|| "gnu-cross".to_owned());
+            winkit::GNU_TARGET.clone_into(&mut target);
+        }
+        Some(other) => bail!(
+            "unknown --build {other}: only gnu builds here; use build.ps1 or cargo-xwin and --exe"
+        ),
+        None => {}
+    }
+    let exe = exe.context("pass --build gnu or --exe PATH")?;
+    let info = winkit::BuildInfo {
+        variant: variant.unwrap_or_else(|| "unknown".to_owned()),
+        target,
+        profile: "release".to_owned(),
+        features: format!("default,{}", winkit::KIT_FEATURES),
+        commit: winkit::commit(&repo),
+    };
+    let names = winkit::build_kit(&repo, &exe, profile_exe.as_deref(), &info, &out)?;
+    let size = std::fs::metadata(&out)?.len();
+    println!("{}: {} files, {size} bytes", out.display(), names.len());
     Ok(())
 }
 

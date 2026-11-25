@@ -49,6 +49,7 @@ pub fn run() -> anyhow::Result<()> {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
+    crate::telemetry::start();
     #[cfg(feature = "tabby-import")]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();

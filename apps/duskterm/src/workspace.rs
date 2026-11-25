@@ -1,5 +1,8 @@
 //! The window content: tabs, each holding a tree of panes.
 
+#[cfg(feature = "bench-telemetry")]
+mod bench_driver;
+
 use crate::keys::to_chord;
 use crate::palette::{Palette, PaletteEvent, PaletteItem, PaletteKind};
 use crate::pane::{PaneEvent, PaneOptions, PaneSettings, TerminalPane};
@@ -421,6 +424,8 @@ impl Workspace {
         }
         workspace.watch_config(window, cx);
         workspace.watch_appearance(window, cx);
+        #[cfg(feature = "bench-telemetry")]
+        workspace.start_bench_driver(window, cx);
         #[cfg(feature = "sync")]
         if !command_mode && crate::sync_ui::flag(&workspace.config, "auto", false) {
             workspace.sync.quiet = true;

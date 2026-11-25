@@ -488,6 +488,7 @@ impl TerminalPane {
             Rc::new(move || {
                 crate::probe::mark("first_paint_start");
                 crate::probe::paint_start();
+                crate::telemetry::paint_start();
                 bridge.begin_frame();
             })
         };
@@ -1482,6 +1483,7 @@ impl Render for TerminalPane {
                     });
                 }
                 crate::probe::mark("first_paint_end");
+                crate::telemetry::paint_end();
                 if crate::probe::paint_end() {
                     window.on_next_frame(|_, _| crate::probe::next_frame());
                 }

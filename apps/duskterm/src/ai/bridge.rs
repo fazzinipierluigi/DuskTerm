@@ -144,6 +144,7 @@ impl Approver for ChannelApprover {
 /// The tools an MCP client uses, under the same rules as the chat: the terminal through the UI
 /// thread, approvals asked there, redaction and the audit log.
 #[cfg(feature = "mcp-server")]
+#[cfg_attr(not(unix), allow(dead_code, reason = "no MCP listener on Windows yet"))]
 pub(crate) type McpRunner = ToolRunner<ChannelHost, ChannelApprover>;
 
 /// Builds an MCP client's runner and an approver for its read requests.
@@ -151,6 +152,7 @@ pub(crate) type McpRunner = ToolRunner<ChannelHost, ChannelApprover>;
 /// # Errors
 /// When the audit log cannot be opened: no MCP client is served without it.
 #[cfg(feature = "mcp-server")]
+#[cfg_attr(not(unix), allow(dead_code, reason = "no MCP listener on Windows yet"))]
 pub(crate) fn mcp_runner(
     requests: &UnboundedSender<HostRequest>,
     audit: &std::path::Path,

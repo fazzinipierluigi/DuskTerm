@@ -14,3 +14,5 @@ GPUI is Apache-2.0. Reapply these changes when upgrading it.
 9. **X11 window handle:** `X11Window::window_handle` returns the XCB window id instead of `unimplemented!()`, which panicked. DuskTerm's docking reads it to move, map and unmap its window. `display_handle` is still unimplemented and must not be called.
 
 The `examples` directory was removed from the vendored copy.
+10. **Cross-compiled Windows build:** `build.rs` runs its Windows steps for a Windows *target* on any host (it was gated on the host being Windows), and `embed-resource` is a plain build-dependency, because Cargo matches build-dependency `cfg`s against the host. With `GPUI_SHADER_COMPILER=vkd3d-compiler` the HLSL shaders compile to DXBC (`vs_4_1`/`ps_4_1`) with vkd3d-shader instead of `fxc.exe`, run from the shader directory so `#include` resolves. Without the variable, `fxc.exe` is used as before.
+11. **`keytar_entry` on Windows:** the helper patch 6 calls was only defined for macOS; the Windows platform has its own copy now. First compiled for Windows on 2026-11-25; still not run there.

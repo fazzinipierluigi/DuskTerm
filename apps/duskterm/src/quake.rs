@@ -48,6 +48,10 @@ pub(crate) struct QuakeState {
 
 /// `dock` on the monitor `(x, y, width, height)`: the window's `(x, y, width, height)`.
 #[must_use]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "docking is X11 only for now")
+)]
 pub(crate) fn dock_rect(
     dock: Dock,
     fill: f32,
@@ -169,6 +173,10 @@ impl Workspace {
 
     /// The hotkey inside the app, or from the global grab: hide a shown window, show a hidden
     /// one. Without X11 it minimizes.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(clippy::unused_self, reason = "X11 only")
+    )]
     pub(crate) fn toggle_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "linux")]
         if let Some(docker) = &self.quake.x11 {

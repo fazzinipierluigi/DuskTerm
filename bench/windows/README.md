@@ -1,0 +1,111 @@
+# DuskTerm Windows benchmark kit
+
+The kit measures DuskTerm on a Windows machine so we can choose optimizations, check
+compatibility and pick the build method. Run it on each machine, then send back the
+`results` folder.
+
+## What is in the zip
+
+| File | What it is |
+|---|---|
+| `duskterm.exe` | DuskTerm with the `bench-telemetry` feature (see below) |
+| `duskterm-hotpath.exe` | Optional. The same build with `hotpath` and `hotpath-alloc` too. Its memory figures are higher, because the allocator is wrapped |
+| `run.ps1` | The benchmark |
+| `build.ps1` | Builds `duskterm.exe` on this machine with the MSVC toolchain (laptop candidate) |
+| `build-info.json` | How `duskterm.exe` was built: variant, target, features, commit |
+
+## Run the benchmark
+
+1. Extract the zip to a folder, for example `C:\duskterm-bench`.
+2. Close other heavy programs. Plug the laptop in.
+3. Open PowerShell in that folder and run, with a label you choose for the machine:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run.ps1 -Machine office
+```
+
+The full run (Low, Medium, High, Extreme) takes about 15 to 40 minutes. DuskTerm windows
+open and close by themselves: do not type in them. To run fewer levels:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run.ps1 -Machine office -Levels Low,Medium
+```
+
+Other options: `-StartupRuns 10` (more startup launches), `-SkipModules` (skips the
+per-module memory pass), `-Exe .\duskterm-hotpath.exe` (the profiling build; it also writes a
+`...-hotpath-<level>.json` report per level).
+
+If a managed PC blocks scripts even with `-ExecutionPolicy Bypass`, write down the error
+message and send it back: that is a result too.
+
+## What it measures
+
+Each level starts DuskTerm fresh, in a private settings folder under `%TEMP%`. Your own
+DuskTerm settings are never read or changed. The shell is `cmd.exe`.
+
+| Level | Tabs | Splits | Output (`type` of a file) | Short commands | Scrollback lines | Resizes |
+|---|---|---|---|---|---|---|
+| Low | 1 | 1 | 10 MB × 3 | 100 | 10,000 | 20 |
+| Medium | 5 | 2 | 100 MB × 3 | 300 | 50,000 | 50 |
+| High | 20 | 4 | 500 MB × 2 | 1,000 | 100,000 | 100 |
+| Extreme | 50 | 8 | 500 MB in 4 panes at once | 2,000 | 200,000 | 200 |
+
+For every level: time to the first prompt, idle memory and CPU at the start and at the end,
+time and memory per tab and per split, memory with each module off and on (one at a time),
+output throughput and paint times, the time of many short commands, scrollback memory, and a
+resize storm. Separately, startup to the first prompt: the first launch (cold) and the next
+ones (warm). During the whole run the machine load (CPU, RAM, GPU) is sampled once a second.
+
+Memory is read two ways: from Windows (private bytes and working set of DuskTerm alone, and of
+DuskTerm with its shells and console hosts) and from the app itself.
+
+The output files need up to 600 MB free on the `%TEMP%` drive; they are deleted at the end.
+
+## Results
+
+`results\duskterm-bench-<machine>-<date>.json` holds everything: hardware, Windows version,
+GPU and renderer (including whether the software renderer WARP was used), the build variant,
+every measurement with min, median and p95, failures and the last log lines of each level.
+`results\duskterm-bench-<machine>-<date>.txt` is the readable summary.
+
+No personal data is written: no user name, host name or path. The machine label is the
+`-Machine` value. Names and paths that could still reach a log line are replaced with
+placeholders such as `<user>` and `<home>`. Check the file before sending it if you want.
+
+## Privacy of the instrumented build
+
+`bench-telemetry` is a separate benchmark build, never the normal one. It writes only to the
+local files that `run.ps1` names (`DT_TELEMETRY_FILE`); it never opens a network connection
+and sends nothing anywhere. Without those variables it records nothing.
+
+## Build on the laptop instead (MSVC)
+
+Needs: Rust from rustup, Visual Studio Build Tools with "Desktop development with C++", and the
+Windows SDK (it provides `fxc.exe`, which compiles GPUI's DirectX shaders). From the kit folder,
+with a copy of the DuskTerm sources:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Machine laptop -Source C:\src\DuskTerm -Product
+```
+
+It replaces `duskterm.exe` and `build-info.json` in the kit folder and writes
+`results\build-<machine>-<date>.json` (tool versions, build time, sizes, or the error). Then run
+`run.ps1` as above, so both builds can be compared.
+
+## For developers
+
+- Build the kit on Linux: `cargo xtask win-kit --build gnu` (cross-compiles in the Docker
+  image of `bench/windows/cross`; add `--hotpath` for `duskterm-hotpath.exe`), or package an
+  existing executable: `cargo xtask win-kit --exe path\to\duskterm.exe --variant msvc-xwin
+  --target x86_64-pc-windows-msvc`.
+- Check a result file: `cargo xtask win-kit check results/duskterm-bench-office-2026-11-26.json`.
+- Dry run of the script logic on Linux, with `dryrun/fake-duskterm.ps1` in place of the app:
+
+```sh
+docker run --rm -v "$PWD/bench/windows:/kit-src:ro" mcr.microsoft.com/powershell:lts-7.4-ubuntu-22.04 \
+  pwsh -NoProfile -Command 'Copy-Item -Recurse /kit-src /tmp/kit; /tmp/kit/run.ps1 -Machine dryrun -DryRun -StartupRuns 3'
+```
+
+- The bench driver protocol (one command per line in `DT_BENCH_DRIVER`) is documented in
+  `apps/duskterm/src/workspace/bench_driver.rs`, the telemetry lines in
+  `apps/duskterm/src/telemetry.rs`.

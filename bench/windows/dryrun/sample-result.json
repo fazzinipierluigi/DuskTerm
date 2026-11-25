@@ -1,0 +1,1068 @@
+{
+  "schema": "duskterm-bench/1",
+  "machine": "dryrun",
+  "date": "2026-11-25",
+  "dry_run": true,
+  "duration_s": 46.5,
+  "system": {
+    "os": {
+      "caption": "dry run on Unix",
+      "version": "7.3.5.1",
+      "build": null,
+      "architecture": true
+    },
+    "cpu": {
+      "name": "dry run",
+      "cores": null,
+      "logical": 16,
+      "max_mhz": null
+    },
+    "ram_bytes": null,
+    "gpus": [],
+    "power": null,
+    "powershell": "7.4.7"
+  },
+  "renderer": {
+    "device": "Fake Adapter",
+    "driver": "fake",
+    "driver_info": "dry run",
+    "software": true
+  },
+  "build": {
+    "variant": "dry-run (fake-duskterm.ps1)",
+    "target": null,
+    "profile": null,
+    "features": null,
+    "commit": null,
+    "size_bytes": 4024,
+    "sha256": "ce8e0ccf918f340f66f81d2b4142fc248d55b257d5e28f4917a47dd9819636ef"
+  },
+  "startup": {
+    "definition": "process start to the first shell prompt painted; cold = first launch of this run (the OS file cache may still hold the files), warm = the following launches",
+    "cold_ms": 414.3,
+    "warm_ms": {
+      "unit": "ms",
+      "n": 2,
+      "min": 361.669,
+      "median": 445.899,
+      "p95": 530.129,
+      "max": 530.129
+    }
+  },
+  "levels": [
+    {
+      "name": "Low",
+      "params": {
+        "commands": 100,
+        "cat_parallel": 1,
+        "cat_repeats": 3,
+        "scrollback": 10000,
+        "cat_mb": 10,
+        "tabs": 1,
+        "splits": 1,
+        "resizes": 20
+      },
+      "measurements": {
+        "startup_to_prompt_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 349.601,
+          "median": 349.601,
+          "p95": 349.601,
+          "max": 349.601
+        },
+        "split_open_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 33.0,
+          "median": 33.0,
+          "p95": 33.0,
+          "max": 33.0
+        },
+        "ram_per_split_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 23.79,
+          "median": 23.79,
+          "p95": 23.79,
+          "max": 23.79
+        },
+        "cat_ms": {
+          "unit": "ms",
+          "n": 3,
+          "min": 61.48,
+          "median": 61.86,
+          "p95": 63.794,
+          "max": 63.794
+        },
+        "cat_throughput_mb_s": {
+          "unit": "MB/s",
+          "n": 3,
+          "min": 7.84,
+          "median": 8.08,
+          "p95": 8.13,
+          "max": 8.13
+        },
+        "cat_paint_ms": {
+          "unit": "ms",
+          "n": 2,
+          "min": 0.465,
+          "median": 1.418,
+          "p95": 2.372,
+          "max": 2.372
+        },
+        "short_commands_total_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 63.048,
+          "median": 63.048,
+          "p95": 63.048,
+          "max": 63.048
+        },
+        "short_command_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 12.61,
+          "median": 12.61,
+          "p95": 12.61,
+          "max": 12.61
+        },
+        "short_commands_paint_ms": {
+          "unit": "ms",
+          "n": 5,
+          "min": 0.463,
+          "median": 1.794,
+          "p95": 2.497,
+          "max": 2.497
+        },
+        "scrollback_fill_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 102.926,
+          "median": 102.926,
+          "p95": 102.926,
+          "max": 102.926
+        },
+        "scrollback_ram_delta_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 0.0,
+          "median": 0.0,
+          "p95": 0.0,
+          "max": 0.0
+        },
+        "resize_storm_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 47.0,
+          "median": 47.0,
+          "p95": 47.0,
+          "max": 47.0
+        },
+        "resize_paint_ms": {
+          "unit": "ms",
+          "n": 0
+        }
+      },
+      "memory": {
+        "idle_start": {
+          "private_bytes": 196268032,
+          "working_set_bytes": 104849408,
+          "tree_private_bytes": 196268032,
+          "tree_working_set_bytes": 104849408,
+          "cpu_ms": 250.0,
+          "processes": 1,
+          "cpu_percent": 19.76
+        },
+        "after_splits": {
+          "private_bytes": 231813120,
+          "working_set_bytes": 140701696,
+          "tree_private_bytes": 231813120,
+          "tree_working_set_bytes": 140701696,
+          "cpu_ms": 560.0,
+          "processes": 1
+        },
+        "after_cat": {
+          "private_bytes": 237232128,
+          "working_set_bytes": 149585920,
+          "tree_private_bytes": 237232128,
+          "tree_working_set_bytes": 149585920,
+          "cpu_ms": 850.0,
+          "processes": 1
+        },
+        "after_scrollback": {
+          "private_bytes": 237232128,
+          "working_set_bytes": 150585344,
+          "tree_private_bytes": 237232128,
+          "tree_working_set_bytes": 150585344,
+          "cpu_ms": 940.0,
+          "processes": 1
+        },
+        "idle_end": {
+          "private_bytes": 237232128,
+          "working_set_bytes": 151068672,
+          "tree_private_bytes": 237232128,
+          "tree_working_set_bytes": 151068672,
+          "cpu_ms": 1070.0,
+          "processes": 1,
+          "cpu_percent": 35.71,
+          "telemetry_private_bytes": 39845888,
+          "telemetry_working_set_bytes": 60817408
+        }
+      },
+      "modules": [
+        {
+          "id": "ai",
+          "default_on": true,
+          "private_on_bytes": 232140800,
+          "private_off_bytes": 232714240,
+          "delta_private_kib": -560.0,
+          "delta_working_set_kib": -872.0
+        },
+        {
+          "id": "linkifier",
+          "default_on": true,
+          "private_on_bytes": 233062400,
+          "private_off_bytes": 236863488,
+          "delta_private_kib": -3712.0,
+          "delta_working_set_kib": -4424.0
+        },
+        {
+          "id": "docker",
+          "default_on": false,
+          "private_on_bytes": 236998656,
+          "private_off_bytes": 236883968,
+          "delta_private_kib": 112.0,
+          "delta_working_set_kib": 472.0
+        }
+      ],
+      "failures": 0
+    },
+    {
+      "name": "Medium",
+      "params": {
+        "commands": 300,
+        "cat_parallel": 1,
+        "cat_repeats": 3,
+        "scrollback": 50000,
+        "cat_mb": 100,
+        "tabs": 5,
+        "splits": 2,
+        "resizes": 50
+      },
+      "measurements": {
+        "startup_to_prompt_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 353.253,
+          "median": 353.253,
+          "p95": 353.253,
+          "max": 353.253
+        },
+        "tab_open_ms": {
+          "unit": "ms",
+          "n": 4,
+          "min": 0.0,
+          "median": 0.0,
+          "p95": 33.0,
+          "max": 33.0
+        },
+        "ram_per_tab_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 7.29,
+          "median": 7.29,
+          "p95": 7.29,
+          "max": 7.29
+        },
+        "ram_per_tab_tree_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 7.29,
+          "median": 7.29,
+          "p95": 7.29,
+          "max": 7.29
+        },
+        "split_open_ms": {
+          "unit": "ms",
+          "n": 2,
+          "min": 0.0,
+          "median": 16.5,
+          "p95": 33.0,
+          "max": 33.0
+        },
+        "ram_per_split_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 2.35,
+          "median": 2.35,
+          "p95": 2.35,
+          "max": 2.35
+        },
+        "cat_ms": {
+          "unit": "ms",
+          "n": 3,
+          "min": 61.304,
+          "median": 82.29,
+          "p95": 102.093,
+          "max": 102.093
+        },
+        "cat_throughput_mb_s": {
+          "unit": "MB/s",
+          "n": 3,
+          "min": 48.97,
+          "median": 60.76,
+          "p95": 81.56,
+          "max": 81.56
+        },
+        "cat_paint_ms": {
+          "unit": "ms",
+          "n": 6,
+          "min": 0.465,
+          "median": 1.28,
+          "p95": 2.63,
+          "max": 2.63
+        },
+        "short_commands_total_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 62.416,
+          "median": 62.416,
+          "p95": 62.416,
+          "max": 62.416
+        },
+        "short_command_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 4.161,
+          "median": 4.161,
+          "p95": 4.161,
+          "max": 4.161
+        },
+        "short_commands_paint_ms": {
+          "unit": "ms",
+          "n": 0
+        },
+        "scrollback_fill_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 81.747,
+          "median": 81.747,
+          "p95": 81.747,
+          "max": 81.747
+        },
+        "scrollback_ram_delta_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 0.0,
+          "median": 0.0,
+          "p95": 0.0,
+          "max": 0.0
+        },
+        "resize_storm_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 115.0,
+          "median": 115.0,
+          "p95": 115.0,
+          "max": 115.0
+        },
+        "resize_paint_ms": {
+          "unit": "ms",
+          "n": 5,
+          "min": 1.791,
+          "median": 2.067,
+          "p95": 2.585,
+          "max": 2.585
+        }
+      },
+      "memory": {
+        "idle_start": {
+          "private_bytes": 204890112,
+          "working_set_bytes": 104787968,
+          "tree_private_bytes": 204890112,
+          "tree_working_set_bytes": 104787968,
+          "cpu_ms": 300.0,
+          "processes": 1,
+          "cpu_percent": 15.87
+        },
+        "after_tabs": {
+          "private_bytes": 235446272,
+          "working_set_bytes": 135217152,
+          "tree_private_bytes": 235446272,
+          "tree_working_set_bytes": 135217152,
+          "cpu_ms": 550.0,
+          "processes": 1
+        },
+        "after_splits": {
+          "private_bytes": 240513024,
+          "working_set_bytes": 140496896,
+          "tree_private_bytes": 240513024,
+          "tree_working_set_bytes": 140496896,
+          "cpu_ms": 650.0,
+          "processes": 1
+        },
+        "after_cat": {
+          "private_bytes": 245243904,
+          "working_set_bytes": 148701184,
+          "tree_private_bytes": 245243904,
+          "tree_working_set_bytes": 148701184,
+          "cpu_ms": 980.0,
+          "processes": 1
+        },
+        "after_scrollback": {
+          "private_bytes": 245243904,
+          "working_set_bytes": 149581824,
+          "tree_private_bytes": 245243904,
+          "tree_working_set_bytes": 149581824,
+          "cpu_ms": 1090.0,
+          "processes": 1
+        },
+        "idle_end": {
+          "private_bytes": 245469184,
+          "working_set_bytes": 150667264,
+          "tree_private_bytes": 245469184,
+          "tree_working_set_bytes": 150667264,
+          "cpu_ms": 1260.0,
+          "processes": 1,
+          "cpu_percent": 71.43,
+          "telemetry_private_bytes": 58720256,
+          "telemetry_working_set_bytes": 79691776
+        }
+      },
+      "modules": [
+        {
+          "id": "ai",
+          "default_on": true,
+          "private_on_bytes": 240775168,
+          "private_off_bytes": 244903936,
+          "delta_private_kib": -4032.0,
+          "delta_working_set_kib": -4688.0
+        },
+        {
+          "id": "linkifier",
+          "default_on": true,
+          "private_on_bytes": 244903936,
+          "private_off_bytes": 244903936,
+          "delta_private_kib": 0.0,
+          "delta_working_set_kib": -172.0
+        },
+        {
+          "id": "docker",
+          "default_on": false,
+          "private_on_bytes": 245006336,
+          "private_off_bytes": 244903936,
+          "delta_private_kib": 100.0,
+          "delta_working_set_kib": 532.0
+        }
+      ],
+      "failures": 0
+    },
+    {
+      "name": "High",
+      "params": {
+        "commands": 1000,
+        "cat_parallel": 1,
+        "cat_repeats": 2,
+        "scrollback": 100000,
+        "cat_mb": 500,
+        "tabs": 20,
+        "splits": 4,
+        "resizes": 100
+      },
+      "measurements": {
+        "startup_to_prompt_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 350.864,
+          "median": 350.864,
+          "p95": 350.864,
+          "max": 350.864
+        },
+        "tab_open_ms": {
+          "unit": "ms",
+          "n": 19,
+          "min": 0.0,
+          "median": 0.0,
+          "p95": 33.0,
+          "max": 33.0
+        },
+        "ram_per_tab_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 1.68,
+          "median": 1.68,
+          "p95": 1.68,
+          "max": 1.68
+        },
+        "ram_per_tab_tree_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 1.68,
+          "median": 1.68,
+          "p95": 1.68,
+          "max": 1.68
+        },
+        "split_open_ms": {
+          "unit": "ms",
+          "n": 4,
+          "min": 0.0,
+          "median": 0.5,
+          "p95": 33.0,
+          "max": 33.0
+        },
+        "ram_per_split_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 1.21,
+          "median": 1.21,
+          "p95": 1.21,
+          "max": 1.21
+        },
+        "cat_ms": {
+          "unit": "ms",
+          "n": 2,
+          "min": 82.14,
+          "median": 92.518,
+          "p95": 102.896,
+          "max": 102.896
+        },
+        "cat_throughput_mb_s": {
+          "unit": "MB/s",
+          "n": 2,
+          "min": 242.96,
+          "median": 273.66,
+          "p95": 304.36,
+          "max": 304.36
+        },
+        "cat_paint_ms": {
+          "unit": "ms",
+          "n": 2,
+          "min": 0.465,
+          "median": 0.491,
+          "p95": 0.517,
+          "max": 0.517
+        },
+        "short_commands_total_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 61.88,
+          "median": 61.88,
+          "p95": 61.88,
+          "max": 61.88
+        },
+        "short_command_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 1.238,
+          "median": 1.238,
+          "p95": 1.238,
+          "max": 1.238
+        },
+        "short_commands_paint_ms": {
+          "unit": "ms",
+          "n": 4,
+          "min": 0.609,
+          "median": 2.224,
+          "p95": 2.63,
+          "max": 2.63
+        },
+        "scrollback_fill_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 61.168,
+          "median": 61.168,
+          "p95": 61.168,
+          "max": 61.168
+        },
+        "scrollback_ram_delta_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 0.0,
+          "median": 0.0,
+          "p95": 0.0,
+          "max": 0.0
+        },
+        "resize_storm_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 221.0,
+          "median": 221.0,
+          "p95": 221.0,
+          "max": 221.0
+        },
+        "resize_paint_ms": {
+          "unit": "ms",
+          "n": 4,
+          "min": 1.717,
+          "median": 2.236,
+          "p95": 2.698,
+          "max": 2.698
+        }
+      },
+      "memory": {
+        "idle_start": {
+          "private_bytes": 196481024,
+          "working_set_bytes": 105013248,
+          "tree_private_bytes": 196481024,
+          "tree_working_set_bytes": 105013248,
+          "cpu_ms": 270.0,
+          "processes": 1,
+          "cpu_percent": 15.87
+        },
+        "after_tabs": {
+          "private_bytes": 229933056,
+          "working_set_bytes": 138674176,
+          "tree_private_bytes": 229933056,
+          "tree_working_set_bytes": 138674176,
+          "cpu_ms": 540.0,
+          "processes": 1
+        },
+        "after_splits": {
+          "private_bytes": 235155456,
+          "working_set_bytes": 144547840,
+          "tree_private_bytes": 235155456,
+          "tree_working_set_bytes": 144547840,
+          "cpu_ms": 610.0,
+          "processes": 1
+        },
+        "after_cat": {
+          "private_bytes": 235290624,
+          "working_set_bytes": 147472384,
+          "tree_private_bytes": 235290624,
+          "tree_working_set_bytes": 147472384,
+          "cpu_ms": 930.0,
+          "processes": 1
+        },
+        "after_scrollback": {
+          "private_bytes": 235290624,
+          "working_set_bytes": 148324352,
+          "tree_private_bytes": 235290624,
+          "tree_working_set_bytes": 148324352,
+          "cpu_ms": 1040.0,
+          "processes": 1
+        },
+        "idle_end": {
+          "private_bytes": 235511808,
+          "working_set_bytes": 149471232,
+          "tree_private_bytes": 235511808,
+          "tree_working_set_bytes": 149471232,
+          "cpu_ms": 1220.0,
+          "processes": 1,
+          "cpu_percent": 7.94,
+          "telemetry_private_bytes": 125829120,
+          "telemetry_working_set_bytes": 146800640
+        }
+      },
+      "modules": [
+        {
+          "id": "ai",
+          "default_on": true,
+          "private_on_bytes": 235155456,
+          "private_off_bytes": 235155456,
+          "delta_private_kib": 0.0,
+          "delta_working_set_kib": -12.0
+        },
+        {
+          "id": "linkifier",
+          "default_on": true,
+          "private_on_bytes": 235155456,
+          "private_off_bytes": 235155456,
+          "delta_private_kib": 0.0,
+          "delta_working_set_kib": -300.0
+        },
+        {
+          "id": "docker",
+          "default_on": false,
+          "private_on_bytes": 235155456,
+          "private_off_bytes": 235155456,
+          "delta_private_kib": 0.0,
+          "delta_working_set_kib": 544.0
+        }
+      ],
+      "failures": 0
+    },
+    {
+      "name": "Extreme",
+      "params": {
+        "commands": 2000,
+        "cat_parallel": 4,
+        "cat_repeats": 1,
+        "scrollback": 200000,
+        "cat_mb": 500,
+        "tabs": 50,
+        "splits": 8,
+        "resizes": 200
+      },
+      "measurements": {
+        "startup_to_prompt_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 330.466,
+          "median": 330.466,
+          "p95": 330.466,
+          "max": 330.466
+        },
+        "tab_open_ms": {
+          "unit": "ms",
+          "n": 49,
+          "min": 0.0,
+          "median": 0.0,
+          "p95": 1.0,
+          "max": 33.0
+        },
+        "ram_per_tab_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 0.64,
+          "median": 0.64,
+          "p95": 0.64,
+          "max": 0.64
+        },
+        "ram_per_tab_tree_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 0.64,
+          "median": 0.64,
+          "p95": 0.64,
+          "max": 0.64
+        },
+        "split_open_ms": {
+          "unit": "ms",
+          "n": 8,
+          "min": 0.0,
+          "median": 0.0,
+          "p95": 32.0,
+          "max": 32.0
+        },
+        "ram_per_split_private_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 0.43,
+          "median": 0.43,
+          "p95": 0.43,
+          "max": 0.43
+        },
+        "cat_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 270.663,
+          "median": 270.663,
+          "p95": 270.663,
+          "max": 270.663
+        },
+        "cat_throughput_mb_s": {
+          "unit": "MB/s",
+          "n": 1,
+          "min": 369.46,
+          "median": 369.46,
+          "p95": 369.46,
+          "max": 369.46
+        },
+        "cat_paint_ms": {
+          "unit": "ms",
+          "n": 2,
+          "min": 0.465,
+          "median": 1.418,
+          "p95": 2.372,
+          "max": 2.372
+        },
+        "short_commands_total_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 102.192,
+          "median": 102.192,
+          "p95": 102.192,
+          "max": 102.192
+        },
+        "short_command_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 1.022,
+          "median": 1.022,
+          "p95": 1.022,
+          "max": 1.022
+        },
+        "short_commands_paint_ms": {
+          "unit": "ms",
+          "n": 5,
+          "min": 0.463,
+          "median": 1.794,
+          "p95": 2.698,
+          "max": 2.698
+        },
+        "scrollback_fill_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 102.447,
+          "median": 102.447,
+          "p95": 102.447,
+          "max": 102.447
+        },
+        "scrollback_ram_delta_mib": {
+          "unit": "MiB",
+          "n": 1,
+          "min": 0.0,
+          "median": 0.0,
+          "p95": 0.0,
+          "max": 0.0
+        },
+        "resize_storm_ms": {
+          "unit": "ms",
+          "n": 1,
+          "min": 448.0,
+          "median": 448.0,
+          "p95": 448.0,
+          "max": 448.0
+        },
+        "resize_paint_ms": {
+          "unit": "ms",
+          "n": 8,
+          "min": 0.666,
+          "median": 2.192,
+          "p95": 2.585,
+          "max": 2.585
+        }
+      },
+      "memory": {
+        "idle_start": {
+          "private_bytes": 204922880,
+          "working_set_bytes": 104910848,
+          "tree_private_bytes": 204922880,
+          "tree_working_set_bytes": 104910848,
+          "cpu_ms": 260.0,
+          "processes": 1,
+          "cpu_percent": 15.87
+        },
+        "after_tabs": {
+          "private_bytes": 237903872,
+          "working_set_bytes": 138887168,
+          "tree_private_bytes": 237903872,
+          "tree_working_set_bytes": 138887168,
+          "cpu_ms": 540.0,
+          "processes": 1
+        },
+        "after_splits": {
+          "private_bytes": 241475584,
+          "working_set_bytes": 142675968,
+          "tree_private_bytes": 241475584,
+          "tree_working_set_bytes": 142675968,
+          "cpu_ms": 620.0,
+          "processes": 1
+        },
+        "after_cat": {
+          "private_bytes": 241819648,
+          "working_set_bytes": 146415616,
+          "tree_private_bytes": 241819648,
+          "tree_working_set_bytes": 146415616,
+          "cpu_ms": 990.0,
+          "processes": 1
+        },
+        "after_scrollback": {
+          "private_bytes": 241819648,
+          "working_set_bytes": 146808832,
+          "tree_private_bytes": 241819648,
+          "tree_working_set_bytes": 146808832,
+          "cpu_ms": 1070.0,
+          "processes": 1
+        },
+        "idle_end": {
+          "private_bytes": 245526528,
+          "working_set_bytes": 151478272,
+          "tree_private_bytes": 245526528,
+          "tree_working_set_bytes": 151478272,
+          "cpu_ms": 1330.0,
+          "processes": 1,
+          "cpu_percent": 71.71,
+          "telemetry_private_bytes": 260046848,
+          "telemetry_working_set_bytes": 281018368
+        }
+      },
+      "modules": [
+        {
+          "id": "ai",
+          "default_on": true,
+          "private_on_bytes": 241475584,
+          "private_off_bytes": 241475584,
+          "delta_private_kib": 0.0,
+          "delta_working_set_kib": -16.0
+        },
+        {
+          "id": "linkifier",
+          "default_on": true,
+          "private_on_bytes": 241475584,
+          "private_off_bytes": 241475584,
+          "delta_private_kib": 0.0,
+          "delta_working_set_kib": -348.0
+        },
+        {
+          "id": "docker",
+          "default_on": false,
+          "private_on_bytes": 241819648,
+          "private_off_bytes": 241582080,
+          "delta_private_kib": 232.0,
+          "delta_working_set_kib": 784.0
+        }
+      ],
+      "failures": 0
+    }
+  ],
+  "machine_load": {
+    "end": {
+      "cpu_percent": {
+        "unit": "%",
+        "n": 1,
+        "min": 27.8,
+        "median": 27.8,
+        "p95": 27.8,
+        "max": 27.8
+      },
+      "ram_used_percent": {
+        "unit": "%",
+        "n": 1,
+        "min": 18.1,
+        "median": 18.1,
+        "p95": 18.1,
+        "max": 18.1
+      },
+      "gpu_percent": {
+        "unit": "%",
+        "n": 0
+      }
+    },
+    "Extreme": {
+      "cpu_percent": {
+        "unit": "%",
+        "n": 4,
+        "min": 27.8,
+        "median": 28.15,
+        "p95": 28.5,
+        "max": 28.5
+      },
+      "ram_used_percent": {
+        "unit": "%",
+        "n": 4,
+        "min": 16.4,
+        "median": 17.6,
+        "p95": 18.2,
+        "max": 18.2
+      },
+      "gpu_percent": {
+        "unit": "%",
+        "n": 0
+      }
+    },
+    "High": {
+      "cpu_percent": {
+        "unit": "%",
+        "n": 3,
+        "min": 28.5,
+        "median": 28.5,
+        "p95": 28.5,
+        "max": 28.5
+      },
+      "ram_used_percent": {
+        "unit": "%",
+        "n": 3,
+        "min": 15.7,
+        "median": 17.9,
+        "p95": 17.9,
+        "max": 17.9
+      },
+      "gpu_percent": {
+        "unit": "%",
+        "n": 0
+      }
+    },
+    "Low": {
+      "cpu_percent": {
+        "unit": "%",
+        "n": 3,
+        "min": 29.9,
+        "median": 30.9,
+        "p95": 30.9,
+        "max": 30.9
+      },
+      "ram_used_percent": {
+        "unit": "%",
+        "n": 3,
+        "min": 15.5,
+        "median": 16.9,
+        "p95": 17.4,
+        "max": 17.4
+      },
+      "gpu_percent": {
+        "unit": "%",
+        "n": 0
+      }
+    },
+    "Medium": {
+      "cpu_percent": {
+        "unit": "%",
+        "n": 4,
+        "min": 29.9,
+        "median": 29.9,
+        "p95": 29.9,
+        "max": 29.9
+      },
+      "ram_used_percent": {
+        "unit": "%",
+        "n": 4,
+        "min": 16.4,
+        "median": 16.85,
+        "p95": 17.6,
+        "max": 17.6
+      },
+      "gpu_percent": {
+        "unit": "%",
+        "n": 0
+      }
+    },
+    "setup": {
+      "cpu_percent": {
+        "unit": "%",
+        "n": 1,
+        "min": 40.8,
+        "median": 40.8,
+        "p95": 40.8,
+        "max": 40.8
+      },
+      "ram_used_percent": {
+        "unit": "%",
+        "n": 1,
+        "min": 16.2,
+        "median": 16.2,
+        "p95": 16.2,
+        "max": 16.2
+      },
+      "gpu_percent": {
+        "unit": "%",
+        "n": 0
+      }
+    },
+    "startup": {
+      "cpu_percent": {
+        "unit": "%",
+        "n": 3,
+        "min": 30.9,
+        "median": 30.9,
+        "p95": 35.5,
+        "max": 35.5
+      },
+      "ram_used_percent": {
+        "unit": "%",
+        "n": 3,
+        "min": 14.5,
+        "median": 16.5,
+        "p95": 19.8,
+        "max": 19.8
+      },
+      "gpu_percent": {
+        "unit": "%",
+        "n": 0
+      }
+    }
+  },
+  "failures": [],
+  "logs": {}
+}

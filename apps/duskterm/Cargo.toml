@@ -44,6 +44,9 @@ ssh = ["dep:dt-mod-ssh", "vault"]
 vault = ["dep:dt-secrets"]
 tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword"]
 bench-probe = []
+# Windows benchmark kit build: local JSONL of memory, CPU, GPU adapter and paint times, plus
+# the bench driver. Never in `default`; it writes only to $DT_TELEMETRY_FILE, never the network.
+bench-telemetry = ["bench-probe", "dep:sysinfo"]
 
 [dependencies]
 anyhow.workspace = true
@@ -87,6 +90,7 @@ tracing-subscriber.workspace = true
 rpassword = { version = "7", optional = true }
 zeroize = "1"
 hotpath = "0.33"
+sysinfo = { version = "0.38", optional = true, default-features = false, features = ["system"] }
 
 raw-window-handle = "0.6"
 

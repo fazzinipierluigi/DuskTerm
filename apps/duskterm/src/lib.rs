@@ -74,6 +74,7 @@ mod sudo;
 mod sync_ui;
 mod tab_bar;
 mod tab_menu;
+mod telemetry;
 #[cfg(feature = "telnet")]
 mod telnet;
 mod text_field;

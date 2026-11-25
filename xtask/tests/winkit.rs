@@ -1,0 +1,103 @@
+//! The Windows benchmark kit: zip layout and the result file check.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::io::Read;
+use xtask::winkit::{BuildInfo, ResultError, build_kit, check_result};
+
+/// A `run.ps1 -DryRun` result made in the PowerShell container (see the kit README).
+const SAMPLE: &str = include_str!("../../bench/windows/dryrun/sample-result.json");
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("dt-winkit-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn info() -> BuildInfo {
+    BuildInfo {
+        variant: "gnu-cross".to_owned(),
+        target: "x86_64-pc-windows-gnu".to_owned(),
+        profile: "release".to_owned(),
+        features: "default,bench-telemetry".to_owned(),
+        commit: "abc1234".to_owned(),
+    }
+}
+
+#[test]
+fn kit_holds_scripts_exe_and_build_info() {
+    let dir = temp_dir("zip");
+    let exe = dir.join("duskterm.exe");
+    std::fs::write(&exe, b"MZfake").unwrap();
+    let out = dir.join("kit.zip");
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let names = build_kit(repo, &exe, None, &info(), &out).unwrap();
+    assert_eq!(
+        names,
+        [
+            "run.ps1",
+            "build.ps1",
+            "README.md",
+            "duskterm.exe",
+            "build-info.json"
+        ]
+    );
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
+    let mut text = String::new();
+    archive
+        .by_name("build-info.json")
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    assert!(text.contains("\"variant\": \"gnu-cross\""));
+}
+
+#[test]
+fn kit_refuses_a_non_windows_executable() {
+    let dir = temp_dir("elf");
+    let exe = dir.join("duskterm");
+    std::fs::write(&exe, b"\x7fELF").unwrap();
+    let out = dir.join("kit.zip");
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    assert!(build_kit(repo, &exe, None, &info(), &out).is_err());
+    assert!(!out.exists());
+}
+
+#[test]
+fn dry_run_result_matches_the_schema() {
+    check_result(SAMPLE, &[]).unwrap();
+}
+
+#[test]
+fn result_with_a_profile_path_is_refused() {
+    let leaked = SAMPLE.replacen("Fake Adapter", r"C:\\Users\\someone\\kit", 1);
+    assert!(matches!(
+        check_result(&leaked, &[]),
+        Err(ResultError::Personal { .. })
+    ));
+}
+
+#[test]
+fn result_with_a_named_word_is_refused() {
+    assert!(matches!(
+        check_result(SAMPLE, &["Fake Adapter"]),
+        Err(ResultError::Personal { .. })
+    ));
+}
+
+#[test]
+fn result_needs_the_schema_and_levels() {
+    let wrong = SAMPLE.replacen("duskterm-bench/1", "duskterm-bench/0", 1);
+    assert!(matches!(
+        check_result(&wrong, &[]),
+        Err(ResultError::Schema(_))
+    ));
+    assert!(matches!(
+        check_result("{\"schema\":\"duskterm-bench/1\"}", &[]),
+        Err(ResultError::Field(_))
+    ));
+}

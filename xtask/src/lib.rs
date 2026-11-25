@@ -5,3 +5,4 @@ pub mod bench;
 pub mod bundle;
 pub mod desktop;
 pub mod release_check;
+pub mod winkit;

@@ -605,7 +605,9 @@ version = "0.2"
 [target.'cfg(target_os = "windows")'.dependencies.windows-registry]
 version = "0.5"
 
-[target.'cfg(target_os = "windows")'.build-dependencies.embed-resource]
+# DuskTerm: a host build-dependency (not Windows-only), so a Linux host can embed the
+# Windows manifest when cross-compiling. Cargo matches build-dependency cfgs on the host.
+[build-dependencies.embed-resource]
 version = "3.0"
 
 [lints.clippy]

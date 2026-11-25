@@ -108,9 +108,13 @@ async fn agent_login(
     use russh::keys::agent::AgentIdentity;
     use russh::keys::agent::client::AgentClient;
     let agent_error = |error: &dyn std::fmt::Display| SshError::Agent(error.to_string());
-    let mut agent = AgentClient::connect_uds(socket)
-        .await
-        .map_err(|error| agent_error(&error))?;
+    // OpenSSH's agent: a Unix socket, or on Windows a named pipe such as
+    // `\\.\pipe\openssh-ssh-agent`.
+    #[cfg(unix)]
+    let connected = AgentClient::connect_uds(socket).await;
+    #[cfg(windows)]
+    let connected = AgentClient::connect_named_pipe(socket).await;
+    let mut agent = connected.map_err(|error| agent_error(&error))?;
     let identities = agent
         .request_identities()
         .await
@@ -299,7 +303,11 @@ impl client::Handler for Client {
             drop(reply);
             return Ok(());
         };
-        let Ok(mut agent) = tokio::net::UnixStream::connect(&socket).await else {
+        #[cfg(unix)]
+        let connected = tokio::net::UnixStream::connect(&socket).await;
+        #[cfg(windows)]
+        let connected = tokio::net::windows::named_pipe::ClientOptions::new().open(&socket);
+        let Ok(mut agent) = connected else {
             drop(reply);
             return Ok(());
         };
@@ -329,11 +337,17 @@ impl client::Handler for Client {
         tokio::spawn(async move {
             let stream = channel.into_stream();
             let relayed = match &display.target {
+                #[cfg(unix)]
                 crate::x11::X11Target::Unix(path) => {
                     match tokio::net::UnixStream::connect(path).await {
                         Ok(local) => crate::x11::relay(stream, local, &display).await,
                         Err(error) => Err(error),
                     }
+                }
+                // X servers on Windows (VcXsrv, Xming) listen on TCP only.
+                #[cfg(not(unix))]
+                crate::x11::X11Target::Unix(_) => {
+                    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
                 }
                 crate::x11::X11Target::Tcp(host, port) => {
                     match tokio::net::TcpStream::connect((host.as_str(), *port)).await {

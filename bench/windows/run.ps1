@@ -1,0 +1,770 @@
+<#
+.SYNOPSIS
+  DuskTerm Windows benchmark kit. Run it from the extracted kit folder.
+.DESCRIPTION
+  Starts the instrumented DuskTerm build (feature bench-telemetry) in an isolated
+  configuration folder, drives it through the levels Low, Medium, High and Extreme, and writes
+  one result file per machine: results\duskterm-bench-<machine>-<date>.json plus a readable
+  .txt summary. Your own DuskTerm configuration is never read or changed.
+
+  The result holds no personal data: no user name, host name or path. The machine label is
+  the -Machine value you choose. Paths and names that still reach a log line are replaced by
+  placeholders before the file is written.
+
+  Works with Windows PowerShell 5.1 and PowerShell 7.
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\run.ps1 -Machine office
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\run.ps1 -Machine laptop -Levels Low,Medium
+#>
+[CmdletBinding()]
+param(
+    # Label for this machine in the file name and the result, such as office or laptop.
+    [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9_-]{1,32}$')][string]$Machine,
+    [ValidateSet('Low', 'Medium', 'High', 'Extreme')][string[]]$Levels = @('Low', 'Medium', 'High', 'Extreme'),
+    [string]$Exe = '',
+    # Launches for the startup measurement; the first one is the cold start.
+    [ValidateRange(2, 50)][int]$StartupRuns = 6,
+    [ValidateRange(10, 600)][int]$ReadyTimeoutSec = 60,
+    [ValidateRange(30, 7200)][int]$StepTimeoutSec = 900,
+    # Skips the per-module memory pass, which takes about 4 s per module and level.
+    [switch]$SkipModules,
+    # Linux/CI check of the script logic and the result schema: drives fake-duskterm.ps1 instead
+    # of DuskTerm, with tiny data files and short waits. Its result is marked as a dry run.
+    [switch]$DryRun
+)
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+$SchemaVersion = 'duskterm-bench/1'
+$Root = $PSScriptRoot
+$OnWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or ((Test-Path variable:IsWindows) -and $IsWindows)
+$Utf8 = New-Object System.Text.UTF8Encoding($false)
+$Clock = [Diagnostics.Stopwatch]::StartNew()
+$Scale = if ($DryRun) { 0.05 } else { 1.0 }
+
+# Level definitions (owner, 2026-11-25). Sizes in MB; repeats give min/median/p95.
+$LevelTable = [ordered]@{
+    Low     = @{ tabs = 1; splits = 1; cat_mb = 10; cat_repeats = 3; cat_parallel = 1; commands = 100; scrollback = 10000; resizes = 20 }
+    Medium  = @{ tabs = 5; splits = 2; cat_mb = 100; cat_repeats = 3; cat_parallel = 1; commands = 300; scrollback = 50000; resizes = 50 }
+    High    = @{ tabs = 20; splits = 4; cat_mb = 500; cat_repeats = 2; cat_parallel = 1; commands = 1000; scrollback = 100000; resizes = 100 }
+    Extreme = @{ tabs = 50; splits = 8; cat_mb = 500; cat_repeats = 1; cat_parallel = 4; commands = 2000; scrollback = 200000; resizes = 200 }
+}
+
+# ---------------------------------------------------------------- privacy
+
+$Secrets = New-Object System.Collections.Generic.List[object]
+function Add-Secret([string]$Value, [string]$Placeholder) {
+    if ($Value -and $Value.Length -ge 3) { $Secrets.Add(@($Value, $Placeholder)) }
+}
+foreach ($pair in @(
+        @($env:USERPROFILE, '<home>'), @($env:LOCALAPPDATA, '<localappdata>'), @($env:APPDATA, '<appdata>'),
+        @($env:TEMP, '<temp>'), @($env:HOME, '<home>'), @($Root, '<kit>'), @($env:USERNAME, '<user>'),
+        @($env:USER, '<user>'), @($env:COMPUTERNAME, '<host>'), @($env:USERDOMAIN, '<domain>'),
+        @($env:LOGONSERVER, '<server>'), @([Environment]::MachineName, '<host>'), @([Environment]::UserName, '<user>'))) {
+    Add-Secret $pair[0] $pair[1]
+}
+# Longest first, so a home path is replaced before the user name inside it.
+$SecretList = @($Secrets | Sort-Object { $_[0].Length } -Descending)
+
+function Protect-Text([string]$Text) {
+    if (-not $Text) { return $Text }
+    foreach ($secret in $SecretList) {
+        foreach ($form in @($secret[0], $secret[0].Replace('\', '\\'), $secret[0].Replace('\', '/'))) {
+            $Text = [regex]::Replace($Text, [regex]::Escape($form), $secret[1], 'IgnoreCase')
+        }
+    }
+    return $Text
+}
+
+# ---------------------------------------------------------------- helpers
+
+$Failures = New-Object System.Collections.Generic.List[object]
+function Add-Failure([string]$Level, [string]$Phase, [string]$Message) {
+    $Failures.Add([ordered]@{ level = $Level; phase = $Phase; message = (Protect-Text $Message) })
+    Write-Warning "[$Level/$Phase] $Message"
+}
+
+function Get-Stats([double[]]$Values) {
+    $sorted = @($Values | Where-Object { $null -ne $_ } | Sort-Object)
+    $n = $sorted.Count
+    if ($n -eq 0) { return $null }
+    $mid = [int][math]::Floor($n / 2)
+    $median = if ($n % 2) { $sorted[$mid] } else { ($sorted[$mid - 1] + $sorted[$mid]) / 2 }
+    $rank = [math]::Max(0, [int][math]::Ceiling(0.95 * $n) - 1)
+    [ordered]@{
+        n = $n
+        min = [math]::Round($sorted[0], 3)
+        median = [math]::Round($median, 3)
+        p95 = [math]::Round($sorted[$rank], 3)
+        max = [math]::Round($sorted[$n - 1], 3)
+    }
+}
+
+function New-Measure([string]$Unit, [double[]]$Values) {
+    $stats = Get-Stats $Values
+    $entry = [ordered]@{ unit = $Unit }
+    if ($null -eq $stats) { $entry.n = 0; return $entry }
+    foreach ($key in $stats.Keys) { $entry[$key] = $stats[$key] }
+    return $entry
+}
+
+function Read-Shared([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
+    try { return (New-Object IO.StreamReader($stream, $Utf8)).ReadToEnd() } finally { $stream.Dispose() }
+}
+
+function Read-Jsonl([string]$Path) {
+    $events = New-Object System.Collections.Generic.List[object]
+    foreach ($line in ((Read-Shared $Path) -split "`n")) {
+        $line = $line.Trim()
+        if (-not $line) { continue }
+        try { $events.Add(($line | ConvertFrom-Json)) } catch { }
+    }
+    return , $events
+}
+
+function Get-Field($Object, [string]$Name) {
+    if ($null -eq $Object) { return $null }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($property) { return $property.Value }
+    return $null
+}
+
+function Get-MiB([double]$Bytes) { [math]::Round($Bytes / 1MB, 2) }
+
+# ---------------------------------------------------------------- machine load
+
+$LoadSamples = New-Object System.Collections.Generic.List[object]
+$script:LastLoad = -10000
+$script:CurrentLevel = 'setup'
+
+function Update-Load([switch]$Force) {
+    if (-not $Force -and ($Clock.ElapsedMilliseconds - $script:LastLoad) -lt 1000) { return }
+    $script:LastLoad = $Clock.ElapsedMilliseconds
+    $sample = [ordered]@{ level = $script:CurrentLevel; t_ms = $Clock.ElapsedMilliseconds; cpu_percent = $null; ram_used_percent = $null; gpu_percent = $null }
+    if ($OnWindows) {
+        try {
+            $cpu = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction Stop
+            $sample.cpu_percent = [double]$cpu.PercentProcessorTime
+        } catch { }
+        try {
+            $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+            $sample.ram_used_percent = [math]::Round(100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize), 1)
+        } catch { }
+        try {
+            # Class names are not localized, unlike Get-Counter paths on an Italian Windows.
+            $engines = Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop |
+                Where-Object { $_.Name -like '*engtype_3D*' }
+            $sum = ($engines | Measure-Object -Property UtilizationPercentage -Sum).Sum
+            if ($null -ne $sum) { $sample.gpu_percent = [math]::Min(100, [double]$sum) }
+        } catch { }
+    } else {
+        try {
+            $load = (Get-Content /proc/loadavg -ErrorAction Stop) -split ' '
+            $sample.cpu_percent = [math]::Round(100 * [double]$load[0] / [Environment]::ProcessorCount, 1)
+            $mem = Get-Content /proc/meminfo -ErrorAction Stop
+            $total = [double](($mem | Where-Object { $_ -like 'MemTotal:*' }) -replace '\D', '')
+            $avail = [double](($mem | Where-Object { $_ -like 'MemAvailable:*' }) -replace '\D', '')
+            $sample.ram_used_percent = [math]::Round(100 * (1 - $avail / $total), 1)
+        } catch { }
+    }
+    $LoadSamples.Add($sample)
+}
+
+function Wait-Until([scriptblock]$Condition, [int]$TimeoutSec, [string]$What, $Session = $null) {
+    $deadline = $Clock.ElapsedMilliseconds + 1000 * $TimeoutSec
+    while (-not (& $Condition)) {
+        if ($Session -and $Session.Process.HasExited) { throw "DuskTerm exited while waiting for $What" }
+        if ($Clock.ElapsedMilliseconds -gt $deadline) { throw "timed out after $TimeoutSec s waiting for $What" }
+        Update-Load
+        Start-Sleep -Milliseconds 20
+    }
+}
+
+function Wait-Settle([double]$Seconds) {
+    $end = $Clock.ElapsedMilliseconds + 1000 * $Seconds * $Scale
+    while ($Clock.ElapsedMilliseconds -lt $end) { Update-Load; Start-Sleep -Milliseconds 50 }
+}
+
+# ---------------------------------------------------------------- system information
+
+function Get-SystemInfo {
+    $info = [ordered]@{ os = $null; cpu = $null; ram_bytes = $null; gpus = @(); power = $null; powershell = $PSVersionTable.PSVersion.ToString() }
+    if (-not $OnWindows) {
+        $info.os = [ordered]@{ caption = 'dry run on ' + [Environment]::OSVersion.Platform; version = [Environment]::OSVersion.Version.ToString(); build = $null; architecture = [Environment]::Is64BitOperatingSystem }
+        $info.cpu = [ordered]@{ name = 'dry run'; cores = $null; logical = [Environment]::ProcessorCount; max_mhz = $null }
+        return $info
+    }
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $info.os = [ordered]@{ caption = $os.Caption; version = $os.Version; build = $os.BuildNumber; architecture = $os.OSArchitecture }
+        $info.ram_bytes = [int64]$os.TotalVisibleMemorySize * 1024
+    } catch { Add-Failure 'setup' 'system' "Win32_OperatingSystem: $_" }
+    try {
+        $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+        $info.cpu = [ordered]@{ name = $cpu.Name.Trim(); cores = $cpu.NumberOfCores; logical = $cpu.NumberOfLogicalProcessors; max_mhz = $cpu.MaxClockSpeed }
+    } catch { Add-Failure 'setup' 'system' "Win32_Processor: $_" }
+    try {
+        $info.gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object {
+                [ordered]@{
+                    name = $_.Name; driver_version = $_.DriverVersion; adapter_ram_bytes = $_.AdapterRAM
+                    resolution = "$($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)"; refresh_hz = $_.CurrentRefreshRate
+                }
+            })
+    } catch { Add-Failure 'setup' 'system' "Win32_VideoController: $_" }
+    try {
+        $battery = Get-CimInstance Win32_Battery | Select-Object -First 1
+        $info.power = if ($battery) { if ($battery.BatteryStatus -eq 2) { 'battery present, on AC' } else { 'battery present, on battery' } } else { 'no battery' }
+    } catch { }
+    return $info
+}
+
+function Get-BuildInfo([string]$Path) {
+    $build = [ordered]@{ variant = 'unknown'; target = $null; profile = $null; features = $null; commit = $null; size_bytes = $null; sha256 = $null }
+    $file = Join-Path $Root 'build-info.json'
+    if (Test-Path $file) {
+        try {
+            $json = Get-Content -Raw $file | ConvertFrom-Json
+            foreach ($key in @('variant', 'target', 'profile', 'features', 'commit')) { $build[$key] = Get-Field $json $key }
+        } catch { Add-Failure 'setup' 'build-info' "$_" }
+    }
+    if (Test-Path -LiteralPath $Path) {
+        $build.size_bytes = (Get-Item -LiteralPath $Path).Length
+        $build.sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLower()
+    }
+    if ($DryRun) { $build.variant = 'dry-run (fake-duskterm.ps1)' }
+    return $build
+}
+
+# ---------------------------------------------------------------- sessions
+
+$Work = Join-Path ([IO.Path]::GetTempPath()) "duskterm-bench-$PID"
+$DataDir = Join-Path $Work 'data'
+$ConfigDir = Join-Path $Work 'config'
+New-Item -ItemType Directory -Force -Path $Work, $DataDir, $ConfigDir | Out-Null
+# Isolated settings: no welcome tab, no restored tabs; everything else at its default.
+[IO.File]::WriteAllText((Join-Path $ConfigDir 'config.toml'), "version = 1`n[general]`nenable_welcome_tab = false`nrecover_tabs = false`n", $Utf8)
+
+if (-not $Exe) {
+    $Exe = if ($DryRun) { Join-Path (Join-Path $Root 'dryrun') 'fake-duskterm.ps1' } else { Join-Path $Root 'duskterm.exe' }
+}
+if (-not (Test-Path -LiteralPath $Exe)) { throw "DuskTerm not found: $Exe. Run from the extracted kit folder or pass -Exe." }
+
+function Start-Session([string]$Name, [switch]$ProbeOnly) {
+    $dir = Join-Path $Work $Name
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $session = @{
+        Name = $Name; Dir = $dir; Seq = 0
+        Telemetry = Join-Path $dir 'telemetry.jsonl'; Driver = Join-Path $dir 'driver.txt'
+        Probe = Join-Path $dir 'probe.jsonl'; Err = Join-Path $dir 'stderr.txt'; Out = Join-Path $dir 'stdout.txt'
+        Process = $null; StartupMs = $null; Children = @{}
+    }
+    [IO.File]::WriteAllText($session.Driver, '', $Utf8)
+    $vars = @{
+        DT_PROBE_FILE = $session.Probe; DT_PROBE_WINDOW = '1280x800'; DUSKTERM_CONFIG_DIR = $ConfigDir
+        DT_BENCH_DATA = $DataDir; DUSKTERM_LOG = 'warn'; DUSKTERM_NO_SHELL_INTEGRATION = '1'
+        # Only read by duskterm-hotpath.exe: no metrics server (no port opened), JSON report.
+        HOTPATH_METRICS_SERVER_OFF = '1'; HOTPATH_OUTPUT_FORMAT = 'json'; HOTPATH_OUTPUT_PATH = (Join-Path $dir 'hotpath.json')
+    }
+    if (-not $ProbeOnly) {
+        $vars.DT_TELEMETRY_FILE = $session.Telemetry
+        $vars.DT_BENCH_DRIVER = $session.Driver
+        $vars.DT_TELEMETRY_INTERVAL_MS = '250'
+    }
+    foreach ($key in $vars.Keys) { [Environment]::SetEnvironmentVariable($key, $vars[$key], 'Process') }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        if ($DryRun) {
+            $shell = (Get-Process -Id $PID).Path
+            $session.Process = Start-Process -FilePath $shell -PassThru -ArgumentList @('-NoProfile', '-File', $Exe) `
+                -RedirectStandardError $session.Err -RedirectStandardOutput $session.Out
+        } else {
+            $session.Process = Start-Process -FilePath $Exe -PassThru -WorkingDirectory $DataDir `
+                -RedirectStandardError $session.Err -RedirectStandardOutput $session.Out
+        }
+    } finally {
+        foreach ($key in $vars.Keys) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
+    }
+    $probe = $session.Probe
+    Wait-Until { (Read-Shared $probe).Contains('"event":"ready"') } $ReadyTimeoutSec 'the first prompt' $session
+    $session.StartupMs = $watch.Elapsed.TotalMilliseconds
+    return $session
+}
+
+function Stop-Session($Session) {
+    if (-not $Session -or -not $Session.Process) { return }
+    try {
+        if (-not $Session.Process.HasExited) {
+            Send-Driver $Session @('quit') | Out-Null
+            $Session.Process.WaitForExit(10000) | Out-Null
+        }
+    } catch { }
+    if (-not $Session.Process.HasExited) {
+        if ($OnWindows) { & taskkill.exe /T /F /PID $Session.Process.Id 2>&1 | Out-Null }
+        else { Stop-Process -Id $Session.Process.Id -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# Appends driver commands; returns the sequence number of the last one.
+function Send-Driver($Session, [string[]]$Lines) {
+    [IO.File]::AppendAllText($Session.Driver, (($Lines -join "`n") + "`n"), $Utf8)
+    $Session.Seq += $Lines.Count
+    return $Session.Seq
+}
+
+function Wait-Ack($Session, [int]$Sequence, [int]$TimeoutSec = $StepTimeoutSec) {
+    $telemetry = $Session.Telemetry
+    $needle = "`"event`":`"ack`",`"n`":$Sequence,"
+    Wait-Until { (Read-Shared $telemetry).Contains($needle) } $TimeoutSec "driver command $Sequence" $Session
+}
+
+function Invoke-Driver($Session, [string[]]$Lines, [int]$TimeoutSec = $StepTimeoutSec) {
+    $last = Send-Driver $Session $Lines
+    Wait-Ack $Session $last $TimeoutSec
+    return $last
+}
+
+function Set-Mark($Session, [string]$Name) { Invoke-Driver $Session @("mark $Name") 60 | Out-Null }
+
+# Memory of DuskTerm alone and of its process tree (shells and conhost per tab included).
+function Get-AppMemory($Session) {
+    $result = [ordered]@{ private_bytes = $null; working_set_bytes = $null; tree_private_bytes = $null; tree_working_set_bytes = $null; cpu_ms = $null; processes = 1 }
+    $process = Get-Process -Id $Session.Process.Id -ErrorAction SilentlyContinue
+    if (-not $process) { return $result }
+    $result.private_bytes = $process.PrivateMemorySize64
+    $result.working_set_bytes = $process.WorkingSet64
+    $result.cpu_ms = [math]::Round($process.TotalProcessorTime.TotalMilliseconds, 1)
+    $result.tree_private_bytes = $process.PrivateMemorySize64
+    $result.tree_working_set_bytes = $process.WorkingSet64
+    if ($OnWindows) {
+        try {
+            $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, PrivatePageCount, WorkingSetSize)
+            $ids = @{ [uint32]$Session.Process.Id = $true }
+            do {
+                $added = $false
+                foreach ($row in $all) {
+                    if ($ids.ContainsKey([uint32]$row.ParentProcessId) -and -not $ids.ContainsKey([uint32]$row.ProcessId)) {
+                        $ids[[uint32]$row.ProcessId] = $true; $added = $true
+                    }
+                }
+            } while ($added)
+            $tree = @($all | Where-Object { $ids.ContainsKey([uint32]$_.ProcessId) })
+            $result.tree_private_bytes = [int64]($tree | Measure-Object -Property PrivatePageCount -Sum).Sum
+            $result.tree_working_set_bytes = [int64]($tree | Measure-Object -Property WorkingSetSize -Sum).Sum
+            $result.processes = $tree.Count
+        } catch { }
+    }
+    return $result
+}
+
+# Process CPU over a quiet window, in percent of one core.
+function Measure-IdleCpu($Session, [double]$Seconds) {
+    $before = (Get-AppMemory $Session).cpu_ms
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    Wait-Settle $Seconds
+    $after = (Get-AppMemory $Session).cpu_ms
+    if ($null -eq $before -or $null -eq $after -or $watch.ElapsedMilliseconds -le 0) { return $null }
+    return [math]::Round(100 * ($after - $before) / $watch.ElapsedMilliseconds, 2)
+}
+
+# ---------------------------------------------------------------- data files
+
+function New-DataFile([int]$MegaBytes) {
+    $path = Join-Path $DataDir "cat-$MegaBytes.txt"
+    $bytes = [int64]([math]::Max(1, $MegaBytes * $Scale) * 1MB)
+    if ((Test-Path $path) -and (Get-Item $path).Length -eq $bytes) { return $path }
+    $line = $Utf8.GetBytes("DuskTerm benchmark line: the quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJ`r`n")
+    $block = New-Object byte[] (1MB)
+    for ($i = 0; $i -lt $block.Length; $i++) { $block[$i] = $line[$i % $line.Length] }
+    $stream = [IO.File]::Create($path)
+    try { for ($written = 0; $written -lt $bytes; $written += $block.Length) { $stream.Write($block, 0, $block.Length) } }
+    finally { $stream.Dispose() }
+    return $path
+}
+
+function Test-DiskSpace([int64]$Needed) {
+    try {
+        $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($DataDir))
+        return $drive.AvailableFreeSpace -gt ($Needed + 200MB)
+    } catch { return $true }
+}
+
+# ---------------------------------------------------------------- telemetry analysis
+
+function Get-Telemetry($Session) {
+    $events = Read-Jsonl $Session.Telemetry
+    $marks = @{}
+    $acks = @{}
+    $gpu = $null
+    $modules = @()
+    foreach ($event in $events) {
+        switch ((Get-Field $event 'event')) {
+            'mark' { $marks[(Get-Field $event 'name')] = [double](Get-Field $event 't_ms') }
+            'ack' { $acks[[int](Get-Field $event 'n')] = $event }
+            'gpu' { $gpu = $event }
+            'modules' { $modules = @(Get-Field $event 'modules') }
+        }
+    }
+    return @{ Events = $events; Marks = $marks; Acks = $acks; Gpu = $gpu; Modules = $modules }
+}
+
+# Paint times (ms) of the samples written between two marks.
+function Get-PaintMs($Telemetry, [string]$From, [string]$To) {
+    if (-not $Telemetry.Marks.ContainsKey($From)) { return @() }
+    $start = $Telemetry.Marks[$From]
+    $end = if ($To -and $Telemetry.Marks.ContainsKey($To)) { $Telemetry.Marks[$To] } else { [double]::MaxValue }
+    $values = New-Object System.Collections.Generic.List[double]
+    foreach ($event in $Telemetry.Events) {
+        if ((Get-Field $event 'event') -ne 'sample') { continue }
+        $t = [double](Get-Field $event 't_ms')
+        if ($t -le $start -or $t -gt $end + 300) { continue }
+        foreach ($us in @(Get-Field $event 'paint_us')) { if ($null -ne $us) { $values.Add([double]$us / 1000) } }
+    }
+    return , $values.ToArray()
+}
+
+# Milliseconds between consecutive acks first..last, from the app's own clock.
+function Get-AckGaps($Telemetry, [int]$Before, [int]$Last) {
+    $gaps = New-Object System.Collections.Generic.List[double]
+    for ($n = $Before + 1; $n -le $Last; $n++) {
+        if ($Telemetry.Acks.ContainsKey($n) -and $Telemetry.Acks.ContainsKey($n - 1)) {
+            $gaps.Add([double](Get-Field $Telemetry.Acks[$n] 't_ms') - [double](Get-Field $Telemetry.Acks[$n - 1] 't_ms'))
+        }
+    }
+    return , $gaps.ToArray()
+}
+
+# ---------------------------------------------------------------- levels
+
+# Runs one phase of a level; a failure is recorded and the next phase still runs.
+function Invoke-Phase($Session, [string]$Phase, [scriptblock]$Body) {
+    Write-Host "  $Phase"
+    if ($Session.Process.HasExited) {
+        Add-Failure $script:CurrentLevel $Phase "skipped: DuskTerm is no longer running (exit code $($Session.Process.ExitCode))"
+        return
+    }
+    try { & $Body } catch { Add-Failure $script:CurrentLevel $Phase "$_" }
+}
+
+function Wait-Flag([string]$Path, $Session) {
+    Wait-Until { Test-Path -LiteralPath $Path } $StepTimeoutSec "the end of the command ($([IO.Path]::GetFileName($Path)))" $Session
+}
+
+# A driver `send` line that types $Command and Enter; backslashes are escaped for the driver.
+function Format-Send([string]$Command) { 'send ' + $Command.Replace('\', '\\') + '\r' }
+
+# Sends a cmd.exe command line that writes a flag file when done; returns elapsed ms.
+function Measure-Shell($Session, [string]$Command, [string]$Flag) {
+    $flagPath = Join-Path $DataDir "$Flag.flag"
+    Remove-Item -LiteralPath $flagPath -ErrorAction SilentlyContinue
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    Send-Driver $Session @(Format-Send "$Command & echo done>`"%DT_BENCH_DATA%\$Flag.flag`"") | Out-Null
+    Wait-Flag $flagPath $Session
+    return $watch.Elapsed.TotalMilliseconds
+}
+
+function Invoke-Level([string]$Name) {
+    $p = $LevelTable[$Name]
+    $script:CurrentLevel = $Name
+    Write-Host "Level $Name"
+    $level = [ordered]@{ name = $Name; params = $p; measurements = [ordered]@{}; memory = [ordered]@{}; modules = @(); failures = 0 }
+    $m = $level.measurements
+    $failuresBefore = $Failures.Count
+    $session = $null
+    try {
+        $session = Start-Session "level-$Name"
+        $m.startup_to_prompt_ms = New-Measure 'ms' @($session.StartupMs)
+        Wait-Settle 3
+        $level.memory.idle_start = Get-AppMemory $session
+        $level.memory.idle_start.cpu_percent = Measure-IdleCpu $session 5
+
+        Invoke-Phase $session 'tabs' {
+            Set-Mark $session 'tabs'
+            $before = $session.Seq
+            if ($p.tabs -gt 1) {
+                $lines = @(1..($p.tabs - 1) | ForEach-Object { 'action new-tab' })
+                $last = Invoke-Driver $session $lines
+                Wait-Settle 3
+                $after = Get-AppMemory $session
+                $level.memory.after_tabs = $after
+                $t = Get-Telemetry $session
+                $m.tab_open_ms = New-Measure 'ms' (Get-AckGaps $t $before $last)
+                $m.ram_per_tab_private_mib = New-Measure 'MiB' @((Get-MiB (($after.private_bytes - $level.memory.idle_start.private_bytes) / ($p.tabs - 1))))
+                $m.ram_per_tab_tree_private_mib = New-Measure 'MiB' @((Get-MiB (($after.tree_private_bytes - $level.memory.idle_start.tree_private_bytes) / ($p.tabs - 1))))
+            }
+        }
+
+        Invoke-Phase $session 'splits' {
+            Set-Mark $session 'splits'
+            $base = Get-AppMemory $session
+            $before = $session.Seq
+            $lines = @(1..$p.splits | ForEach-Object { if ($_ % 2) { 'action split-right' } else { 'action split-bottom' } })
+            $last = Invoke-Driver $session $lines
+            Wait-Settle 3
+            $after = Get-AppMemory $session
+            $level.memory.after_splits = $after
+            $t = Get-Telemetry $session
+            [double[]]$gaps = Get-AckGaps $t $before $last
+            if ($p.splits -eq 1 -and $t.Acks.ContainsKey($last) -and $t.Marks.ContainsKey('splits')) {
+                [double[]]$gaps = @([double](Get-Field $t.Acks[$last] 't_ms') - $t.Marks['splits'])
+            }
+            $m.split_open_ms = New-Measure 'ms' $gaps
+            $m.ram_per_split_private_mib = New-Measure 'MiB' @((Get-MiB (($after.private_bytes - $base.private_bytes) / $p.splits)))
+        }
+
+        if (-not $SkipModules) {
+            Invoke-Phase $session 'modules' {
+                Invoke-Driver $session @('modules') 60 | Out-Null
+                $t = Get-Telemetry $session
+                $rows = New-Object System.Collections.Generic.List[object]
+                foreach ($module in $t.Modules) {
+                    $id = Get-Field $module 'id'
+                    $defaultOn = [bool](Get-Field $module 'on')
+                    try {
+                        $first = if ($defaultOn) { 'off' } else { 'on' }
+                        $second = if ($defaultOn) { 'on' } else { 'off' }
+                        $start = Get-AppMemory $session
+                        Invoke-Driver $session @("module $id $first") 60 | Out-Null
+                        Wait-Settle 2
+                        $mid = Get-AppMemory $session
+                        Invoke-Driver $session @("module $id $second") 60 | Out-Null
+                        Wait-Settle 2
+                        $on = if ($defaultOn) { $start } else { $mid }
+                        $off = if ($defaultOn) { $mid } else { $start }
+                        $rows.Add([ordered]@{
+                                id = $id; default_on = $defaultOn
+                                private_on_bytes = $on.private_bytes; private_off_bytes = $off.private_bytes
+                                delta_private_kib = [math]::Round(($on.private_bytes - $off.private_bytes) / 1KB, 1)
+                                delta_working_set_kib = [math]::Round(($on.working_set_bytes - $off.working_set_bytes) / 1KB, 1)
+                            })
+                    } catch { Add-Failure $Name "module $id" "$_" }
+                }
+                $level.modules = $rows.ToArray()
+            }
+        }
+
+        Invoke-Phase $session 'large output' {
+            $size = [int64]$p.cat_mb * 1MB * $Scale
+            if (-not (Test-DiskSpace $size)) { throw "not enough free disk space for a $($p.cat_mb) MB file" }
+            $file = New-DataFile $p.cat_mb
+            $leaf = [IO.Path]::GetFileName($file)
+            Set-Mark $session 'cat'
+            $times = New-Object System.Collections.Generic.List[double]
+            for ($r = 1; $r -le $p.cat_repeats; $r++) {
+                if ($p.cat_parallel -le 1) {
+                    $times.Add((Measure-Shell $session "type `"%DT_BENCH_DATA%\$leaf`"" "cat-$r"))
+                } else {
+                    $flags = @()
+                    $watch = [Diagnostics.Stopwatch]::StartNew()
+                    for ($k = 1; $k -le $p.cat_parallel; $k++) {
+                        $flag = "cat-$r-$k"
+                        $flags += Join-Path $DataDir "$flag.flag"
+                        Remove-Item -LiteralPath $flags[-1] -ErrorAction SilentlyContinue
+                        Invoke-Driver $session @((Format-Send "type `"%DT_BENCH_DATA%\$leaf`" & echo done>`"%DT_BENCH_DATA%\$flag.flag`""), 'action pane-nav-next') 60 | Out-Null
+                    }
+                    foreach ($flag in $flags) { Wait-Flag $flag $session }
+                    $times.Add($watch.Elapsed.TotalMilliseconds)
+                }
+                Invoke-Driver $session @((Format-Send 'cls')) 60 | Out-Null
+            }
+            Set-Mark $session 'cat-end'
+            $m.cat_ms = New-Measure 'ms' $times.ToArray()
+            $mbs = @($times | ForEach-Object { [math]::Round(($size / 1MB) * $p.cat_parallel / ($_ / 1000), 2) })
+            $m.cat_throughput_mb_s = New-Measure 'MB/s' $mbs
+            $m.cat_paint_ms = New-Measure 'ms' (Get-PaintMs (Get-Telemetry $session) 'cat' 'cat-end')
+            $level.memory.after_cat = Get-AppMemory $session
+        }
+
+        Invoke-Phase $session 'short commands' {
+            Set-Mark $session 'commands'
+            $count = [int][math]::Max(5, $p.commands * $Scale)
+            $flag = Join-Path $DataDir 'commands.flag'
+            Remove-Item -LiteralPath $flag -ErrorAction SilentlyContinue
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $burst = (@(1..$count | ForEach-Object { "echo $_" }) -join '\r') + '\r'
+            Send-Driver $session @("send $burst", (Format-Send "echo done>`"%DT_BENCH_DATA%\commands.flag`"")) | Out-Null
+            Wait-Flag $flag $session
+            $total = $watch.Elapsed.TotalMilliseconds
+            Set-Mark $session 'commands-end'
+            $m.short_commands_total_ms = New-Measure 'ms' @($total)
+            $m.short_command_ms = New-Measure 'ms' @($total / $count)
+            $m.short_commands_paint_ms = New-Measure 'ms' (Get-PaintMs (Get-Telemetry $session) 'commands' 'commands-end')
+        }
+
+        Invoke-Phase $session 'scrollback fill' {
+            Set-Mark $session 'scrollback'
+            $lines = [int][math]::Max(100, $p.scrollback * $Scale)
+            $base = Get-AppMemory $session
+            $ms = Measure-Shell $session "for /L %i in (1,1,$lines) do @echo scrollback line %i" 'scrollback'
+            Wait-Settle 2
+            $after = Get-AppMemory $session
+            $level.memory.after_scrollback = $after
+            $m.scrollback_fill_ms = New-Measure 'ms' @($ms)
+            $m.scrollback_ram_delta_mib = New-Measure 'MiB' @((Get-MiB ($after.private_bytes - $base.private_bytes)))
+        }
+
+        Invoke-Phase $session 'resize storm' {
+            Set-Mark $session 'resize'
+            $before = $session.Seq
+            $sizes = @('1280 800', '900 600', '1600 1000', '700 450')
+            $lines = @(0..($p.resizes - 1) | ForEach-Object { "resize $($sizes[$_ % $sizes.Count])" })
+            $last = Invoke-Driver $session $lines
+            Invoke-Driver $session @('resize 1280 800') 60 | Out-Null
+            Wait-Settle 1
+            Set-Mark $session 'resize-end'
+            $t = Get-Telemetry $session
+            if ($t.Acks.ContainsKey($last) -and $t.Acks.ContainsKey($before + 1)) {
+                $m.resize_storm_ms = New-Measure 'ms' @([double](Get-Field $t.Acks[$last] 't_ms') - [double](Get-Field $t.Acks[$before + 1] 't_ms'))
+            }
+            $m.resize_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'resize' 'resize-end')
+        }
+
+        Invoke-Phase $session 'idle after' {
+            Wait-Settle 5
+            $level.memory.idle_end = Get-AppMemory $session
+            $level.memory.idle_end.cpu_percent = Measure-IdleCpu $session 5
+            $t = Get-Telemetry $session
+            $samples = @($t.Events | Where-Object { (Get-Field $_ 'event') -eq 'sample' })
+            if ($samples.Count) {
+                $lastSample = $samples[-1]
+                $level.memory.idle_end.telemetry_private_bytes = Get-Field $lastSample 'private_bytes'
+                $level.memory.idle_end.telemetry_working_set_bytes = Get-Field $lastSample 'working_set_bytes'
+            }
+            if ($t.Gpu -and -not $script:Renderer) {
+                $script:Renderer = [ordered]@{
+                    device = Get-Field $t.Gpu 'device'; driver = Get-Field $t.Gpu 'driver'
+                    driver_info = Get-Field $t.Gpu 'driver_info'; software = Get-Field $t.Gpu 'software'
+                }
+            }
+            if ($OnWindows -and $script:Renderer) {
+                try {
+                    $warp = [bool]((Get-Process -Id $session.Process.Id).Modules | Where-Object { $_.ModuleName -ieq 'd3d10warp.dll' })
+                    $script:Renderer.warp_loaded = $warp
+                } catch { }
+            }
+        }
+    } catch {
+        Add-Failure $Name 'session' "$_"
+    } finally {
+        Stop-Session $session
+        if ($session -and (Test-Path $session.Err)) {
+            $log = @(Get-Content -LiteralPath $session.Err -Tail 40 -ErrorAction SilentlyContinue)
+            $hotpath = Join-Path $session.Dir 'hotpath.json'
+            if (Test-Path $hotpath) {
+                $outDir = Join-Path $Root 'results'
+                New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+                $copy = Join-Path $outDir "duskterm-bench-$Machine-$($started.ToString('yyyy-MM-dd'))-hotpath-$Name.json"
+                [IO.File]::WriteAllText($copy, (Protect-Text (Read-Shared $hotpath)), $Utf8)
+            }
+            if ($log.Count) { $script:Logs[$Name] = @($log | ForEach-Object { Protect-Text ($_ -replace "\x1b\[[0-9;?]*[A-Za-z]", '') }) }
+        }
+    }
+    $level.failures = $Failures.Count - $failuresBefore
+    return $level
+}
+
+function Measure-Startup {
+    $script:CurrentLevel = 'startup'
+    Write-Host 'Startup (cold, then warm)'
+    $times = New-Object System.Collections.Generic.List[double]
+    for ($run = 1; $run -le $StartupRuns; $run++) {
+        $session = $null
+        try {
+            $session = Start-Session "startup-$run" -ProbeOnly
+            $times.Add($session.StartupMs)
+        } catch { Add-Failure 'startup' "run $run" "$_" }
+        finally { Stop-Session $session }
+        Wait-Settle 1
+    }
+    $all = $times.ToArray()
+    $result = [ordered]@{
+        definition = 'process start to the first shell prompt painted; cold = first launch of this run (the OS file cache may still hold the files), warm = the following launches'
+        cold_ms = if ($all.Count) { [math]::Round($all[0], 1) } else { $null }
+        warm_ms = New-Measure 'ms' @($all | Select-Object -Skip 1)
+    }
+    return $result
+}
+
+# ---------------------------------------------------------------- run
+
+$script:Renderer = $null
+$script:Logs = [ordered]@{}
+$started = Get-Date
+Write-Host "DuskTerm benchmark kit, machine '$Machine'$(if ($DryRun) { ' (dry run)' })"
+Update-Load -Force
+$system = Get-SystemInfo
+$build = Get-BuildInfo $Exe
+$startup = Measure-Startup
+$levelResults = @()
+foreach ($name in $LevelTable.Keys) {
+    if ($Levels -contains $name) { $levelResults += Invoke-Level $name }
+}
+$script:CurrentLevel = 'end'
+Update-Load -Force
+
+$load = [ordered]@{}
+foreach ($group in @($LoadSamples | Group-Object { $_.level })) {
+    $load[$group.Name] = [ordered]@{
+        cpu_percent = New-Measure '%' @($group.Group | ForEach-Object { $_.cpu_percent } | Where-Object { $null -ne $_ })
+        ram_used_percent = New-Measure '%' @($group.Group | ForEach-Object { $_.ram_used_percent } | Where-Object { $null -ne $_ })
+        gpu_percent = New-Measure '%' @($group.Group | ForEach-Object { $_.gpu_percent } | Where-Object { $null -ne $_ })
+    }
+}
+
+$result = [ordered]@{
+    schema = $SchemaVersion
+    machine = $Machine
+    date = $started.ToString('yyyy-MM-dd')
+    dry_run = [bool]$DryRun
+    duration_s = [math]::Round($Clock.Elapsed.TotalSeconds, 1)
+    system = $system
+    renderer = $script:Renderer
+    build = $build
+    startup = $startup
+    levels = $levelResults
+    machine_load = $load
+    failures = $Failures.ToArray()
+    logs = $script:Logs
+}
+
+$outDir = Join-Path $Root 'results'
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+$base = Join-Path $outDir "duskterm-bench-$Machine-$($result.date)"
+$json = Protect-Text ($result | ConvertTo-Json -Depth 8)
+[IO.File]::WriteAllText("$base.json", $json, $Utf8)
+
+# Readable summary.
+$text = New-Object System.Text.StringBuilder
+function Add-Line([string]$Line) { [void]$text.AppendLine($Line) }
+Add-Line "DuskTerm benchmark: $Machine, $($result.date)$(if ($DryRun) { ' (DRY RUN, not a measurement)' })"
+if ($system.os) { Add-Line "Windows: $($system.os.caption) $($system.os.version)" }
+if ($system.cpu) { Add-Line "CPU: $($system.cpu.name), $($system.cpu.logical) threads" }
+if ($system.ram_bytes) { Add-Line "RAM: $([math]::Round($system.ram_bytes / 1GB, 1)) GiB" }
+foreach ($gpu in $system.gpus) { Add-Line "GPU: $($gpu.name) (driver $($gpu.driver_version))" }
+if ($script:Renderer) { Add-Line "Renderer: $($script:Renderer.device), software=$($script:Renderer.software)" }
+Add-Line "Build: $($build.variant), $([math]::Round([double]$build.size_bytes / 1MB, 1)) MB"
+Add-Line "Startup to prompt: cold $($startup.cold_ms) ms, warm median $(if ($startup.warm_ms.n) { $startup.warm_ms.median }) ms"
+foreach ($level in $levelResults) {
+    Add-Line ''
+    Add-Line "== $($level.name) =="
+    foreach ($key in $level.measurements.Keys) {
+        $entry = $level.measurements[$key]
+        if ($entry.n) { Add-Line ('  {0,-30} min {1,10}  median {2,10}  p95 {3,10} {4}' -f $key, $entry.min, $entry.median, $entry.p95, $entry.unit) }
+    }
+    foreach ($key in $level.memory.Keys) {
+        $mem = $level.memory[$key]
+        if ($mem -and $null -ne $mem.private_bytes) {
+            Add-Line ('  RAM {0,-26} private {1,8} MiB  working set {2,8} MiB  tree private {3,8} MiB' -f $key, (Get-MiB $mem.private_bytes), (Get-MiB $mem.working_set_bytes), (Get-MiB $mem.tree_private_bytes))
+        }
+    }
+    foreach ($module in $level.modules) { Add-Line ('  module {0,-24} {1,9} KiB private' -f $module.id, $module.delta_private_kib) }
+    Add-Line "  failures: $($level.failures)"
+}
+Add-Line ''
+Add-Line "Failures: $($Failures.Count)"
+foreach ($failure in $Failures) { Add-Line "  [$($failure.level)/$($failure.phase)] $($failure.message)" }
+[IO.File]::WriteAllText("$base.txt", (Protect-Text $text.ToString()), $Utf8)
+
+Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+Write-Host "Results: $base.json and $base.txt"
