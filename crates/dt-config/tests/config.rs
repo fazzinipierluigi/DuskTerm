@@ -444,3 +444,10 @@ fn replacing_profiles_keeps_valid_toml() {
     store.save().unwrap();
     check(&mut store, "hide");
 }
+
+#[test]
+fn config_text_check_reports_syntax_errors() {
+    assert!(dt_config::check_config_text("version = 1\n[terminal]\nfont_size = 12.0\n").is_ok());
+    assert!(dt_config::check_config_text("version = = 1").is_err());
+    assert!(dt_config::check_config_text(&dt_config::default_config_text()).is_ok());
+}

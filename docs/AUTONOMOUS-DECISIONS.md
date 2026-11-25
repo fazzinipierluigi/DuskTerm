@@ -229,3 +229,9 @@ Format: decision, reason, alternative, cost to reverse.
 | Hotkeys page is Tabby's table: search, one row per action, key chips (click to replace, × to remove), Add... to record one more. Keyboard: Enter adds, Delete removes the last chip | Tabby's `multiHotkeyInput` | — | Low |
 | Recording happens in the row ("Press the key now") instead of Tabby's modal with a timeout | Fewer overlays; Escape cancels | Tabby's modal | Low |
 | **Not done (Task 9):** the `warn_on_close_ssh_asks` real-key flow. The prompt is GPUI's dialog, which the Xvfb container cannot answer reliably | Covered by reading the code path only | — | — |
+| Vault page follows Tabby's layout: centered call to action, Options buttons, secrets with a ⋮ menu (Show, Delete), Encrypt config file shown disabled | Tabby. Rename, Replace and Export apply to file secrets only, which DuskTerm does not store | — | Low |
+| **Differs from Tabby:** the Options dropdown is two buttons, and the vault filter is missing | Few secrets today | Dropdown and filter | Low |
+| Plugins page: Tabby's Available and Installed tabs with search. Installed lists DuskTerm's modules with Enable or Disable; Available says network installs are not supported. Installed opens first | Available has nothing to show yet | Tabby's default tab | Low |
+| Config file page: the file's path and text, Open in editor, Show config file, live "Invalid syntax: ..." check, and a read-only Defaults tab | Tabby's page | — | Low |
+| **Not done:** editing the config file inside the page with "Save and apply" | Needs a multi-line text editor widget; the external editor and live reload cover it | Build the widget | — |
+| Config sync page shows Tabby's rows disabled until the Gist transport exists | Owner order: Gist after AI chat | — | — |

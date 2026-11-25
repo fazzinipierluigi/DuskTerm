@@ -45,7 +45,9 @@ pub enum SettingsEvent {
 pub struct ModuleRow {
     pub id: String,
     pub name: String,
+    pub description: String,
     pub state: String,
+    pub enabled: bool,
 }
 
 /// The settings tab.
@@ -84,6 +86,13 @@ pub struct Settings {
     _scheme_filter_events: Subscription,
     hotkey_filter: Entity<TextField>,
     _hotkey_filter_events: Subscription,
+    /// Plugins: Available (0) or Installed (1), and its search.
+    plugins_tab: usize,
+    plugin_filter: Entity<TextField>,
+    _plugin_filter_events: Subscription,
+    /// Config file: the file (0) or the defaults (1), and the file's text when the page opened.
+    config_tab: usize,
+    config_text: String,
 }
 
 impl EventEmitter<SettingsEvent> for Settings {}
@@ -118,6 +127,12 @@ impl Settings {
             this.dump(cx);
             cx.notify();
         });
+        let plugin_filter = cx.new(|cx| TextField::new("", "Search plugins", theme, cx));
+        let plugin_filter_events = cx.subscribe(&plugin_filter, |this: &mut Self, _, _, cx| {
+            this.row = 0;
+            this.dump(cx);
+            cx.notify();
+        });
         let settings = Self {
             config,
             theme,
@@ -148,6 +163,11 @@ impl Settings {
             _scheme_filter_events: scheme_filter_events,
             hotkey_filter,
             _hotkey_filter_events: hotkey_filter_events,
+            plugins_tab: 1,
+            plugin_filter,
+            _plugin_filter_events: plugin_filter_events,
+            config_tab: 0,
+            config_text: String::new(),
         };
         settings.dump(cx);
         settings
@@ -193,6 +213,9 @@ impl Settings {
         self.theme = theme;
         self.modules = modules;
         self.status = status;
+        if self.current() == Section::ConfigFile {
+            self.load_config_text();
+        }
         cx.notify();
     }
 
@@ -213,6 +236,11 @@ impl Settings {
         self.page_menu = None;
         self.profiles_tab = 0;
         self.scheme_tab = self.default_scheme_tab();
+        self.plugins_tab = 1;
+        self.config_tab = 0;
+        if self.current() == Section::ConfigFile {
+            self.load_config_text();
+        }
     }
 
     /// The typed fields of the current page, including the Advanced tab of profiles.
@@ -246,8 +274,9 @@ impl Settings {
                 .map(|entry| (entry.title.to_owned(), binding_text(&self.config, entry)))
                 .collect(),
             Section::Plugins => self
-                .modules
-                .iter()
+                .shown_modules(cx)
+                .into_iter()
+                .filter_map(|index| self.modules.get(index))
                 .map(|module| (module.name.clone(), module.state.clone()))
                 .collect(),
             Section::ConfigFile => vec![("File".to_owned(), self.path.clone())],
@@ -272,7 +301,11 @@ impl Settings {
         match self.current() {
             Section::ConfigFile => cx.emit(SettingsEvent::OpenConfig),
             Section::Plugins => {
-                if let Some(module) = self.modules.get(self.row) {
+                let shown = self.shown_modules(cx);
+                if let Some(module) = shown
+                    .get(self.row)
+                    .and_then(|index| self.modules.get(*index))
+                {
                     cx.emit(SettingsEvent::ToggleModule(module.id.clone()));
                 }
             }
@@ -397,6 +430,17 @@ impl Settings {
         cx.notify();
     }
 
+    #[cfg(feature = "vault")]
+    fn render_vault_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        self.render_vault(cx)
+    }
+
+    #[cfg(not(feature = "vault"))]
+    fn render_vault_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let rows = self.rows(cx);
+        self.render_list(rows, cx)
+    }
+
     /// Writes the sidebar, the page and the row to `DUSKTERM_TEST_DUMP` for real-key flows.
     fn dump(&self, cx: &gpui::App) {
         let Some(path) = std::env::var_os("DUSKTERM_TEST_DUMP") else {
@@ -437,6 +481,13 @@ impl Settings {
         }
         if self.base_selector.is_some() {
             lines.push("picker=open".to_owned());
+        }
+        if self.current() == Section::ConfigFile {
+            let check = dt_config::check_config_text(&self.config_text);
+            lines.push(format!(
+                "config_check={}",
+                if check.is_ok() { "ok" } else { "invalid" }
+            ));
         }
         if let Some((editor, _)) = &self.editor {
             lines.push(format!("editor_focus={}", editor.read(cx).focused_label()));
@@ -516,6 +567,12 @@ impl Render for Settings {
             self.render_color_scheme(cx)
         } else if current == Section::Hotkeys {
             self.render_hotkeys(cx)
+        } else if current == Section::Plugins {
+            self.render_plugins(cx)
+        } else if cfg!(feature = "vault") && current == Section::Vault {
+            self.render_vault_page(cx)
+        } else if current == Section::ConfigFile {
+            self.render_config_file(cx)
         } else if self.has_fields() {
             self.render_fields(self.current_fields(), cx)
         } else {

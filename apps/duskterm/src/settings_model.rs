@@ -121,11 +121,6 @@ impl Section {
     pub const fn note(self) -> Option<&'static str> {
         match self {
             Self::Hotkeys => Some("Press Enter, then the new keys. Escape cancels."),
-            Self::Vault => {
-                Some("Vault is an always-encrypted container for secrets such as SSH passwords.")
-            }
-            Self::Plugins => Some("Press Enter to turn a module on or off. No restart is needed."),
-            Self::ConfigFile => Some("Press Enter to open the file. Changes apply when saved."),
             _ => None,
         }
     }
@@ -524,6 +519,28 @@ const SSH: &[Field] = &[
     unsupported("Override X11 display", None),
 ];
 
+/// Tabby's Config sync page. Sync goes through a GitHub Gist in `DuskTerm`; until its transport
+/// exists every row is shown disabled.
+const CONFIG_SYNC: &[Field] = &[
+    unsupported(
+        "Sync host",
+        Some("DuskTerm syncs through a private GitHub Gist"),
+    ),
+    unsupported(
+        "Secret sync token",
+        Some("A GitHub token with the gist scope"),
+    ),
+    unsupported("Configs", None),
+    unsupported(
+        "Sync automatically",
+        Some("Automatically upload changes and check for updates every minute"),
+    ),
+    heading("Advanced"),
+    unsupported("Sync hotkeys", None),
+    unsupported("Sync window settings", None),
+    unsupported("Sync Vault", None),
+];
+
 const SHELL: &[Field] = &[unsupported(
     "Use bundled ConPTY",
     Some("Windows only. DuskTerm uses the system ConPTY"),
@@ -740,6 +757,7 @@ pub const fn fields(section: Section) -> &'static [Field] {
         Section::Window => WINDOW,
         Section::ColorScheme => COLOR_SCHEME,
         Section::Ssh => SSH,
+        Section::ConfigSync => CONFIG_SYNC,
         Section::Shell => SHELL,
         _ => &[],
     }
@@ -769,7 +787,6 @@ pub fn step_row(fields: &[Field], offset: usize, row: usize, forward: bool) -> u
     }
     row
 }
-
 
 /// Keys bound to an action: the user's list, or the defaults.
 #[must_use]

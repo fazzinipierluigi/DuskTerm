@@ -425,7 +425,9 @@ impl Workspace {
                 .map(|status| ModuleRow {
                     id: status.manifest.id.to_owned(),
                     name: status.manifest.name.to_owned(),
+                    description: status.manifest.description.to_owned(),
                     state: crate::modules::state_text(status),
+                    enabled: status.enabled,
                 })
                 .collect()
         })

@@ -88,6 +88,22 @@ check hotkey_recorded_in_table "$(grep -c '"F7"' "$CONFIG")" 1
 key Delete; sleep 1
 check hotkey_removed "$(grep -c '"F7"' "$CONFIG")" 0
 key Escape
+# Plugins: Tabby's Installed list; Enter turns the selected module on or off.
+key ctrl+comma
+for _ in 1 2 3 4 5 6 7; do key Tab; done
+check reached_plugins "$(sed -n 's/^selected=//p' $T/dump.txt)" "Plugins"
+key Return; sleep 1
+check module_toggle_from_plugins "$(grep -c '^\[modules\]' "$CONFIG")" 1
+[ -d /out ] && import -window root /out/plugins.png
+# Config file: the page shows the file and whether it parses.
+for _ in 1 2 3 4; do key Tab; done
+check reached_config_file "$(sed -n 's/^selected=//p' $T/dump.txt)" "Config file"
+check config_file_valid "$(sed -n 's/^config_check=//p' $T/dump.txt)" ok
+[ -d /out ] && import -window root /out/config-file.png
+cp "$CONFIG" $T/good.toml; echo 'version = = 1' >> "$CONFIG"; sleep 2; key Down
+check config_editor_rejects_invalid_syntax "$(sed -n 's/^config_check=//p' $T/dump.txt)" invalid
+cp $T/good.toml "$CONFIG"; sleep 2
+key Escape
 kill "$APP" 2>/dev/null; sleep 1
 # Startup: with Auto-open off and nothing to restore, the window starts without tabs.
 printf 'version = 1\n[general]\nrecover_tabs = false\n[terminal]\nauto_open = false\n' > "$CONFIG"
