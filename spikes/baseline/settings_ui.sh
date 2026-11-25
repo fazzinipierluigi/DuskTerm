@@ -14,6 +14,22 @@ window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class du
 key() { xdotool key --clearmodifiers "$1"; sleep 0.4; }
 # The dump is rewritten on every change: retry a read that lands between truncate and write.
 selected() { for _ in 1 2 3 4 5; do v=$(sed -n 's/^selected=//p' $T/dump.txt); [ -n "$v" ] && break; sleep 0.2; done; echo "$v"; }
+# Each check waits up to 20 s for the app to reach the wanted state, instead of a fixed sleep:
+# a heavy page can take a second or more to redraw under llvmpipe on a loaded machine.
+wait_for() { local want=$1 v; shift; for _ in $(seq 1 100); do v=$("$@"); [ "$v" = "$want" ] && break; sleep 0.2; done; echo "$v"; }
+count() { grep -c -- "$1" "$CONFIG"; }
+row() { sed -n 's/^row=//p' $T/dump.txt; }
+tabs() { cat $T/tabs.txt 2>/dev/null; }
+config_check() { sed -n 's/^config_check=//p' $T/dump.txt; }
+# Presses KEY until the dump names ROW, waiting for the dump to change after each press.
+move_to() {
+  for _ in $(seq 1 30); do
+    local before; before=$(row)
+    [ "$before" = "$2" ] && return
+    xdotool key --clearmodifiers "$1"
+    for _ in $(seq 1 100); do now=$(row); [ -n "$now" ] && [ "$now" != "$before" ] && break; sleep 0.05; done
+  done
+}
 # Heavy pages (previews, scheme lists) render slowly under llvmpipe: each Tab waits for the dump
 # to show the next section, so keys never pile up and overshoot the wanted one.
 goto_section() {
@@ -39,86 +55,83 @@ key Escape; key ctrl+comma
 goto_section "Window"
 SECTION=$(selected)
 check reached_window_section "$SECTION" Window
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  [ "$(sed -n 's/^row=//p' $T/dump.txt)" = "Hide tab index" ] && break; key Down
-done
-key space; sleep 1
-grep -q 'hide_tab_index = true' "$CONFIG"; check toggle_saves "$?" 0
-row() { sed -n 's/^row=//p' $T/dump.txt; }
-goto() { for _ in $(seq 1 30); do [ "$(row)" = "$1" ] && return; key Up; done; }
+move_to Down "Hide tab index"
+key space
+check toggle_saves "$(wait_for 1 count 'hide_tab_index = true')" 1
+goto() { move_to Up "$1"; }
 # Tabs location is Tabby's button group: Enter picks the next button.
 goto 'Tabs location'
-key Return; sleep 1
-grep -q 'tabs_location = "bottom"' "$CONFIG"; check radio_saves_choice "$?" 0
-key Left; sleep 1
-grep -q 'tabs_location = "top"' "$CONFIG"; check radio_left_goes_back "$?" 0
+key Return
+check radio_saves_choice "$(wait_for 1 count 'tabs_location = "bottom"')" 1
+key Left
+check radio_left_goes_back "$(wait_for 1 count 'tabs_location = "top"')" 1
 # Tabby's headings (Tabs, Panes, Hacks) are never a keyboard row.
 SEEN=""
 for _ in $(seq 1 22); do key Down; SEEN="$SEEN|$(row)"; done
 echo "$SEEN" | grep -qE '\|(Tabs|Panes|Hacks)(\||$)'; check headings_are_skipped "$?" 1
 goto 'Window frame'
-key Left; sleep 1
-grep -q 'frame = "native"' "$CONFIG"; check window_frame_saved "$?" 0
+key Left
+check window_frame_saved "$(wait_for 1 count 'frame = "native"')" 1
 goto 'Spaciness'
-key Right; sleep 1
-grep -q 'spaciness = 1.1' "$CONFIG"; check spaciness_steps_by_tenth "$?" 0
+key Right
+check spaciness_steps_by_tenth "$(wait_for 1 count 'spaciness = 1.1')" 1
 key Escape
 # Color scheme: Tabby's mode switch and palette toggles, then a screenshot of the lists.
 key ctrl+comma
 goto_section "Color scheme"
 check reached_color_scheme "$(selected)" "Color scheme"
-check scheme_first_row "$(row)" "Switch color scheme"
-key Right; sleep 1
-grep -q 'color_scheme_mode = "light"' "$CONFIG"; check scheme_mode_saved "$?" 0
-key Down; key space; sleep 1
-grep -q 'palette_generate = true' "$CONFIG"; check palette_generate_saved "$?" 0
+check scheme_first_row "$(wait_for 'Switch color scheme' row)" "Switch color scheme"
+key Right
+check scheme_mode_saved "$(wait_for 1 count 'color_scheme_mode = "light"')" 1
+key Down; key space
+check palette_generate_saved "$(wait_for 1 count 'palette_generate = true')" 1
 [ -d /out ] && import -window root /out/color-scheme.png
 key Escape
 # Appearance: the font picker lists installed families; choosing one saves it. Run this flow
 # with --network none: the Nerd Fonts list is then empty and nothing is downloaded.
 key ctrl+comma; key Tab
-check font_first_row "$(row)" "Font"
+check font_first_row "$(wait_for Font row)" "Font"
 key Return
 for _ in $(seq 1 50); do grep -q '^picker=open' $T/dump.txt && break; sleep 0.2; done
 check font_picker_opens "$(grep -c '^picker=open' $T/dump.txt)" 1
-xdotool type --delay 30 'DejaVu Sans Mono'; sleep 0.5; key Return; sleep 1
-grep -q 'font_family = "DejaVu Sans Mono"' "$CONFIG"; check font_choice_saved "$?" 0
+xdotool type --delay 30 'DejaVu Sans Mono'; sleep 0.5; key Return
+check font_choice_saved "$(wait_for 1 count 'font_family = "DejaVu Sans Mono"')" 1
 key Escape
 [ -d /out ] && import -window root /out/font-dejavu.png
 # Tabby's tab context menu: right click a tab, then "Close other tabs".
 key ctrl+shift+t; key ctrl+shift+t; sleep 0.5
-BEFORE=$(cat $T/tabs.txt)
+BEFORE=$(wait_for 3 tabs)
 xdotool mousemove --window "$W" 120 19 click 3; sleep 0.5
-key Down; key Return; sleep 1
-check tab_menu_closes_other_tabs "$BEFORE>$(cat $T/tabs.txt)" "3>1"
+key Down; key Return
+check tab_menu_closes_other_tabs "$BEFORE>$(wait_for 1 tabs)" "3>1"
 # Hotkeys: Tabby's table. Enter records a key added to the first action; Delete removes it.
 key ctrl+comma
 goto_section "Hotkeys"
 check reached_hotkeys "$(selected)" "Hotkeys"
-key Return; key F7; sleep 1.5
-check hotkey_recorded_in_table "$(grep -c '"F7"' "$CONFIG")" 1
+key Return; key F7
+check hotkey_recorded_in_table "$(wait_for 1 count '"F7"')" 1
 # A sequence: two chords pressed within a second become one hotkey.
-key Down; key Return; xdotool key --clearmodifiers ctrl+k ctrl+s; sleep 1.8
-check hotkey_sequence_recorded "$(grep -c '"Ctrl-K Ctrl-S"' "$CONFIG")" 1
+key Down; key Return; xdotool key --clearmodifiers ctrl+k ctrl+s
+check hotkey_sequence_recorded "$(wait_for 1 count '"Ctrl-K Ctrl-S"')" 1
 key Up
 [ -d /out ] && import -window root /out/hotkeys.png
-key Delete; sleep 1
-check hotkey_removed "$(grep -c '"F7"' "$CONFIG")" 0
+key Delete
+check hotkey_removed "$(wait_for 0 count '"F7"')" 0
 key Escape
 # Plugins: Tabby's Installed list; Enter turns the selected module on or off.
 key ctrl+comma
 goto_section "Plugins"
 check reached_plugins "$(selected)" "Plugins"
-key Return; sleep 1
-check module_toggle_from_plugins "$(grep -c '^\[modules\]' "$CONFIG")" 1
+key Return
+check module_toggle_from_plugins "$(wait_for 1 count '^\[modules\]')" 1
 [ -d /out ] && import -window root /out/plugins.png
 # Config file: the page shows the file and whether it parses.
 goto_section "Config file"
 check reached_config_file "$(selected)" "Config file"
-check config_file_valid "$(sed -n 's/^config_check=//p' $T/dump.txt)" ok
+check config_file_valid "$(wait_for ok config_check)" ok
 [ -d /out ] && import -window root /out/config-file.png
 cp "$CONFIG" $T/good.toml; echo 'version = = 1' >> "$CONFIG"; sleep 2; key Down
-check config_editor_rejects_invalid_syntax "$(sed -n 's/^config_check=//p' $T/dump.txt)" invalid
+check config_editor_rejects_invalid_syntax "$(wait_for invalid config_check)" invalid
 cp $T/good.toml "$CONFIG"; sleep 2
 key Escape
 kill "$APP" 2>/dev/null; sleep 1
