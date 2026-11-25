@@ -606,17 +606,15 @@ impl Render for Settings {
             let rows = self.rows(cx);
             self.render_list(rows, cx)
         };
-        // Tabby's `.tab-content`: 20 px top padding, 30 px on the sides, scrolling.
-        let body = div()
-            .id("settings-body")
+        // Tabby's `.tab-content`: 20 px top padding, 30 px on the sides, scrolling. The page sits
+        // in one block that never shrinks: rows of a scrolling flex column would otherwise be
+        // squeezed and the last ones cut off.
+        let page = div()
+            .flex_none()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
-            .overflow_y_scroll()
             .py(px(20.0))
             .px(px(30.0))
-            .text_color(rgb(theme.foreground))
             .child(crate::settings_ui::section_header(tr(current.page_title()), theme).mt_0())
             .children(current.note().map(tr).map(|note| {
                 div()
@@ -630,6 +628,15 @@ impl Render for Settings {
                     .map(|status| div().mb_2().text_color(rgb(theme.ansi[1])).child(status)),
             )
             .child(crate::settings_ui::content_box(content));
+        let body = div()
+            .id("settings-body")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .text_color(rgb(theme.foreground))
+            .child(page);
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))

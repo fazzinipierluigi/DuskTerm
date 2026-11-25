@@ -360,8 +360,16 @@ pub(crate) fn nav_tabs(tabs: Vec<Stateful<Div>>) -> Div {
 }
 
 /// Wraps content in Tabby's `.content-box`.
+///
+/// The width is definite: with `w_full` and a maximum, the page was measured at the full width,
+/// so descriptions that wrap at 600 px were not counted and the last rows fell below the scroll
+/// range.
 pub(crate) fn content_box(content: impl IntoElement) -> Div {
-    div().w_full().max_w(px(CONTENT_WIDTH)).child(content)
+    div()
+        .flex_none()
+        .w(px(CONTENT_WIDTH))
+        .max_w_full()
+        .child(content)
 }
 
 /// Erases a builder's concrete type for lists of mixed rows.
