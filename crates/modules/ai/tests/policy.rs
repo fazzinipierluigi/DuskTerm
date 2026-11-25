@@ -304,3 +304,25 @@ fn every_tool_round_trips_through_json() {
     assert!(ToolCall::from_parts("rm_rf", &serde_json::json!({})).is_err());
     assert!(ToolCall::from_parts("run_command", &serde_json::json!({"pane": "1"})).is_err());
 }
+
+#[test]
+fn marker_fallback_reads_output_and_exit_code() {
+    use dt_mod_ai::tools::{marker_command, marker_result};
+    let typed = marker_command("ls /nope", "7f3");
+    assert!(typed.starts_with("ls /nope; printf "));
+    let mut lines = vec![
+        "$ old output".to_owned(),
+        format!("$ {typed}"),
+        "ls: cannot access '/nope': No such file or directory".to_owned(),
+    ];
+    assert_eq!(marker_result(&lines, "7f3"), None, "not finished yet");
+    lines.push(String::new());
+    lines.push("__DT_7f3_2__".to_owned());
+    lines.push("$ ".to_owned());
+    let (output, code) = marker_result(&lines, "7f3").unwrap();
+    assert_eq!(
+        output,
+        "ls: cannot access '/nope': No such file or directory"
+    );
+    assert_eq!(code, Some(2));
+}

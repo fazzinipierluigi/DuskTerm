@@ -644,3 +644,37 @@ impl<H: TerminalHost, A: Approver> ToolRunner<H, A> {
         }
     }
 }
+
+/// The command line typed when a pane has no shell integration: the command, then a marker
+/// line with the exit code, which [`marker_result`] finds. POSIX shells only.
+#[must_use]
+pub fn marker_command(command: &str, token: &str) -> String {
+    format!("{command}; printf '\\n__DT_{token}_%s__\\n' \"$?\"")
+}
+
+/// Finds the marker of `token` in terminal lines: the output between the typed command and the
+/// marker, and the exit code. `None` until the marker line appears.
+#[must_use]
+pub fn marker_result(lines: &[String], token: &str) -> Option<(String, Option<i32>)> {
+    let tag = format!("__DT_{token}_");
+    // The typed line holds the tag followed by `%s`; the marker line holds it followed by a number.
+    let typed = lines
+        .iter()
+        .rposition(|line| line.contains(&tag) && line.contains("%s"))?;
+    let (end, code) = lines
+        .iter()
+        .enumerate()
+        .skip(typed + 1)
+        .find_map(|(index, line)| {
+            let rest = line.trim().strip_prefix(&tag)?.strip_suffix("__")?;
+            Some((index, rest.parse::<i32>().ok()))
+        })?;
+    let output = lines[typed + 1..end]
+        .iter()
+        .map(|line| line.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_matches('\n')
+        .to_owned();
+    Some((output, code))
+}

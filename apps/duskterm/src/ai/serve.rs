@@ -14,6 +14,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
+/// Lines searched for a command's marker: enough for long outputs, bounded per poll.
+const MARKER_WINDOW: usize = 5_000;
+
 /// An open chat and what keeps it running.
 pub(crate) struct AiSession {
     pub(crate) chat: Entity<AiChat>,
@@ -311,7 +314,7 @@ impl Workspace {
                 let _ = reply.send(result);
             }
             HostRequest::Run(id, command, timeout, reply) => {
-                self.ai_run(&id, command, timeout, reply, window, cx);
+                self.ai_run(&id, &command, timeout, reply, window, cx);
             }
             HostRequest::OpenTab(profile, reply) => {
                 let found = self
@@ -351,7 +354,7 @@ impl Workspace {
     fn ai_run(
         &mut self,
         id: &str,
-        command: String,
+        command: &str,
         timeout: u64,
         reply: mpsc::Sender<Result<CommandResult, String>>,
         window: &mut Window,
@@ -362,7 +365,19 @@ impl Workspace {
             return;
         };
         let before = last_block(&pane, cx).map(|block| (block.command, block.output, block.exit));
-        let mut line = command.into_bytes();
+        // A pane that never reported a shell integration block (a remote shell, for one) gets a
+        // marker line instead, as the kickoff requires; the result says so.
+        let token = before.is_none().then(|| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |time| time.subsec_nanos());
+            format!("{nanos:x}")
+        });
+        let typed = token.as_deref().map_or_else(
+            || command.to_owned(),
+            |token| dt_mod_ai::tools::marker_command(command, token),
+        );
+        let mut line = typed.into_bytes();
         line.push(b'\r');
         pane.update(cx, |pane, cx| pane.send_user_input(line, cx));
         let weak = pane.downgrade();
@@ -372,29 +387,41 @@ impl Workspace {
                 cx.background_executor()
                     .timer(Duration::from_millis(150))
                     .await;
-                let block = weak.update(cx, |pane, _| {
+                let token = token.clone();
+                let found = weak.update(cx, |pane, _| {
                     let terminal = pane.terminal_handle();
                     let term = terminal.lock().ok()?;
+                    if let Some(token) = &token {
+                        let lines = term.logical_lines();
+                        let start = lines.len().saturating_sub(MARKER_WINDOW);
+                        return dt_mod_ai::tools::marker_result(&lines[start..], token).map(
+                            |(output, exit_code)| CommandResult {
+                                output,
+                                exit_code,
+                                used_marker_fallback: true,
+                            },
+                        );
+                    }
                     term.last_command_block()
+                        .filter(|block| {
+                            block.exit.is_some()
+                                && Some((block.command.clone(), block.output.clone(), block.exit))
+                                    != before
+                        })
+                        .map(|block| CommandResult {
+                            output: block.output,
+                            exit_code: block.exit,
+                            used_marker_fallback: false,
+                        })
                 });
-                let Ok(block) = block else {
+                let Ok(found) = found else {
                     break Err("the pane closed".to_owned());
                 };
-                if let Some(block) = block.filter(|block| {
-                    block.exit.is_some()
-                        && Some((block.command.clone(), block.output.clone(), block.exit)) != before
-                }) {
-                    break Ok(CommandResult {
-                        output: block.output,
-                        exit_code: block.exit,
-                        used_marker_fallback: false,
-                    });
+                if let Some(result) = found {
+                    break Ok(result);
                 }
                 if Instant::now() >= deadline {
-                    break Err(
-                        "the command did not finish in time, or shell integration is off"
-                            .to_owned(),
-                    );
+                    break Err("the command did not finish in time".to_owned());
                 }
             };
             let _ = reply.send(result);
