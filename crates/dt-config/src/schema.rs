@@ -499,6 +499,25 @@ pub struct SshProfile {
     /// Tabby's `forwardedPorts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwarded_ports: Vec<ForwardedPort>,
+    /// Lets the server use the local SSH agent, as Tabby's `agentForward`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_forward: bool,
+}
+
+impl Default for SshProfile {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: default_ssh_port(),
+            user: String::new(),
+            auth: None,
+            private_keys: Vec::new(),
+            key_file: None,
+            login_scripts: Vec::new(),
+            forwarded_ports: Vec::new(),
+            agent_forward: false,
+        }
+    }
 }
 
 /// One login script step. An empty `expect` at the start of the list is sent at connect.

@@ -52,6 +52,7 @@ pub fn quick_connect_ssh(query: &str) -> Option<SshProfile> {
         key_file: None,
         login_scripts: Vec::new(),
         forwarded_ports: Vec::new(),
+        ..SshProfile::default()
     })
 }
 

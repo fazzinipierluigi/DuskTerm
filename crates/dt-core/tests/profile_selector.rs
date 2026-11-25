@@ -26,6 +26,7 @@ fn ssh(id: &str, name: &str, user: &str, host: &str, port: u16) -> ProfileConfig
             key_file: None,
             login_scripts: Vec::new(),
             forwarded_ports: Vec::new(),
+            ..SshProfile::default()
         }),
         ..ProfileConfig::default()
     }

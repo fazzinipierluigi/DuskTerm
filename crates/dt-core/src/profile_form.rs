@@ -171,6 +171,8 @@ pub struct FormOptions {
     pub login_scripts: Vec<LoginScript>,
     /// SSH forwarded ports, as Tabby's Ports page.
     pub forwarded_ports: Vec<dt_config::ForwardedPort>,
+    /// SSH agent forwarding, on Tabby's Advanced page.
+    pub agent_forward: bool,
 }
 
 /// Reads `host:port` or `port` as typed on the Ports page. The host may be empty.
@@ -223,6 +225,7 @@ impl ProfileForm {
                 private_keys: Vec::new(),
                 login_scripts: Vec::new(),
                 forwarded_ports: Vec::new(),
+                agent_forward: false,
             },
             original: None,
         }
@@ -242,6 +245,7 @@ impl ProfileForm {
             form.set(FieldId::User, &ssh.user);
             form.options.auth = ssh.auth;
             form.options.private_keys.clone_from(&ssh.private_keys);
+            form.options.agent_forward = ssh.agent_forward;
         }
         if let Some(telnet) = &profile.telnet {
             form.set(FieldId::Host, &telnet.host);
@@ -377,6 +381,7 @@ impl ProfileForm {
                     key_file: None,
                     login_scripts,
                     forwarded_ports,
+                    agent_forward: self.options.agent_forward,
                 });
             }
             ProfileKind::Telnet => {

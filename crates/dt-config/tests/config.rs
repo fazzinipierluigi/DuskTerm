@@ -380,6 +380,7 @@ fn ssh_profile(id: &str, name: &str) -> dt_config::ProfileConfig {
             key_file: None,
             login_scripts: Vec::new(),
             forwarded_ports: Vec::new(),
+            ..dt_config::SshProfile::default()
         }),
         ..dt_config::ProfileConfig::default()
     }

@@ -29,6 +29,11 @@ struct Shared {
     forwarded: Mutex<Vec<ChannelId>>,
     sizes: Mutex<Vec<(u32, u32)>>,
     client_key: Mutex<Option<PublicKey>>,
+    /// Opens an agent channel after the shell starts and asks it for identities.
+    open_agent: std::sync::atomic::AtomicBool,
+    agent_requested: std::sync::atomic::AtomicBool,
+    /// The agent's first reply type (12 is the identities answer), or 0 when refused.
+    agent_answer: Mutex<Option<u8>>,
 }
 
 #[derive(Clone)]
@@ -186,7 +191,35 @@ impl russh::server::Handler for Server {
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
         session.data(channel, b"ready".to_vec())?;
+        if self.0.open_agent.load(Ordering::SeqCst) {
+            let (handle, shared) = (session.handle(), self.0.clone());
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let answer = match handle.channel_open_agent().await {
+                    Ok(agent) => {
+                        let mut stream = agent.into_stream();
+                        // SSH_AGENTC_REQUEST_IDENTITIES, length-prefixed.
+                        stream.write_all(&[0, 0, 0, 1, 11]).await.unwrap();
+                        let mut reply = [0u8; 5];
+                        stream.read_exact(&mut reply).await.unwrap();
+                        reply[4]
+                    }
+                    Err(_) => 0,
+                };
+                *shared.agent_answer.lock().unwrap() = Some(answer);
+            });
+        }
         Ok(())
+    }
+
+    async fn agent_request(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        self.0.agent_requested.store(true, Ordering::SeqCst);
+        session.channel_success(channel)?;
+        Ok(true)
     }
 
     async fn data(
@@ -319,7 +352,20 @@ fn config(port: u16, auth: SshAuth) -> SshConfig {
         cols: 80,
         rows: 24,
         forwards: Vec::new(),
+        agent_forward: None,
     }
+}
+
+/// Waits for the test server's agent channel outcome.
+fn agent_answer(server: &TestServer) -> Option<u8> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Some(answer) = *server.shared.agent_answer.lock().unwrap() {
+            return Some(answer);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
 }
 
 fn password(text: &str) -> SshAuth {
@@ -428,6 +474,36 @@ fn agent_auth_logs_in() {
     .unwrap();
     assert!(sink.wait("ready"));
     assert_eq!(server.shared.auth_attempts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn forwarded_agent_answers_the_server() {
+    let server = server();
+    server.shared.open_agent.store(true, Ordering::SeqCst);
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let mut config = config(server.port, password("pw"));
+    config.agent_forward = Some(agent_with(&key));
+    let sink = Arc::new(Recorder::default());
+    let _session = SshSession::connect(config, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    assert_eq!(agent_answer(&server), Some(12));
+    assert!(server.shared.agent_requested.load(Ordering::SeqCst));
+}
+
+#[test]
+fn agent_channel_refused_when_off() {
+    let server = server();
+    server.shared.open_agent.store(true, Ordering::SeqCst);
+    let sink = Arc::new(Recorder::default());
+    let _session = SshSession::connect(
+        config(server.port, password("pw")),
+        &trusted(&server),
+        sink.clone(),
+    )
+    .unwrap();
+    assert!(sink.wait("ready"));
+    assert_eq!(agent_answer(&server), Some(0));
+    assert!(!server.shared.agent_requested.load(Ordering::SeqCst));
 }
 
 #[test]

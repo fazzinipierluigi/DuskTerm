@@ -181,6 +181,9 @@ pub struct SshConfig {
     pub rows: u16,
     /// Local ports opened for the life of the session.
     pub forwards: Vec<LocalForward>,
+    /// The local agent the server may use, as Tabby's `agentForward`. `None` refuses the
+    /// server's agent channels.
+    pub agent_forward: Option<std::path::PathBuf>,
 }
 
 enum Command {
@@ -229,12 +232,38 @@ struct Client {
     expected: Expected,
     rejection: Arc<Mutex<Option<SshError>>>,
     remote_targets: RemoteTargets,
+    /// The agent socket the server's agent channels reach, when forwarding is on.
+    agent: Option<std::path::PathBuf>,
 }
 
 impl client::Handler for Client {
     type Error = russh::Error;
 
     /// A connection to a remote forwarded port: relay it to its local target.
+    /// Tabby's agent forwarding: the server's agent channel is piped to the local agent.
+    /// Without forwarding, russh would accept the channel; it is refused instead.
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some(socket) = self.agent.clone() else {
+            drop(reply);
+            return Ok(());
+        };
+        let Ok(mut agent) = tokio::net::UnixStream::connect(&socket).await else {
+            drop(reply);
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            let mut stream = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut agent).await;
+        });
+        Ok(())
+    }
+
     async fn server_channel_open_forwarded_tcpip(
         &mut self,
         channel: russh::Channel<client::Msg>,
@@ -404,6 +433,7 @@ async fn authenticated(
         expected,
         rejection: rejection.clone(),
         remote_targets,
+        agent: config.agent_forward.clone(),
     };
     let settings = Arc::new(client::Config::default());
     let address = (config.target.host.as_str(), config.target.port);
@@ -442,6 +472,10 @@ async fn establish(
         )
         .await
         .map_err(connect)?;
+    if config.agent_forward.is_some() {
+        // As OpenSSH: a server without agent forwarding just does not use it.
+        let _ = channel.agent_forward(false).await;
+    }
     channel.request_shell(true).await.map_err(connect)?;
     Ok((handle, channel))
 }
@@ -636,6 +670,7 @@ pub fn probe_host_key(host: &str, port: u16) -> Result<String, SshError> {
             expected: Expected::Unknown,
             rejection: rejection.clone(),
             remote_targets: Arc::default(),
+            agent: None,
         };
         let attempt = client::connect(Arc::new(client::Config::default()), (host, port), handler);
         let outcome = tokio::time::timeout(CONNECT_TIMEOUT, attempt)

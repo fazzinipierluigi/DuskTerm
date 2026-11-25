@@ -96,7 +96,6 @@ fn ssh_profile(
             "private key stored in the Tabby vault",
         ),
         (text(options, "jumpHost").is_some(), "jump host"),
-        (flag(options, "agentForward"), "agent forwarding"),
         (flag(options, "x11"), "X11 forwarding"),
         (text(options, "proxyCommand").is_some(), "proxy command"),
         (text(options, "socksProxyHost").is_some(), "SOCKS proxy"),
@@ -127,6 +126,7 @@ fn ssh_profile(
         key_file: None,
         login_scripts: login_scripts(profile_id, options, report),
         forwarded_ports: forwarded_ports(options),
+        agent_forward: flag(options, "agentForward"),
     })
 }
 

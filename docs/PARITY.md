@@ -47,7 +47,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | SSH port forwarding | built-in | `tabby-electron/src/sshImporters.ts:32` | 4 | done (Local, Remote, Dynamic; editor Ports page; imported) |
 | SSH X11 forwarding | built-in | `tabby-electron/src/sshImporters.ts:24` | 4 | todo |
 | SSH agent authentication | built-in | `tabby-ssh` auth "agent" | 4 | done |
-| SSH agent forwarding | built-in | `tabby-electron/src/sshImporters.ts:30` | 4 | todo |
+| SSH agent forwarding | built-in | `tabby-electron/src/sshImporters.ts:30` | 4 | done |
 | Pageant | built-in | `tabby-ssh/src/components/sshSettingsTab.component.pug:39` | 4 | todo |
 | Keyboard-interactive auth | built-in | `tabby-ssh/src/components/keyboardInteractiveAuthPanel.component.ts:16` | 4 | in-progress (password prompts answered; no panel for other prompts such as OTP) |
 | Known hosts | built-in | `tabby-ssh/src/components/hostKeyPromptModal.component.pug:13` | 4 | done |

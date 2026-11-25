@@ -42,15 +42,15 @@
 - [x] **Step 1:** Test `agent_auth_logs_in`: start russh's agent server on a temp unix socket holding the test key, connect with `SshAuth::Agent`, assert one successful auth on the test server.
 - [x] **Step 2:** Test `dead_agent_socket_is_reported`: a socket path that does not exist gives `SshError::Agent(_)`.
 - [x] **Step 3:** Implement: list the agent's identities, try each with `authenticate_publickey_with` through the agent signer.
-- [ ] **Step 4:** App: profile auth Agent uses `agent_socket()`; Auto tries the agent before asking a password when the socket exists. Editor's Agent choice enabled.
-- [ ] **Step 5:** verify.sh, commit.
+- [x] **Step 4:** App: profile auth Agent uses `agent_socket()`; Auto tries the agent before asking a password when the socket exists. Editor's Agent choice enabled.
+- [x] **Step 5:** verify.sh, commit.
 
 ### Task 2: SSH agent forwarding (`agentForward`)
 
 **Files:** `dt-config` `SshProfile.agent_forward: bool`; `client.rs` (request `auth-agent-req@openssh.com`, accept `auth-agent@openssh.com` channels and pipe them to the agent socket); editor toggle "Agent forwarding"; import of `agentForward`.
 
-- [ ] **Step 1:** Test `forwarded_agent_answers_the_server`: test server opens an agent channel after login; assert it reads the identities list through it.
-- [ ] **Step 2:** Test `agent_channel_refused_when_off`.
+- [x] **Step 1:** Test `forwarded_agent_answers_the_server`: test server opens an agent channel after login; assert it reads the identities list through it.
+- [x] **Step 2:** Test `agent_channel_refused_when_off`.
 - [ ] **Step 3:** Implement, import, editor toggle, remove "agent forwarding" from the import's skipped list.
 - [ ] **Step 4:** verify.sh, commit.
 

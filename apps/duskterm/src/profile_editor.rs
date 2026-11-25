@@ -80,6 +80,7 @@ enum Control {
     DynamicTitle,
     SessionEnd,
     ClearOnConnect,
+    AgentForward,
     Tab(usize),
     Auth,
     SetPassword,
@@ -112,6 +113,7 @@ impl Control {
             Self::DynamicTitle => "Disable dynamic tab title".to_owned(),
             Self::SessionEnd => "When a session ends".to_owned(),
             Self::ClearOnConnect => "Clear terminal after connection".to_owned(),
+            Self::AgentForward => "Agent forwarding".to_owned(),
             Self::Tab(index) => format!("tab:{index}"),
             Self::Auth => "Authentication method".to_owned(),
             Self::SetPassword => "Set password".to_owned(),
@@ -159,7 +161,6 @@ fn unsupported_items(tab: &str) -> &'static [&'static str] {
         "Ports" => &["Port forwarding"],
         "Advanced" => &[
             "X11 forwarding",
-            "Agent forwarding",
             "Skip MoTD/banner",
             "Reuse session for multiple tabs",
             "Remember current directory",
@@ -442,6 +443,7 @@ impl ProfileEditor {
                 }
                 ring.push(Control::AddPort);
             }
+            "Advanced" if self.form.kind() == ProfileKind::Ssh => ring.push(Control::AgentForward),
             _ => {}
         }
         ring.extend([Control::Save, Control::Cancel]);
@@ -639,6 +641,10 @@ impl ProfileEditor {
             Control::ClearOnConnect => {
                 let options = self.form.options_mut();
                 options.clear_on_connect = !options.clear_on_connect;
+            }
+            Control::AgentForward => {
+                let options = self.form.options_mut();
+                options.agent_forward = !options.agent_forward;
             }
             Control::SessionEnd => {
                 let choices: Vec<SessionEnd> = SESSION_END
@@ -1347,6 +1353,22 @@ impl ProfileEditor {
             "Ports" => self.render_ports(cx).into_any_element(),
             other => {
                 let mut list = div().flex().flex_col();
+                if other == "Advanced" && self.form.kind() == ProfileKind::Ssh {
+                    list = list.child(self.form_line(
+                        "Agent forwarding",
+                        None,
+                        self.clickable(
+                            Control::AgentForward,
+                            toggle(
+                                "editor-agent-forward",
+                                self.form.options().agent_forward,
+                                true,
+                                theme,
+                            ),
+                            cx,
+                        ),
+                    ));
+                }
                 for (index, title) in unsupported_items(other).iter().enumerate() {
                     list = list.child(self.disabled_line(index, title));
                 }

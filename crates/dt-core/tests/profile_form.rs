@@ -111,6 +111,7 @@ fn editing_keeps_what_the_form_does_not_show() {
                 target_port: 80,
                 ..dt_config::ForwardedPort::default()
             }],
+            agent_forward: true,
         }),
         ..ProfileConfig::default()
     };
@@ -133,8 +134,9 @@ fn editing_keeps_what_the_form_does_not_show() {
     let ssh = saved.ssh.as_ref().unwrap();
     assert!(ssh.private_keys.is_empty());
     assert_eq!(ssh.login_scripts.len(), 1);
-    // The editor has no forwarding page yet; editing must keep the imported forwards.
+    // Editing keeps the forwarded ports and Advanced options it did not touch.
     assert_eq!(ssh.forwarded_ports.len(), 1);
+    assert!(ssh.agent_forward);
 }
 
 #[test]

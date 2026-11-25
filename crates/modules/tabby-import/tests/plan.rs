@@ -141,10 +141,17 @@ fn imports_local_and_ssh_profiles() {
 fn reports_unsupported_options() {
     let report = plan_import(FIXTURE, &Config::default()).unwrap().report;
     let adapted = report.adapted.join("\n");
-    // Local port forwarding is imported now; only jump hosts and agent forwarding are lost.
-    for feature in ["jump host", "agent forwarding"] {
-        assert!(adapted.contains(feature), "{feature} missing in {adapted}");
-    }
+    // Port and agent forwarding are imported now; only the jump host is lost.
+    assert!(adapted.contains("jump host"), "{adapted}");
+    assert!(!adapted.contains("agent forwarding"), "{adapted}");
+    let config = plan_import(FIXTURE, &Config::default()).unwrap().config;
+    assert!(
+        profile(&config, "tabby:ssh-1")
+            .ssh
+            .as_ref()
+            .unwrap()
+            .agent_forward
+    );
     // Every usable private key is kept now.
     assert!(!adapted.contains("extra private keys"), "{adapted}");
     let skipped = report.skipped.join("\n");

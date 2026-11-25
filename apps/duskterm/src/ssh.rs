@@ -150,6 +150,7 @@ fn connector(
     scripts: Vec<LoginScript>,
     link: SshLink,
     verify_host_keys: bool,
+    agent_forward: bool,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
@@ -185,6 +186,12 @@ fn connector(
                 cols,
                 rows,
                 forwards: forwards.clone(),
+                // Tabby's agent forwarding reaches the agent running now, if any.
+                agent_forward: if agent_forward {
+                    dt_mod_ssh::agent_socket()
+                } else {
+                    None
+                },
             };
             let report = |accepted: bool| {
                 if let Some(outcome) = &outcome {
@@ -705,6 +712,7 @@ impl Workspace {
             scripts,
             link.clone(),
             self.config.ssh.verify_host_keys,
+            profile.ssh.as_ref().is_some_and(|ssh| ssh.agent_forward),
         );
         let pane = if let Some(pane) = into.and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, cx| pane.connect(connector, cx));
