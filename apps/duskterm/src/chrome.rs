@@ -164,6 +164,12 @@ fn control(
 }
 
 /// Minimize, maximize or restore, and close, as far as the platform offers them.
+/// A background color with the window's opacity, as Tabby's window opacity.
+#[must_use]
+pub fn surface(color: u32, theme: &Theme) -> gpui::Hsla {
+    gpui::Hsla::from(gpui::rgb(color)).opacity(f32::from(theme.alpha) / 255.0)
+}
+
 pub fn window_controls(window: &Window, theme: Theme) -> AnyElement {
     let offered = window.window_controls();
     let maximize_icon = if window.is_maximized() {

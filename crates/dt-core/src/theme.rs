@@ -25,6 +25,8 @@ pub struct Theme {
     pub extended: Option<&'static [u32; 240]>,
     /// Bold text in colors 0 to 7 is drawn with 8 to 15.
     pub bold_is_bright: bool,
+    /// Opacity of the window's backgrounds, 255 opaque, as Tabby's window opacity.
+    pub alpha: u8,
 }
 
 impl Theme {
@@ -51,6 +53,7 @@ impl Theme {
             ],
             extended: None,
             bold_is_bright: true,
+            alpha: 255,
         }
     }
 
@@ -87,6 +90,7 @@ impl Theme {
             ansi: scheme.ansi,
             extended: None,
             bold_is_bright: self.bold_is_bright,
+            alpha: self.alpha,
         }
     }
 

@@ -1449,7 +1449,7 @@ impl Render for TerminalPane {
         div()
             .relative()
             .size_full()
-            .bg(rgb(self.theme.background))
+            .bg(crate::chrome::surface(self.theme.background, &self.theme))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))

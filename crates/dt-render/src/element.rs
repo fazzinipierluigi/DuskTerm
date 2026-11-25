@@ -365,7 +365,10 @@ fn paint(element: &TerminalElement, bounds: Bounds<Pixels>, window: &mut Window,
     let Some(frame) = capture(element, cols, rows) else {
         return;
     };
-    window.paint_quad(fill(bounds, color(frame.background)));
+    window.paint_quad(fill(
+        bounds,
+        color(frame.background).opacity(f32::from(element.theme.alpha) / 255.0),
+    ));
     for (y, row) in frame.rows.iter().enumerate() {
         let top = y as f32 * metrics.height;
         for run in &row.backgrounds {

@@ -776,11 +776,22 @@ const WINDOW: &[Field] = &[
             },
         },
     },
-    unsupported(
+    toggle(
         "Acrylic background",
         Some("Gives the window a blurred transparent background"),
+        |c| c.appearance.blur,
+        |c, on| c.appearance.blur = on,
     ),
-    unsupported("Opacity", None),
+    Field {
+        title: "Opacity",
+        description: None,
+        kind: Kind::Number {
+            get: |c| decimal(c.appearance.opacity),
+            step: |c, step| {
+                c.appearance.opacity = stepped(c.appearance.opacity, step, 0.05, 0.1, 1.0);
+            },
+        },
+    },
     Field {
         title: "Window frame",
         description: Some("Whether a custom window or an OS native window should be used"),

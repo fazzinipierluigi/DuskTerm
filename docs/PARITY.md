@@ -28,7 +28,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | in-progress (UI follows the color scheme, no separate themes) |
 | Community color schemes | built-in | `tabby-community-color-schemes/src/colorSchemes.ts:2` | 2 | done |
 | Fonts and ligatures | built-in | `tabby-terminal/src/components/appearanceSettingsTab.component.pug:24` | 1 | done |
-| Opacity and blur | built-in | `app/lib/window.ts:117` | 2 | todo |
+| Opacity and blur | built-in | `app/lib/window.ts:117` | 2 | done (blur depends on the compositor) |
 | Raw config editor | built-in | `tabby-settings/src/components/settingsTab.component.pug:151` | 2 | in-progress (shows the file and its syntax state; editing happens in the system editor) |
 | Portable mode | built-in | `app/lib/portable.ts:7` | 8 | todo |
 | Native Nerd Fonts (JetBrains Mono) | new | none | 1 | done |

@@ -632,7 +632,7 @@ impl Render for Settings {
             .size_full()
             .flex()
             .overflow_hidden()
-            .bg(rgb(theme.background))
+            .bg(crate::chrome::surface(theme.background, &theme))
             .font(font(FONT_FAMILY))
             .text_size(px(14.0))
             .child(self.render_sidebar(cx))

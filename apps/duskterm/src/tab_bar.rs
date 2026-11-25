@@ -192,16 +192,18 @@ impl Workspace {
                     .w(px(TAB_WIDTH))
             };
             if selected {
-                item = item.bg(rgb(theme.background)).child(
-                    // Tabby's current-tab indicator: 2 px on the top edge.
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .when(vertical, |bar| bar.bottom_0().w(px(2.0)))
-                        .when(!vertical, |bar| bar.right_0().h(px(2.0)))
-                        .bg(rgb(theme.chrome_text)),
-                );
+                item = item
+                    .bg(crate::chrome::surface(theme.background, &theme))
+                    .child(
+                        // Tabby's current-tab indicator: 2 px on the top edge.
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .when(vertical, |bar| bar.bottom_0().w(px(2.0)))
+                            .when(!vertical, |bar| bar.right_0().h(px(2.0)))
+                            .bg(rgb(theme.chrome_text)),
+                    );
             }
             if let Some(color) = color {
                 item = item.child(
@@ -324,7 +326,7 @@ impl Workspace {
             .id("tab-bar")
             .flex()
             .flex_none()
-            .bg(rgb(theme.chrome))
+            .bg(crate::chrome::surface(theme.chrome, &theme))
             .font(font(FONT_FAMILY))
             .text_size(px(13.0));
         if vertical {
@@ -408,15 +410,17 @@ impl Workspace {
                 .w(px(TAB_WIDTH))
         };
         if selected {
-            item = item.bg(rgb(theme.background)).child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .when(vertical, |bar| bar.bottom_0().w(px(2.0)))
-                    .when(!vertical, |bar| bar.right_0().h(px(2.0)))
-                    .bg(rgb(theme.chrome_text)),
-            );
+            item = item
+                .bg(crate::chrome::surface(theme.background, &theme))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .when(vertical, |bar| bar.bottom_0().w(px(2.0)))
+                        .when(!vertical, |bar| bar.right_0().h(px(2.0)))
+                        .bg(rgb(theme.chrome_text)),
+                );
         }
         item.child(
             svg()

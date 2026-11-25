@@ -111,6 +111,7 @@ pub struct Workspace {
     /// The window frame last requested from the platform.
     /// Whether server decorations (Tabby's native frame) were last requested.
     frame_applied: Option<bool>,
+    background_applied: Option<gpui::WindowBackgroundAppearance>,
     /// The SSH target whose password the editor's Set password asks for.
     pub(crate) password_to_save: Option<crate::profile_editor::PasswordTarget>,
     /// The SSH profile waiting for its username ("Ask every time").
@@ -193,6 +194,15 @@ fn theme_for(config: &Config, system_dark: bool) -> Theme {
     let mut theme =
         find_scheme(name).map_or_else(Theme::dusk, |scheme| Theme::dusk().with_scheme(scheme));
     theme.bold_is_bright = config.terminal.bold_is_bright;
+    // Tabby's window opacity: 0.1 to 1.0, as an alpha on the window's backgrounds.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "opacity is clamped to 0.1..=1.0"
+    )]
+    {
+        theme.alpha = (config.appearance.opacity.clamp(0.1, 1.0) * 255.0).round() as u8;
+    }
     if config.terminal.palette_generate {
         theme.with_generated_palette(config.terminal.palette_harmonious)
     } else {
@@ -340,6 +350,7 @@ impl Workspace {
             password_to_save: None,
             tab_menu: None,
             frame_applied: None,
+            background_applied: None,
             #[cfg(feature = "ssh")]
             user_for: None,
             session_path,
@@ -1810,6 +1821,22 @@ impl Workspace {
 
     /// Asks the platform for the configured frame: Native uses the desktop's decorations, Thin
     /// and Full draw Tabby's. Compositors without server decorations keep the drawn frame.
+    /// Tells the platform whether the window is see-through: transparent below full opacity,
+    /// blurred with "Acrylic background" where the compositor supports it.
+    fn apply_background(&mut self, window: &Window) {
+        let wanted = if self.config.appearance.blur {
+            gpui::WindowBackgroundAppearance::Blurred
+        } else if self.theme.alpha < 255 {
+            gpui::WindowBackgroundAppearance::Transparent
+        } else {
+            gpui::WindowBackgroundAppearance::Opaque
+        };
+        if self.background_applied != Some(wanted) {
+            self.background_applied = Some(wanted);
+            window.set_background_appearance(wanted);
+        }
+    }
+
     fn apply_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
         // The window opens with client decorations (Thin and Full). Asking again without a
         // compositor would fall back to server ones, so only a change to or from Native asks.
@@ -1861,7 +1888,7 @@ impl Workspace {
             .px_2()
             .py(px(2.0))
             .rounded(px(4.0))
-            .bg(rgb(theme.chrome))
+            .bg(crate::chrome::surface(theme.chrome, &theme))
             .text_color(rgb(theme.foreground))
             .text_size(px(12.0))
             .cursor_pointer()
@@ -1975,6 +2002,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_frame(window, cx);
+        self.apply_background(window);
         let location = self.config.appearance.tabs_location;
         // Tabby hides the tab bar in fullscreen unless "Show tabs in fullscreen mode" is on.
         let show_bar = !window.is_fullscreen() || self.config.appearance.tabs_in_fullscreen;
@@ -2024,7 +2052,7 @@ impl Render for Workspace {
             .relative()
             .size_full()
             .flex()
-            .bg(rgb(self.theme.background))
+            .bg(crate::chrome::surface(self.theme.background, &self.theme))
             .capture_key_down(cx.listener(Self::on_key))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up));
