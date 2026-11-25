@@ -470,6 +470,11 @@ pub const ACTIONS: &[Action] = &[
         keys: &["Ctrl-,"],
     },
     Action {
+        id: "sync-now",
+        title: "Config sync: Sync now",
+        keys: &[],
+    },
+    Action {
         id: "new-tab",
         title: "New tab",
         keys: &["Ctrl-Shift-T"],

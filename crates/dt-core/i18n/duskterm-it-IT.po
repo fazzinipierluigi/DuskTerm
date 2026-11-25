@@ -574,3 +574,6 @@ msgstr "Importazione completata. Per copiare le password SSH che Tabby tiene nel
 
 msgid "Import from Tabby: Settings, Application, Import from Tabby"
 msgstr "Importa da Tabby: Impostazioni, Applicazione, Importa da Tabby"
+
+msgid "Config sync: Sync now"
+msgstr "Sincronizzazione: sincronizza ora"

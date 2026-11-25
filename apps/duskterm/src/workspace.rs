@@ -211,6 +211,8 @@ pub(crate) struct SyncState {
     pub(crate) quiet: bool,
     /// The pending automatic run.
     pub(crate) auto: Option<gpui::Task<()>>,
+    /// Seconds before the next periodic run after a failure; 0 after a success.
+    pub(crate) backoff: u64,
 }
 
 /// Applies the terminal font and returns the theme for the desktop's current appearance.
@@ -1369,6 +1371,11 @@ impl Workspace {
             "reset-zoom" => self.zoom(self.config.terminal.font_size, window, cx),
             "toggle-fullscreen" => window.toggle_fullscreen(),
             "settings" => self.open_settings(window, cx),
+            #[cfg(feature = "sync")]
+            "sync-now" => {
+                self.sync.quiet = false;
+                self.run_sync(std::collections::BTreeMap::new(), window, cx);
+            }
             "command-selector" => self.open_commands(window, cx),
             "profile-selector" => self.open_profiles(window, cx),
             "rename-tab" => {

@@ -13,6 +13,9 @@ use gpui::{Context, Window};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
+/// Minutes between automatic syncs, as Tabby's "check for updates every minute" but lighter.
+const PERIOD_SECS: u64 = 5 * 60;
+
 /// Secret store entries.
 pub(crate) const TOKEN_KEY: &str = "sync:github-token";
 pub(crate) const PASSPHRASE_KEY: &str = "sync:passphrase";
@@ -132,10 +135,20 @@ impl Workspace {
         let (outcome, synced, id, mut engine) = match result {
             Ok(done) => done,
             Err(error) => {
-                self.sync_notice(&format!("{}: {error}", tr("Sync failed")), window, cx);
+                // A failed automatic run retries later, waiting longer each time.
+                self.sync.backoff = (self.sync.backoff * 2).clamp(60, 3600);
+                self.schedule_periodic_sync(self.sync.backoff, window, cx);
+                if self.sync.quiet {
+                    tracing::warn!(%error, "automatic config sync failed");
+                } else {
+                    self.sync_notice(&format!("{}: {error}", tr("Sync failed")), window, cx);
+                }
+                self.sync.quiet = false;
                 return;
             }
         };
+        self.sync.backoff = 0;
+        self.schedule_periodic_sync(PERIOD_SECS, window, cx);
         let message = match &outcome {
             SyncOutcome::Conflicts(sections) => {
                 self.ask_sync_conflict(sections, window, cx);
@@ -230,6 +243,27 @@ impl Workspace {
             detail: None,
         }];
         self.open_overlay(PaletteKind::ModulePick, items, String::new(), window, cx);
+    }
+
+    /// With "Sync automatically" on, syncs quietly again after `seconds`.
+    fn schedule_periodic_sync(
+        &mut self,
+        seconds: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !flag(&self.config, "auto", false) {
+            return;
+        }
+        self.sync.auto = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(seconds))
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.sync.quiet = true;
+                this.run_sync(BTreeMap::new(), window, cx);
+            });
+        }));
     }
 
     /// Tabby's "Sync automatically": after the user changes settings, sync quietly a little later.
