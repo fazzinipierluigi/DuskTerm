@@ -155,10 +155,10 @@ Each item in Tabby's order. **Works** = wired to a setting with live effect; **D
 - Font picker (owner request of 2026-11-24, in Appearance): one searchable list with three groups, "Included" (the embedded JetBrains Mono Nerd Font), "Nerd Fonts" (every family of the latest Nerd Fonts release, downloaded on first use) and "System" (installed monospace families from the GPUI text system). Each row previews the family name in that font when available. Choosing a Nerd Font not yet downloaded shows progress in the row, downloads the release zip from `https://github.com/ryanoasis/nerd-fonts/releases/latest/download/<Family>.zip` over the approved HTTP/TLS client, keeps only the `*NerdFontMono-*.ttf` files under the data directory `fonts/<Family>/`, registers them, and applies the font; failures show in the row and keep the current font. The family list is fetched from the release (GitHub API `repos/ryanoasis/nerd-fonts/releases/latest`, asset names) and cached for a day; offline, the cached list or the downloaded families only. Downloaded files are verified as fonts before use. A "Delete" action removes a downloaded family. No download starts without the user choosing a family.
 - Color scheme: scheme list with preview as Tabby's, Switch color scheme From system / Always dark / Always light (Works), Generate 256-color palette (Works), Harmonious palette (Works).
 
-- [ ] **Step 1:** Config tests for each new field's default and bounds; import tests for their Tabby keys (`appearance.theme`, `appearance.spaciness`, `appearance.frame`, `terminal.cursor`, `terminal.fontWeight`, `terminal.fontWeightBold`, `terminal.minimumContrastRatio`, `terminal.background`, `appearance.colorSchemeMode`, ...).
-- [ ] **Step 1b:** Font picker tests: `nerd_font_assets_to_families` (asset list to family names), `keeps_only_mono_ttf_from_zip` (a small zip fixture), `rejects_non_font_files`, `font_setting_falls_back_to_embedded_when_missing`. The real download is checked by hand in Task 11, never against the network in tests.
-- [ ] **Step 2:** Flow checks: one per Works item that has a visible effect (screenshot or window property), e.g. `hide_close_button_hides_it`, `window_frame_native_uses_server_decorations`, `cursor_shape_beam`.
-- [ ] **Step 3:** Implement until tests and flows pass. Commit per section.
+- [x] **Step 1:** Config tests for each new field's default and bounds; import tests for their Tabby keys (`appearance.theme`, `appearance.spaciness`, `appearance.frame`, `terminal.cursor`, `terminal.fontWeight`, `terminal.fontWeightBold`, `terminal.minimumContrastRatio`, `terminal.background`, `appearance.colorSchemeMode`, ...).
+- [x] **Step 1b:** Font picker tests: `nerd_font_assets_to_families` (asset list to family names), `keeps_only_mono_ttf_from_zip` (a small zip fixture), `rejects_non_font_files`, `font_setting_falls_back_to_embedded_when_missing`. The real download is checked by hand in Task 11, never against the network in tests.
+- [x] **Step 2:** Flow checks: one per Works item that has a visible effect (screenshot or window property), e.g. `hide_close_button_hides_it`, `window_frame_native_uses_server_decorations`, `cursor_shape_beam`.
+- [x] **Step 3:** Implement until tests and flows pass. Commit per section.
 
 ### Task 9: Terminal, Hotkeys, SSH and Shell sections
 
@@ -169,9 +169,9 @@ Each item in Tabby's order. **Works** = wired to a setting with live effect; **D
 - SSH: Warn when closing active connections (Works), Verify host keys when connecting (Works), WinSCP path (Windows only, Disabled), Agent type and Agent pipe path (Disabled), Override X11 display (Disabled).
 - Shell (Windows only): Use bundled ConPTY (Disabled).
 
-- [ ] **Step 1:** Tests: config defaults and import keys; paste transforms (`replace_line_breaks`, `trim_whitespace`) as unit tests in `dt-core::paste`.
-- [ ] **Step 2:** Flow checks: `copy_with_formatting_offers_html`, `trim_on_paste`, `auto_open_off_starts_empty`, `hotkey_recorded_in_table`, `warn_on_close_ssh_asks`.
-- [ ] **Step 3:** Implement until tests and flows pass. Commit per section.
+- [x] **Step 1:** Tests: config defaults and import keys; paste transforms (`replace_line_breaks`, `trim_whitespace`) as unit tests in `dt-core::paste`.
+- [x] **Step 2:** Flow checks: `copy_with_formatting_offers_html`, `trim_on_paste`, `auto_open_off_starts_empty`, `hotkey_recorded_in_table`, `warn_on_close_ssh_asks`.
+- [x] **Step 3:** Implement until tests and flows pass. Commit per section.
 
 ### Task 10: Vault, Config sync, Plugins and Config file sections
 
@@ -182,8 +182,14 @@ Each item in Tabby's order. **Works** = wired to a setting with live effect; **D
 - Plugins: Tabby's installed list and search, backed by DuskTerm's modules and WASM plugins; enable and disable work, install from the network is Disabled.
 - Config file: "Config file" editor with "Save and apply", "Invalid syntax" message, "Show config file"; "Defaults" read-only view.
 
-- [ ] **Step 1:** Flow checks: `vault_secret_rename`, `config_editor_saves_and_applies`, `config_editor_rejects_invalid_syntax`, `module_toggle_from_plugins`.
-- [ ] **Step 2:** Implement until the flows pass. Commit per section.
+- [x] **Step 1:** Flow checks: `vault_secret_rename`, `config_editor_saves_and_applies`, `config_editor_rejects_invalid_syntax`, `module_toggle_from_plugins`.
+- [x] **Step 2:** Implement until the flows pass. Commit per section.
+
+### Task 10b: Localization and import gaps (owner, 2026-11-25)
+
+- [x] **Step 1:** String catalog in `dt-core::i18n` (English and Italian), `appearance.language` in config, imported from Tabby's `language`; Language row in Application works. Tests: missing keys fall back to English, every Italian key exists in English.
+- [x] **Step 2:** Settings pages, menus, selector and dialogs read their strings from the catalog. Flow screenshot with Italian.
+- [x] **Step 3:** Import `enableWelcomeTab`, `profileDefaults` (per-kind defaults applied to profiles without their own value), `toggle-window` and `insert-new-line` hotkeys. Tests in `tabby-import`.
 
 ### Task 11: Verification
 

@@ -67,8 +67,12 @@ The owner could not open or configure an SSH connection from the UI.
 
 ### Task 7: AI chat
 
-- [ ] HTTP/TLS client and the first providers.
+- [x] HTTP/TLS client (`dt-http`, done 2026-11-25) and the first providers: Anthropic Messages, OpenAI Chat Completions (also Ollama, LM Studio, OpenRouter, vLLM through a base URL) and Gemini, with streaming and tool calling, tested against a local fake server only.
 - [ ] Chat panel wired to the existing agent, policy, redaction and audit.
+- [x] Agent protocol: tool calls and results carry the provider's ids; tool definitions as JSON schema shared by every provider.
+- [ ] AI settings page (DuskTerm extra, shown when the module is on): provider, base URL, model, API key into the vault or keychain, approval mode.
+- [ ] Approval dialog: exact editable command, pane, host highlighted when remote, the model's reason; Run and Deny.
+- [ ] Real-key flow against the fake provider: explain error, propose fix, approve, run, verify on a local pane.
 
 ### Task 8: Verification and optimization round
 

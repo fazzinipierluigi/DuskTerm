@@ -64,10 +64,13 @@ fn conversation() -> Vec<ChatMessage> {
 }
 
 fn sse(events: &[&str]) -> String {
-    events
-        .iter()
-        .map(|event| format!("data: {event}\n\n"))
-        .collect()
+    let mut out = String::new();
+    for event in events {
+        out.push_str("data: ");
+        out.push_str(event);
+        out.push_str("\n\n");
+    }
+    out
 }
 
 #[test]
