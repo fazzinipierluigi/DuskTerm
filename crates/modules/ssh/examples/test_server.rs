@@ -84,6 +84,29 @@ impl russh::server::Handler for Server {
         })
     }
 
+    /// Jump host support: relays a `direct-tcpip` channel to its target and logs it.
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.log(&format!("direct-tcpip {host}:{port}"));
+        let address = format!("{host}:{port}");
+        reply.accept().await;
+        tokio::spawn(async move {
+            if let Ok(mut target) = tokio::net::TcpStream::connect(address).await {
+                let mut stream = channel.into_stream();
+                let _ = tokio::io::copy_bidirectional(&mut stream, &mut target).await;
+            }
+        });
+        Ok(())
+    }
+
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,

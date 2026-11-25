@@ -502,6 +502,9 @@ pub struct SshProfile {
     /// Lets the server use the local SSH agent, as Tabby's `agentForward`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_forward: bool,
+    /// The SSH profile this one connects through, as Tabby's `jumpHost` (a profile id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host: Option<String>,
 }
 
 impl Default for SshProfile {
@@ -516,6 +519,7 @@ impl Default for SshProfile {
             login_scripts: Vec::new(),
             forwarded_ports: Vec::new(),
             agent_forward: false,
+            jump_host: None,
         }
     }
 }

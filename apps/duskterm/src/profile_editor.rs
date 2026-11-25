@@ -46,7 +46,31 @@ pub(crate) enum ProfileEditorEvent {
 pub(crate) enum EditorPick {
     Group,
     Icon,
+    /// Tabby's Connection: Direct or through a jump host.
+    Connection,
+    JumpHost,
 }
+
+/// Tabby's connection modes; only Direct and Jump host are supported.
+const CONNECTION_MODES: [(&str, &str, Option<&str>); 5] = [
+    ("direct", "Direct", None),
+    (
+        "proxy-command",
+        "Proxy command",
+        Some("Command's stdin/stdout is used instead of a network connection"),
+    ),
+    (
+        "jump",
+        "Jump host",
+        Some("Connect to a different host first and use it as a proxy"),
+    ),
+    (
+        "socks",
+        "SOCKS proxy",
+        Some("Connect through a proxy server"),
+    ),
+    ("http", "HTTP proxy", Some("Using CONNECT method")),
+];
 
 /// The free-text choice of a dropdown.
 const NEW_GROUP: &str = "\u{0}free";
@@ -81,6 +105,8 @@ enum Control {
     SessionEnd,
     ClearOnConnect,
     AgentForward,
+    Connection,
+    JumpHost,
     Tab(usize),
     Auth,
     SetPassword,
@@ -114,6 +140,8 @@ impl Control {
             Self::SessionEnd => "When a session ends".to_owned(),
             Self::ClearOnConnect => "Clear terminal after connection".to_owned(),
             Self::AgentForward => "Agent forwarding".to_owned(),
+            Self::Connection => "Connection".to_owned(),
+            Self::JumpHost => "Jump host".to_owned(),
             Self::Tab(index) => format!("tab:{index}"),
             Self::Auth => "Authentication method".to_owned(),
             Self::SetPassword => "Set password".to_owned(),
@@ -187,6 +215,8 @@ fn cycle(current: usize, count: usize, step: i32) -> usize {
 
 pub(crate) struct ProfileEditor {
     form: ProfileForm,
+    /// Tabby's Connection set to Jump host, kept while no host is chosen yet.
+    jump_mode: bool,
     config: Config,
     inputs: Vec<(FieldId, Entity<TextField>)>,
     icon: Entity<TextField>,
@@ -216,8 +246,10 @@ impl ProfileEditor {
         let color_text = form.options().color.clone().unwrap_or_default();
         let icon = cx.new(|cx| TextField::new(&icon_text, "fas fa-terminal", theme, cx));
         let color = cx.new(|cx| TextField::new(&color_text, "#000000", theme, cx));
+        let jump_mode = form.options().jump_host.is_some();
         let mut editor = Self {
             form,
+            jump_mode,
             config,
             inputs: Vec::new(),
             icon,
@@ -401,6 +433,12 @@ impl ProfileEditor {
         ring.extend((0..tabs(self.form.kind()).len()).map(Control::Tab));
         match self.tab_title() {
             "General" => {
+                if self.form.kind() == ProfileKind::Ssh {
+                    ring.push(Control::Connection);
+                    if self.jump_mode {
+                        ring.push(Control::JumpHost);
+                    }
+                }
                 for (id, _) in &self.inputs {
                     if *id != FieldId::Name {
                         ring.push(Control::Text(*id));
@@ -524,6 +562,33 @@ impl ProfileEditor {
             .collect()
     }
 
+    /// Tabby's jump host label: "group / name".
+    fn profile_label(&self, profile: &ProfileConfig) -> String {
+        let group = profile.group.as_deref().and_then(|id| {
+            self.config
+                .groups
+                .iter()
+                .find(|g| g.id == id || g.name == id)
+        });
+        match group {
+            Some(group) => format!("{} / {}", group.name, profile.name),
+            None => profile.name.clone(),
+        }
+    }
+
+    /// The chosen jump host, or Tabby's "Select".
+    fn jump_host_label(&self) -> String {
+        self.form
+            .options()
+            .jump_host
+            .as_deref()
+            .and_then(|id| self.config.profiles.iter().find(|p| p.id == id))
+            .map_or_else(
+                || tr("Select").to_owned(),
+                |profile| self.profile_label(profile),
+            )
+    }
+
     /// The Icon dropdown's label: the catalog name, the stored name, or Default.
     fn icon_label(&self) -> String {
         let icon = self.form.options().icon.clone().unwrap_or_default();
@@ -564,6 +629,43 @@ impl ProfileEditor {
                     weight: 10,
                     ..SelectorOption::default()
                 });
+                options
+            }
+            EditorPick::Connection => CONNECTION_MODES
+                .iter()
+                .enumerate()
+                .map(|(index, (id, name, description))| {
+                    let supported = matches!(*id, "direct" | "jump");
+                    SelectorOption {
+                        id: (*id).to_owned(),
+                        name: tr(name).to_owned(),
+                        description: if supported {
+                            description.map(|text| tr(text).to_owned())
+                        } else {
+                            Some(tr(NOT_SUPPORTED).to_owned())
+                        },
+                        weight: i32::try_from(index).unwrap_or_default(),
+                        ..SelectorOption::default()
+                    }
+                })
+                .collect(),
+            EditorPick::JumpHost => {
+                // Tabby's list: every other SSH profile, as "group / name".
+                let own = self.form.original_id();
+                let mut options: Vec<SelectorOption> = self
+                    .config
+                    .profiles
+                    .iter()
+                    .filter(|profile| profile.ssh.is_some() && profile.id != own)
+                    .map(|profile| SelectorOption {
+                        id: profile.id.clone(),
+                        name: self.profile_label(profile),
+                        icon: Some("fas fa-server".to_owned()),
+                        description: profile.ssh.as_ref().map(|ssh| ssh.host.clone()),
+                        ..SelectorOption::default()
+                    })
+                    .collect();
+                options.sort_by_key(|option| option.name.to_lowercase());
                 options
             }
             EditorPick::Icon => {
@@ -612,6 +714,15 @@ impl ProfileEditor {
     ) {
         let value = if id == NEW_GROUP { query.trim() } else { id };
         match pick {
+            EditorPick::Connection => match id {
+                "direct" => {
+                    self.jump_mode = false;
+                    self.form.options_mut().jump_host = None;
+                }
+                "jump" => self.jump_mode = true,
+                _ => {}
+            },
+            EditorPick::JumpHost => self.form.options_mut().jump_host = Some(id.to_owned()),
             EditorPick::Group => self.form.set(FieldId::Group, value),
             EditorPick::Icon => {
                 self.icon.update(cx, |field, cx| field.set_text(value, cx));
@@ -659,6 +770,8 @@ impl ProfileEditor {
                 self.form.options_mut().session_end = choices[cycle(current, choices.len(), step)];
             }
             Control::Group => cx.emit(ProfileEditorEvent::Pick(EditorPick::Group)),
+            Control::Connection => cx.emit(ProfileEditorEvent::Pick(EditorPick::Connection)),
+            Control::JumpHost => cx.emit(ProfileEditorEvent::Pick(EditorPick::JumpHost)),
             Control::Icon => cx.emit(ProfileEditorEvent::Pick(EditorPick::Icon)),
             Control::Tab(index) => self.tab = index,
             Control::Auth => {
@@ -1000,9 +1113,25 @@ impl ProfileEditor {
             div()
                 .flex()
                 .gap_2()
-                .child(div().flex_none().child(self.label("Connection")).child(
-                    select_button("editor-connection", tr("Direct"), false, theme).min_w(px(110.0)),
-                ))
+                .child(
+                    div().flex_none().child(self.label("Connection")).child(
+                        self.clickable(
+                            Control::Connection,
+                            select_button(
+                                "editor-connection",
+                                tr(if self.jump_mode {
+                                    "Jump host"
+                                } else {
+                                    "Direct"
+                                }),
+                                true,
+                                theme,
+                            )
+                            .min_w(px(110.0)),
+                            cx,
+                        ),
+                    ),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -1016,6 +1145,13 @@ impl ProfileEditor {
                         .children(input(FieldId::Port)),
                 ),
         );
+        if self.jump_mode {
+            column = column.child(div().child(self.label("Jump host")).child(self.clickable(
+                Control::JumpHost,
+                select_button("editor-jump-host", self.jump_host_label(), true, theme),
+                cx,
+            )));
+        }
         column = column.child(
             div()
                 .child(self.label("Username"))

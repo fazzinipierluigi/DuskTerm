@@ -7,6 +7,7 @@ pub mod files;
 pub mod hotkeys;
 pub mod i18n;
 pub mod input;
+pub mod jump;
 pub mod login_scripts;
 pub mod mouse;
 pub mod palette256;

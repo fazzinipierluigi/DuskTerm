@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 dt-config = { path = "../dt-config" }
 regex-lite = "0.1"
+thiserror.workspace = true
 tracing.workspace = true
 
 [lints]

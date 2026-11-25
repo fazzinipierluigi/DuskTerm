@@ -112,6 +112,7 @@ fn editing_keeps_what_the_form_does_not_show() {
                 ..dt_config::ForwardedPort::default()
             }],
             agent_forward: true,
+            jump_host: Some("tabby:bastion".to_owned()),
         }),
         ..ProfileConfig::default()
     };
@@ -137,6 +138,7 @@ fn editing_keeps_what_the_form_does_not_show() {
     // Editing keeps the forwarded ports and Advanced options it did not touch.
     assert_eq!(ssh.forwarded_ports.len(), 1);
     assert!(ssh.agent_forward);
+    assert_eq!(ssh.jump_host.as_deref(), Some("tabby:bastion"));
 }
 
 #[test]

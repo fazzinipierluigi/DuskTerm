@@ -1685,7 +1685,14 @@ impl Workspace {
                 let remember = palette.read(cx).remember;
                 self.on_ssh_password(text, remember, window, cx);
             }
-            (PaletteEvent::Dismissed, PaletteKind::SshTrust | PaletteKind::Password) => {
+            #[cfg(feature = "ssh")]
+            (PaletteEvent::Text(text), PaletteKind::JumpPassword) => {
+                self.on_jump_password(text, window, cx);
+            }
+            (
+                PaletteEvent::Dismissed,
+                PaletteKind::SshTrust | PaletteKind::Password | PaletteKind::JumpPassword,
+            ) => {
                 #[cfg(feature = "ssh")]
                 self.cancel_ssh(window, cx);
             }

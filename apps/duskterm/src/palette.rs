@@ -71,6 +71,9 @@ pub enum PaletteKind {
     TabbyImport,
     /// Tabby's tab colors, for the tab the menu was opened on.
     TabColor,
+    /// The password of a jump host the connection goes through.
+    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    JumpPassword,
 }
 
 impl PaletteKind {
@@ -79,6 +82,7 @@ impl PaletteKind {
         matches!(
             self,
             Self::Password
+                | Self::JumpPassword
                 | Self::VaultUnlock
                 | Self::VaultNew
                 | Self::SudoPassword
@@ -227,6 +231,7 @@ impl Palette {
             PaletteKind::ModulePick => "Choose an item",
             PaletteKind::SshTrust => "Check the server key",
             PaletteKind::Password => "Password",
+            PaletteKind::JumpPassword => "Password of the jump host",
             PaletteKind::Rename => "Tab name, empty to reset",
             PaletteKind::VaultUnlock => "Vault is locked. Master passphrase",
             PaletteKind::VaultNew => {

@@ -592,3 +592,6 @@ msgstr "Cerca icone"
 
 msgid "Create a new group: %s"
 msgstr "Crea un nuovo gruppo: %s"
+
+msgid "Password of the jump host"
+msgstr "Password del jump host"

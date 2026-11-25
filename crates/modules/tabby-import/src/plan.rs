@@ -95,7 +95,6 @@ fn ssh_profile(
             keys.len() > usable.len(),
             "private key stored in the Tabby vault",
         ),
-        (text(options, "jumpHost").is_some(), "jump host"),
         (flag(options, "x11"), "X11 forwarding"),
         (text(options, "proxyCommand").is_some(), "proxy command"),
         (text(options, "socksProxyHost").is_some(), "SOCKS proxy"),
@@ -127,6 +126,8 @@ fn ssh_profile(
         login_scripts: login_scripts(profile_id, options, report),
         forwarded_ports: forwarded_ports(options),
         agent_forward: flag(options, "agentForward"),
+        // Tabby names the jump host by profile id; imported ids carry the `tabby:` prefix.
+        jump_host: text(options, "jumpHost").map(|id| format!("tabby:{id}")),
     })
 }
 

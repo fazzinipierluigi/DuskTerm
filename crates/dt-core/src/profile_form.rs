@@ -173,6 +173,8 @@ pub struct FormOptions {
     pub forwarded_ports: Vec<dt_config::ForwardedPort>,
     /// SSH agent forwarding, on Tabby's Advanced page.
     pub agent_forward: bool,
+    /// The SSH profile id this one connects through, as Tabby's Jump host.
+    pub jump_host: Option<String>,
 }
 
 /// Reads `host:port` or `port` as typed on the Ports page. The host may be empty.
@@ -226,6 +228,7 @@ impl ProfileForm {
                 login_scripts: Vec::new(),
                 forwarded_ports: Vec::new(),
                 agent_forward: false,
+                jump_host: None,
             },
             original: None,
         }
@@ -246,6 +249,7 @@ impl ProfileForm {
             form.options.auth = ssh.auth;
             form.options.private_keys.clone_from(&ssh.private_keys);
             form.options.agent_forward = ssh.agent_forward;
+            form.options.jump_host.clone_from(&ssh.jump_host);
         }
         if let Some(telnet) = &profile.telnet {
             form.set(FieldId::Host, &telnet.host);
@@ -305,6 +309,14 @@ impl ProfileForm {
             self.values.remove(&FieldId::Port);
         }
         self.kind = kind;
+    }
+
+    /// The id of the profile being edited, empty for a new one.
+    #[must_use]
+    pub fn original_id(&self) -> &str {
+        self.original
+            .as_ref()
+            .map_or("", |profile| profile.id.as_str())
     }
 
     /// Whether this form edits an existing profile.
@@ -382,6 +394,7 @@ impl ProfileForm {
                     login_scripts,
                     forwarded_ports,
                     agent_forward: self.options.agent_forward,
+                    jump_host: self.options.jump_host.clone(),
                 });
             }
             ProfileKind::Telnet => {

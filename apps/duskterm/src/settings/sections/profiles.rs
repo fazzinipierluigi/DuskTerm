@@ -190,6 +190,8 @@ impl Settings {
         let placeholder = match pick {
             EditorPick::Group => "Search groups",
             EditorPick::Icon => "Search icons",
+            EditorPick::Connection => "Connection",
+            EditorPick::JumpHost => "Jump host",
         };
         let theme = self.theme;
         let selector = cx.new(|cx| Selector::new(placeholder, options, theme, window, cx));

@@ -59,6 +59,8 @@ mod sftp_format;
 mod sftp_panel;
 #[cfg(feature = "ssh")]
 mod ssh;
+#[cfg(feature = "ssh")]
+mod ssh_jump;
 mod start_page;
 #[cfg(feature = "auto-sudo")]
 mod sudo;

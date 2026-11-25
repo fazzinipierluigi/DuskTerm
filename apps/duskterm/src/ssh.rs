@@ -10,7 +10,8 @@ use dt_core::profiles::Profile;
 use dt_core::profiles::secret_key;
 use dt_mod_ssh::SshError;
 use dt_mod_ssh::{
-    HostKeyStatus, KnownHosts, SshAuth, SshConfig, SshSession, SshTarget, probe_host_key,
+    HostKeyStatus, JumpHost, KnownHosts, SshAuth, SshConfig, SshSession, SshTarget,
+    probe_host_key_via,
 };
 use dt_pty::{PtySink, TerminalBackend};
 use futures::StreamExt;
@@ -31,6 +32,8 @@ pub(crate) struct SshQueue {
     target: Option<WeakEntity<TerminalPane>>,
     /// The current connection skips the saved password, because the server rejected it.
     ask_password: bool,
+    /// The jump hosts of the current connection, while they are checked.
+    pub(crate) jump: Option<crate::ssh_jump::JumpState>,
 }
 
 struct SshRequest {
@@ -106,17 +109,18 @@ impl ProbeTracker {
     }
 }
 
-fn known_hosts_path() -> std::path::PathBuf {
+pub(crate) fn known_hosts_path() -> std::path::PathBuf {
     config_dir().join("known_hosts")
 }
 
-fn notice(
+pub(crate) fn notice(
     workspace: &mut Workspace,
     message: String,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
     workspace.pending_ssh = None;
+    workspace.ssh_queue.jump = None;
     // A restored or reconnecting tab shows the reason itself, as Tabby does.
     if let Some(pane) = workspace
         .ssh_queue
@@ -151,6 +155,7 @@ fn connector(
     link: SshLink,
     verify_host_keys: bool,
     agent_forward: bool,
+    jump: Option<JumpHost>,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
@@ -192,6 +197,7 @@ fn connector(
                 } else {
                     None
                 },
+                jump: jump.clone().map(Box::new),
             };
             let report = |accepted: bool| {
                 if let Some(outcome) = &outcome {
@@ -295,6 +301,7 @@ impl Workspace {
     /// Ends the current connection attempt without connecting, then starts the next one.
     pub(crate) fn cancel_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pending_ssh = None;
+        self.ssh_queue.jump = None;
         self.ssh_probes.cancel();
         if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, _| pane.end_connection("Connection cancelled."));
@@ -303,17 +310,28 @@ impl Workspace {
     }
 
     /// Checks the server key, without sending credentials.
-    fn check_host_key(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn check_host_key(
+        &mut self,
+        profile: Profile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ssh) = profile.ssh.clone() else {
             return self.next_ssh(window, cx);
         };
+        let id = profile.id.clone();
         self.pending_ssh = Some(profile);
+        // Tabby's jump hosts are checked first; this runs again once they are ready.
+        if self.start_jump_chain(&id, window, cx) {
+            return;
+        }
+        let through = self.jump_host();
         let ticket = self.ssh_probes.start();
         cx.spawn_in(window, async move |this, cx| {
             let (host, port) = (ssh.host.clone(), ssh.port);
             let probed = cx
                 .background_executor()
-                .spawn(async move { probe_host_key(&host, port) })
+                .spawn(async move { probe_host_key_via(through.as_ref(), &host, port) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if !this.ssh_probes.is_current(ticket) {
@@ -380,6 +398,12 @@ impl Workspace {
     }
 
     pub(crate) fn on_ssh_trust(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(fingerprint) = id
+            .strip_prefix(crate::ssh_jump::JUMP_TRUST)
+            .and_then(|rest| rest.strip_prefix(':'))
+        {
+            return self.on_jump_trust(fingerprint, window, cx);
+        }
         let Some(fingerprint) = id
             .strip_prefix(TRUST)
             .and_then(|rest| rest.strip_prefix(':'))
@@ -713,7 +737,10 @@ impl Workspace {
             link.clone(),
             self.config.ssh.verify_host_keys,
             profile.ssh.as_ref().is_some_and(|ssh| ssh.agent_forward),
+            self.jump_host(),
         );
+        // The jump hosts' credentials now live only in this pane's connector.
+        self.ssh_queue.jump = None;
         let pane = if let Some(pane) = into.and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, cx| pane.connect(connector, cx));
             Some(pane)

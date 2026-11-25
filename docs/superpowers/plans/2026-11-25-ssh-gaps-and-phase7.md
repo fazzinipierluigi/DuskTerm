@@ -51,15 +51,15 @@
 
 - [x] **Step 1:** Test `forwarded_agent_answers_the_server`: test server opens an agent channel after login; assert it reads the identities list through it.
 - [x] **Step 2:** Test `agent_channel_refused_when_off`.
-- [ ] **Step 3:** Implement, import, editor toggle, remove "agent forwarding" from the import's skipped list.
-- [ ] **Step 4:** verify.sh, commit.
+- [x] **Step 3:** Implement, import, editor toggle, remove "agent forwarding" from the import's skipped list.
+- [x] **Step 4:** verify.sh, commit.
 
 ### Task 3: Jump hosts (`jumpHost`)
 
 **Files:** `dt-config` `SshProfile.jump_host: Option<String>` (profile id); `client.rs` `SshConfig.jump: Option<Box<SshConfig>>` connecting through `channel_open_direct_tcpip` and `client::connect_stream`; `apps/duskterm/src/ssh.rs` resolves the chain, asks host key and password for each hop in order; editor dropdown "Jump host" listing SSH profiles; import of `jumpHost`.
 
-- [ ] **Step 1:** Test `connects_through_a_jump_host`: two test servers, the target reachable only through the jump's direct-tcpip; assert both auths and shell output.
-- [ ] **Step 2:** Test `jump_chain_loop_is_refused` on the app's chain resolver (`fn jump_chain(config, id) -> Result<Vec<ProfileConfig>, JumpError>`).
+- [x] **Step 1:** Test `connects_through_a_jump_host`: two test servers, the target reachable only through the jump's direct-tcpip; assert both auths and shell output.
+- [x] **Step 2:** Test `jump_chain_loop_is_refused` on the app's chain resolver (`fn jump_chain(config, id) -> Result<Vec<ProfileConfig>, JumpError>`).
 - [ ] **Step 3:** Implement library, resolver, UI, import; flow step in `phase4_ssh.sh` through a jump.
 - [ ] **Step 4:** verify.sh, flow, commit.
 

@@ -10,7 +10,8 @@
 )]
 
 use dt_mod_ssh::{
-    HostKeyStatus, KnownHosts, LocalForward, SshAuth, SshConfig, SshError, SshSession, SshTarget,
+    HostKeyStatus, JumpHost, KnownHosts, LocalForward, SshAuth, SshConfig, SshError, SshSession,
+    SshTarget, probe_host_key_via,
 };
 use dt_pty::PtySink;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
@@ -353,6 +354,7 @@ fn config(port: u16, auth: SshAuth) -> SshConfig {
         rows: 24,
         forwards: Vec::new(),
         agent_forward: None,
+        jump: None,
     }
 }
 
@@ -474,6 +476,52 @@ fn agent_auth_logs_in() {
     .unwrap();
     assert!(sink.wait("ready"));
     assert_eq!(server.shared.auth_attempts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn connects_through_a_jump_host() {
+    let (jump, target) = (server(), server());
+    let mut config = config(target.port, password("pw"));
+    config.jump = Some(Box::new(JumpHost {
+        config: self::config(jump.port, password("pw")),
+        known: trusted(&jump),
+    }));
+    let sink = Arc::new(Recorder::default());
+    let _session = SshSession::connect(config, &trusted(&target), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    assert_eq!(jump.shared.auth_attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(target.shared.auth_attempts.load(Ordering::SeqCst), 1);
+    // The target was reached through the jump host's direct-tcpip channel.
+    assert_eq!(jump.shared.forwarded.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn target_key_is_probed_through_the_jump_host() {
+    let (jump, target) = (server(), server());
+    let hop = JumpHost {
+        config: config(jump.port, password("pw")),
+        known: trusted(&jump),
+    };
+    let fingerprint = probe_host_key_via(Some(&hop), "127.0.0.1", target.port).unwrap();
+    assert_eq!(fingerprint, target.fingerprint);
+    assert_eq!(target.shared.auth_attempts.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn unknown_jump_host_key_is_refused() {
+    let (jump, target) = (server(), server());
+    let mut config = config(target.port, password("pw"));
+    config.jump = Some(Box::new(JumpHost {
+        config: self::config(jump.port, password("pw")),
+        known: KnownHosts::in_memory(),
+    }));
+    let result = SshSession::connect(config, &trusted(&target), Arc::new(Recorder::default()));
+    assert!(
+        matches!(result, Err(SshError::UnknownHostKey { .. })),
+        "{:?}",
+        result.err()
+    );
+    assert_eq!(jump.shared.auth_attempts.load(Ordering::SeqCst), 0);
 }
 
 #[test]

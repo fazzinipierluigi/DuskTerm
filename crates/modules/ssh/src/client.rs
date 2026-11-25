@@ -50,7 +50,8 @@ pub struct SshTarget {
     pub user: String,
 }
 
-/// Credentials, wiped from memory when dropped.
+/// Credentials, wiped from memory when dropped (copies too).
+#[derive(Clone)]
 pub enum SshAuth {
     Password(Zeroizing<String>),
     Key {
@@ -174,6 +175,7 @@ async fn socks5_target(socket: &mut tokio::net::TcpStream) -> Option<(String, u1
 }
 
 /// How to open a session.
+#[derive(Clone)]
 pub struct SshConfig {
     pub target: SshTarget,
     pub auth: SshAuth,
@@ -184,6 +186,15 @@ pub struct SshConfig {
     /// The local agent the server may use, as Tabby's `agentForward`. `None` refuses the
     /// server's agent channels.
     pub agent_forward: Option<std::path::PathBuf>,
+    /// Tabby's jump host: the target is reached through this host's `direct-tcpip` channel.
+    pub jump: Option<Box<JumpHost>>,
+}
+
+/// A host the connection goes through, with the keys trusted for it.
+#[derive(Clone)]
+pub struct JumpHost {
+    pub config: SshConfig,
+    pub known: KnownHosts,
 }
 
 enum Command {
@@ -234,6 +245,8 @@ struct Client {
     remote_targets: RemoteTargets,
     /// The agent socket the server's agent channels reach, when forwarding is on.
     agent: Option<std::path::PathBuf>,
+    /// The jump host's connection, kept open while this one lives.
+    hop: Option<Handle<Client>>,
 }
 
 impl client::Handler for Client {
@@ -414,42 +427,74 @@ async fn keyboard_interactive(
     Ok(false)
 }
 
-async fn authenticated(
+/// Opens the transport to `config.target`: a TCP connection, or a `direct-tcpip` channel of the
+/// jump host. Errors from the host key check come back through `rejection`.
+async fn transport(
     config: &SshConfig,
-    expected: Expected,
+    mut handler: Client,
     cancelled: &CancelCheck,
-) -> Result<Handle<Client>, SshError> {
-    let rejection = Arc::new(Mutex::new(None));
-    let remote_targets: RemoteTargets = Arc::default();
-    if let Ok(mut targets) = remote_targets.lock() {
-        for forward in config.forwards.iter().filter(|forward| forward.remote) {
-            targets.insert(
-                u32::from(forward.bind_port),
-                (forward.target_host.clone(), forward.target_port),
-            );
-        }
-    }
-    let handler = Client {
-        expected,
-        rejection: rejection.clone(),
-        remote_targets,
-        agent: config.agent_forward.clone(),
-    };
+) -> Result<Result<Handle<Client>, russh::Error>, SshError> {
     let settings = Arc::new(client::Config::default());
-    let address = (config.target.host.as_str(), config.target.port);
-    let mut handle = match client::connect(settings, address, handler).await {
-        Ok(handle) => handle,
-        Err(error) => {
-            let rejected = rejection.lock().ok().and_then(|mut slot| slot.take());
-            return Err(rejected.unwrap_or_else(|| SshError::Connect(error.to_string())));
-        }
+    let Some(jump) = &config.jump else {
+        let address = (config.target.host.as_str(), config.target.port);
+        return Ok(client::connect(settings, address, handler).await);
     };
-    // Last check before any credential leaves this machine.
-    if cancelled() {
-        return Err(SshError::Cancelled);
-    }
-    authenticate(&mut handle, &config.target.user, &config.auth).await?;
-    Ok(handle)
+    let expected = Expected::from_store(&jump.known, &jump.config.target);
+    let hop = authenticated(&jump.config, expected, cancelled).await?;
+    let channel = hop
+        .channel_open_direct_tcpip(
+            config.target.host.as_str(),
+            u32::from(config.target.port),
+            "127.0.0.1",
+            0,
+        )
+        .await
+        .map_err(|error| SshError::Connect(format!("through the jump host: {error}")))?;
+    let stream = channel.into_stream();
+    handler.hop = Some(hop);
+    Ok(client::connect_stream(settings, stream, handler).await)
+}
+
+/// Connects and logs in. Boxed, since a jump host connects through this function too.
+fn authenticated<'a>(
+    config: &'a SshConfig,
+    expected: Expected,
+    cancelled: &'a CancelCheck,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Handle<Client>, SshError>> + Send + 'a>,
+> {
+    Box::pin(async move {
+        let rejection = Arc::new(Mutex::new(None));
+        let remote_targets: RemoteTargets = Arc::default();
+        if let Ok(mut targets) = remote_targets.lock() {
+            for forward in config.forwards.iter().filter(|forward| forward.remote) {
+                targets.insert(
+                    u32::from(forward.bind_port),
+                    (forward.target_host.clone(), forward.target_port),
+                );
+            }
+        }
+        let handler = Client {
+            expected,
+            rejection: rejection.clone(),
+            remote_targets,
+            agent: config.agent_forward.clone(),
+            hop: None,
+        };
+        let mut handle = match transport(config, handler, cancelled).await? {
+            Ok(handle) => handle,
+            Err(error) => {
+                let rejected = rejection.lock().ok().and_then(|mut slot| slot.take());
+                return Err(rejected.unwrap_or_else(|| SshError::Connect(error.to_string())));
+            }
+        };
+        // Last check before any credential leaves this machine.
+        if cancelled() {
+            return Err(SshError::Cancelled);
+        }
+        authenticate(&mut handle, &config.target.user, &config.auth).await?;
+        Ok(handle)
+    })
 }
 
 async fn establish(
@@ -660,6 +705,19 @@ pub async fn open_subsystem(
 /// # Errors
 /// Returns [`SshError`] if the server cannot be reached.
 pub fn probe_host_key(host: &str, port: u16) -> Result<String, SshError> {
+    probe_host_key_via(None, host, port)
+}
+
+/// Like [`probe_host_key`], reaching the server through `jump` when given. The jump host logs
+/// in first, with its own trusted key; the target receives no credentials.
+///
+/// # Errors
+/// Returns [`SshError`] if a server cannot be reached or the jump host refuses the login.
+pub fn probe_host_key_via(
+    jump: Option<&JumpHost>,
+    host: &str,
+    port: u16,
+) -> Result<String, SshError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -671,11 +729,30 @@ pub fn probe_host_key(host: &str, port: u16) -> Result<String, SshError> {
             rejection: rejection.clone(),
             remote_targets: Arc::default(),
             agent: None,
+            hop: None,
         };
-        let attempt = client::connect(Arc::new(client::Config::default()), (host, port), handler);
-        let outcome = tokio::time::timeout(CONNECT_TIMEOUT, attempt)
+        let never: CancelCheck = Arc::new(|| false);
+        let probe = SshConfig {
+            target: SshTarget {
+                host: host.to_owned(),
+                port,
+                user: String::new(),
+            },
+            auth: SshAuth::Password(Zeroizing::new(String::new())),
+            cols: 0,
+            rows: 0,
+            forwards: Vec::new(),
+            agent_forward: None,
+            jump: jump.map(|jump| {
+                Box::new(JumpHost {
+                    config: jump.config.clone(),
+                    known: jump.known.clone(),
+                })
+            }),
+        };
+        let outcome = tokio::time::timeout(CONNECT_TIMEOUT, transport(&probe, handler, &never))
             .await
-            .map_err(|_| SshError::Timeout)?;
+            .map_err(|_| SshError::Timeout)??;
         let rejected = rejection.lock().ok().and_then(|mut slot| slot.take());
         match (rejected, outcome) {
             (Some(SshError::UnknownHostKey { fingerprint }), _) => Ok(fingerprint),
