@@ -13,8 +13,8 @@ msgstr "Nerd Fonts"
 msgid "System"
 msgstr "Sistema"
 
-msgid "Choose a font"
-msgstr "Scegli un font"
+msgid "Search fonts"
+msgstr "Cerca font"
 
 msgid "Download"
 msgstr "Scarica"

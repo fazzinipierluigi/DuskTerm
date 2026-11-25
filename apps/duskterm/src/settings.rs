@@ -1,5 +1,6 @@
 //! The settings tab, as Tabby's: a sidebar of pages and the page's `form-line` rows.
 
+mod preview;
 mod sections;
 
 use crate::group_editor::GroupEditor;
@@ -97,6 +98,8 @@ pub struct Settings {
     menu_index: usize,
     /// Color scheme: the Dark mode (0) or Light mode (1) list, and its search.
     scheme_tab: usize,
+    /// Tabby's terminal preview, created when a page that shows it first opens.
+    preview: Option<preview::Preview>,
     /// The font picker's download or loading state, shown under the Font row.
     font_status: Option<String>,
     scheme_filter: Entity<TextField>,
@@ -181,6 +184,7 @@ impl Settings {
             open_choice: None,
             menu_index: 0,
             scheme_tab: 0,
+            preview: None,
             font_status: None,
             scheme_filter,
             _scheme_filter_events: scheme_filter_events,
@@ -588,6 +592,15 @@ impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let current = self.current();
+        let previewed = matches!(current, Section::Appearance | Section::ColorScheme);
+        if previewed && self.preview.is_none() {
+            self.preview = Some(preview::Preview::new());
+        }
+        let preview = self
+            .preview
+            .as_ref()
+            .filter(|_| previewed)
+            .map(|preview| preview.element(&self.config, theme));
         let content = if current == Section::Profiles {
             self.render_profiles(cx)
         } else if current == Section::ColorScheme {
@@ -627,6 +640,7 @@ impl Render for Settings {
                     .clone()
                     .map(|status| div().mb_2().text_color(rgb(theme.ansi[1])).child(status)),
             )
+            .children(preview.map(crate::settings_ui::content_box))
             .child(crate::settings_ui::content_box(content));
         let body = div()
             .id("settings-body")

@@ -96,7 +96,7 @@ impl Settings {
                             Some(o)
                         }),
                 );
-                self.show_picker("Fallback font", options, picker, window, cx);
+                self.show_picker("Search fonts", options, picker, window, cx);
             }
             Picker::Font => {
                 self.font_status = Some(tr("Loading the Nerd Fonts list…").to_owned());
@@ -109,7 +109,7 @@ impl Settings {
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.font_status = None;
                         let options = fonts::options(&catalog, &system);
-                        this.show_picker("Choose a font", options, picker, window, cx);
+                        this.show_picker("Search fonts", options, picker, window, cx);
                     });
                 })
                 .detach();
