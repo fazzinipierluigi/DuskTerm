@@ -10,13 +10,13 @@ Headless `mutter` at 2560×1440, 60 Hz, window 1960×1000, Intel Arc iGPU. Relea
 |---|---|---:|---:|
 | Idle private memory | ≤ 35 MB | 27.68 MiB | 26.12 MiB |
 | `cat` 500 MB | ≤ 1.5× Alacritty | 5.84 s (1.09×) | 5.15 s (0.91×; Alacritty 5.64 s, 5 runs each, alternated) |
-| Release binary | ≤ 35 MB | 32.97 MiB | 32.81 MiB (34,405,880 bytes) with AI, HTTP/TLS, fonts and i18n added |
+| Release binary (CI gate: ≤ 35,000,000 bytes) | ≤ 35 MB | 34.53 MB (start of the night) | 34.41 MB (34,405,880 bytes) with AI, HTTP/TLS, fonts and i18n added |
 | Real-key flows | all pass | 51 UI, 53 SSH, 7 Telnet/serial | 188 checks in 8 flows: phase2 52, settings 25, i18n 3, profiles 33, SSH 53, connections 8, ZMODEM 9, AI 5 |
 
 ## The large win: fat LTO
 
 Release builds switched from thin LTO with 4 codegen units to fat LTO with one unit. For the
-same code the binary went from 36.68 MB to 32.96 MB (−3.7 MB, −10%). Resident clean code pages
+same code the binary went from 36.68 MB to 32.96 MB (−3.7 MB, −10%). Sizes here are decimal megabytes, as the CI gate counts them. Resident clean code pages
 follow code size, so idle memory dropped too (−1.56 MiB) despite the new features. Release builds
 take longer; a `flow` profile keeps quick builds for local Docker flows.
 

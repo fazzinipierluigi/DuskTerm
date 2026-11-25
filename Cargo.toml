@@ -44,6 +44,33 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# Code off the terminal's hot path is built for size: network, TLS, archives, AI, sync,
+# import and fonts. The renderer, the terminal core and SSH stay at full speed.
+[profile.release.package.rustls]
+opt-level = "s"
+[profile.release.package.ureq]
+opt-level = "s"
+[profile.release.package.ureq-proto]
+opt-level = "s"
+[profile.release.package.zip]
+opt-level = "s"
+[profile.release.package.serde_json]
+opt-level = "s"
+[profile.release.package.dt-http]
+opt-level = "s"
+[profile.release.package.dt-fonts]
+opt-level = "s"
+[profile.release.package.dt-mod-ai]
+opt-level = "s"
+[profile.release.package.dt-mod-sync-gist]
+opt-level = "s"
+[profile.release.package.dt-mod-tabby-import]
+opt-level = "s"
+[profile.release.package.dt-mod-highlight]
+opt-level = "s"
+[profile.release.package.dt-mod-linkifier]
+opt-level = "s"
+
 # Quicker optimized builds for local Docker flows. Never used for budgets or releases.
 [profile.flow]
 inherits = "release"

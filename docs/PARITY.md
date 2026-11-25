@@ -34,7 +34,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Native Nerd Fonts (JetBrains Mono) | new | none | 1 | done |
 | Tabby's settings pages, in Tabby's order | built-in | `tabby-settings/src/components/settingsTab.component.pug` | 2 | done (rows DuskTerm cannot support yet are shown disabled) |
 | Font picker with Nerd Fonts downloads | new | none | 2 | done |
-| Interface languages (Italian from Tabby's catalog) | built-in | `locale/it-IT.po` | 2 | in-progress (settings, menus and palette; profile editor and dialogs still English) |
+| Interface languages (Italian from Tabby's catalog) | built-in | `locale/it-IT.po` | 2 | in-progress (settings, profile editor, menus, palette, SFTP panel; some notices still English) |
 | Clickable links | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done |
 
 ## Modules
@@ -73,7 +73,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `search-web` | plugin | README, `tabby-search-in-browser` | 7 | done |
 | `mcp-server` | plugin | README, `tabby-mcp-server` | 7 | todo |
 | `ai` | new | Inspired by iTerm2 AI Chat, no code reuse | 6 | done (Anthropic, OpenAI-compatible and Gemini providers, chat, approval, audit; not yet tested against a real provider) |
-| `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | in-progress (Gist transport, settings page, conflicts per side; no diff dialog, interval sync or restore UI) |
+| `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | in-progress (Gist transport, settings page, automatic and periodic sync with backoff, conflicts per side; no diff dialog or restore UI) |
 | `tabby-import` | new | Vault format in `docs/RISKS.md` | 5 | done (in-app preview and import; CLI for Tabby vault and keychain passwords) |
 | `updater` | new | none | 8 | todo |
 | WASM plugin host | new | Tabby uses JavaScript plugins | 7 | todo |
