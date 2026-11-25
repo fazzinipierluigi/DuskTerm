@@ -32,3 +32,19 @@ take longer; a `flow` profile keeps quick builds for local Docker flows.
 - Cold start and input latency: unchanged code paths; the next round should rerun them.
 - Fonts other than the embedded one are shaped by GPUI's text system. Throughput with such a font
   was not measured and may be slower than the embedded font's own shaper.
+
+## End of the night (07:30)
+
+Same headless setup, the 03:00 binary and the final one measured in the same run from ext4:
+30.36 MiB and 31.21 MiB. The night's later features cost 0.85 MiB, almost all of it code pages of
+the binary; heap and anonymous memory did not change.
+
+**Measurement caveat.** The absolute idle value moves between 26 and 31 MiB for the same binary:
+`Private_Clean` counts the binary's file pages this process alone maps, and how many of them are
+resident depends on the page cache (a freshly copied binary is fully cached, so fault-around maps
+more pages). A binary on tmpfs reads even higher. Compare binaries only within one run. A steadier
+metric would count anonymous memory separately from code pages; left for the owner to decide,
+since it changes how the budget is read.
+
+Final release binary: 34,824,040 bytes, under the CI gate of 35,000,000 after building crates off
+the hot path for size. All 16 real-key flows pass on it (see the morning report).
