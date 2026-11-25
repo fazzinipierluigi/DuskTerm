@@ -38,3 +38,17 @@ fn paste_strips_control_bytes() {
     );
     assert_eq!(prepare_paste("a\tb", false).bytes, b"a\tb");
 }
+
+#[test]
+fn trim_whitespace() {
+    use dt_core::paste::transform_paste;
+    assert_eq!(transform_paste("  ls -la \n", false, true), "ls -la");
+    assert_eq!(transform_paste("  ls -la \n", false, false), "  ls -la \n");
+}
+
+#[test]
+fn replace_line_breaks() {
+    use dt_core::paste::transform_paste;
+    assert_eq!(transform_paste("a\r\nb\nc\rd", true, false), "a b c d");
+    assert_eq!(transform_paste("\na\nb\n", true, true), "a b");
+}

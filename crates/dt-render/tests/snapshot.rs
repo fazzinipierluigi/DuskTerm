@@ -190,3 +190,33 @@ fn weights_pick_the_nearest_embedded_face() {
     assert_eq!(style(400, 500).face(true, false), Face::Regular);
     assert_eq!(style(100, 900).face(false, true), Face::Italic);
 }
+
+#[test]
+fn bold_text_uses_bright_colors_when_enabled() {
+    let row = |bright: bool| {
+        let mut t = Terminal::new(TerminalConfig {
+            cols: 20,
+            rows: 2,
+            scrollback: 0,
+        });
+        t.feed(b"\x1b[1;31mab");
+        let theme = Theme {
+            bold_is_bright: bright,
+            ..Theme::dusk()
+        };
+        RowSnapshot::from_cells(
+            t.row(0),
+            &|x| t.combining(x as u16, 0),
+            &theme,
+            RowMarks::default(),
+            false,
+            1.0,
+        )
+        .segments[0]
+            .runs[0]
+            .fg
+    };
+    let theme = Theme::dusk();
+    assert_eq!(row(true), theme.ansi[9]);
+    assert_eq!(row(false), theme.ansi[1]);
+}

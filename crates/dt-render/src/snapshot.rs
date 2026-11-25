@@ -77,7 +77,15 @@ fn cell_colors(
     } else {
         (theme.foreground, theme.background)
     };
-    let mut fg = resolve(cell.fg, default_fg, theme);
+    let bright = flags & BOLD != 0
+        && theme.bold_is_bright
+        && cell.fg & INDEXED_MASK == INDEXED_TAG
+        && (cell.fg & 0xff) < 8;
+    let mut fg = resolve(
+        if bright { cell.fg + 8 } else { cell.fg },
+        default_fg,
+        theme,
+    );
     let mut bg = resolve(cell.bg, default_bg, theme);
     if flags & INVERSE != 0 {
         std::mem::swap(&mut fg, &mut bg);

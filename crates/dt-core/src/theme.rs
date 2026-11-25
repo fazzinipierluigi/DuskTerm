@@ -23,6 +23,8 @@ pub struct Theme {
     /// Colors 16 to 255 generated from the scheme, as Tabby's `terminal.paletteGenerate`.
     /// `None` keeps the standard xterm cube and grayscale ramp.
     pub extended: Option<&'static [u32; 240]>,
+    /// Bold text in colors 0 to 7 is drawn with 8 to 15.
+    pub bold_is_bright: bool,
 }
 
 impl Theme {
@@ -48,6 +50,7 @@ impl Theme {
                 0x9B_EE_F2, 0xFF_FF_FF,
             ],
             extended: None,
+            bold_is_bright: true,
         }
     }
 
@@ -83,6 +86,7 @@ impl Theme {
             selection_fg: highlight_text,
             ansi: scheme.ansi,
             extended: None,
+            bold_is_bright: self.bold_is_bright,
         }
     }
 

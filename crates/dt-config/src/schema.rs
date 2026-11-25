@@ -12,6 +12,8 @@ pub struct Config {
     pub general: General,
     pub appearance: Appearance,
     pub terminal: TerminalSettings,
+    /// Tabby's SSH settings page.
+    pub ssh: SshSettings,
     /// User overrides by action id. An empty list disables the action.
     pub hotkeys: BTreeMap<String, Vec<String>>,
     pub profiles: Vec<ProfileConfig>,
@@ -33,6 +35,7 @@ impl Default for Config {
             general: General::default(),
             appearance: Appearance::default(),
             terminal: TerminalSettings::default(),
+            ssh: SshSettings::default(),
             hotkeys: BTreeMap::new(),
             profiles: Vec::new(),
             groups: Vec::new(),
@@ -223,6 +226,14 @@ pub enum Bell {
     Notify,
 }
 
+/// SSH behavior, as Tabby's `ssh` settings.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SshSettings {
+    /// Asks before closing a tab with a live connection, as Tabby's `ssh.warnOnClose`.
+    pub warn_on_close: bool,
+}
+
 /// Terminal behavior.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
@@ -269,6 +280,18 @@ pub struct TerminalSettings {
     /// `paletteHarmonious`.
     pub palette_generate: bool,
     pub palette_harmonious: bool,
+    /// Bold text in colors 0 to 7 uses 8 to 15, as Tabby's `drawBoldTextInBrightColors`.
+    pub bold_is_bright: bool,
+    /// Wraps pastes in bracketed-paste markers when the program asks, as Tabby's
+    /// `bracketedPaste`.
+    pub bracketed_paste: bool,
+    /// Tabby's `replaceNewlinesWithSpacesOnPaste` and `trimWhitespaceOnPaste`.
+    pub replace_line_breaks_on_paste: bool,
+    pub trim_whitespace_on_paste: bool,
+    /// Marks the window as needing attention on a bell, as Tabby's `bellFlashFrame`.
+    pub bell_flash_frame: bool,
+    /// Opens a terminal tab at start, as Tabby's `terminal.autoOpen`.
+    pub auto_open: bool,
 }
 
 impl Default for TerminalSettings {
@@ -306,6 +329,12 @@ impl Default for TerminalSettings {
             hide_tab_options_button: false,
             palette_generate: false,
             palette_harmonious: false,
+            bold_is_bright: true,
+            bracketed_paste: true,
+            replace_line_breaks_on_paste: false,
+            trim_whitespace_on_paste: true,
+            bell_flash_frame: false,
+            auto_open: true,
         }
     }
 }

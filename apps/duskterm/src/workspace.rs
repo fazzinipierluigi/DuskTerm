@@ -175,8 +175,9 @@ fn theme_for(config: &Config, system_dark: bool) -> Theme {
     } else {
         &config.appearance.color_scheme
     };
-    let theme =
+    let mut theme =
         find_scheme(name).map_or_else(Theme::dusk, |scheme| Theme::dusk().with_scheme(scheme));
+    theme.bold_is_bright = config.terminal.bold_is_bright;
     if config.terminal.palette_generate {
         theme.with_generated_palette(config.terminal.palette_harmonious)
     } else {
@@ -334,7 +335,8 @@ impl Workspace {
         let restored = !command_mode
             && workspace.config.general.recover_tabs
             && workspace.restore_session(window, cx);
-        if !restored {
+        // Tabby's "Auto-open a terminal on app start"; a command always gets its tab.
+        if !restored && (command_mode || workspace.config.terminal.auto_open) {
             workspace.open_tab(options, window, cx);
         }
         workspace.watch_config(window, cx);
@@ -882,6 +884,45 @@ impl Workspace {
     }
 
     pub(crate) fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "ssh")]
+        if self.config.ssh.warn_on_close && self.tab_has_live_ssh(id, cx) {
+            Self::ask_close_connection(id, window, cx);
+            return;
+        }
+        self.close_tab_now(id, window, cx);
+    }
+
+    /// Whether a pane of tab `id` holds an open SSH connection.
+    #[cfg(feature = "ssh")]
+    fn tab_has_live_ssh(&self, id: TabId, cx: &gpui::App) -> bool {
+        self.tabs.get(id).is_some_and(|tab| {
+            tab.tree
+                .ids()
+                .iter()
+                .filter_map(|pane| tab.tree.get(*pane))
+                .any(|slot| slot.pane.read(cx).has_live_ssh())
+        })
+    }
+
+    /// Tabby's "Disconnect from the host?" question before closing a connected tab.
+    #[cfg(feature = "ssh")]
+    fn ask_close_connection(id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Disconnect from the host?",
+            None,
+            &["Do not close", "Disconnect"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(1) {
+                let _ = this.update_in(cx, |this, window, cx| this.close_tab_now(id, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn close_tab_now(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.tabs.get(id).and_then(|tab| tab_state(tab, cx));
         if let Some(state) = state {
             self.closed.push(state);

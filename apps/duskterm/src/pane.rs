@@ -3,14 +3,14 @@
 use crate::backend::BackendSlot;
 use crate::bridge::TerminalBridge;
 use crate::keys::{chord_input, mods, to_key_input};
-use dt_config::{CursorStyle, RightClick, TerminalSettings};
+use dt_config::{Bell, CursorStyle, RightClick, TerminalSettings};
 use dt_core::activity::{ActivityTracker, Notification};
 use dt_core::hotkeys::Chord;
 use dt_core::input::{InputModes, Key, KeyInput, Mods, encode_key};
 use dt_core::mouse::{
     MouseAction, MouseButton as TermButton, MouseInput, MouseLevel, MouseModes, encode_mouse,
 };
-use dt_core::paste::prepare_paste;
+use dt_core::paste::{prepare_paste, transform_paste};
 use dt_core::theme::Theme;
 use dt_pty::{
     CommandSpec, PtySession, PtySink, SpawnConfig, TerminalBackend, detect_default_shell,
@@ -59,6 +59,10 @@ pub struct PaneSettings {
     pub font_weight: u16,
     pub font_weight_bold: u16,
     pub focus_follows_mouse: bool,
+    pub bracketed_paste: bool,
+    pub replace_line_breaks_on_paste: bool,
+    pub trim_whitespace_on_paste: bool,
+    pub bell: Bell,
 }
 
 impl PaneSettings {
@@ -92,6 +96,10 @@ impl PaneSettings {
             font_weight: config.font_weight,
             font_weight_bold: config.font_weight_bold,
             focus_follows_mouse: config.focus_follows_mouse,
+            bracketed_paste: config.bracketed_paste,
+            replace_line_breaks_on_paste: config.replace_line_breaks_on_paste,
+            trim_whitespace_on_paste: config.trim_whitespace_on_paste,
+            bell: config.bell,
         }
     }
 }
@@ -188,6 +196,8 @@ pub struct TerminalPane {
     blink_task: Option<Task<()>>,
     /// Settings changed: the next render restarts or stops the blink timer.
     blink_stale: bool,
+    /// Tabby's visual bell: the pane flashes briefly.
+    bell_flash: bool,
     wake_watchdog: Option<Task<()>>,
     shaper: Rc<RefCell<GridShaper>>,
     title: String,
@@ -476,6 +486,7 @@ impl TerminalPane {
             cursor_on: true,
             blink_task: None,
             blink_stale: true,
+            bell_flash: false,
             wake_watchdog: None,
             shaper: Rc::new(RefCell::new(GridShaper::new())),
             title: options.title.unwrap_or_else(|| "DuskTerm".to_owned()),
@@ -578,6 +589,15 @@ impl TerminalPane {
         }
     }
 
+    /// Whether an SSH connection of this pane is open.
+    #[cfg(feature = "ssh")]
+    pub(crate) fn has_live_ssh(&self) -> bool {
+        self.ssh_link
+            .as_ref()
+            .and_then(|link| link.lock().ok()?.as_ref()?.upgrade())
+            .is_some()
+    }
+
     /// The live SSH session of this pane, if any.
     #[cfg(feature = "sftp")]
     pub(crate) fn ssh_session(&self) -> Option<Arc<dt_mod_ssh::SshSession>> {
@@ -600,6 +620,24 @@ impl TerminalPane {
     #[must_use]
     pub const fn is_composing(&self) -> bool {
         self.preedit.is_some()
+    }
+
+    /// Flashes the pane for 150 ms, as Tabby's visual bell.
+    fn flash(&mut self, cx: &mut Context<Self>) {
+        if self.bell_flash {
+            return;
+        }
+        self.bell_flash = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.bell_flash = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Applies changed settings.
@@ -717,12 +755,16 @@ impl TerminalPane {
                         .and_then(|b| b.duration);
                     notes.extend(self.activity.on_command_end(exit, duration));
                 }
-                TermEvent::Bell if !window.is_window_active() => {
-                    notes.push(Notification {
-                        title: "DuskTerm".to_owned(),
-                        body: "Terminal bell".to_owned(),
-                    });
-                }
+                TermEvent::Bell => match self.settings.bell {
+                    Bell::Visual => self.flash(cx),
+                    Bell::Notify if !window.is_window_active() => {
+                        notes.push(Notification {
+                            title: "DuskTerm".to_owned(),
+                            body: "Terminal bell".to_owned(),
+                        });
+                    }
+                    Bell::Off | Bell::Notify => {}
+                },
                 _ => {}
             }
         }
@@ -812,10 +854,19 @@ impl TerminalPane {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        let bracketed = self
-            .terminal
-            .lock()
-            .is_ok_and(|term| term.modes().bracketed_paste);
+        let text = transform_paste(
+            &text,
+            self.settings.replace_line_breaks_on_paste,
+            self.settings.trim_whitespace_on_paste,
+        );
+        if text.is_empty() {
+            return;
+        }
+        let bracketed = self.settings.bracketed_paste
+            && self
+                .terminal
+                .lock()
+                .is_ok_and(|term| term.modes().bracketed_paste);
         let prepared = prepare_paste(&text, bracketed);
         if !prepared.needs_confirmation || !self.settings.warn_on_multiline_paste {
             self.send_user_input(prepared.bytes, cx);
@@ -1307,5 +1358,11 @@ impl Render for TerminalPane {
             .child(input)
             .children(self.preedit_overlay())
             .children(banner)
+            .children(self.bell_flash.then(|| {
+                div()
+                    .absolute()
+                    .size_full()
+                    .bg(gpui::Hsla::from(rgb(self.theme.foreground)).opacity(0.15))
+            }))
     }
 }

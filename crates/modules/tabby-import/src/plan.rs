@@ -2,7 +2,7 @@
 
 use crate::vault::{ImportError, StoredVault};
 use dt_config::{
-    Config, CursorStyle, LoginScript, ProfileConfig, ProfileGroup, RightClick, SchemeMode,
+    Bell, Config, CursorStyle, LoginScript, ProfileConfig, ProfileGroup, RightClick, SchemeMode,
     SerialProfile, SessionEnd, SshAuth, SshProfile, TabsLocation, TelnetProfile, WindowFrame,
 };
 use dt_core::commands::action;
@@ -558,8 +558,33 @@ fn import_window_settings(root: &Value, appearance: &Value, terminal: &Value, co
         ),
         ("paletteGenerate", &mut config.terminal.palette_generate),
         ("paletteHarmonious", &mut config.terminal.palette_harmonious),
+        (
+            "drawBoldTextInBrightColors",
+            &mut config.terminal.bold_is_bright,
+        ),
+        ("bracketedPaste", &mut config.terminal.bracketed_paste),
+        (
+            "replaceNewlinesWithSpacesOnPaste",
+            &mut config.terminal.replace_line_breaks_on_paste,
+        ),
+        (
+            "trimWhitespaceOnPaste",
+            &mut config.terminal.trim_whitespace_on_paste,
+        ),
+        ("bellFlashFrame", &mut config.terminal.bell_flash_frame),
+        ("autoOpen", &mut config.terminal.auto_open),
     ] {
         set_flag(terminal, key, target);
+    }
+    if let Some(ssh) = root.get("ssh") {
+        set_flag(ssh, "warnOnClose", &mut config.ssh.warn_on_close);
+    }
+    // Tabby's audible bell has no sound here; a desktop notification takes its place.
+    match terminal.get("bell").and_then(Value::as_str) {
+        Some("off") => config.terminal.bell = Bell::Off,
+        Some("visual") => config.terminal.bell = Bell::Visual,
+        Some("audible") => config.terminal.bell = Bell::Notify,
+        _ => {}
     }
 }
 

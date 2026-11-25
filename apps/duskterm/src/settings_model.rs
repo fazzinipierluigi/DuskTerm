@@ -2,7 +2,7 @@
 #![allow(clippy::semicolon_if_nothing_returned, reason = "compact field tables")]
 
 use crate::icons;
-use dt_config::{Config, CursorStyle, RightClick, SchemeMode, TabsLocation, WindowFrame};
+use dt_config::{Bell, Config, CursorStyle, RightClick, SchemeMode, TabsLocation, WindowFrame};
 use dt_core::commands::{Action, actions};
 
 /// A settings page.
@@ -369,7 +369,11 @@ fn weight_step(weight: u16, step: i32) -> u16 {
     }
 }
 
+const BELLS: [Bell; 3] = [Bell::Off, Bell::Visual, Bell::Notify];
+
 const TERMINAL: &[Field] = &[
+    heading("Rendering"),
+    unsupported("Frontend", Some("DuskTerm has one GPU renderer")),
     Field {
         title: "Scrollback",
         description: Some("Maximum number of lines of terminal output kept in memory"),
@@ -385,11 +389,20 @@ const TERMINAL: &[Field] = &[
         },
     },
     toggle(
+        "Draw bold text in bright colors",
+        None,
+        |c| c.terminal.bold_is_bright,
+        |c, on| c.terminal.bold_is_bright = on,
+    ),
+    unsupported("Sixel graphics support (experimental)", None),
+    heading("Keyboard"),
+    toggle(
         "Scroll on input",
         Some("Scrolls the terminal to the bottom on user input"),
         |c| c.terminal.scroll_on_input,
         |c, on| c.terminal.scroll_on_input = on,
     ),
+    heading("Mouse"),
     Field {
         title: "Right click",
         description: None,
@@ -410,11 +423,30 @@ const TERMINAL: &[Field] = &[
         |c| c.terminal.paste_on_middle_click,
         |c, on| c.terminal.paste_on_middle_click = on,
     ),
+    unsupported(
+        "Word separators",
+        Some("Edit word_separator in the config file; double click uses it"),
+    ),
+    unsupported(
+        "Require a key to click links",
+        Some("Links are not clickable yet"),
+    ),
+    heading("Clipboard"),
     toggle(
         "Copy on select",
         None,
         |c| c.terminal.copy_on_select,
         |c, on| c.terminal.copy_on_select = on,
+    ),
+    unsupported(
+        "Copy with formatting",
+        Some("The clipboard receives plain text only"),
+    ),
+    toggle(
+        "Bracketed paste (requires shell support)",
+        Some("Prevents accidental execution of pasted commands"),
+        |c| c.terminal.bracketed_paste,
+        |c, on| c.terminal.bracketed_paste = on,
     ),
     toggle(
         "Warn on multi-line paste",
@@ -423,18 +455,79 @@ const TERMINAL: &[Field] = &[
         |c, on| c.terminal.warn_on_multiline_paste = on,
     ),
     toggle(
+        "Replace line breaks with spaces",
+        Some("Replaces line breaks with spaces when pasting multiple lines"),
+        |c| c.terminal.replace_line_breaks_on_paste,
+        |c, on| c.terminal.replace_line_breaks_on_paste = on,
+    ),
+    toggle(
+        "Trim whitespace and newlines",
+        Some("Removes whitespace and newlines around the pasted text"),
+        |c| c.terminal.trim_whitespace_on_paste,
+        |c, on| c.terminal.trim_whitespace_on_paste = on,
+    ),
+    heading("Sound"),
+    Field {
+        title: "Terminal bell",
+        description: None,
+        kind: Kind::Radio {
+            options: &["Off", "Visual", "Notification"],
+            get: |c| {
+                BELLS
+                    .iter()
+                    .position(|v| *v == c.terminal.bell)
+                    .unwrap_or(0)
+            },
+            set: |c, index| c.terminal.bell = BELLS[index.min(2)],
+        },
+    },
+    unsupported(
+        "Flash taskbar",
+        Some("Flashes the taskbar icon when the terminal bell rings"),
+    ),
+    heading("Startup"),
+    toggle(
+        "Auto-open a terminal on app start",
+        None,
+        |c| c.terminal.auto_open,
+        |c, on| c.terminal.auto_open = on,
+    ),
+    toggle(
         "Restore terminal tabs on app start",
         None,
         |c| c.general.recover_tabs,
         |c, on| c.general.recover_tabs = on,
     ),
+    heading("DuskTerm"),
     toggle(
         "Shell integration",
-        Some("DuskTerm: reports the directory and command marks of new panes"),
+        Some("Reports the directory and command marks of new panes"),
         |c| c.terminal.shell_integration,
         |c, on| c.terminal.shell_integration = on,
     ),
 ];
+
+const SSH: &[Field] = &[
+    toggle(
+        "Warn when closing active connections",
+        None,
+        |c| c.ssh.warn_on_close,
+        |c, on| c.ssh.warn_on_close = on,
+    ),
+    unsupported(
+        "Verify host keys when connecting",
+        Some("Always on: unknown or changed host keys are always shown before connecting"),
+    ),
+    unsupported("WinSCP path", Some("Windows only")),
+    unsupported("Agent type", None),
+    unsupported("Agent pipe path", Some("Windows only")),
+    unsupported("Override X11 display", None),
+];
+
+const SHELL: &[Field] = &[unsupported(
+    "Use bundled ConPTY",
+    Some("Windows only. DuskTerm uses the system ConPTY"),
+)];
 
 const FRAMES: [WindowFrame; 3] = [WindowFrame::Native, WindowFrame::Thin, WindowFrame::Full];
 
@@ -646,6 +739,8 @@ pub const fn fields(section: Section) -> &'static [Field] {
         Section::Terminal => TERMINAL,
         Section::Window => WINDOW,
         Section::ColorScheme => COLOR_SCHEME,
+        Section::Ssh => SSH,
+        Section::Shell => SHELL,
         _ => &[],
     }
 }

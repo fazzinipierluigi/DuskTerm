@@ -14,6 +14,6 @@ pub use paths::{config_dir, data_dir};
 pub use schema::{
     Appearance, Bell, Config, CursorStyle, General, LocalState, LoginScript, ProfileConfig,
     ProfileGroup, RightClick, SchemeMode, SerialProfile, SessionEnd, SshAuth, SshProfile,
-    TabsLocation, TelnetProfile, TerminalSettings, WindowFrame,
+    SshSettings, TabsLocation, TelnetProfile, TerminalSettings, WindowFrame,
 };
 pub use store::{ConfigError, ConfigStore, LoadReport, LoadStatus, write_atomic};

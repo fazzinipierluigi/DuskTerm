@@ -1821,7 +1821,6 @@ version = "0.0.0"
 name = "dt-mod-serial"
 version = "0.0.0"
 dependencies = [
- "dt-module-api",
  "dt-pty",
  "portable-pty",
  "serial2",
@@ -1899,7 +1898,6 @@ dependencies = [
 name = "dt-mod-telnet"
 version = "0.0.0"
 dependencies = [
- "dt-module-api",
  "dt-pty",
  "thiserror 2.0.21",
  "tracing",

@@ -22,6 +22,18 @@ fn strip_markers(text: &str) -> String {
     }
 }
 
+/// Tabby's paste options: trim surrounding whitespace and newlines, then turn line breaks
+/// into spaces.
+#[must_use]
+pub fn transform_paste(text: &str, replace_line_breaks: bool, trim: bool) -> String {
+    let text = if trim { text.trim() } else { text };
+    if replace_line_breaks {
+        text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+    } else {
+        text.to_owned()
+    }
+}
+
 /// Sanitizes pasted text and normalizes line endings to carriage returns.
 #[must_use]
 pub fn prepare_paste(text: &str, bracketed: bool) -> PreparedPaste {

@@ -392,3 +392,19 @@ fn terminal_font_takes_the_first_css_family() {
     assert_eq!(font("JetBrainsMono Nerd Font Mono"), None);
     assert_eq!(font("monospace"), None);
 }
+
+#[test]
+fn terminal_page_keys() {
+    let yaml = "terminal:\n  drawBoldTextInBrightColors: false\n  bracketedPaste: false\n  replaceNewlinesWithSpacesOnPaste: true\n  trimWhitespaceOnPaste: false\n  bellFlashFrame: true\n  autoOpen: false\n  bell: audible\nssh:\n  warnOnClose: true\n";
+    let terminal = plan_import(yaml, &Config::default())
+        .unwrap()
+        .config
+        .terminal;
+    assert!(!terminal.bold_is_bright);
+    assert!(!terminal.bracketed_paste);
+    assert!(terminal.replace_line_breaks_on_paste);
+    assert!(!terminal.trim_whitespace_on_paste);
+    assert!(terminal.bell_flash_frame);
+    assert!(!terminal.auto_open);
+    assert_eq!(terminal.bell, dt_config::Bell::Notify);
+}

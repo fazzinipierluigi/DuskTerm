@@ -38,10 +38,17 @@ gpui = { path = "vendor/gpui" }
 xattr = { path = "vendor/xattr" }
 
 [profile.release]
-lto = "thin"
-codegen-units = 4
+# Fat LTO with one codegen unit: 3.7 MB smaller than thin LTO with 4 units (2026-11-25).
+lto = "fat"
+codegen-units = 1
 strip = true
 panic = "abort"
+
+# Quicker optimized builds for local Docker flows. Never used for budgets or releases.
+[profile.flow]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
