@@ -113,6 +113,7 @@ struct Frame {
     background: u32,
 }
 
+#[hotpath::measure]
 fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
     let term = element.terminal.lock().ok()?;
     let (term_cols, term_rows) = term.size();
@@ -347,6 +348,7 @@ fn paint_cursor(
     window.paint_quad(fill(area, accent));
 }
 
+#[hotpath::measure]
 fn paint(element: &TerminalElement, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let metrics = CellMetrics::measure(window, element.text);
     let (cols, rows) = grid_size(

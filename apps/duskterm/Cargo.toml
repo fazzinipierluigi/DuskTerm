@@ -16,6 +16,9 @@ name = "duskterm"
 path = "src/main.rs"
 
 [features]
+# Profiling with hotpath, never on by default: `cargo run -p duskterm --features hotpath`.
+hotpath = ["hotpath/hotpath", "dt-term/hotpath", "dt-render/hotpath"]
+hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc", "dt-term/hotpath-alloc", "dt-render/hotpath-alloc"]
 default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ai = ["dep:dt-mod-ai"]
@@ -75,6 +78,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 rpassword = { version = "7", optional = true }
 zeroize = "1"
+hotpath = "0.33"
 
 [dev-dependencies]
 aes = "0.8"

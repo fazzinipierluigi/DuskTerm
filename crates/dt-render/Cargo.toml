@@ -7,6 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Profiling with hotpath, never on by default: `cargo run --features hotpath`.
+hotpath = ["hotpath/hotpath"]
+hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc"]
+
 [dependencies]
 dt-core.workspace = true
 dt-term.workspace = true
@@ -15,6 +20,7 @@ swash.workspace = true
 unicode-width.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+hotpath = "0.33"
 
 [lints]
 workspace = true

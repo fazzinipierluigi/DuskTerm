@@ -69,7 +69,7 @@
 
 - [x] **Step 1:** Test `x11_channel_reaches_local_display`: a fake X server on a unix socket; the test server opens an x11 channel; assert bytes flow and the cookie is rewritten.
 - [x] **Step 2:** Test `x11_without_display_is_skipped`.
-- [ ] **Step 3:** Implement, UI, import; verify.sh, commit.
+- [x] **Step 3:** Implement, UI, import; verify.sh, commit.
 
 ### Task 5: Keyboard-interactive prompts
 

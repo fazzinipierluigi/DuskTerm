@@ -74,6 +74,7 @@ impl Terminal {
     }
 
     /// Processes bytes from the child process.
+    #[hotpath::measure]
     pub fn feed(&mut self, bytes: &[u8]) {
         let mut start = 0;
         let mut index = 0;
@@ -123,6 +124,7 @@ impl Terminal {
     }
 
     /// Resizes the grid, reflowing the primary screen and scrollback.
+    #[hotpath::measure]
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.state.resize(cols, rows);
     }
