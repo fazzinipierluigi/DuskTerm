@@ -23,6 +23,7 @@ frame_position() {
   ext=$(xprop -id "$1" _NET_FRAME_EXTENTS | sed -n 's/.*= \([0-9]*\), \([0-9]*\), \([0-9]*\), .*/\1 \3/p')
   set -- $pos $ext; echo "$(( $1 - ${3:-0} )),$(( $2 - ${4:-0} ))"; }
 duskterm >$T/app.log 2>&1 & APP=$!
+for _ in $(seq 1 150); do [ -n "$(visible)" ] && break; sleep 0.1; done
 wait_visible; W=$(visible); sleep 1
 check window_appears "$([ -n "$W" ] && echo yes)" yes
 check docked_size "$(geometry "$W")" "1200x450"
@@ -37,6 +38,20 @@ check shown_docked_size "$(geometry "$(visible)")" "1200x450"
 check shown_focused "$(xdotool getactivewindow 2>/dev/null)" "$(visible)"
 f12; wait_hidden
 check hotkey_hides_again "$(visible)" ""
+hotkey_thread() { grep -lx quake-hotkey /proc/"$1"/task/*/comm 2>/dev/null | wc -l; }
+check grab_thread_while_docked "$(hotkey_thread "$APP")" 1
+kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null
+# Undocked with Tabby's default chord: no grab thread, and Ctrl-Space reaches the shell as NUL.
+printf 'version = 1\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+duskterm >$T/app2.log 2>&1 & APP=$!
+for _ in $(seq 1 150); do [ -n "$(visible)" ] && break; sleep 0.1; done
+wait_visible; W=$(visible); sleep 1
+xdotool windowactivate --sync "$W" 2>/dev/null; sleep 0.5
+check no_grab_thread_undocked "$(hotkey_thread "$APP")" 0
+xdotool type --delay 20 'head -c1 | od -An -c > /tmp/nul.txt'; xdotool key Return; sleep 0.5
+xdotool key ctrl+space; sleep 0.2; xdotool key Return; sleep 1
+check ctrl_space_reaches_shell "$(tr -d ' ' < /tmp/nul.txt 2>/dev/null)" '\0'
+check ctrl_space_keeps_window "$([ -n "$(visible)" ] && echo yes)" yes
 kill "$APP" 2>/dev/null
 [ "$FAILED" = 0 ] || { echo "--- app.log"; tail -20 $T/app.log; }
 exit "$FAILED"

@@ -1,8 +1,11 @@
 //! Tabby's docking and its global "Toggle terminal window" hotkey.
 //!
 //! On X11 the app's own connection moves the window to a side of the primary monitor, keeps it
-//! on top, and maps or unmaps it; a thread grabs the hotkey on the root window. The thread exists
-//! only while the hotkey is set and blocks until a key or a stop message arrives.
+//! on top, and maps or unmaps it; a thread grabs the hotkey on the root window and blocks until a
+//! key or a stop message arrives.
+//!
+//! All of it is off until the user docks the window or sets the hotkey in the config: then no
+//! thread or X connection exists, and Ctrl-Space (Tabby's default chord) reaches the terminal.
 //!
 //! GNOME on Wayland lets an application neither grab global keys nor place its window, so there
 //! the in-app hotkey only minimizes. Windows and macOS are done with their builds.
@@ -19,6 +22,15 @@ struct Applied {
     fill: f32,
     space: f32,
     hotkey: Vec<String>,
+    /// The hotkey was set in the config, not taken from the defaults.
+    explicit: bool,
+}
+
+/// Whether docking or the toggle-window hotkey is in use: the window is docked, or the user set
+/// the hotkey. Otherwise nothing is grabbed or connected and the in-app chord is not consumed.
+#[must_use]
+pub(crate) fn quake_enabled(dock: Dock, explicit_hotkey: bool) -> bool {
+    dock != Dock::Off || explicit_hotkey
 }
 
 /// Docking state for the workspace's window.
@@ -92,6 +104,7 @@ impl Applied {
             None => DEFAULT_HOTKEY.iter().eq(self.hotkey.iter()),
         };
         same_hotkey
+            && self.explicit == hotkey.is_some()
             && self.dock == appearance.dock
             && self.on_top == appearance.dock_always_on_top
             && self.fill.to_bits() == appearance.dock_fill.to_bits()
@@ -114,7 +127,16 @@ impl Workspace {
             fill: appearance.dock_fill,
             space: appearance.dock_space,
             hotkey,
+            explicit: self.config.hotkeys.contains_key("toggle-window"),
         }
+    }
+
+    /// Whether the toggle-window hotkey acts; when not, its chord goes to the terminal.
+    pub(crate) fn quake_enabled(&self) -> bool {
+        quake_enabled(
+            self.config.appearance.dock,
+            self.config.hotkeys.contains_key("toggle-window"),
+        )
     }
 
     /// Applies docking and the global hotkey when the settings change; runs on every render,
@@ -136,7 +158,9 @@ impl Workspace {
         }
         let wanted = self.wanted_quake();
         let previous = self.quake.applied.replace(wanted.clone());
-        let new_hotkey = previous.is_none_or(|previous| previous.hotkey != wanted.hotkey);
+        let new_hotkey = previous.is_none_or(|previous| {
+            previous.hotkey != wanted.hotkey || previous.explicit != wanted.explicit
+        });
         #[cfg(target_os = "linux")]
         self.sync_x11_quake(&wanted, new_hotkey, window, cx);
         #[cfg(not(target_os = "linux"))]
@@ -170,6 +194,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if !quake_enabled(wanted.dock, wanted.explicit) {
+            // Off: release the grab, its thread and both connections; a window that was docked
+            // stops being kept on top first.
+            self.quake.grab = None;
+            if let Some(docker) = self.quake.x11.take() {
+                docker.undock();
+            }
+            return;
+        }
         let id = window
             .window_handle()
             .ok()
@@ -196,7 +229,8 @@ impl Workspace {
             // Undocked windows are never kept on top.
             None => docker.undock(),
         }
-        if !new_hotkey {
+        // Keep a running grab while the chord is the same; start one after docking turns on.
+        if !new_hotkey && self.quake.grab.is_some() {
             return;
         }
         // A new grab replaces the old one, which stops its thread.
@@ -523,6 +557,15 @@ mod x11 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quake_is_off_until_docked_or_the_hotkey_is_set() {
+        assert!(!quake_enabled(Dock::Off, false));
+        assert!(quake_enabled(Dock::Off, true));
+        for dock in [Dock::Top, Dock::Left, Dock::Right, Dock::Bottom] {
+            assert!(quake_enabled(dock, false));
+        }
+    }
 
     #[test]
     fn dock_rects_follow_tabby() {

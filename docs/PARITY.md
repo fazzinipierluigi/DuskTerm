@@ -41,7 +41,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 
 | Module or feature | Origin | Tabby evidence | Phase | Status |
 |---|---|---|---|---|
-| `quake` dropdown window | built-in | `tabby-core/src/configDefaults.yaml:4` | 7 | done on X11 (Window page Docking: side, always on top, size, space; global "Toggle terminal window" hotkey, Ctrl-Space, shows and hides the window; imported). Wayland: no global hotkey and no placement, the in-app hotkey only minimizes. Windows and macOS with their builds |
+| `quake` dropdown window | built-in | `tabby-core/src/configDefaults.yaml:4` | 7 | done on X11 (Window page Docking: side, always on top, size, space; global "Toggle terminal window" hotkey, Ctrl-Space, shows and hides the window; imported). The hotkey acts only while docked or when set in the config; otherwise Ctrl-Space goes to the terminal. Wayland: no global hotkey and no placement, the in-app hotkey only minimizes. Windows and macOS with their builds |
 | `ssh` client | built-in | `tabby-ssh/src/services/ssh.service.ts` | 4 | done (in the default build: password, key, keychain or vault passwords, host keys, reconnect) |
 | SSH jump hosts | built-in | `tabby-core/src/services/config.service.ts:376` | 4 | done |
 | SSH port forwarding | built-in | `tabby-electron/src/sshImporters.ts:32` | 4 | done (Local, Remote, Dynamic; editor Ports page; imported) |

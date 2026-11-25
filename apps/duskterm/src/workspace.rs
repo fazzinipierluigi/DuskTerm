@@ -1861,6 +1861,8 @@ impl Workspace {
             return;
         }
         match self.hotkeys.press(to_chord(&event.keystroke)) {
+            // Undocked and with Tabby's default chord, Ctrl-Space stays the terminal's NUL.
+            HotkeyResult::Matched(id) if id == "toggle-window" && !self.quake_enabled() => {}
             HotkeyResult::Matched(id) => {
                 cx.stop_propagation();
                 self.run_action(&id, window, cx);
