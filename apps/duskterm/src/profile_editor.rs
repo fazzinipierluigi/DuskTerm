@@ -9,6 +9,7 @@ use crate::icons;
 use crate::settings_ui::{NOT_SUPPORTED, radio_button, radio_group, select_button, toggle};
 use crate::text_field::{TextField, TextFieldEvent};
 use dt_config::{Config, LoginScript, ProfileConfig, SessionEnd, SshAuth};
+use dt_core::i18n::tr;
 use dt_core::profile_form::{FieldId, FormError, ProfileForm, ProfileKind, fields};
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
@@ -232,8 +233,8 @@ impl ProfileEditor {
             .login_scripts
             .iter()
             .map(|script| {
-                let expect = cx.new(|cx| TextField::new(&script.expect, "Expect", theme, cx));
-                let send = cx.new(|cx| TextField::new(&script.send, "Send", theme, cx));
+                let expect = cx.new(|cx| TextField::new(&script.expect, tr("Expect"), theme, cx));
+                let send = cx.new(|cx| TextField::new(&script.send, tr("Send"), theme, cx));
                 (expect, send)
             })
             .collect();
@@ -613,13 +614,13 @@ impl ProfileEditor {
         div()
             .mb_1()
             .text_color(Hsla::from(rgb(self.theme.foreground)).opacity(0.8))
-            .child(SharedString::from(text.to_owned()))
+            .child(SharedString::from(tr(text).to_owned()))
     }
 
     fn form_line(&self, title: &str, description: Option<&str>, control: impl IntoElement) -> Div {
         crate::settings_ui::form_line(
-            SharedString::from(title.to_owned()),
-            description.map(|d| SharedString::from(d.to_owned())),
+            SharedString::from(tr(title).to_owned()),
+            description.map(|d| SharedString::from(tr(d).to_owned())),
             control,
             false,
             self.theme,
@@ -645,7 +646,7 @@ impl ProfileEditor {
         let theme = self.theme;
         let group = self.form.value(FieldId::Group);
         let group_label = if group.is_empty() {
-            "Ungrouped".to_owned()
+            tr("Ungrouped").to_owned()
         } else {
             group.to_owned()
         };
@@ -653,7 +654,7 @@ impl ProfileEditor {
         let end_label = SESSION_END
             .iter()
             .find(|(e, _)| *e == end)
-            .map_or("Auto", |(_, label)| *label);
+            .map_or(tr("Auto"), |(_, label)| tr(label));
         let name = self.text_entity(Control::Text(FieldId::Name));
         div()
             .flex()
@@ -769,7 +770,7 @@ impl ProfileEditor {
                 .flex()
                 .gap_2()
                 .child(div().flex_none().child(self.label("Connection")).child(
-                    select_button("editor-connection", "Direct", false, theme).min_w(px(110.0)),
+                    select_button("editor-connection", tr("Direct"), false, theme).min_w(px(110.0)),
                 ))
                 .child(
                     div()
@@ -796,7 +797,7 @@ impl ProfileEditor {
             .map(|(index, (value, label, icon, enabled))| {
                 let button = radio_button(
                     ("editor-auth", index),
-                    *label,
+                    tr(label),
                     Some(*icon),
                     *value == auth,
                     *enabled,
@@ -907,7 +908,7 @@ impl ProfileEditor {
                                     .size(px(14.0))
                                     .text_color(rgb(theme.foreground)),
                             )
-                            .child("Add a private key"),
+                            .child(tr("Add a private key")),
                         cx,
                     ),
                 ),
@@ -1011,7 +1012,7 @@ impl ProfileEditor {
                             .size(px(14.0))
                             .text_color(rgb(theme.foreground)),
                     )
-                    .child("Add"),
+                    .child(tr("Add")),
                 cx,
             ),
         )

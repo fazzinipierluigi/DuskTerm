@@ -414,3 +414,33 @@ msgstr "Docker non è disponibile"
 
 msgid "No running containers."
 msgstr "Nessun container in esecuzione."
+
+msgid "Built-in Profiles"
+msgstr "Profili integrati"
+
+msgid "Custom Profiles"
+msgstr "Profili personalizzati"
+
+msgid "Expect"
+msgstr "Attendi"
+
+msgid "Send"
+msgstr "Invia"
+
+msgid "New profile group"
+msgstr "Nuovo gruppo di profili"
+
+msgid "Port forwarding"
+msgstr "Inoltro porte"
+
+msgid "RTS / CTS"
+msgstr "RTS / CTS"
+
+msgid "XON / XOFF"
+msgstr "XON / XOFF"
+
+msgid "Remember current directory"
+msgstr "Ricorda la cartella corrente"
+
+msgid "Terminal type"
+msgstr "Tipo di terminale"
