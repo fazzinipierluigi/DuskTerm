@@ -12,6 +12,8 @@ FAILED=0
 check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got '$2', want '$3')"; FAILED=1; fi; }
 window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done; xdotool windowfocus "$W" 2>/dev/null; sleep 0.5; }
 key() { xdotool key --clearmodifiers "$1"; sleep 0.4; }
+# The dump is rewritten on every change: retry a read that lands between truncate and write.
+selected() { for _ in 1 2 3 4 5; do v=$(sed -n 's/^selected=//p' $T/dump.txt); [ -n "$v" ] && break; sleep 0.2; done; echo "$v"; }
 printf 'version = 1\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
 
@@ -24,7 +26,7 @@ fi
 key Escape; key ctrl+comma
 # Window: "Hide tab index" is a toggle; Space flips it on the selected row.
 for _ in 1 2 3 4 5 6 7 8 9 10; do key Tab; done
-SECTION=$(sed -n 's/^selected=//p' $T/dump.txt)
+SECTION=$(selected)
 check reached_window_section "$SECTION" Window
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   [ "$(sed -n 's/^row=//p' $T/dump.txt)" = "Hide tab index" ] && break; key Down
@@ -53,7 +55,7 @@ key Escape
 # Color scheme: Tabby's mode switch and palette toggles, then a screenshot of the lists.
 key ctrl+comma
 for _ in 1 2 3 4; do key Tab; done
-check reached_color_scheme "$(sed -n 's/^selected=//p' $T/dump.txt)" "Color scheme"
+check reached_color_scheme "$(selected)" "Color scheme"
 check scheme_first_row "$(row)" "Switch color scheme"
 key Right; sleep 1
 grep -q 'color_scheme_mode = "light"' "$CONFIG"; check scheme_mode_saved "$?" 0
@@ -81,7 +83,7 @@ check tab_menu_closes_other_tabs "$BEFORE>$(cat $T/tabs.txt)" "3>1"
 # Hotkeys: Tabby's table. Enter records a key added to the first action; Delete removes it.
 key ctrl+comma
 for _ in 1 2 3 4 5 6; do key Tab; done
-check reached_hotkeys "$(sed -n 's/^selected=//p' $T/dump.txt)" "Hotkeys"
+check reached_hotkeys "$(selected)" "Hotkeys"
 key Return; key F7; sleep 1.5
 check hotkey_recorded_in_table "$(grep -c '"F7"' "$CONFIG")" 1
 # A sequence: two chords pressed within a second become one hotkey.
@@ -95,13 +97,13 @@ key Escape
 # Plugins: Tabby's Installed list; Enter turns the selected module on or off.
 key ctrl+comma
 for _ in 1 2 3 4 5 6 7; do key Tab; done
-check reached_plugins "$(sed -n 's/^selected=//p' $T/dump.txt)" "Plugins"
+check reached_plugins "$(selected)" "Plugins"
 key Return; sleep 1
 check module_toggle_from_plugins "$(grep -c '^\[modules\]' "$CONFIG")" 1
 [ -d /out ] && import -window root /out/plugins.png
 # Config file: the page shows the file and whether it parses.
 for _ in 1 2 3 4; do key Tab; done
-check reached_config_file "$(sed -n 's/^selected=//p' $T/dump.txt)" "Config file"
+check reached_config_file "$(selected)" "Config file"
 check config_file_valid "$(sed -n 's/^config_check=//p' $T/dump.txt)" ok
 [ -d /out ] && import -window root /out/config-file.png
 cp "$CONFIG" $T/good.toml; echo 'version = = 1' >> "$CONFIG"; sleep 2; key Down
