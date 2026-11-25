@@ -25,6 +25,8 @@ Measurements: `docs/benchmarks/optimization-2026-11-25.md`. Feature status: `doc
 
 On the final release binary (`b999b2d`, 34,824,040 bytes, CI gate 35,000,000):
 
+- `cargo deny` (licenses, bans, sources): ok, with only duplicate-version warnings. Advisories
+  were not checked: the container ran offline.
 - Strict check before every commit: fmt, clippy pedantic with default and minimal features, all
   workspace tests.
 - All 16 real-key flows pass, 213 checks: phase2_ui 52, settings_ui 26, i18n_ui 3,
