@@ -160,7 +160,7 @@ layout, so it needs the owner's eye.
 
 ### Still to run on a quiet machine
 
-- The A/B `cat` run: `ab_cat.py` (scratch, not committed) alternates the morning's probe binary
+- The A/B `cat` run: `ab_cat.py` (in the local, ignored `.superpowers/sdd/2026-11-25-ssh-gaps-and-phase7/task12-scripts/`) alternates the morning's probe binary
   (`b999b2d`), this evening's and Alacritty in one headless session. It waited for the load to
   fall under 30, which did not happen this evening.
 - Cold start, with `phase1.py`'s `cold_start` (10 runs each) in headless `mutter`.
