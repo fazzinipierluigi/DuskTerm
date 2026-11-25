@@ -3,4 +3,5 @@
 #[cfg(target_os = "linux")]
 pub mod bench;
 pub mod bundle;
+pub mod desktop;
 pub mod release_check;

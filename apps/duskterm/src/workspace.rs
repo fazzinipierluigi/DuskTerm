@@ -1935,7 +1935,8 @@ impl Workspace {
                 .size_full(),
         );
         let Some(tab) = self.tabs.active() else {
-            return root;
+            // Tabby's start page while no tab is open.
+            return root.child(self.render_start_page(cx));
         };
         let layout = tab.tree.visible_layout();
         for (id, rect) in &layout {

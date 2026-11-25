@@ -15,9 +15,33 @@ fn main() -> anyhow::Result<()> {
         Some("release-check") => release_check(args),
         Some("ci-gate") => ci_gate(args),
         Some("win-bundle") => win_bundle(args),
+        Some("install-desktop") => install_desktop(args),
         Some(command) => bail!("unknown xtask command: {command}"),
         None => bail!("usage: cargo xtask <command>"),
     }
+}
+
+/// `cargo xtask install-desktop [--binary PATH]`: the desktop entry and icons for this user.
+fn install_desktop(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .context("xtask has no parent directory")?
+        .to_path_buf();
+    let mut binary = repo.join("target/release/duskterm");
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--binary" => binary = PathBuf::from(args.next().context("--binary needs a value")?),
+            other => bail!("unknown flag: {other}"),
+        }
+    }
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .context("neither XDG_DATA_HOME nor HOME is set")?;
+    for file in xtask::desktop::install(&repo, &data_home, &binary)? {
+        println!("{}", file.display());
+    }
+    Ok(())
 }
 
 fn win_bundle(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {

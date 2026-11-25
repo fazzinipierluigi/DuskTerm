@@ -384,11 +384,18 @@ const PROFILE_ICON_FILES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Dusk, the mascot, on the start page.
+pub const MASCOT: &str = "brand/mascot.png";
+const MASCOT_PNG: &[u8] = include_bytes!("../assets/brand/mascot.png");
+
 /// Serves the embedded icons to GPUI.
 pub struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == MASCOT {
+            return Ok(Some(Cow::Borrowed(MASCOT_PNG)));
+        }
         Ok(ICONS
             .iter()
             .chain(PROFILE_ICON_FILES)

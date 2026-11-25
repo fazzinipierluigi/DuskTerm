@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DuskTerm
+GenericName=Terminal
+Comment=A fast terminal with SSH, Telnet and serial connections
+Exec=duskterm
+Icon=duskterm
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;console;ssh;telnet;serial;
+StartupWMClass=duskterm
