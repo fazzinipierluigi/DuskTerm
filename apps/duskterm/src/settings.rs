@@ -98,6 +98,8 @@ pub struct Settings {
     menu_index: usize,
     /// Color scheme: the Dark mode (0) or Light mode (1) list, and its search.
     scheme_tab: usize,
+    /// Quick commands or Highlight: an entry being added, question by question.
+    add_chain: Option<sections::AddChain>,
     /// Tabby's terminal preview, created when a page that shows it first opens.
     preview: Option<preview::Preview>,
     /// The font picker's download or loading state, shown under the Font row.
@@ -185,6 +187,7 @@ impl Settings {
             menu_index: 0,
             scheme_tab: 0,
             preview: None,
+            add_chain: None,
             font_status: None,
             scheme_filter,
             _scheme_filter_events: scheme_filter_events,
@@ -310,6 +313,7 @@ impl Settings {
                 .map(|module| (module.name.clone(), module.state.clone()))
                 .collect(),
             Section::ConfigFile => vec![("File".to_owned(), self.path.clone())],
+            Section::QuickCommands | Section::Highlight => self.module_rows(self.current()),
             #[cfg(feature = "vault")]
             Section::Vault => self
                 .vault
@@ -330,6 +334,7 @@ impl Settings {
     fn change(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
         match self.current() {
             Section::ConfigFile => cx.emit(SettingsEvent::OpenConfig),
+            Section::QuickCommands | Section::Highlight => self.module_row_activated(window, cx),
             Section::Plugins => {
                 let shown = self.shown_modules(cx);
                 if let Some(module) = shown

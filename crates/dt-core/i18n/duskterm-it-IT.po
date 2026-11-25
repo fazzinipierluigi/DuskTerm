@@ -598,3 +598,72 @@ msgstr "Password del jump host"
 
 msgid "Answer the server"
 msgstr "Rispondi al server"
+
+msgid "Quick commands"
+msgstr "Comandi rapidi"
+
+msgid "Highlight"
+msgstr "Evidenziazione"
+
+msgid "Title control"
+msgstr "Controllo titoli"
+
+msgid "Commands to type into the terminal from the Quick commands palette. Enter on a command deletes it."
+msgstr "Comandi da scrivere nel terminale dalla palette Comandi rapidi. Invio su un comando lo elimina."
+
+msgid "Words and patterns colored in terminal output. Enter on a rule deletes it."
+msgstr "Parole e pattern colorati nell'output del terminale. Invio su una regola la elimina."
+
+msgid "Shortens tab titles. Turn the module on under Plugins."
+msgstr "Accorcia i titoli delle schede. Attiva il modulo in Plugin."
+
+msgid "Remove prefix"
+msgstr "Rimuovi prefisso"
+
+msgid "Remove suffix"
+msgstr "Rimuovi suffisso"
+
+msgid "Comma-separated; the first one a title starts with is removed"
+msgstr "Separati da virgole; viene rimosso il primo con cui inizia il titolo"
+
+msgid "Comma-separated; the first one a title ends with is removed"
+msgstr "Separati da virgole; viene rimosso il primo con cui finisce il titolo"
+
+msgid "Maximum length"
+msgstr "Lunghezza massima"
+
+msgid "Longer titles end with an ellipsis; 0 keeps them whole"
+msgstr "I titoli più lunghi finiscono con i puntini; 0 li lascia interi"
+
+msgid "Text to type"
+msgstr "Testo da scrivere"
+
+msgid "After the text"
+msgstr "Dopo il testo"
+
+msgid "Only type it"
+msgstr "Scrivilo soltanto"
+
+msgid "Type it and press Enter"
+msgstr "Scrivilo e premi Invio"
+
+msgid "Word or pattern"
+msgstr "Parola o pattern"
+
+msgid "Match"
+msgstr "Corrispondenza"
+
+msgid "Plain text"
+msgstr "Testo semplice"
+
+msgid "Regular expression"
+msgstr "Espressione regolare"
+
+msgid "Add a command"
+msgstr "Aggiungi un comando"
+
+msgid "Add a rule"
+msgstr "Aggiungi una regola"
+
+msgid "Delete?"
+msgstr "Eliminare?"

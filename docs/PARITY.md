@@ -64,10 +64,10 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `vault` | built-in | `tabby-core/src/services/vault.service.ts:106` | 4 | done (settings page, SSH passwords, secrets, import) |
 | `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done (no hover underline yet) |
 | `auto-sudo` | built-in | `tabby-auto-sudo-password/src/decorator.ts:6` | 7 | done |
-| `quick-cmds` | plugin | README, `tabby-quick-cmds` | 7 | in-progress (config-driven picker, no editor UI) |
+| `quick-cmds` | plugin | README, `tabby-quick-cmds` | 7 | done |
 | `save-output` | plugin | README, `tabby-save-output` | 7 | in-progress (one-shot save, no continuous logging) |
-| `highlight` | plugin | README, `tabby-highlight` | 7 | in-progress (config-driven rules, no settings UI) |
-| `title-control` | plugin | README, `terminus-title-control` | 7 | in-progress (config-driven, no settings UI) |
+| `highlight` | plugin | README, `tabby-highlight` | 7 | done |
+| `title-control` | plugin | README, `terminus-title-control` | 7 | done |
 | `workspaces` | plugin | README, `tabby-workspace-manager` | 7 | done |
 | `background` | plugin | README, `tabby-background` | 7 | todo |
 | `docker` | plugin | README, `tabby-docker` | 7 | done (palette command; not in the profile selector) |

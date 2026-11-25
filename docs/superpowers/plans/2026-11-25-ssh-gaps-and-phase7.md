@@ -82,8 +82,8 @@
 
 **Files:** `dt-config` `TelnetProfile.login_scripts`, `SerialProfile.login_scripts`; `apps/duskterm/src/telnet.rs`, `serial.rs` wrap their sinks with `login_tee::wrap`; editor Login scripts page for both kinds; import.
 
-- [ ] **Step 1:** Flow step in `connections.sh`: Telnet login script answers the test server's prompt.
-- [ ] **Step 2:** Implement, verify.sh, commit.
+- [x] **Step 1:** Flow step in `connections.sh`: Telnet login script answers the test server's prompt.
+- [x] **Step 2:** Implement, verify.sh, commit.
 
 ### Task 7: Settings UIs for quick-cmds, highlight and title-control
 

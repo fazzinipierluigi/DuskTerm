@@ -80,6 +80,7 @@ impl Settings {
                 ];
                 self.show_picker("Word separators", options, picker, window, cx);
             }
+            Picker::TitlePrefix | Picker::TitleSuffix => self.title_list_picker(picker, window, cx),
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -115,6 +116,29 @@ impl Settings {
                 .detach();
             }
         }
+    }
+
+    /// Title control's prefix or suffix list, typed comma-separated, or None to clear it.
+    fn title_list_picker(&mut self, picker: Picker, window: &mut Window, cx: &mut Context<Self>) {
+        let options = vec![
+            SelectorOption {
+                id: String::new(),
+                name: tr("None").to_owned(),
+                ..SelectorOption::default()
+            },
+            SelectorOption {
+                id: "free".to_owned(),
+                free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
+                weight: 10,
+                ..SelectorOption::default()
+            },
+        ];
+        let title = if picker == Picker::TitlePrefix {
+            "Remove prefix"
+        } else {
+            "Remove suffix"
+        };
+        self.show_picker(title, options, picker, window, cx);
     }
 
     fn show_picker(
@@ -177,6 +201,27 @@ impl Settings {
                             id.clone()
                         };
                         this.config.terminal.word_separator = value;
+                        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
+                    }
+                    Picker::TitlePrefix | Picker::TitleSuffix => {
+                        let text = if id == "free" { query.as_str() } else { "" };
+                        let items = text
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|item| !item.is_empty())
+                            .map(|item| toml::Value::String(item.to_owned()))
+                            .collect();
+                        let key = if picker == Picker::TitlePrefix {
+                            "remove_prefix"
+                        } else {
+                            "remove_suffix"
+                        };
+                        crate::settings_model::set_module_value(
+                            &mut this.config,
+                            "title-control",
+                            key,
+                            toml::Value::Array(items),
+                        );
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
                     Picker::SyncToken

@@ -30,12 +30,16 @@ pub enum Section {
     ConfigFile,
     /// `DuskTerm`'s AI assistant settings; Tabby has no such page.
     Ai,
+    /// Module pages, as Tabby plugins add their own settings tab.
+    QuickCommands,
+    Highlight,
+    TitleControl,
 }
 
 /// Tabby's sidebar: Application, the prioritized pages, the other pages by title, Config file.
 /// Shell exists only on Windows, as in Tabby.
 #[cfg(not(windows))]
-pub const SECTIONS: [Section; 13] = [
+pub const SECTIONS: [Section; 16] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -49,10 +53,13 @@ pub const SECTIONS: [Section; 13] = [
     Section::Window,
     Section::ConfigFile,
     Section::Ai,
+    Section::QuickCommands,
+    Section::Highlight,
+    Section::TitleControl,
 ];
 
 #[cfg(windows)]
-pub const SECTIONS: [Section; 14] = [
+pub const SECTIONS: [Section; 17] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -67,6 +74,9 @@ pub const SECTIONS: [Section; 14] = [
     Section::Window,
     Section::ConfigFile,
     Section::Ai,
+    Section::QuickCommands,
+    Section::Highlight,
+    Section::TitleControl,
 ];
 
 impl Section {
@@ -87,6 +97,9 @@ impl Section {
             Self::Window => "Window",
             Self::ConfigFile => "Config file",
             Self::Ai => "AI assistant",
+            Self::QuickCommands => "Quick commands",
+            Self::Highlight => "Highlight",
+            Self::TitleControl => "Title control",
         }
     }
 
@@ -116,6 +129,9 @@ impl Section {
             Self::Vault => icons::KEY,
             Self::ConfigFile => icons::CODE,
             Self::Ai => icons::CPU,
+            Self::QuickCommands => icons::RUN,
+            Self::Highlight => icons::EYE,
+            Self::TitleControl => icons::PENCIL,
         }
     }
 
@@ -133,6 +149,13 @@ impl Section {
             Self::Ai => Some(
                 "Turn the module on under Plugins. Nothing is sent until you ask, and commands run only after you approve them.",
             ),
+            Self::QuickCommands => Some(
+                "Commands to type into the terminal from the Quick commands palette. Enter on a command deletes it.",
+            ),
+            Self::Highlight => {
+                Some("Words and patterns colored in terminal output. Enter on a rule deletes it.")
+            }
+            Self::TitleControl => Some("Shortens tab titles. Turn the module on under Plugins."),
             _ => None,
         }
     }
@@ -194,6 +217,8 @@ pub enum Picker {
     #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
     TabbyImport,
     WordSeparators,
+    TitlePrefix,
+    TitleSuffix,
 }
 
 /// One `form-line` of a page.
@@ -978,6 +1003,78 @@ pub const PROFILES_ADVANCED: &[Field] = &[
     },
 ];
 
+/// The `title-control` module's settings: words cut from the start or the end of tab titles,
+/// and a maximum length.
+const TITLE_CONTROL: &[Field] = &[
+    Field {
+        title: "Remove prefix",
+        description: Some("Comma-separated; the first one a title starts with is removed"),
+        kind: Kind::Picker {
+            picker: Picker::TitlePrefix,
+            get: |c| module_list(c, "title-control", "remove_prefix").join(", "),
+        },
+    },
+    Field {
+        title: "Remove suffix",
+        description: Some("Comma-separated; the first one a title ends with is removed"),
+        kind: Kind::Picker {
+            picker: Picker::TitleSuffix,
+            get: |c| module_list(c, "title-control", "remove_suffix").join(", "),
+        },
+    },
+    Field {
+        title: "Maximum length",
+        description: Some("Longer titles end with an ellipsis; 0 keeps them whole"),
+        kind: Kind::Number {
+            get: |c| title_max_length(c).to_string(),
+            step: |c, step| {
+                let next = title_max_length(c).saturating_add_signed(i64::from(step) * 5);
+                set_module_value(
+                    c,
+                    "title-control",
+                    "max_length",
+                    toml::Value::Integer(i64::try_from(next).unwrap_or(0)),
+                );
+            },
+        },
+    },
+];
+
+/// A list of strings in `[module_settings.<module>]`.
+pub fn module_list(config: &Config, module: &str, key: &str) -> Vec<String> {
+    config
+        .module_settings
+        .get(module)
+        .and_then(|table| table.get(key))
+        .and_then(toml::Value::as_array)
+        .map_or_else(Vec::new, |items| {
+            items
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+}
+
+/// Sets one value in `[module_settings.<module>]`.
+pub fn set_module_value(config: &mut Config, module: &str, key: &str, value: toml::Value) {
+    config
+        .module_settings
+        .entry(module.to_owned())
+        .or_default()
+        .insert(key.to_owned(), value);
+}
+
+fn title_max_length(config: &Config) -> u64 {
+    config
+        .module_settings
+        .get("title-control")
+        .and_then(|table| table.get("max_length"))
+        .and_then(toml::Value::as_integer)
+        .and_then(|value| u64::try_from(value).ok())
+        .unwrap_or(0)
+}
+
 /// Editable fields of a page.
 #[must_use]
 pub const fn fields(section: Section) -> &'static [Field] {
@@ -992,6 +1089,7 @@ pub const fn fields(section: Section) -> &'static [Field] {
         #[cfg(feature = "ai")]
         Section::Ai => AI,
         Section::Shell => SHELL,
+        Section::TitleControl => TITLE_CONTROL,
         _ => &[],
     }
 }
@@ -1056,9 +1154,17 @@ mod tests {
     fn sidebar_order_is_tabbys() {
         let titles: Vec<&str> = SECTIONS.iter().map(|s| s.title()).collect();
         assert_eq!(titles[0], "Application");
-        // Tabby ends with Config file; DuskTerm's own AI page follows it.
-        assert_eq!(titles[titles.len() - 2], "Config file");
-        assert_eq!(titles.last(), Some(&"AI assistant"));
+        // Tabby ends with Config file; DuskTerm's AI page and the module pages follow it.
+        assert_eq!(
+            titles[titles.len() - 5..],
+            [
+                "Config file",
+                "AI assistant",
+                "Quick commands",
+                "Highlight",
+                "Title control"
+            ]
+        );
         let prioritized: Vec<&str> = SECTIONS
             .iter()
             .filter(|s| s.prioritized())

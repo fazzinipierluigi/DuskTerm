@@ -4,7 +4,9 @@ mod color_scheme;
 mod fields;
 mod font_picker;
 mod hotkeys;
+mod module_pages;
 mod pages;
 mod profiles;
 
+pub(in crate::settings) use module_pages::AddChain;
 pub(in crate::settings) use profiles::PageMenu;
