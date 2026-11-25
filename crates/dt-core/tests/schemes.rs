@@ -47,3 +47,33 @@ fn dusk_scheme_matches_default_theme() {
     let theme = Theme::dusk().with_scheme(find_scheme("Dusk").unwrap());
     assert_eq!(theme, Theme::dusk());
 }
+
+#[test]
+fn custom_schemes_come_first_and_are_shared() {
+    use dt_config::{Config, CustomColorScheme};
+    let hacker = CustomColorScheme {
+        name: "Hacker".to_owned(),
+        foreground: "#1DD361".to_owned(),
+        background: "#000000".to_owned(),
+        cursor: "#FFFFFF".to_owned(),
+        colors: vec!["#D6DBE5".to_owned(); 16],
+    };
+    let mut config = Config::default();
+    config.appearance.custom_color_schemes = vec![
+        hacker.clone(),
+        CustomColorScheme {
+            name: "Broken".to_owned(),
+            colors: vec!["blue".to_owned(); 16],
+            ..hacker.clone()
+        },
+    ];
+    let found = dt_core::schemes::find_scheme_in(&config, "Hacker").unwrap();
+    assert_eq!((found.foreground, found.background), (0x1D_D3_61, 0));
+    // The same scheme is allocated once, however often the configuration is read.
+    assert!(std::ptr::eq(
+        found,
+        dt_core::schemes::find_scheme_in(&config, "Hacker").unwrap()
+    ));
+    assert_eq!(dt_core::schemes::custom_schemes(&config).len(), 1);
+    assert!(dt_core::schemes::find_scheme_in(&config, "Brogrammer").is_some());
+}

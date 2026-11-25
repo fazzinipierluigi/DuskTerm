@@ -178,6 +178,10 @@ pub struct Appearance {
     pub tabs_in_fullscreen: bool,
     /// Transitions of tabs and overlays, as Tabby's `accessibility.animations`.
     pub animations: bool,
+    /// Schemes the user made, as Tabby's `terminal.customColorSchemes`. Found by name before the
+    /// built-in ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_color_schemes: Vec<CustomColorScheme>,
 }
 
 impl Default for Appearance {
@@ -196,6 +200,7 @@ impl Default for Appearance {
             frame: WindowFrame::Thin,
             tabs_in_fullscreen: false,
             animations: true,
+            custom_color_schemes: Vec::new(),
         }
     }
 }
@@ -473,6 +478,17 @@ pub struct SerialProfile {
 
 const fn default_baud() -> u32 {
     9600
+}
+
+/// A color scheme the user made: `#rrggbb` colors, the 16 ANSI ones in order.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct CustomColorScheme {
+    pub name: String,
+    pub foreground: String,
+    pub background: String,
+    pub cursor: String,
+    pub colors: Vec<String>,
 }
 
 /// Where an SSH profile connects.

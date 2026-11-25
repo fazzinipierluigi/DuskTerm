@@ -183,8 +183,43 @@ fn execute(options: Options) -> anyhow::Result<()> {
     backup(&store.path())?;
     *store.config_mut() = plan.config;
     store.save()?;
+    #[cfg(feature = "ssh")]
+    {
+        let (added, conflicts) = trust_known_hosts(&plan.known_hosts);
+        if added + conflicts > 0 {
+            println!(
+                "Trusted host keys added: {added}. Hosts already known with another key: {conflicts}"
+            );
+        }
+    }
     println!("Import complete. Tabby's files were not changed.");
     Ok(())
+}
+
+/// Trusts the server keys Tabby trusted: new hosts are added; a host `DuskTerm` knows with
+/// another key is left alone, so an import never replaces a key. Returns (added, conflicting).
+#[cfg(feature = "ssh")]
+pub(crate) fn trust_known_hosts(hosts: &[dt_mod_tabby_import::KnownHost]) -> (usize, usize) {
+    use dt_mod_ssh::{HostKeyStatus, KnownHosts};
+    let Ok(mut known) = KnownHosts::load(&crate::ssh::known_hosts_path()) else {
+        return (0, 0);
+    };
+    let (mut added, mut conflicts) = (0, 0);
+    for host in hosts {
+        match known.status(&host.host, host.port, &host.fingerprint) {
+            HostKeyStatus::Known => {}
+            HostKeyStatus::Changed => conflicts += 1,
+            HostKeyStatus::Unknown => {
+                if known
+                    .trust(&host.host, host.port, &host.fingerprint)
+                    .is_ok()
+                {
+                    added += 1;
+                }
+            }
+        }
+    }
+    (added, conflicts)
 }
 
 /// Stores what the import brings besides the config: SSH passwords Tabby kept in the system

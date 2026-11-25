@@ -9,7 +9,7 @@ use dt_core::commands::actions;
 use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
 use dt_core::i18n::tr;
 use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
-use dt_core::schemes::find_scheme;
+use dt_core::schemes::find_scheme_in;
 use dt_core::theme::Theme;
 use dt_module_api::{CommandOutcome, Registry};
 use dt_pty::CommandSpec;
@@ -197,8 +197,8 @@ fn theme_for(config: &Config, system_dark: bool) -> Theme {
     } else {
         &config.appearance.color_scheme
     };
-    let mut theme =
-        find_scheme(name).map_or_else(Theme::dusk, |scheme| Theme::dusk().with_scheme(scheme));
+    let mut theme = find_scheme_in(config, name)
+        .map_or_else(Theme::dusk, |scheme| Theme::dusk().with_scheme(scheme));
     theme.bold_is_bright = config.terminal.bold_is_bright;
     // Tabby's window opacity: 0.1 to 1.0, as an alpha on the window's backgrounds.
     #[allow(

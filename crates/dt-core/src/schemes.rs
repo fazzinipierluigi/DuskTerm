@@ -77,6 +77,69 @@ pub fn find_scheme(name: &str) -> Option<&'static Scheme> {
         .find(|scheme| scheme.name == name)
 }
 
+/// The user's schemes from the configuration, in order. Invalid ones (a color that is not
+/// `#rrggbb`, fewer than 16 colors) are left out.
+///
+/// Each distinct scheme is allocated once and kept for the life of the process, so the pages and
+/// themes that hold `&'static Scheme` work unchanged; memory grows only with schemes the user
+/// actually makes.
+#[must_use]
+pub fn custom_schemes(config: &dt_config::Config) -> Vec<&'static Scheme> {
+    config
+        .appearance
+        .custom_color_schemes
+        .iter()
+        .filter_map(intern_custom)
+        .collect()
+}
+
+/// Finds a scheme by name: the user's first, then the built-in ones.
+#[must_use]
+pub fn find_scheme_in(config: &dt_config::Config, name: &str) -> Option<&'static Scheme> {
+    custom_schemes(config)
+        .into_iter()
+        .find(|scheme| scheme.name == name)
+        .or_else(|| find_scheme(name))
+}
+
+fn intern_custom(custom: &dt_config::CustomColorScheme) -> Option<&'static Scheme> {
+    use std::sync::{Mutex, OnceLock};
+    static INTERNED: OnceLock<Mutex<Vec<&'static Scheme>>> = OnceLock::new();
+    let mut ansi = [0u32; 16];
+    for (slot, text) in ansi.iter_mut().zip(&custom.colors) {
+        *slot = color(text)?;
+    }
+    if custom.colors.len() < 16 || custom.name.trim().is_empty() {
+        return None;
+    }
+    let (foreground, background) = (color(&custom.foreground)?, color(&custom.background)?);
+    let cursor = color(&custom.cursor).unwrap_or(foreground);
+    let mut interned = INTERNED
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .ok()?;
+    let same = |scheme: &&&'static Scheme| {
+        scheme.name == custom.name
+            && scheme.foreground == foreground
+            && scheme.background == background
+            && scheme.cursor == cursor
+            && scheme.ansi == ansi
+    };
+    if let Some(scheme) = interned.iter().find(same) {
+        return Some(scheme);
+    }
+    let name: &'static str = Box::leak(custom.name.clone().into_boxed_str());
+    let scheme: &'static Scheme = Box::leak(Box::new(Scheme {
+        name,
+        foreground,
+        background,
+        cursor,
+        ansi,
+    }));
+    interned.push(scheme);
+    Some(scheme)
+}
+
 fn color(text: &str) -> Option<u32> {
     let hex = text.trim().strip_prefix('#')?;
     if hex.len() != 6 {

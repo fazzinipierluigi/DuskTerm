@@ -447,6 +447,8 @@ impl Workspace {
             return;
         }
         let plan = *plan;
+        #[cfg(feature = "ssh")]
+        crate::import::trust_known_hosts(&plan.known_hosts);
         self.commit_config(plan.config, cx);
         for secret in &plan.report.secrets {
             self.store_secret(

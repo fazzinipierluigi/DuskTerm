@@ -31,6 +31,89 @@ pub struct ImportPlan {
     pub vault: Option<StoredVault>,
     /// The configuration has a vault section that could not be understood.
     pub vault_invalid: bool,
+    /// Tabby's trusted server keys, for `DuskTerm`'s `known_hosts`.
+    pub known_hosts: Vec<KnownHost>,
+}
+
+/// A server key Tabby trusts, as `DuskTerm`'s `known_hosts` stores it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct KnownHost {
+    pub host: String,
+    pub port: u16,
+    /// `SHA256:` and the unpadded base64 digest, as OpenSSH prints it.
+    pub fingerprint: String,
+}
+
+/// Tabby's `ssh.knownHosts`: its `digest` is the base64 SHA-256 of the key, with padding.
+fn known_hosts(root: &Value, report: &mut Report) -> Vec<KnownHost> {
+    let hosts: Vec<KnownHost> = root
+        .get("ssh")
+        .and_then(|ssh| ssh.get("knownHosts"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let host = text(entry, "host")?.trim();
+            let digest = text(entry, "digest")?.trim().trim_end_matches('=');
+            let port = entry
+                .get("port")
+                .and_then(Value::as_u64)
+                .and_then(|port| u16::try_from(port).ok())
+                .unwrap_or(22);
+            (!host.is_empty() && !digest.is_empty()).then(|| KnownHost {
+                host: host.to_owned(),
+                port,
+                fingerprint: format!("SHA256:{digest}"),
+            })
+        })
+        .collect();
+    if !hosts.is_empty() {
+        let noun = if hosts.len() == 1 { "key" } else { "keys" };
+        report
+            .imported
+            .push(format!("{} trusted host {noun}", hosts.len()));
+    }
+    hosts
+}
+
+/// Tabby's `terminal.customColorSchemes`, merged by name with the ones already here.
+fn import_custom_schemes(terminal: &Value, config: &mut Config, report: &mut Report) {
+    let Some(schemes) = terminal.get("customColorSchemes").and_then(Value::as_array) else {
+        return;
+    };
+    for scheme in schemes {
+        let owned = |key: &str| text(scheme, key).unwrap_or_default().to_owned();
+        let colors: Vec<String> = scheme
+            .get("colors")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let custom = dt_config::CustomColorScheme {
+            name: owned("name"),
+            foreground: owned("foreground"),
+            background: owned("background"),
+            cursor: owned("cursor"),
+            colors,
+        };
+        if custom.name.is_empty() || custom.colors.len() < 16 {
+            report
+                .skipped
+                .push(format!("Color scheme {}: incomplete", custom.name));
+            continue;
+        }
+        let list = &mut config.appearance.custom_color_schemes;
+        if let Some(own) = list.iter_mut().find(|own| own.name == custom.name) {
+            *own = custom;
+        } else {
+            report
+                .imported
+                .push(format!("Color scheme {} (custom)", custom.name));
+            list.push(custom);
+        }
+    }
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -526,6 +609,7 @@ fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
     if let Some(separator) = owned(terminal, "wordSeparator") {
         config.terminal.word_separator = separator;
     }
+    import_custom_schemes(terminal, config, report);
     for (key, target) in [
         ("colorScheme", &mut config.appearance.color_scheme),
         (
@@ -534,7 +618,12 @@ fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
         ),
     ] {
         if let Some(name) = terminal.get(key).and_then(|scheme| text(scheme, "name")) {
-            if find_scheme(name).is_some() {
+            let custom = config
+                .appearance
+                .custom_color_schemes
+                .iter()
+                .any(|scheme| scheme.name == name);
+            if custom || find_scheme(name).is_some() {
                 name.clone_into(target);
             } else {
                 report.adapted.push(format!(
@@ -692,6 +781,7 @@ pub fn plan_import(yaml: &str, existing: &Config) -> Result<ImportPlan, ImportEr
     let section = root.get("vault").filter(|vault| !vault.is_null());
     let vault = section.and_then(|vault| serde_json::from_value::<StoredVault>(vault.clone()).ok());
     let vault_invalid = section.is_some() && vault.is_none();
+    let known_hosts = known_hosts(&root, &mut report);
     if vault_invalid {
         report
             .skipped
@@ -702,6 +792,7 @@ pub fn plan_import(yaml: &str, existing: &Config) -> Result<ImportPlan, ImportEr
         report,
         vault,
         vault_invalid,
+        known_hosts,
     })
 }
 

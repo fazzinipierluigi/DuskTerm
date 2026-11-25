@@ -9,6 +9,17 @@ version: 8
 language: it-IT
 terminal:
   fontSize: 16
+  colorScheme:
+    name: Hacker
+  customColorSchemes:
+    - name: Hacker
+      foreground: '#1DD361'
+      background: '#000000'
+      cursor: '#FFFFFF'
+      colors: ['#000000', '#F81118', '#2DC55E', '#ECBA0F', '#2A84D2', '#4E5AB7', '#1081D6', '#D6DBE5', '#1F1F1F', '#DE352E', '#1DD361', '#F3BD09', '#1081D6', '#5350B9', '#0F7DDB', '#FFFFFF']
+ssh:
+  knownHosts:
+    - { host: lab.test, port: 22, type: ecdsa-sha2-nistp256, digest: '3BsffUIFkZiA3hz5w1WzNjS98Tl3hL9JAmcvhYeYt4Y=' }
 profiles:
   - id: lab
     type: ssh
@@ -39,6 +50,9 @@ check profile_imported "$(grep -c 'name = "Lab server"' "$CONFIG")" 1
 check forward_imported "$(grep -c 'target_address = "db"' "$CONFIG")" 1
 check language_imported "$(grep -c 'language = "it-IT"' "$CONFIG")" 1
 check backup_written "$(ls $DUSKTERM_CONFIG_DIR | grep -c pre-tabby-import)" 1
+check custom_scheme_imported "$(grep -c 'name = "Hacker"' "$CONFIG")" 1
+check custom_scheme_selected "$(grep -c '^color_scheme = "Hacker"' "$CONFIG")" 1
+check known_host_trusted "$(grep -c 'lab.test:22 SHA256:3BsffUIFkZiA3hz5w1WzNjS98Tl3hL9JAmcvhYeYt4Y' "$DUSKTERM_CONFIG_DIR/known_hosts")" 1
 check tabby_untouched "$(grep -c 'Lab server' /root/.config/tabby/config.yaml)" 1
 [ "$FAILED" -ne 0 ] && { cat $T/dump.txt; tail -5 $T/app.log; }
 kill $APP 2>/dev/null

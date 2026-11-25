@@ -6,7 +6,7 @@ use crate::settings_model::COLOR_SCHEME;
 use crate::settings_ui::{any, nav_tab, nav_tabs};
 use dt_config::SchemeMode;
 use dt_core::i18n::tr;
-use dt_core::schemes::{Scheme, builtin_schemes, find_scheme};
+use dt_core::schemes::{Scheme, builtin_schemes, custom_schemes, find_scheme_in};
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
@@ -105,8 +105,10 @@ impl Settings {
     /// Schemes whose name contains the filter, ignoring case, as Tabby's search.
     pub(in crate::settings) fn filtered_schemes(&self, cx: &gpui::App) -> Vec<&'static Scheme> {
         let filter = self.scheme_filter.read(cx).text().to_lowercase();
-        builtin_schemes()
-            .iter()
+        // The user's own schemes come first, as Tabby lists custom schemes above the others.
+        custom_schemes(&self.config)
+            .into_iter()
+            .chain(builtin_schemes().iter())
             .filter(|scheme| filter.is_empty() || scheme.name.to_lowercase().contains(&filter))
             .collect()
     }
@@ -129,7 +131,7 @@ impl Settings {
             ),
         ]);
         let current_name = self.scheme_name().to_owned();
-        let current = find_scheme(&current_name);
+        let current = find_scheme_in(&self.config, &current_name);
         let head = div()
             .flex()
             .flex_col()

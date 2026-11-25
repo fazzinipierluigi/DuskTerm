@@ -475,3 +475,35 @@ fn forwarded_ports_are_imported() {
     );
     assert_eq!(ports[1].kind, dt_config::ForwardKind::Dynamic);
 }
+
+#[test]
+fn custom_color_schemes_are_imported_and_selected() {
+    let yaml = "terminal:\n  colorScheme:\n    name: Hacker\n    foreground: '#1DD361'\n    background: '#000000'\n    cursor: '#FFFFFF'\n    colors: ['#000000', '#111111', '#222222', '#333333', '#444444', '#555555', '#666666', '#777777', '#888888', '#999999', '#AAAAAA', '#BBBBBB', '#CCCCCC', '#DDDDDD', '#EEEEEE', '#FFFFFF']\n  customColorSchemes:\n    - name: Hacker\n      foreground: '#1DD361'\n      background: '#000000'\n      cursor: '#FFFFFF'\n      colors: ['#000000', '#111111', '#222222', '#333333', '#444444', '#555555', '#666666', '#777777', '#888888', '#999999', '#AAAAAA', '#BBBBBB', '#CCCCCC', '#DDDDDD', '#EEEEEE', '#FFFFFF']\n";
+    let plan = plan_import(yaml, &Config::default()).unwrap();
+    let appearance = &plan.config.appearance;
+    assert_eq!(appearance.custom_color_schemes.len(), 1);
+    assert_eq!(appearance.custom_color_schemes[0].foreground, "#1DD361");
+    assert_eq!(appearance.color_scheme, "Hacker");
+    // Importing twice keeps one copy.
+    let again = plan_import(yaml, &plan.config).unwrap();
+    assert_eq!(again.config.appearance.custom_color_schemes.len(), 1);
+}
+
+#[test]
+fn known_hosts_become_sha256_fingerprints() {
+    let yaml = "ssh:\n  knownHosts:\n    - host: 10.0.0.5\n      port: 22\n      type: ecdsa-sha2-nistp256\n      digest: '3BsffUIFkZiA3hz5w1WzNjS98Tl3hL9JAmcvhYeYt4Y='\n    - host: bad\n      port: 22\n      digest: ''\n";
+    let plan = plan_import(yaml, &Config::default()).unwrap();
+    assert_eq!(plan.known_hosts.len(), 1);
+    let host = &plan.known_hosts[0];
+    assert_eq!((host.host.as_str(), host.port), ("10.0.0.5", 22));
+    assert_eq!(
+        host.fingerprint,
+        "SHA256:3BsffUIFkZiA3hz5w1WzNjS98Tl3hL9JAmcvhYeYt4Y"
+    );
+    assert!(
+        plan.report
+            .imported
+            .iter()
+            .any(|line| line.contains("1 trusted host key"))
+    );
+}
