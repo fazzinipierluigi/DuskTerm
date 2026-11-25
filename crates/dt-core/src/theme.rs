@@ -2,6 +2,11 @@
 
 use crate::schemes::Scheme;
 
+/// The accent on dark backgrounds: mint (owner, 2026-11-25).
+pub const ACCENT_DARK: u32 = 0x95_FE_A2;
+/// The accent on light backgrounds: deep blue (owner, 2026-11-25).
+pub const ACCENT_LIGHT: u32 = 0x11_3E_5D;
+
 /// Colors as `0xRRGGBB`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Theme {
@@ -30,7 +35,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Night blue, violet and amber.
+    /// Night blue, violet and mint.
     #[must_use]
     pub const fn dusk() -> Self {
         Self {
@@ -40,9 +45,9 @@ impl Theme {
             chrome_text: 0x89_8A_9D,
             foreground: 0xDD_DF_F5,
             muted: 0xA3_A8_CF,
-            accent: 0xF5_B2_5C,
+            accent: ACCENT_DARK,
             violet: 0xB3_9D_F5,
-            cursor: 0xF5_B2_5C,
+            cursor: ACCENT_DARK,
             cursor_text: 0x12_14_2B,
             selection_bg: 0x4A_3F_8C,
             selection_fg: 0xFF_FF_FF,
@@ -81,7 +86,7 @@ impl Theme {
             chrome_text: dimmed(scheme.foreground, chrome),
             foreground: scheme.foreground,
             muted: mix(scheme.foreground, scheme.background, 0.3),
-            accent: self.accent,
+            accent: if dark { ACCENT_DARK } else { ACCENT_LIGHT },
             violet: self.violet,
             cursor: scheme.cursor,
             cursor_text: scheme.background,

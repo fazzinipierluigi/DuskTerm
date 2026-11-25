@@ -29,6 +29,20 @@ fn dusk_text_meets_wcag_aa() {
 }
 
 #[test]
+fn accent_follows_the_scheme_brightness() {
+    use dt_core::schemes::find_scheme;
+    for name in ["Tabby Default", "Tabby Default Light"] {
+        let scheme = find_scheme(name).unwrap();
+        let theme = Theme::dusk().with_scheme(scheme);
+        // Text on the accent (buttons, toggles) uses the background color, so both ways count.
+        assert!(
+            contrast_ratio(theme.accent, theme.background) >= 4.5,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn contrast_of_black_on_white_is_21() {
     assert!((contrast_ratio(0x000000, 0xffffff) - 21.0).abs() < 0.01);
 }
