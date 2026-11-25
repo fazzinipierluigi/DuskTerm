@@ -257,10 +257,51 @@ async fn authenticate(
         }
     };
     if result.success() {
-        Ok(())
-    } else {
-        Err(SshError::AuthFailed)
+        return Ok(());
     }
+    // Many servers (PAM) ask for the password through keyboard-interactive instead.
+    if let SshAuth::Password(password) = auth
+        && keyboard_interactive(handle, user, password).await?
+    {
+        return Ok(());
+    }
+    Err(SshError::AuthFailed)
+}
+
+/// Keyboard-interactive with the saved password: every hidden prompt that asks for a password
+/// gets it. Prompts asking for anything else, such as a one-time code, end the attempt.
+async fn keyboard_interactive(
+    handle: &mut Handle<Client>,
+    user: &str,
+    password: &str,
+) -> Result<bool, SshError> {
+    use russh::client::KeyboardInteractiveAuthResponse as Reply;
+    let connect = |error: russh::Error| SshError::Connect(error.to_string());
+    let mut reply = handle
+        .authenticate_keyboard_interactive_start(user, None::<String>)
+        .await
+        .map_err(connect)?;
+    // A server may ask a few rounds; more than this is not a password exchange.
+    for _ in 0..4 {
+        match reply {
+            Reply::Success => return Ok(true),
+            Reply::Failure { .. } => return Ok(false),
+            Reply::InfoRequest { prompts, .. } => {
+                let mut answers = Vec::with_capacity(prompts.len());
+                for prompt in &prompts {
+                    if prompt.echo || !prompt.prompt.to_lowercase().contains("password") {
+                        return Ok(false);
+                    }
+                    answers.push(password.to_owned());
+                }
+                reply = handle
+                    .authenticate_keyboard_interactive_respond(answers)
+                    .await
+                    .map_err(connect)?;
+            }
+        }
+    }
+    Ok(false)
 }
 
 async fn authenticated(

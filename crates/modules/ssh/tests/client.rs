@@ -37,6 +37,32 @@ struct Server(Arc<Shared>);
 impl russh::server::Handler for Server {
     type Error = russh::Error;
 
+    /// User `pam` logs in only through keyboard-interactive, as PAM servers often require.
+    async fn auth_keyboard_interactive<'a>(
+        &'a mut self,
+        user: &str,
+        _: &str,
+        response: Option<russh::server::Response<'a>>,
+    ) -> Result<Auth, Self::Error> {
+        if user != "pam" {
+            return Ok(Auth::reject());
+        }
+        match response {
+            None => Ok(Auth::Partial {
+                name: "".into(),
+                instructions: "".into(),
+                prompts: vec![("Password: ".into(), false)].into(),
+            }),
+            Some(mut answers) => {
+                if answers.next().as_deref() == Some(b"pw".as_slice()) {
+                    Ok(Auth::Accept)
+                } else {
+                    Ok(Auth::reject())
+                }
+            }
+        }
+    }
+
     /// Remote forwarding: the server listens and opens a channel to the client per connection.
     async fn tcpip_forward(
         &mut self,
@@ -657,4 +683,21 @@ fn remote_forwarding_reaches_a_service_on_this_machine() {
     let mut answer = [0; 13];
     client.read_exact(&mut answer).unwrap();
     assert_eq!(&answer, b"local service");
+}
+
+#[test]
+fn keyboard_interactive_answers_the_password_prompt() {
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let mut settings = config(server.port, password("pw"));
+    settings.target.user = "pam".to_owned();
+    let session = SshSession::connect(settings, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    drop(session);
+    let mut wrong = config(server.port, password("nope"));
+    wrong.target.user = "pam".to_owned();
+    assert!(matches!(
+        SshSession::connect(wrong, &trusted(&server), Arc::new(Recorder::default())),
+        Err(SshError::AuthFailed)
+    ));
 }
