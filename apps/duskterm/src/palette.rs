@@ -55,6 +55,9 @@ pub enum PaletteKind {
     SyncPassphrase,
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SyncConflict,
+    /// Running Docker containers to open.
+    #[cfg_attr(not(feature = "docker"), allow(dead_code))]
+    DockerPick,
 }
 
 impl PaletteKind {
@@ -223,6 +226,7 @@ impl Palette {
             PaletteKind::SyncToken => "GitHub token with the gist scope",
             PaletteKind::SyncPassphrase => "Sync passphrase, the same on every device",
             PaletteKind::SyncConflict => "Settings changed on both sides",
+            PaletteKind::DockerPick => "Choose a container",
             PaletteKind::SshUser => "Username",
         }
     }

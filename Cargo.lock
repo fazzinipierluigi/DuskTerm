@@ -1785,6 +1785,9 @@ version = "0.0.0"
 [[package]]
 name = "dt-mod-docker"
 version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+]
 
 [[package]]
 name = "dt-mod-highlight"
@@ -2040,6 +2043,7 @@ dependencies = [
  "dt-http",
  "dt-mod-ai",
  "dt-mod-auto-sudo",
+ "dt-mod-docker",
  "dt-mod-linkifier",
  "dt-mod-quick-cmds",
  "dt-mod-save-output",

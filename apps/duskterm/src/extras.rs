@@ -1,17 +1,17 @@
 //! Module commands whose work happens in the app: searching the selection on the web and
 //! saving a pane's output.
 
-#[cfg(any(feature = "search-web", feature = "save-output"))]
+#[cfg(any(feature = "search-web", feature = "save-output", feature = "docker"))]
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
-#[cfg(any(feature = "search-web", feature = "save-output"))]
+#[cfg(any(feature = "search-web", feature = "save-output", feature = "docker"))]
 use dt_core::i18n::tr;
 use gpui::{Context, Window};
 
 impl Workspace {
     /// Runs a module command handled by the app. Returns whether `id` was one.
     #[cfg_attr(
-        not(any(feature = "search-web", feature = "save-output")),
+        not(any(feature = "search-web", feature = "save-output", feature = "docker")),
         allow(clippy::unused_self)
     )]
     pub(crate) fn run_extra_command(
@@ -26,6 +26,11 @@ impl Workspace {
                 self.search_web(window, cx);
                 true
             }
+            #[cfg(feature = "docker")]
+            dt_mod_docker::OPEN => {
+                Self::list_containers(window, cx);
+                true
+            }
             #[cfg(feature = "save-output")]
             dt_mod_save_output::SAVE => {
                 self.save_output(window, cx);
@@ -38,7 +43,7 @@ impl Workspace {
         }
     }
 
-    #[cfg(any(feature = "search-web", feature = "save-output"))]
+    #[cfg(any(feature = "search-web", feature = "save-output", feature = "docker"))]
     fn extra_notice(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let items = vec![PaletteItem {
             id: String::new(),
@@ -108,5 +113,66 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Runs `docker ps` off the UI thread, then offers the running containers.
+    #[cfg(feature = "docker")]
+    fn list_containers(window: &mut Window, cx: &mut Context<Self>) {
+        let job = cx.background_executor().spawn(async move {
+            std::process::Command::new("docker")
+                .args(dt_mod_docker::PS_ARGS)
+                .stdin(std::process::Stdio::null())
+                .output()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let containers = match result {
+                    Ok(output) if output.status.success() => {
+                        dt_mod_docker::parse_ps(&String::from_utf8_lossy(&output.stdout))
+                    }
+                    Ok(output) => {
+                        let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                        this.extra_notice(&format!("docker: {reason}"), window, cx);
+                        return;
+                    }
+                    Err(error) => {
+                        this.extra_notice(
+                            &format!("{}: {error}", tr("Docker is not available")),
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                };
+                if containers.is_empty() {
+                    this.extra_notice(tr("No running containers."), window, cx);
+                    return;
+                }
+                let items = containers
+                    .into_iter()
+                    .map(|container| PaletteItem {
+                        id: container.id,
+                        title: container.name,
+                        detail: Some(container.image),
+                    })
+                    .collect();
+                this.open_overlay(PaletteKind::DockerPick, items, String::new(), window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Opens a tab with a shell in the container.
+    #[cfg(feature = "docker")]
+    pub(crate) fn open_container(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let options = crate::pane::PaneOptions {
+            command: Some(dt_pty::CommandSpec::new(
+                "docker",
+                dt_mod_docker::exec_args(id),
+            )),
+            ..crate::pane::PaneOptions::default()
+        };
+        self.open_tab(options, window, cx);
     }
 }

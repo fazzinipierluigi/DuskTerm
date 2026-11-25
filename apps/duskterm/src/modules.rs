@@ -25,6 +25,8 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     modules.push(&dt_mod_search_web::MODULE);
     #[cfg(feature = "save-output")]
     modules.push(&dt_mod_save_output::MODULE);
+    #[cfg(feature = "docker")]
+    modules.push(&dt_mod_docker::MODULE);
     modules
 }
 

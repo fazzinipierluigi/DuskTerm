@@ -1586,6 +1586,10 @@ impl Workspace {
                 let value = zeroize::Zeroizing::new(text.clone());
                 self.store_secret(crate::sync_ui::PASSPHRASE_KEY.to_owned(), value, window, cx);
             }
+            #[cfg(feature = "docker")]
+            (PaletteEvent::Chosen(id), PaletteKind::DockerPick) => {
+                self.open_container(id, window, cx);
+            }
             #[cfg(feature = "sync")]
             (PaletteEvent::Chosen(id), PaletteKind::SyncConflict) => {
                 self.on_sync_conflict(id, window, cx);

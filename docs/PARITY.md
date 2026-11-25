@@ -69,7 +69,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `title-control` | plugin | README, `terminus-title-control` | 7 | todo |
 | `workspaces` | plugin | README, `tabby-workspace-manager` | 7 | todo |
 | `background` | plugin | README, `tabby-background` | 7 | todo |
-| `docker` | plugin | README, `tabby-docker` | 7 | todo |
+| `docker` | plugin | README, `tabby-docker` | 7 | done (palette command; not in the profile selector) |
 | `search-web` | plugin | README, `tabby-search-in-browser` | 7 | done |
 | `mcp-server` | plugin | README, `tabby-mcp-server` | 7 | todo |
 | `ai` | new | Inspired by iTerm2 AI Chat, no code reuse | 6 | done (Anthropic, OpenAI-compatible and Gemini providers, chat, approval, audit; not yet tested against a real provider) |

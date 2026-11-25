@@ -408,3 +408,9 @@ msgstr "Output salvato in"
 
 msgid "Could not save the output"
 msgstr "Impossibile salvare l'output"
+
+msgid "Docker is not available"
+msgstr "Docker non è disponibile"
+
+msgid "No running containers."
+msgstr "Nessun container in esecuzione."
