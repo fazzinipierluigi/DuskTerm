@@ -65,7 +65,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `auto-sudo` | built-in | `tabby-auto-sudo-password/src/decorator.ts:6` | 7 | done |
 | `quick-cmds` | plugin | README, `tabby-quick-cmds` | 7 | in-progress (config-driven picker, no editor UI) |
 | `save-output` | plugin | README, `tabby-save-output` | 7 | in-progress (one-shot save, no continuous logging) |
-| `highlight` | plugin | README, `tabby-highlight` | 7 | todo |
+| `highlight` | plugin | README, `tabby-highlight` | 7 | in-progress (config-driven rules, no settings UI) |
 | `title-control` | plugin | README, `terminus-title-control` | 7 | in-progress (config-driven, no settings UI) |
 | `workspaces` | plugin | README, `tabby-workspace-manager` | 7 | todo |
 | `background` | plugin | README, `tabby-background` | 7 | todo |

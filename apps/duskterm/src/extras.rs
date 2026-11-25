@@ -213,4 +213,57 @@ impl Workspace {
             None
         }
     }
+
+    /// Compiles `[[module_settings.highlight.rules]]` while the module is on.
+    #[cfg_attr(not(feature = "highlight"), allow(clippy::unused_self))]
+    pub(crate) fn build_highlighter(&self) -> Option<dt_render::Highlighter> {
+        #[cfg(feature = "highlight")]
+        {
+            if !self.module_enabled("highlight") {
+                return None;
+            }
+            let rules = self
+                .config
+                .module_settings
+                .get("highlight")?
+                .get("rules")?
+                .as_array()?;
+            let specs: Vec<dt_mod_highlight::RuleSpec> = rules
+                .iter()
+                .filter_map(toml::Value::as_table)
+                .map(|rule| {
+                    let text = |key: &str| {
+                        rule.get(key)
+                            .and_then(toml::Value::as_str)
+                            .map(str::to_owned)
+                    };
+                    let flag = |key: &str| {
+                        rule.get(key)
+                            .and_then(toml::Value::as_bool)
+                            .unwrap_or(false)
+                    };
+                    dt_mod_highlight::RuleSpec {
+                        text: text("text").unwrap_or_default(),
+                        regex: flag("regex"),
+                        case_sensitive: flag("case_sensitive"),
+                        color: text("color").unwrap_or_default(),
+                        background: text("background"),
+                    }
+                })
+                .collect();
+            let (highlighter, skipped) = dt_mod_highlight::Highlighter::new(&specs);
+            if !skipped.is_empty() {
+                tracing::warn!(?skipped, "highlight rules skipped: bad pattern or color");
+            }
+            if highlighter.is_empty() {
+                return None;
+            }
+            let shared = std::sync::Arc::new(highlighter);
+            Some(std::sync::Arc::new(move |line: &str| shared.ranges(line)))
+        }
+        #[cfg(not(feature = "highlight"))]
+        {
+            None
+        }
+    }
 }

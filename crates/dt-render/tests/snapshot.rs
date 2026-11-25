@@ -220,3 +220,26 @@ fn bold_text_uses_bright_colors_when_enabled() {
     assert_eq!(row(true), theme.ansi[9]);
     assert_eq!(row(false), theme.ansi[1]);
 }
+
+#[test]
+fn painted_columns_take_the_highlight_colors() {
+    let mut t = Terminal::new(TerminalConfig {
+        cols: 20,
+        rows: 2,
+        scrollback: 0,
+    });
+    t.feed(b"ok ERROR ok");
+    let row = RowSnapshot::from_cells_painted(
+        t.row(0),
+        &|x| t.combining(x as u16, 0),
+        &Theme::dusk(),
+        RowMarks::default(),
+        false,
+        1.0,
+        &|x| (3..8).contains(&x).then_some((0xff_0000, Some(0x22_0000))),
+    );
+    let colors: Vec<u32> = row.segments[0].runs.iter().map(|run| run.fg).collect();
+    assert!(colors.contains(&0xff_0000));
+    assert_eq!(row.backgrounds[0].col, 3);
+    assert_eq!(row.backgrounds[0].cols, 5);
+}

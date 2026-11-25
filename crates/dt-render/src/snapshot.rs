@@ -138,6 +138,23 @@ impl RowSnapshot {
         reverse_video: bool,
         contrast: f32,
     ) -> Self {
+        Self::from_cells_painted(cells, extra, theme, marks, reverse_video, contrast, &|_| {
+            None
+        })
+    }
+
+    /// As [`RowSnapshot::from_cells`], with `paint` overriding the foreground and background of
+    /// a column, as highlight rules do. The cursor and the selection keep their colors.
+    #[must_use]
+    pub fn from_cells_painted<'a>(
+        cells: &'a [Cell],
+        extra: &dyn Fn(usize) -> Option<&'a str>,
+        theme: &Theme,
+        marks: RowMarks,
+        reverse_video: bool,
+        contrast: f32,
+        paint: &dyn Fn(u16) -> Option<(u32, Option<u32>)>,
+    ) -> Self {
         let mut row = Self::default();
         // Most cells share colors: remember the last adjusted pair.
         let mut memo: Option<(u32, u32, u32)> = None;
@@ -149,12 +166,18 @@ impl RowSnapshot {
         let mut buffer = [0; 4];
         for (index, cell) in cells.iter().enumerate() {
             let x = index as u16;
-            let (mut fg, bg) = cell_colors(cell, x, theme, marks, reverse_video);
-            let painted_bg = bg.unwrap_or(theme.background);
+            let (mut fg, mut bg) = cell_colors(cell, x, theme, marks, reverse_video);
             let adjustable = marks.block_cursor != Some(x)
                 && !marks
                     .selected
                     .is_some_and(|(start, end)| (start..end).contains(&x));
+            if adjustable && let Some((paint_fg, paint_bg)) = paint(x) {
+                fg = paint_fg;
+                if paint_bg.is_some() {
+                    bg = paint_bg;
+                }
+            }
+            let painted_bg = bg.unwrap_or(theme.background);
             if contrast > 1.0 && adjustable {
                 fg = match memo {
                     Some((from, under, to)) if from == fg && under == painted_bg => to,

@@ -126,6 +126,8 @@ pub struct Workspace {
     welcome: bool,
     modules: Option<Registry>,
     module_picks: Vec<String>,
+    /// Compiled highlight rules shared by every pane, while the module is on.
+    highlighter: Option<dt_render::Highlighter>,
     /// The AI chat panel, while open.
     #[cfg(feature = "ai")]
     pub(crate) ai: Option<crate::ai::AiSession>,
@@ -341,6 +343,7 @@ impl Workspace {
             welcome,
             modules,
             module_picks: Vec::new(),
+            highlighter: None,
             #[cfg(feature = "ai")]
             ai: None,
             #[cfg(feature = "ai")]
@@ -366,6 +369,7 @@ impl Workspace {
             #[cfg(feature = "sftp")]
             edits: Vec::new(),
         };
+        workspace.highlighter = workspace.build_highlighter();
         let options = PaneOptions {
             command,
             ..PaneOptions::default()
@@ -406,6 +410,10 @@ impl Workspace {
     ) -> PaneSlot {
         options.settings = self.pane_settings();
         let pane = cx.new(|cx| TerminalPane::new(options, window, cx));
+        let highlighter = self.highlighter.clone();
+        if highlighter.is_some() {
+            pane.update(cx, |pane, cx| pane.set_highlighter(highlighter, cx));
+        }
         let events = cx.subscribe_in(&pane, window, Self::on_pane_event);
         PaneSlot {
             pane,
@@ -432,10 +440,15 @@ impl Workspace {
             .collect()
     }
 
-    fn apply_panes(&self, cx: &mut Context<Self>) {
+    fn apply_panes(&mut self, cx: &mut Context<Self>) {
         let settings = self.pane_settings();
+        self.highlighter = self.build_highlighter();
         for pane in self.all_panes() {
-            pane.update(cx, |pane, cx| pane.apply_settings(settings, cx));
+            let highlighter = self.highlighter.clone();
+            pane.update(cx, |pane, cx| {
+                pane.apply_settings(settings, cx);
+                pane.set_highlighter(highlighter, cx);
+            });
         }
     }
 

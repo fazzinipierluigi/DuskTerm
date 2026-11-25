@@ -249,6 +249,8 @@ pub struct TerminalPane {
     blink_stale: bool,
     /// Tabby's visual bell: the pane flashes briefly.
     bell_flash: bool,
+    /// The highlight module's rules, when it is on.
+    highlighter: Option<dt_render::Highlighter>,
     wake_watchdog: Option<Task<()>>,
     shaper: Rc<RefCell<GridShaper>>,
     title: String,
@@ -538,6 +540,7 @@ impl TerminalPane {
             blink_task: None,
             blink_stale: true,
             bell_flash: false,
+            highlighter: None,
             wake_watchdog: None,
             shaper: Rc::new(RefCell::new(GridShaper::new())),
             title: options.title.unwrap_or_else(|| "DuskTerm".to_owned()),
@@ -706,6 +709,16 @@ impl TerminalPane {
             });
         })
         .detach();
+    }
+
+    /// Uses new highlight rules; `None` turns highlighting off.
+    pub(crate) fn set_highlighter(
+        &mut self,
+        highlighter: Option<dt_render::Highlighter>,
+        cx: &mut Context<Self>,
+    ) {
+        self.highlighter = highlighter;
+        cx.notify();
     }
 
     /// Applies changed settings.
@@ -1389,7 +1402,8 @@ impl Render for TerminalPane {
             self.on_grid.clone(),
             self.on_painted.clone(),
             self.shaper.clone(),
-        );
+        )
+        .with_highlighter(self.highlighter.clone());
         let entity = cx.entity();
         let drag_view = self.is_dragging().then(|| entity.clone());
         let focus = self.focus.clone();

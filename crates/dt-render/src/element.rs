@@ -53,9 +53,22 @@ pub struct TerminalElement {
     on_grid: Rc<dyn Fn(u16, u16)>,
     on_painted: Rc<dyn Fn()>,
     shaper: Rc<RefCell<GridShaper>>,
+    highlighter: Option<Highlighter>,
 }
 
+/// Colors text by column, such as the highlight module's keyword rules: for a row's text it
+/// returns `(first column, end column, foreground, background)` ranges.
+pub type Highlighter =
+    std::sync::Arc<dyn Fn(&str) -> Vec<(u16, u16, u32, Option<u32>)> + Send + Sync>;
+
 impl TerminalElement {
+    /// Recolors matching text on every row this element paints.
+    #[must_use]
+    pub fn with_highlighter(mut self, highlighter: Option<Highlighter>) -> Self {
+        self.highlighter = highlighter;
+        self
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "plain view state passed once per frame"
@@ -84,6 +97,7 @@ impl TerminalElement {
             on_grid,
             on_painted,
             shaper,
+            highlighter: None,
         }
     }
 }
@@ -139,15 +153,26 @@ fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
             selected,
             block_cursor,
         };
+        let ranges = element
+            .highlighter
+            .as_ref()
+            .map_or_else(Vec::new, |highlight| highlight(&term.display_text(y)));
+        let paint = |x: u16| {
+            ranges
+                .iter()
+                .find(|(start, end, _, _)| (*start..*end).contains(&x))
+                .map(|(_, _, fg, bg)| (*fg, *bg))
+        };
         snapshots.push(term.with_display_row(y, |cells, extra| {
             let width = usize::from(cols.min(term_cols)).min(cells.len());
-            RowSnapshot::from_cells(
+            RowSnapshot::from_cells_painted(
                 &cells[..width],
                 extra,
                 &element.theme,
                 marks,
                 reverse,
                 element.text.minimum_contrast,
+                &paint,
             )
         }));
     }
