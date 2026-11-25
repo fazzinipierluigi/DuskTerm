@@ -3,18 +3,15 @@
 mod sections;
 
 use crate::group_editor::GroupEditor;
-use crate::keys::to_chord;
 use crate::message_box::MessageBox;
 use crate::profile_editor::ProfileEditor;
 use crate::profiles_page::BuiltinProfile;
 use crate::selector::Selector;
 use crate::settings_model::{
-    Field, Kind, PROFILES_ADVANCED, SECTIONS, Section, bindable_actions, binding_text, fields,
-    step_row,
+    Field, Kind, PROFILES_ADVANCED, SECTIONS, Section, binding_text, fields, step_row,
 };
 use crate::text_field::TextField;
 use dt_config::Config;
-use dt_core::commands::action;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
@@ -57,7 +54,8 @@ pub struct Settings {
     theme: Theme,
     section: usize,
     row: usize,
-    recording: Option<&'static str>,
+    /// The action whose next key press is recorded, and the chip it replaces (`None` adds).
+    recording: Option<(&'static str, Option<usize>)>,
     pub(crate) status: Option<String>,
     path: String,
     modules: Vec<ModuleRow>,
@@ -84,6 +82,8 @@ pub struct Settings {
     font_status: Option<String>,
     scheme_filter: Entity<TextField>,
     _scheme_filter_events: Subscription,
+    hotkey_filter: Entity<TextField>,
+    _hotkey_filter_events: Subscription,
 }
 
 impl EventEmitter<SettingsEvent> for Settings {}
@@ -110,6 +110,12 @@ impl Settings {
         });
         let scheme_filter = cx.new(|cx| TextField::new("", "Search color schemes", theme, cx));
         let scheme_filter_events = cx.subscribe(&scheme_filter, |_: &mut Self, _, _, cx| {
+            cx.notify();
+        });
+        let hotkey_filter = cx.new(|cx| TextField::new("", "Search hotkeys", theme, cx));
+        let hotkey_filter_events = cx.subscribe(&hotkey_filter, |this: &mut Self, _, _, cx| {
+            this.row = 0;
+            this.dump(cx);
             cx.notify();
         });
         let settings = Self {
@@ -140,6 +146,8 @@ impl Settings {
             font_status: None,
             scheme_filter,
             _scheme_filter_events: scheme_filter_events,
+            hotkey_filter,
+            _hotkey_filter_events: hotkey_filter_events,
         };
         settings.dump(cx);
         settings
@@ -230,17 +238,12 @@ impl Settings {
     }
 
     /// Rows of the pages that are plain lists; field pages and Profiles have their own.
-    fn rows(&self) -> Vec<(String, String)> {
+    fn rows(&self, cx: &gpui::App) -> Vec<(String, String)> {
         match self.current() {
-            Section::Hotkeys => bindable_actions()
-                .map(|entry| {
-                    let value = if self.recording == Some(entry.id) {
-                        "Press keys".to_owned()
-                    } else {
-                        binding_text(&self.config, entry)
-                    };
-                    (entry.title.to_owned(), value)
-                })
+            Section::Hotkeys => self
+                .shown_actions(cx)
+                .into_iter()
+                .map(|entry| (entry.title.to_owned(), binding_text(&self.config, entry)))
                 .collect(),
             Section::Plugins => self
                 .modules
@@ -280,7 +283,9 @@ impl Settings {
                 }
             }
             Section::Hotkeys => {
-                self.recording = bindable_actions().nth(self.row).map(|entry| entry.id);
+                if let Some(entry) = self.shown_actions(cx).get(self.row) {
+                    self.recording = Some((entry.id, None));
+                }
             }
             _ => {
                 if let Some(index) = self.row.checked_sub(self.fields_offset()) {
@@ -288,17 +293,6 @@ impl Settings {
                 }
             }
         }
-    }
-
-    fn record(&mut self, id: &'static str, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        self.recording = None;
-        if event.keystroke.key == "escape" || action(id).is_none() {
-            return;
-        }
-        self.config
-            .hotkeys
-            .insert(id.to_owned(), vec![to_chord(&event.keystroke).to_text()]);
-        cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
     }
 
     /// Keys while a dropdown is open: Up and Down move, Enter picks, Escape closes.
@@ -329,8 +323,8 @@ impl Settings {
             return;
         }
         cx.stop_propagation();
-        if let Some(id) = self.recording {
-            self.record(id, event, cx);
+        if let Some(recording) = self.recording {
+            self.record(recording, event, cx);
             cx.notify();
             return;
         }
@@ -353,7 +347,7 @@ impl Settings {
                 self.page_rows(cx).len()
             }
         } else {
-            self.rows().len()
+            self.rows(cx).len()
         };
         let shift = event.keystroke.modifiers.shift;
         let fields_page = self.has_fields();
@@ -386,6 +380,14 @@ impl Settings {
             "right" | "left" if fields_page && self.row >= self.fields_offset() => {
                 let step = if key == "left" { -1 } else { 1 };
                 self.activate_field(self.row - self.fields_offset(), step, window, cx);
+            }
+            "delete" | "backspace" if self.current() == Section::Hotkeys => {
+                if let Some(entry) = self.shown_actions(cx).get(self.row) {
+                    let count = crate::settings_model::bindings(&self.config, entry).len();
+                    if let Some(last) = count.checked_sub(1) {
+                        self.remove_hotkey(entry.id, last, cx);
+                    }
+                }
             }
             "enter" | "right" | "space" => self.change(1, window, cx),
             "left" => self.change(-1, window, cx),
@@ -425,7 +427,7 @@ impl Settings {
             (Some(label), _) => label,
             (None, Some(field)) => field.title.to_owned(),
             (None, None) => self
-                .rows()
+                .rows(cx)
                 .get(self.row)
                 .map_or_else(String::new, |row| row.0.clone()),
         };
@@ -512,10 +514,12 @@ impl Render for Settings {
             self.render_profiles(cx)
         } else if current == Section::ColorScheme {
             self.render_color_scheme(cx)
+        } else if current == Section::Hotkeys {
+            self.render_hotkeys(cx)
         } else if self.has_fields() {
             self.render_fields(self.current_fields(), cx)
         } else {
-            let rows = self.rows();
+            let rows = self.rows(cx);
             self.render_list(rows, cx)
         };
         // Tabby's `.tab-content`: 20 px top padding, 30 px on the sides, scrolling.

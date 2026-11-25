@@ -78,6 +78,23 @@ BEFORE=$(cat $T/tabs.txt)
 xdotool mousemove --window "$W" 120 19 click 3; sleep 0.5
 key Down; key Return; sleep 1
 check tab_menu_closes_other_tabs "$BEFORE>$(cat $T/tabs.txt)" "3>1"
+# Hotkeys: Tabby's table. Enter records a key added to the first action; Delete removes it.
+key ctrl+comma
+for _ in 1 2 3 4 5 6; do key Tab; done
+check reached_hotkeys "$(sed -n 's/^selected=//p' $T/dump.txt)" "Hotkeys"
+key Return; key F7; sleep 1
+check hotkey_recorded_in_table "$(grep -c '"F7"' "$CONFIG")" 1
+[ -d /out ] && import -window root /out/hotkeys.png
+key Delete; sleep 1
+check hotkey_removed "$(grep -c '"F7"' "$CONFIG")" 0
+key Escape
+kill "$APP" 2>/dev/null; sleep 1
+# Startup: with Auto-open off and nothing to restore, the window starts without tabs.
+printf 'version = 1\n[general]\nrecover_tabs = false\n[terminal]\nauto_open = false\n' > "$CONFIG"
+rm -f $T/tabs.txt
+duskterm >>$T/app.log 2>&1 & APP=$!; window; sleep 1
+check auto_open_off_starts_empty "$(cat $T/tabs.txt 2>/dev/null || echo 0)" 0
+[ -d /out ] && import -window root /out/auto-open-off.png
 [ "$FAILED" -ne 0 ] && { cat $T/dump.txt; grep -A3 -E "^\[appearance\]" "$CONFIG"; tail -5 $T/app.log; }
 kill "$APP" 2>/dev/null
 exit $FAILED

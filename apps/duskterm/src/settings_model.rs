@@ -3,7 +3,7 @@
 
 use crate::icons;
 use dt_config::{Bell, Config, CursorStyle, RightClick, SchemeMode, TabsLocation, WindowFrame};
-use dt_core::commands::{Action, actions};
+use dt_core::commands::Action;
 
 /// A settings page.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -770,24 +770,20 @@ pub fn step_row(fields: &[Field], offset: usize, row: usize, forward: bool) -> u
     row
 }
 
-/// Actions that can be rebound.
-pub fn bindable_actions() -> impl Iterator<Item = &'static Action> {
-    actions().iter()
+
+/// Keys bound to an action: the user's list, or the defaults.
+#[must_use]
+pub fn bindings(config: &Config, action: &Action) -> Vec<String> {
+    config.hotkeys.get(action.id).map_or_else(
+        || action.keys.iter().map(|key| (*key).to_owned()).collect(),
+        Clone::clone,
+    )
 }
 
 /// Keys currently bound to an action.
 #[must_use]
 pub fn binding_text(config: &Config, action: &Action) -> String {
-    let keys = config.hotkeys.get(action.id).map_or_else(
-        || {
-            action
-                .keys
-                .iter()
-                .map(|key| (*key).to_owned())
-                .collect::<Vec<_>>()
-        },
-        Clone::clone,
-    );
+    let keys = bindings(config, action);
     if keys.is_empty() {
         "None".to_owned()
     } else {
