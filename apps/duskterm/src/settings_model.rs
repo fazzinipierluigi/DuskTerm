@@ -328,6 +328,10 @@ const APPEARANCE: &[Field] = &[
         |c| c.terminal.cursor_blink,
         |c, on| c.terminal.cursor_blink = on,
     ),
+    unsupported(
+        "Terminal background",
+        Some("The background always comes from the color scheme"),
+    ),
     CONTRAST,
     Field {
         title: "Fallback font",
@@ -435,6 +439,10 @@ const TERMINAL: &[Field] = &[
 const FRAMES: [WindowFrame; 3] = [WindowFrame::Native, WindowFrame::Thin, WindowFrame::Full];
 
 const WINDOW: &[Field] = &[
+    unsupported(
+        "Theme",
+        Some("DuskTerm derives its interface colors from the color scheme"),
+    ),
     Field {
         title: "Spaciness",
         description: Some("Controls the amount of space between elements"),
@@ -464,6 +472,7 @@ const WINDOW: &[Field] = &[
             set: |c, index| c.appearance.frame = FRAMES[index.min(2)],
         },
     },
+    unsupported("Hide tray icon", None),
     unsupported(
         "Show profile sidebar",
         Some("Displays a full tree of profiles in the sidebar."),
@@ -740,10 +749,12 @@ mod tests {
         assert_eq!(
             titles(Section::Window),
             [
+                "Theme",
                 "Spaciness",
                 "Acrylic background",
                 "Opacity",
                 "Window frame",
+                "Hide tray icon",
                 "Show profile sidebar",
                 "Tabs",
                 "Tabs location",
@@ -764,13 +775,16 @@ mod tests {
         assert_eq!(
             titles(Section::Appearance),
             [
+                "Font",
                 "Font size",
                 "Enable font ligatures",
                 "Normal font weight",
                 "Bold font weight",
                 "Cursor shape",
                 "Blink cursor",
+                "Terminal background",
                 "Minimum contrast ratio",
+                "Fallback font",
                 "Line padding",
                 "Custom CSS"
             ]

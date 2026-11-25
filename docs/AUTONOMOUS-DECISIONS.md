@@ -219,3 +219,4 @@ Format: decision, reason, alternative, cost to reverse.
 | The Nerd Fonts release list is cached for a day; offline, the last cached list is used | Plan | — | Low |
 | Tabby's `terminal.font` imports its first CSS family; any JetBrains Mono Nerd Font variant maps to the embedded font. Tabby's Fallback font row now works (GPUI font fallbacks) | The owner's Tabby uses "JetBrainsMono Nerd Font" | — | Low |
 | **Not done:** Delete action for a downloaded family in the picker (the `dt-fonts::remove` function exists) | Needs a row action in the selector | — | — |
+| Window "Theme" and Appearance "Terminal background" are shown as not supported | DuskTerm has one interface theme derived from the color scheme, so both of Tabby's choices would look the same | Add UI themes | Low |
