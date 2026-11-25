@@ -61,7 +61,7 @@ const AUTH: [(Option<SshAuth>, &str, &str, bool); 5] = [
     (None, "Auto", icons::RUN, true),
     (Some(SshAuth::Password), "Password", icons::KEYBOARD, true),
     (Some(SshAuth::PublicKey), "Key", icons::KEY, true),
-    (Some(SshAuth::Agent), "Agent", icons::KEY, false),
+    (Some(SshAuth::Agent), "Agent", icons::KEY, true),
     (
         Some(SshAuth::KeyboardInteractive),
         "Interactive",

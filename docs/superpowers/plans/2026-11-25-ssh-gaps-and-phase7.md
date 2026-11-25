@@ -39,9 +39,9 @@
 **Interfaces:**
 - Produces: `SshAuth::Agent { socket: PathBuf }`; `pub fn agent_socket() -> Option<PathBuf>` (reads `SSH_AUTH_SOCK`).
 
-- [ ] **Step 1:** Test `agent_auth_logs_in`: start russh's agent server on a temp unix socket holding the test key, connect with `SshAuth::Agent`, assert one successful auth on the test server.
-- [ ] **Step 2:** Test `dead_agent_socket_is_reported`: a socket path that does not exist gives `SshError::Agent(_)`.
-- [ ] **Step 3:** Implement: list the agent's identities, try each with `authenticate_publickey_with` through the agent signer.
+- [x] **Step 1:** Test `agent_auth_logs_in`: start russh's agent server on a temp unix socket holding the test key, connect with `SshAuth::Agent`, assert one successful auth on the test server.
+- [x] **Step 2:** Test `dead_agent_socket_is_reported`: a socket path that does not exist gives `SshError::Agent(_)`.
+- [x] **Step 3:** Implement: list the agent's identities, try each with `authenticate_publickey_with` through the agent signer.
 - [ ] **Step 4:** App: profile auth Agent uses `agent_socket()`; Auto tries the agent before asking a password when the socket exists. Editor's Agent choice enabled.
 - [ ] **Step 5:** verify.sh, commit.
 

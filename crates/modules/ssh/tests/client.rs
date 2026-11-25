@@ -376,6 +376,76 @@ fn key_auth() {
     assert!(sink.wait("ready"));
 }
 
+/// An SSH agent on a temporary unix socket holding `key`, as `ssh-agent` with one identity.
+fn agent_with(key: &PrivateKey) -> std::path::PathBuf {
+    #[derive(Clone)]
+    struct Agent;
+    impl russh::keys::agent::server::Agent for Agent {}
+    let socket = std::env::temp_dir().join(format!(
+        "dt-agent-{}-{}.sock",
+        std::process::id(),
+        rand::random::<u32>()
+    ));
+    let (ready, started) = std::sync::mpsc::channel();
+    let path = socket.clone();
+    let key = key.clone();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let listener = tokio::net::UnixListener::bind(&path).unwrap();
+            let accepts = futures::stream::unfold(listener, |listener| async move {
+                let next = listener.accept().await.map(|(stream, _)| stream);
+                Some((next, listener))
+            });
+            let served = tokio::spawn(russh::keys::agent::server::serve(Box::pin(accepts), Agent));
+            let mut client = russh::keys::agent::client::AgentClient::connect_uds(&path)
+                .await
+                .unwrap();
+            client.add_identity(&key, &[]).await.unwrap();
+            ready.send(()).unwrap();
+            let _ = served.await;
+        });
+    });
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    socket
+}
+
+#[test]
+fn agent_auth_logs_in() {
+    let server = server();
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    *server.shared.client_key.lock().unwrap() = Some(key.public_key().clone());
+    let socket = agent_with(&key);
+    let sink = Arc::new(Recorder::default());
+    let _session = SshSession::connect(
+        config(server.port, SshAuth::Agent { socket }),
+        &trusted(&server),
+        sink.clone(),
+    )
+    .unwrap();
+    assert!(sink.wait("ready"));
+    assert_eq!(server.shared.auth_attempts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn dead_agent_socket_is_reported() {
+    let server = server();
+    let socket = std::env::temp_dir().join("dt-agent-missing.sock");
+    let result = SshSession::connect(
+        config(server.port, SshAuth::Agent { socket }),
+        &trusted(&server),
+        Arc::new(Recorder::default()),
+    );
+    assert!(
+        matches!(result, Err(SshError::Agent(_))),
+        "{:?}",
+        result.err()
+    );
+}
+
 #[test]
 fn resize_reaches_server() {
     let server = server();

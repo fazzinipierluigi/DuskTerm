@@ -46,6 +46,17 @@ enum PasswordSource {
     Typed { remember: bool },
     /// Loaded from the keychain. Deleted when the server rejects it, as Tabby does.
     Saved,
+    /// No password: the SSH agent's keys. Under Auto (`fallback`), a rejection asks for the
+    /// password in the same tab.
+    Agent { fallback: bool },
+}
+
+/// How one connection logs in.
+#[derive(Clone, Debug)]
+enum LoginMethod {
+    KeyFile(String),
+    Agent(std::path::PathBuf),
+    Password,
 }
 
 /// The running SSH session of a pane, for channels such as SFTP. Weak, so it never keeps a
@@ -133,7 +144,7 @@ fn connector(
     target: SshTarget,
     forwards: Vec<dt_mod_ssh::LocalForward>,
     password: Option<Zeroizing<String>>,
-    key_file: Option<String>,
+    method: LoginMethod,
     outcome: Option<UnboundedSender<bool>>,
     wrap: Option<SinkWrap>,
     scripts: Vec<LoginScript>,
@@ -148,15 +159,19 @@ fn connector(
                 Some(wrap) => wrap(sink),
                 None => sink,
             };
-            let auth = if let Some(file) = &key_file {
-                let pem = std::fs::read_to_string(file)
-                    .map_err(|_| "the private key file cannot be read".to_owned())?;
-                SshAuth::Key {
-                    pem: Zeroizing::new(pem),
-                    passphrase: None,
+            let auth = match &method {
+                LoginMethod::KeyFile(file) => {
+                    let pem = std::fs::read_to_string(file)
+                        .map_err(|_| "the private key file cannot be read".to_owned())?;
+                    SshAuth::Key {
+                        pem: Zeroizing::new(pem),
+                        passphrase: None,
+                    }
                 }
-            } else {
-                SshAuth::Password(password.clone().unwrap_or_default())
+                LoginMethod::Agent(socket) => SshAuth::Agent {
+                    socket: socket.clone(),
+                },
+                LoginMethod::Password => SshAuth::Password(password.clone().unwrap_or_default()),
             };
             // The store is read again here, so a key changed since the first check is still refused.
             let known = if verify_host_keys {
@@ -385,6 +400,25 @@ impl Workspace {
     }
 
     fn ask_ssh_credentials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Tabby's Agent method, and Auto with a running agent and no key file: the agent first.
+        let agent = self
+            .pending_ssh
+            .as_ref()
+            .and_then(|p| p.ssh.as_ref())
+            .and_then(|s| match s.auth {
+                Some(dt_config::SshAuth::Agent) => Some(false),
+                None if s.private_keys.is_empty()
+                    && !self.ssh_queue.ask_password
+                    && dt_mod_ssh::agent_socket().is_some() =>
+                {
+                    Some(true)
+                }
+                _ => None,
+            });
+        if let Some(fallback) = agent {
+            self.open_ssh_pane(None, PasswordSource::Agent { fallback }, window, cx);
+            return;
+        }
         // Tabby's authentication method: Key never asks a password, Password ignores keys.
         let has_key = self
             .pending_ssh
@@ -622,7 +656,16 @@ impl Workspace {
         ) else {
             return;
         };
-        let watched = password.is_some() && source != PasswordSource::Typed { remember: false };
+        let method = match (source, key_file) {
+            // A missing socket still goes to the agent, so the pane reports it.
+            (PasswordSource::Agent { .. }, _) => {
+                LoginMethod::Agent(dt_mod_ssh::agent_socket().unwrap_or_default())
+            }
+            (_, Some(file)) => LoginMethod::KeyFile(file),
+            (_, None) => LoginMethod::Password,
+        };
+        let watched = (password.is_some() && source != PasswordSource::Typed { remember: false })
+            || source == PasswordSource::Agent { fallback: true };
         let (outcome, outcomes) = unbounded();
         let link: SshLink = Arc::default();
         #[cfg(feature = "auto-sudo")]
@@ -656,7 +699,7 @@ impl Workspace {
             target.clone(),
             forwards,
             password.clone(),
-            key_file,
+            method,
             watched.then_some(outcome),
             wrap,
             scripts,
@@ -686,11 +729,11 @@ impl Workspace {
         if let (Some(watch), Some(pane)) = (sudo, &pane) {
             pane.update(cx, |pane, cx| pane.watch_sudo(watch, cx));
         }
-        if let (true, Some(password), Some(pane)) = (watched, password, pane) {
+        if let (true, Some(pane)) = (watched, pane) {
             Self::watch_login(
                 profile,
                 target,
-                password,
+                password.unwrap_or_default(),
                 source,
                 pane.downgrade(),
                 outcomes,
@@ -724,13 +767,16 @@ impl Workspace {
                         this.save_password(&target, password, window, cx);
                     });
                 }
-                (false, PasswordSource::Saved) => {
+                (false, PasswordSource::Saved | PasswordSource::Agent { fallback: true }) => {
                     let _ = this.update_in(cx, |this, window, cx| {
-                        this.delete_password(&target, window, cx);
+                        let line = if source == PasswordSource::Saved {
+                            this.delete_password(&target, window, cx);
+                            "The saved password was rejected. Asking again..."
+                        } else {
+                            "The SSH agent's keys were rejected. Asking for the password..."
+                        };
                         if let Some(pane) = pane.upgrade() {
-                            pane.update(cx, |pane, _| {
-                                pane.show_line("The saved password was rejected. Asking again...");
-                            });
+                            pane.update(cx, |pane, _| pane.show_line(line));
                         }
                         this.ssh_queue.waiting.push_back(SshRequest {
                             profile,

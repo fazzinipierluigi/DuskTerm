@@ -1,6 +1,7 @@
 //! Local SSH server for UI tests. Accepts user `dusk`, password `pw`, and logs what it receives.
 //! Usage: `test_server <port> <log file> [host key file]`. A key file keeps the host key across restarts.
 //! The `sftp` subsystem serves the directory in `DT_SFTP_ROOT`, `/tmp/sftp-root` by default.
+//! `DT_TEST_AUTHORIZED_KEY` names an OpenSSH public key file whose key may log in as `dusk`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -25,6 +26,15 @@ struct Server(
     Arc<Mutex<HashSet<ChannelId>>>,
 );
 
+/// Whether `key` is the one in `DT_TEST_AUTHORIZED_KEY`.
+fn authorized(key: &russh::keys::PublicKey) -> bool {
+    std::env::var("DT_TEST_AUTHORIZED_KEY")
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|line| russh::keys::PublicKey::from_openssh(line.trim()).ok())
+        .is_some_and(|allowed| allowed.key_data() == key.key_data())
+}
+
 impl Server {
     fn log(&self, line: &str) {
         let mut file = self.0.lock().unwrap();
@@ -42,6 +52,36 @@ impl russh::server::Handler for Server {
         } else {
             Ok(Auth::reject())
         }
+    }
+
+    async fn auth_publickey_offered(
+        &mut self,
+        user: &str,
+        key: russh::server::PublicKeyOffer<'_>,
+    ) -> Result<Auth, Self::Error> {
+        Ok(if user == "dusk" && authorized(key.public_key) {
+            Auth::Accept
+        } else {
+            Auth::reject()
+        })
+    }
+
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: russh::server::VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        let accepted = user == "dusk" && authorized(key.public_key);
+        self.log(if accepted {
+            "auth-key"
+        } else {
+            "auth-key-rejected"
+        });
+        Ok(if accepted {
+            Auth::Accept
+        } else {
+            Auth::reject()
+        })
     }
 
     async fn channel_open_session(

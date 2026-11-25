@@ -5,6 +5,6 @@ mod known_hosts;
 
 pub use client::{
     CancelCheck, LocalForward, SshAuth, SshConfig, SshConnection, SshError, SshSession, SshStream,
-    SshTarget, open_subsystem, probe_host_key,
+    SshTarget, agent_socket, open_subsystem, probe_host_key,
 };
 pub use known_hosts::{HostKeyStatus, KnownHosts};

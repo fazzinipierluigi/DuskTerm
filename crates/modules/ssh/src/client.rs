@@ -35,6 +35,8 @@ pub enum SshError {
     Timeout,
     #[error("connection failed: {0}")]
     Connect(String),
+    #[error("the SSH agent is not available: {0}")]
+    Agent(String),
 }
 
 /// Returns true once the connection attempt is no longer wanted.
@@ -55,6 +57,54 @@ pub enum SshAuth {
         pem: Zeroizing<String>,
         passphrase: Option<Zeroizing<String>>,
     },
+    /// The keys of an SSH agent, as Tabby's "Agent" method.
+    Agent {
+        socket: std::path::PathBuf,
+    },
+}
+
+/// The running SSH agent's socket, from `SSH_AUTH_SOCK`.
+#[must_use]
+pub fn agent_socket() -> Option<std::path::PathBuf> {
+    std::env::var_os("SSH_AUTH_SOCK")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// Tries every identity of the agent at `socket`. Returns whether one was accepted.
+async fn agent_login(
+    handle: &mut Handle<Client>,
+    user: &str,
+    socket: &std::path::Path,
+) -> Result<bool, SshError> {
+    use russh::keys::agent::AgentIdentity;
+    use russh::keys::agent::client::AgentClient;
+    let agent_error = |error: &dyn std::fmt::Display| SshError::Agent(error.to_string());
+    let mut agent = AgentClient::connect_uds(socket)
+        .await
+        .map_err(|error| agent_error(&error))?;
+    let identities = agent
+        .request_identities()
+        .await
+        .map_err(|error| agent_error(&error))?;
+    let hash = handle
+        .best_supported_rsa_hash()
+        .await
+        .map_err(|error| SshError::Connect(error.to_string()))?
+        .flatten();
+    for identity in identities {
+        let AgentIdentity::PublicKey { key, .. } = identity else {
+            continue;
+        };
+        let result = handle
+            .authenticate_publickey_with(user, key, hash, &mut agent)
+            .await
+            .map_err(|error| agent_error(&error))?;
+        if result.success() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// A local port forwarded through the server, as Tabby's "Local" forwarded ports: connections to
@@ -279,6 +329,12 @@ async fn authenticate(
                 .authenticate_publickey(user, key)
                 .await
                 .map_err(connect)?
+        }
+        SshAuth::Agent { socket } => {
+            if agent_login(handle, user, socket).await? {
+                return Ok(());
+            }
+            return Err(SshError::AuthFailed);
         }
     };
     if result.success() {
