@@ -184,6 +184,13 @@ fn theme_for(config: &Config, system_dark: bool) -> Theme {
     }
 }
 
+/// Applies the terminal font and returns the theme for the desktop's current appearance.
+fn startup_look(config: &Config, window: &Window, cx: &gpui::App) -> (Theme, bool) {
+    crate::fonts::apply(config, cx);
+    let system_dark = is_dark(window.appearance());
+    (theme_for(config, system_dark), system_dark)
+}
+
 fn is_dark(appearance: gpui::WindowAppearance) -> bool {
     matches!(
         appearance,
@@ -255,8 +262,7 @@ impl Workspace {
         let status = store
             .as_ref()
             .and_then(|store| store.protected_reason().map(protected_message));
-        let system_dark = is_dark(window.appearance());
-        let theme = theme_for(&config, system_dark);
+        let (theme, system_dark) = startup_look(&config, window, cx);
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
         let welcome = first_run && !command_mode && config.general.enable_welcome_tab;
@@ -395,6 +401,11 @@ impl Workspace {
             self.font_size = config.terminal.font_size;
         }
         self.theme = theme_for(&config, self.system_dark);
+        if config.terminal.font_family != self.config.terminal.font_family
+            || config.terminal.fallback_font != self.config.terminal.fallback_font
+        {
+            crate::fonts::apply(&config, cx);
+        }
         if let Some(registry) = &mut self.modules {
             crate::modules::apply_config(registry, &config);
         }

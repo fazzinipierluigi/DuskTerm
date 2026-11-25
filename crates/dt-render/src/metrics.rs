@@ -1,7 +1,6 @@
 //! Cell measurement.
 
-use crate::fonts::FONT_FAMILY;
-use gpui::{Window, font, px};
+use gpui::{Window, px};
 
 /// Cell height as xterm.js computes it in Tabby: the font's ascent plus descent, rounded up,
 /// times Tabby's line height of max(1, (size + 2 × padding) / size), rounded down.
@@ -57,7 +56,7 @@ impl CellMetrics {
     #[must_use]
     pub fn measure(window: &Window, style: TextStyle) -> Self {
         let system = window.text_system();
-        let id = system.resolve_font(&font(FONT_FAMILY));
+        let id = system.resolve_font(&crate::fonts::terminal_font());
         let font_size = style.font_size;
         let size = px(font_size);
         let width = system

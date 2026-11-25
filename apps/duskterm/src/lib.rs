@@ -8,6 +8,7 @@ mod app;
 mod backend;
 pub mod bridge;
 mod chrome;
+mod fonts;
 pub mod gpu_check;
 mod group_editor;
 mod icons;

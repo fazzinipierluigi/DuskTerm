@@ -32,6 +32,8 @@ bench-probe = []
 anyhow.workspace = true
 dt-config = { path = "../../crates/dt-config" }
 dt-core.workspace = true
+dt-fonts = { path = "../../crates/dt-fonts" }
+dt-http = { path = "../../crates/dt-http" }
 dt-mod-quick-cmds = { path = "../../crates/modules/quick-cmds", optional = true }
 dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }
 dt-mod-sftp = { path = "../../crates/modules/sftp", optional = true }

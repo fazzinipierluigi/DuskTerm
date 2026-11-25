@@ -80,6 +80,8 @@ pub struct Settings {
     menu_index: usize,
     /// Color scheme: the Dark mode (0) or Light mode (1) list, and its search.
     scheme_tab: usize,
+    /// The font picker's download or loading state, shown under the Font row.
+    font_status: Option<String>,
     scheme_filter: Entity<TextField>,
     _scheme_filter_events: Subscription,
 }
@@ -135,6 +137,7 @@ impl Settings {
             open_choice: None,
             menu_index: 0,
             scheme_tab: 0,
+            font_status: None,
             scheme_filter,
             _scheme_filter_events: scheme_filter_events,
         };
@@ -280,9 +283,8 @@ impl Settings {
                 self.recording = bindable_actions().nth(self.row).map(|entry| entry.id);
             }
             _ => {
-                let _ = window;
                 if let Some(index) = self.row.checked_sub(self.fields_offset()) {
-                    self.activate_field(index, step, cx);
+                    self.activate_field(index, step, window, cx);
                 }
             }
         }
@@ -379,11 +381,11 @@ impl Settings {
             }
             "enter" | "space" if fields_page && self.row >= self.fields_offset() => {
                 let step = i32::from(key == "space");
-                self.activate_field(self.row - self.fields_offset(), step, cx);
+                self.activate_field(self.row - self.fields_offset(), step, window, cx);
             }
             "right" | "left" if fields_page && self.row >= self.fields_offset() => {
                 let step = if key == "left" { -1 } else { 1 };
-                self.activate_field(self.row - self.fields_offset(), step, cx);
+                self.activate_field(self.row - self.fields_offset(), step, window, cx);
             }
             "enter" | "right" | "space" => self.change(1, window, cx),
             "left" => self.change(-1, window, cx),
@@ -428,6 +430,12 @@ impl Settings {
                 .map_or_else(String::new, |row| row.0.clone()),
         };
         lines.push(format!("row={row}"));
+        if let Some(status) = &self.font_status {
+            lines.push(format!("font_status={status}"));
+        }
+        if self.base_selector.is_some() {
+            lines.push("picker=open".to_owned());
+        }
         if let Some((editor, _)) = &self.editor {
             lines.push(format!("editor_focus={}", editor.read(cx).focused_label()));
         }

@@ -93,6 +93,9 @@ impl GridShaper {
 
     /// Shapes single-width text. Returns `None` if the embedded font lacks a character.
     pub fn shape(&mut self, face: Face, text: &str, font_size: f32) -> Option<Arc<[PlacedGlyph]>> {
+        if !crate::fonts::uses_embedded() {
+            return None;
+        }
         let size_key = font_size.to_bits();
         if let Some(found) = self.cache.get(&(face, size_key, Box::from(text))) {
             return Some(found.clone());

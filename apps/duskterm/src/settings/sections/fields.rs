@@ -1,14 +1,14 @@
 //! Pages made of typed fields (switches, dropdowns, numbers) and pages made of plain rows.
 
 use super::super::{Settings, SettingsEvent};
-use crate::settings_model::{Field, Kind};
+use crate::settings_model::{Field, Kind, Picker};
 use crate::settings_ui::{
     MenuEntry, any, form_line, number_input, radio_button, radio_group, select_button, select_menu,
     toggle, unsupported,
 };
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder, px, rgb,
+    StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, px, rgb,
 };
 
 impl Settings {
@@ -17,6 +17,7 @@ impl Settings {
         &mut self,
         index: usize,
         step: i32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(field) = self.current_fields().get(index) else {
@@ -29,6 +30,11 @@ impl Settings {
             }
             Kind::Number { step: change, .. } => change(&mut self.config, step),
             Kind::Unsupported | Kind::Heading => return,
+            Kind::Picker { picker, .. } => {
+                let picker = *picker;
+                self.open_picker(picker, window, cx);
+                return;
+            }
             Kind::Radio { options, get, set } => {
                 // Enter and Right pick the next button, Left the previous one.
                 let count = options.len();
@@ -109,6 +115,10 @@ impl Settings {
             let selected = index + self.fields_offset() == self.row;
             let description = match &field.kind {
                 Kind::Unsupported => Some(unsupported(field.description)),
+                Kind::Picker {
+                    picker: Picker::Font,
+                    ..
+                } if self.font_status.is_some() => self.font_status.clone().map(SharedString::from),
                 _ => field.description.map(SharedString::from),
             };
             let control: AnyElement = match &field.kind {
@@ -140,9 +150,9 @@ impl Settings {
                 Kind::Toggle { get, .. } => {
                     any(
                         toggle(("toggle", index), get(&self.config), true, theme).on_click(
-                            cx.listener(move |this, _, _, cx| {
+                            cx.listener(move |this, _, window, cx| {
                                 this.row = index + this.fields_offset();
-                                this.activate_field(index, 1, cx);
+                                this.activate_field(index, 1, window, cx);
                             }),
                         ),
                     )
@@ -153,28 +163,38 @@ impl Settings {
                     theme,
                     div()
                         .id(("minus", index))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.row = index + this.fields_offset();
-                            this.activate_field(index, -1, cx);
+                            this.activate_field(index, -1, window, cx);
                         })),
                     div()
                         .id(("plus", index))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.row = index + this.fields_offset();
-                            this.activate_field(index, 1, cx);
+                            this.activate_field(index, 1, window, cx);
                         })),
                 )),
+                Kind::Picker { get, .. } => {
+                    any(
+                        select_button(("picker", index), get(&self.config), true, theme).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.row = index + this.fields_offset();
+                                this.activate_field(index, 0, window, cx);
+                            }),
+                        ),
+                    )
+                }
                 Kind::Choice { options, get, .. } => {
                     let current = get(&self.config);
                     let label = options.get(current).copied().unwrap_or_default();
                     let button = select_button(("select", index), label, true, theme).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                        cx.listener(move |this, _, window, cx| {
                             this.row = index + this.fields_offset();
                             if this.open_choice == Some(index) {
                                 this.open_choice = None;
                                 cx.notify();
                             } else {
-                                this.activate_field(index, 0, cx);
+                                this.activate_field(index, 0, window, cx);
                             }
                         }),
                     );

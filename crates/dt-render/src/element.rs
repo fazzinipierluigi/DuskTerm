@@ -166,7 +166,7 @@ fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
 fn text_runs(runs: &[Run], style: &TextStyle) -> Vec<TextRun> {
     runs.iter()
         .map(|run| {
-            let mut face = font(FONT_FAMILY);
+            let mut face = crate::fonts::terminal_font();
             face.weight = FontWeight(f32::from(style.weight_of(run.bold)));
             if run.italic {
                 face.style = FontStyle::Italic;

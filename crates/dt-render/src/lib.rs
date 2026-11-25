@@ -15,7 +15,7 @@ mod shaping;
 mod snapshot;
 
 pub use element::{Geometry, SharedTerminal, TerminalElement};
-pub use fonts::{FONT_FAMILY, RenderError, register_fonts};
+pub use fonts::{FONT_FAMILY, RenderError, register_font_data, register_fonts, set_terminal_font};
 pub use metrics::{CellMetrics, TextStyle, cell_height, grid_size};
 pub use shaping::{Face, GridShaper, PlacedGlyph};
 pub use snapshot::{BackgroundRun, RowMarks, RowSnapshot, Segment, TextRun};

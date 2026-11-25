@@ -151,11 +151,21 @@ pub fn family_dir(data_dir: &Path, family: &NerdFamily) -> PathBuf {
     data_dir.join("fonts").join(&family.asset)
 }
 
-/// Writes the kept files of a family, replacing an earlier download.
+/// File naming the family a download installs, so startup needs no font parsing.
+const FAMILY_FILE: &str = "family.txt";
+
+/// Writes the kept files of a family, replacing an earlier download, and returns the family
+/// name the fonts declare.
 ///
 /// # Errors
 /// When the directory or a file cannot be written.
-pub fn install(dir: &Path, fonts: &[FontFile]) -> Result<(), FontError> {
+pub fn install(dir: &Path, fonts: &[FontFile]) -> Result<String, FontError> {
+    let family = fonts
+        .iter()
+        .find(|font| font.name.contains("-Regular"))
+        .or_else(|| fonts.first())
+        .and_then(|font| family_name(&font.data))
+        .ok_or(FontError::NoFonts)?;
     if dir.exists() {
         std::fs::remove_dir_all(dir)?;
     }
@@ -163,26 +173,82 @@ pub fn install(dir: &Path, fonts: &[FontFile]) -> Result<(), FontError> {
     for font in fonts {
         std::fs::write(dir.join(&font.name), &font.data)?;
     }
+    std::fs::write(dir.join(FAMILY_FILE), &family)?;
+    Ok(family)
+}
+
+/// A downloaded family: its release asset, the family name its fonts declare, and its files.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Installed {
+    pub asset: String,
+    pub family: String,
+    pub files: Vec<PathBuf>,
+}
+
+/// Every downloaded family, sorted by asset name.
+#[must_use]
+pub fn installed(data_dir: &Path) -> Vec<Installed> {
+    let Ok(dirs) = std::fs::read_dir(data_dir.join("fonts")) else {
+        return Vec::new();
+    };
+    let mut families: Vec<Installed> = dirs
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let family = std::fs::read_to_string(dir.join(FAMILY_FILE)).ok()?;
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .ok()?
+                .flatten()
+                .map(|file| file.path())
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"))
+                })
+                .collect();
+            files.sort();
+            Some(Installed {
+                asset: entry.file_name().to_string_lossy().into_owned(),
+                family: family.trim().to_owned(),
+                files,
+            })
+        })
+        .collect();
+    families.sort_by(|a, b| a.asset.cmp(&b.asset));
+    families
+}
+
+/// Deletes a downloaded family.
+///
+/// # Errors
+/// When the directory cannot be removed.
+pub fn remove(data_dir: &Path, asset: &str) -> Result<(), FontError> {
+    let dir = data_dir.join("fonts").join(asset);
+    if dir.exists() {
+        std::fs::remove_dir_all(dir)?;
+    }
     Ok(())
 }
 
-/// The font files of every downloaded family, for registration at startup.
+/// The cached release list, if fetched less than `max_age` ago.
 #[must_use]
-pub fn installed_fonts(data_dir: &Path) -> Vec<PathBuf> {
-    let Ok(families) = std::fs::read_dir(data_dir.join("fonts")) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = families
-        .flatten()
-        .filter_map(|family| std::fs::read_dir(family.path()).ok())
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"))
-        })
-        .collect();
-    files.sort();
-    files
+pub fn cached_catalog(data_dir: &Path, max_age: std::time::Duration) -> Option<String> {
+    let path = data_dir.join("fonts").join("catalog.json");
+    let age = std::fs::metadata(&path)
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()?;
+    (age <= max_age).then(|| std::fs::read_to_string(path).ok())?
+}
+
+/// Stores the release list for `cached_catalog`.
+///
+/// # Errors
+/// When the file cannot be written.
+pub fn store_catalog(data_dir: &Path, json: &str) -> Result<(), FontError> {
+    let dir = data_dir.join("fonts");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("catalog.json"), json)?;
+    Ok(())
 }

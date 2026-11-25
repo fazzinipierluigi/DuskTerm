@@ -404,6 +404,9 @@ fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
         &mut config.appearance.last_tab_closes_window,
     );
     let terminal = root.get("terminal").unwrap_or(&empty);
+    if let Some(font) = terminal.get("font").and_then(Value::as_str) {
+        config.terminal.font_family = terminal_font(font);
+    }
     if let Some(size) = terminal.get("fontSize").and_then(Value::as_f64) {
         config.terminal.font_size = size as f32;
     }
@@ -594,4 +597,24 @@ pub fn plan_import(yaml: &str, existing: &Config) -> Result<ImportPlan, ImportEr
         vault,
         vault_invalid,
     })
+}
+
+/// Tabby's `terminal.font` is a CSS family list. Its first family becomes the terminal font;
+/// `JetBrains Mono Nerd Font` in any variant is the font `DuskTerm` embeds.
+fn terminal_font(css: &str) -> Option<String> {
+    let first = css
+        .split(',')
+        .next()?
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'');
+    let compact: String = first
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase();
+    if first.is_empty() || compact == "monospace" || compact.starts_with("jetbrainsmononerdfont") {
+        None
+    } else {
+        Some(first.to_owned())
+    }
 }

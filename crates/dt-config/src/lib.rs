@@ -10,7 +10,7 @@ mod schema;
 mod store;
 
 pub use migrate::CURRENT_VERSION;
-pub use paths::config_dir;
+pub use paths::{config_dir, data_dir};
 pub use schema::{
     Appearance, Bell, Config, CursorStyle, General, LocalState, LoginScript, ProfileConfig,
     ProfileGroup, RightClick, SchemeMode, SerialProfile, SessionEnd, SshAuth, SshProfile,

@@ -2,6 +2,7 @@
 
 mod color_scheme;
 mod fields;
+mod font_picker;
 mod profiles;
 
 pub(in crate::settings) use profiles::PageMenu;

@@ -1,5 +1,5 @@
 //! Nerd Fonts catalog and zip extraction.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::assert_is_empty)]
 
 use dt_fonts::{FontError, NerdFamily, family_name, keep_mono_ttf, nerd_font_assets_to_families};
 use std::io::Write;
@@ -84,15 +84,37 @@ fn reads_the_family_name_from_the_font() {
 }
 
 #[test]
-fn installed_fonts_lists_downloaded_ttf() {
+fn install_lists_and_removes_a_family() {
     let dir = std::env::temp_dir().join(format!("dt-fonts-{}", std::process::id()));
     let family = NerdFamily {
         asset: "Hack".to_owned(),
     };
     let target = dt_fonts::family_dir(&dir, &family);
     let fonts = keep_mono_ttf(&zip_of(&[("HackNerdFontMono-Regular.ttf", REGULAR)])).unwrap();
-    dt_fonts::install(&target, &fonts).unwrap();
-    let files = dt_fonts::installed_fonts(&dir);
-    assert_eq!(files, [target.join("HackNerdFontMono-Regular.ttf")]);
+    let family = dt_fonts::install(&target, &fonts).unwrap();
+    assert!(family.starts_with("JetBrainsMono"), "{family}");
+    let installed = dt_fonts::installed(&dir);
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0].asset, "Hack");
+    assert_eq!(installed[0].family, family);
+    assert_eq!(
+        installed[0].files,
+        [target.join("HackNerdFontMono-Regular.ttf")]
+    );
+    dt_fonts::remove(&dir, "Hack").unwrap();
+    assert!(dt_fonts::installed(&dir).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn catalog_cache_expires() {
+    let dir = std::env::temp_dir().join(format!("dt-fonts-cat-{}", std::process::id()));
+    dt_fonts::store_catalog(&dir, "{}").unwrap();
+    let day = std::time::Duration::from_hours(24);
+    assert_eq!(dt_fonts::cached_catalog(&dir, day).as_deref(), Some("{}"));
+    assert_eq!(
+        dt_fonts::cached_catalog(&dir, std::time::Duration::ZERO),
+        None
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

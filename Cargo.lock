@@ -2024,6 +2024,8 @@ dependencies = [
  "cbc 0.1.2",
  "dt-config",
  "dt-core",
+ "dt-fonts",
+ "dt-http",
  "dt-mod-auto-sudo",
  "dt-mod-quick-cmds",
  "dt-mod-serial",

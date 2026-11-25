@@ -61,6 +61,17 @@ key Down; key space; sleep 1
 grep -q 'palette_generate = true' "$CONFIG"; check palette_generate_saved "$?" 0
 [ -d /out ] && import -window root /out/color-scheme.png
 key Escape
+# Appearance: the font picker lists installed families; choosing one saves it. Run this flow
+# with --network none: the Nerd Fonts list is then empty and nothing is downloaded.
+key ctrl+comma; key Tab
+check font_first_row "$(row)" "Font"
+key Return
+for _ in $(seq 1 50); do grep -q '^picker=open' $T/dump.txt && break; sleep 0.2; done
+check font_picker_opens "$(grep -c '^picker=open' $T/dump.txt)" 1
+xdotool type --delay 30 'DejaVu Sans Mono'; sleep 0.5; key Return; sleep 1
+grep -q 'font_family = "DejaVu Sans Mono"' "$CONFIG"; check font_choice_saved "$?" 0
+key Escape
+[ -d /out ] && import -window root /out/font-dejavu.png
 # Tabby's tab context menu: right click a tab, then "Close other tabs".
 key ctrl+shift+t; key ctrl+shift+t; sleep 0.5
 BEFORE=$(cat $T/tabs.txt)

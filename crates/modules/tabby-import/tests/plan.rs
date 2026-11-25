@@ -371,3 +371,24 @@ fn imports_groups_blacklist_and_profile_options() {
     assert_eq!(ssh.auth, Some(dt_config::SshAuth::Password));
     assert_eq!(ssh.private_keys, ["/keys/id_ed25519", "/keys/second"]);
 }
+
+#[test]
+fn terminal_font_takes_the_first_css_family() {
+    let font = |css: &str| {
+        let yaml = format!("terminal:\n  font: '{css}'\n");
+        plan_import(&yaml, &Config::default())
+            .unwrap()
+            .config
+            .terminal
+            .font_family
+    };
+    assert_eq!(font("Fira Code, monospace"), Some("Fira Code".to_owned()));
+    assert_eq!(
+        font("\"Hack Nerd Font Mono\", monospace"),
+        Some("Hack Nerd Font Mono".to_owned())
+    );
+    // The owner's Tabby font is the one DuskTerm embeds.
+    assert_eq!(font("JetBrainsMono Nerd Font"), None);
+    assert_eq!(font("JetBrainsMono Nerd Font Mono"), None);
+    assert_eq!(font("monospace"), None);
+}

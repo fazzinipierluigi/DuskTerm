@@ -154,10 +154,22 @@ pub enum Kind {
         get: fn(&Config) -> String,
         step: fn(&mut Config, i32),
     },
+    /// A button that opens a searchable picker, such as the font picker.
+    Picker {
+        picker: Picker,
+        get: fn(&Config) -> String,
+    },
     /// Tabby's `h3` between groups of rows; the keyboard skips it.
     Heading,
     /// Shown as in Tabby but disabled: `DuskTerm` does not support it yet.
     Unsupported,
+}
+
+/// Which picker a `Kind::Picker` row opens.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Picker {
+    Font,
+    FallbackFont,
 }
 
 /// One `form-line` of a page.
@@ -254,6 +266,14 @@ const CURSORS: [CursorStyle; 3] = [
 
 const APPEARANCE: &[Field] = &[
     Field {
+        title: "Font",
+        description: Some("Included, Nerd Fonts (downloaded when chosen) or installed fonts"),
+        kind: Kind::Picker {
+            picker: Picker::Font,
+            get: crate::fonts::label,
+        },
+    },
+    Field {
         title: "Font size",
         description: None,
         kind: Kind::Number {
@@ -309,6 +329,19 @@ const APPEARANCE: &[Field] = &[
         |c, on| c.terminal.cursor_blink = on,
     ),
     CONTRAST,
+    Field {
+        title: "Fallback font",
+        description: Some("A secondary font for characters the main font lacks"),
+        kind: Kind::Picker {
+            picker: Picker::FallbackFont,
+            get: |c| {
+                c.terminal
+                    .fallback_font
+                    .clone()
+                    .unwrap_or_else(|| "None".to_owned())
+            },
+        },
+    },
     Field {
         title: "Line padding",
         description: Some("Additional space between lines"),
