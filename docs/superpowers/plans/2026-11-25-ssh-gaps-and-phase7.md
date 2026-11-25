@@ -122,5 +122,5 @@
 
 ### Task 12: Optimization round and report
 
-- [ ] **Step 1:** Release build, all flows, idle anonymous memory, binary size, `cargo deny`.
+- [ ] **Step 1:** Release build, all flows, idle anonymous memory, binary size, `cargo deny`. Find why `settings_ui.sh` fails at random under load since the preview and module pages (slower frames on llvmpipe?), with hotpath.
 - [ ] **Step 2:** Update `docs/PARITY.md`, the benchmarks doc and a report for the owner; close this plan (all boxes ticked, hidden in the side panel).
