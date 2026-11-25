@@ -11,6 +11,7 @@ use crate::selector::{Selector, SelectorEvent};
 use crate::settings_model::PROFILES_ADVANCED;
 use crate::settings_ui::{MenuEntry, any, nav_tab, nav_tabs, select_button, select_menu};
 use dt_config::{ProfileConfig, ProfileGroup};
+use dt_core::i18n::tr;
 use dt_core::profile_form::{self, FieldId, ProfileForm, ProfileKind};
 use dt_core::profile_selector::{
     TypeColor, base_profile_options, describe, type_color, type_label,
@@ -584,7 +585,7 @@ impl Settings {
             .iter()
             .enumerate()
             .map(|(index, label)| MenuEntry::Choice {
-                label: SharedString::from(label.clone()),
+                label: SharedString::from(tr(label).to_owned()),
                 selected: false,
                 highlighted: index == self.menu_index,
             })
@@ -855,7 +856,7 @@ impl Settings {
             self.menu(entries, cx)
         });
         let default_line = crate::settings_ui::form_line(
-            "Default profile for new tabs",
+            tr("Default profile for new tabs"),
             None,
             div()
                 .relative()
@@ -910,7 +911,7 @@ impl Settings {
                             .size(px(14.0))
                             .text_color(rgb(theme.background)),
                     )
-                    .child("New")
+                    .child(tr("New"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.row = 2;
                         this.menu_index = 0;

@@ -2,6 +2,7 @@
 //! profiles, nested by parent, filtered as Tabby's `isProfileVisible`.
 
 use dt_config::Config;
+use dt_core::i18n::tr;
 use dt_core::profile_selector::describe;
 
 /// Key of the group of profiles without a group.
@@ -71,7 +72,7 @@ pub(crate) fn tree_rows(
 ) -> Vec<TreeRow> {
     let mut nodes: Vec<Node> = vec![Node {
         key: UNGROUPED.to_owned(),
-        name: "Ungrouped".to_owned(),
+        name: tr("Ungrouped").to_owned(),
         parent: None,
         editable: false,
         profiles: Vec::new(),
@@ -109,7 +110,7 @@ pub(crate) fn tree_rows(
     if !builtin.is_empty() {
         nodes.push(Node {
             key: BUILT_IN.to_owned(),
-            name: "Built-in".to_owned(),
+            name: tr("Built-in").to_owned(),
             parent: None,
             editable: false,
             profiles: builtin

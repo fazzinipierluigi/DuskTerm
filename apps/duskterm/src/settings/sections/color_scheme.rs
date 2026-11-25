@@ -5,6 +5,7 @@ use super::super::{Settings, SettingsEvent};
 use crate::settings_model::COLOR_SCHEME;
 use crate::settings_ui::{any, nav_tab, nav_tabs};
 use dt_config::SchemeMode;
+use dt_core::i18n::tr;
 use dt_core::schemes::{Scheme, builtin_schemes, find_scheme};
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, ParentElement,
@@ -140,7 +141,7 @@ impl Settings {
                         div()
                             .mr_2()
                             .font_weight(FontWeight::BOLD)
-                            .child("Current color scheme"),
+                            .child(tr("Current color scheme")),
                     )
                     .child(current_name.clone()),
             )

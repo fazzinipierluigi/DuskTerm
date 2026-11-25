@@ -7,6 +7,7 @@ use crate::settings::{ModuleRow, Settings, SettingsEvent};
 use dt_config::{Config, ConfigStore, LoadStatus, SchemeMode, TabsLocation, config_dir};
 use dt_core::commands::actions;
 use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
+use dt_core::i18n::tr;
 use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
 use dt_core::schemes::find_scheme;
 use dt_core::theme::Theme;
@@ -188,8 +189,16 @@ fn theme_for(config: &Config, system_dark: bool) -> Theme {
 /// Applies the terminal font and returns the theme for the desktop's current appearance.
 fn startup_look(config: &Config, window: &Window, cx: &gpui::App) -> (Theme, bool) {
     crate::fonts::apply(config, cx);
+    apply_language(config);
     let system_dark = is_dark(window.appearance());
     (theme_for(config, system_dark), system_dark)
+}
+
+/// Tabby's `language`, or the system's when unset.
+fn apply_language(config: &Config) {
+    dt_core::i18n::set_language(dt_core::i18n::Language::resolve(
+        config.general.language.as_deref(),
+    ));
 }
 
 fn is_dark(appearance: gpui::WindowAppearance) -> bool {
@@ -403,6 +412,7 @@ impl Workspace {
             self.font_size = config.terminal.font_size;
         }
         self.theme = theme_for(&config, self.system_dark);
+        apply_language(&config);
         if config.terminal.font_family != self.config.terminal.font_family
             || config.terminal.fallback_font != self.config.terminal.fallback_font
         {
@@ -770,7 +780,7 @@ impl Workspace {
                 window.focus(&focus);
             }
             let title = if settings.is_some() {
-                "Settings".to_owned()
+                tr("Settings").to_owned()
             } else {
                 title
             };
@@ -1326,7 +1336,7 @@ impl Workspace {
             })
             .map(|action| PaletteItem {
                 id: action.id.to_owned(),
-                title: action.title.to_owned(),
+                title: tr(action.title).to_owned(),
                 detail: action.keys.first().map(|key| (*key).to_owned()),
             })
             .collect::<Vec<_>>();

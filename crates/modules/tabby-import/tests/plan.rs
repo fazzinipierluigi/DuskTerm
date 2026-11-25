@@ -408,3 +408,27 @@ fn terminal_page_keys() {
     assert!(!terminal.auto_open);
     assert_eq!(terminal.bell, dt_config::Bell::Notify);
 }
+
+#[test]
+fn general_keys_from_the_owners_tabby() {
+    let yaml = "language: it-IT\nenableWelcomeTab: false\nrecoverTabs: false\n";
+    let general = plan_import(yaml, &Config::default())
+        .unwrap()
+        .config
+        .general;
+    assert_eq!(general.language.as_deref(), Some("it-IT"));
+    assert!(!general.enable_welcome_tab);
+    assert!(!general.recover_tabs);
+}
+
+#[test]
+fn profile_defaults_fill_imported_profiles() {
+    let yaml = "profileDefaults:\n  ssh:\n    disableDynamicTitle: true\n    options:\n      port: 2222\nprofiles:\n  - id: a\n    type: ssh\n    name: a\n    options:\n      host: example.org\n      user: me\n  - id: b\n    type: ssh\n    name: b\n    disableDynamicTitle: false\n    options:\n      host: example.org\n      port: 22\n      user: me\n";
+    let config = plan_import(yaml, &Config::default()).unwrap().config;
+    let a = profile(&config, "tabby:a");
+    assert!(a.disable_dynamic_title);
+    assert_eq!(a.ssh.as_ref().unwrap().port, 2222);
+    let b = profile(&config, "tabby:b");
+    assert!(!b.disable_dynamic_title);
+    assert_eq!(b.ssh.as_ref().unwrap().port, 22);
+}

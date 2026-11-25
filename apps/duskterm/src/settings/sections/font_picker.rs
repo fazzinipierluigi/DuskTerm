@@ -5,6 +5,7 @@ use super::super::{Settings, SettingsEvent};
 use crate::fonts::{self, Choice};
 use crate::selector::{Selector, SelectorEvent};
 use crate::settings_model::Picker;
+use dt_core::i18n::tr;
 use dt_core::selector::SelectorOption;
 use gpui::{AppContext, Context, Window};
 use std::sync::Arc;
@@ -25,7 +26,7 @@ impl Settings {
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
-                    name: "None".to_owned(),
+                    name: tr("None").to_owned(),
                     ..SelectorOption::default()
                 }];
                 options.extend(
@@ -41,7 +42,7 @@ impl Settings {
                 self.show_picker("Fallback font", options, picker, window, cx);
             }
             Picker::Font => {
-                self.font_status = Some("Loading the Nerd Fonts list…".to_owned());
+                self.font_status = Some(tr("Loading the Nerd Fonts list…").to_owned());
                 cx.notify();
                 cx.spawn_in(window, async move |this, cx| {
                     let catalog = cx

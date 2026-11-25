@@ -7,6 +7,7 @@
 )]
 
 use crate::icons;
+use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 use gpui::{
     AnyElement, Div, ElementId, Hsla, IntoElement, ParentElement, SharedString, Stateful, Styled,
@@ -57,9 +58,10 @@ pub(crate) fn form_line(
 
 /// The description of a control `DuskTerm` does not support yet.
 pub(crate) fn unsupported(description: Option<&str>) -> SharedString {
+    let not_supported = tr(NOT_SUPPORTED);
     match description {
-        Some(text) => format!("{text}. {NOT_SUPPORTED}").into(),
-        None => NOT_SUPPORTED.into(),
+        Some(text) => format!("{}. {not_supported}", tr(text).trim_end_matches('.')).into(),
+        None => not_supported.to_owned().into(),
     }
 }
 
@@ -349,7 +351,7 @@ pub(crate) fn nav_tab(
         } else {
             faded(theme.foreground, 0.5)
         })
-        .child(title.to_uppercase())
+        .child(tr(title).to_uppercase())
 }
 
 /// The row of `nav_tab`s, with Tabby's bottom margin.

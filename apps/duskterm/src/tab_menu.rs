@@ -3,6 +3,7 @@
 
 use crate::settings_ui::{MenuEntry, select_menu};
 use crate::workspace::Workspace;
+use dt_core::i18n::tr;
 use dt_ui::tabs::TabId;
 use gpui::{
     Context, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Window, anchored, deferred,
@@ -134,7 +135,7 @@ impl Workspace {
             match item {
                 Some((_, label)) => {
                     entries.push(MenuEntry::Choice {
-                        label: SharedString::from(label),
+                        label: SharedString::from(tr(label)),
                         selected: false,
                         highlighted: index == menu.highlighted,
                     });

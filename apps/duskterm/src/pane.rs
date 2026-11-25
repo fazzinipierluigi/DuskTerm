@@ -111,6 +111,23 @@ impl Default for PaneSettings {
     }
 }
 
+/// Tabby's line editing actions: the bytes its `baseTerminalTab` sends for each.
+fn editing_bytes(id: &str) -> Option<&'static [u8]> {
+    let windows = cfg!(windows);
+    Some(match id {
+        "previous-word" if windows => b"\x1b[1;5D",
+        "previous-word" => b"\x1bb",
+        "next-word" if windows => b"\x1b[1;5C",
+        "next-word" => b"\x1bf",
+        "delete-line" => b"\x1bw",
+        "delete-previous-word" => b"\x17",
+        "delete-next-word" if windows => b"\x1bd\x1b[3;5~",
+        "delete-next-word" => b"\x1bd",
+        "insert-new-line" => b"\x1b\r",
+        _ => return None,
+    })
+}
+
 /// Returns true once the pane that asked for a connection is gone.
 pub type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -699,7 +716,12 @@ impl TerminalPane {
                 }
                 cx.notify();
             }
-            _ => return false,
+            _ => {
+                let Some(bytes) = editing_bytes(id) else {
+                    return false;
+                };
+                self.send_user_input(bytes.to_vec(), cx);
+            }
         }
         true
     }

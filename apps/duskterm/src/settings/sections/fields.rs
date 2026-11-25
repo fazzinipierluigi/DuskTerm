@@ -6,6 +6,7 @@ use crate::settings_ui::{
     MenuEntry, any, form_line, number_input, radio_button, radio_group, select_button, select_menu,
     toggle, unsupported,
 };
+use dt_core::i18n::tr;
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, px, rgb,
@@ -106,7 +107,7 @@ impl Settings {
         for (index, field) in fields.iter().enumerate() {
             if matches!(field.kind, Kind::Heading) {
                 list = list.child(
-                    crate::settings_ui::section_header(field.title, theme)
+                    crate::settings_ui::section_header(tr(field.title), theme)
                         .when(index > 0, gpui::Styled::mt_4),
                 );
                 continue;
@@ -119,7 +120,7 @@ impl Settings {
                     picker: Picker::Font,
                     ..
                 } if self.font_status.is_some() => self.font_status.clone().map(SharedString::from),
-                _ => field.description.map(SharedString::from),
+                _ => field.description.map(|text| SharedString::from(tr(text))),
             };
             let control: AnyElement = match &field.kind {
                 Kind::Heading => continue,
@@ -132,7 +133,7 @@ impl Settings {
                         .map(|(choice, label)| {
                             radio_button(
                                 ("radio", index * 16 + choice),
-                                *label,
+                                tr(label),
                                 None,
                                 choice == current,
                                 true,
@@ -186,7 +187,7 @@ impl Settings {
                 }
                 Kind::Choice { options, get, .. } => {
                     let current = get(&self.config);
-                    let label = options.get(current).copied().unwrap_or_default();
+                    let label = tr(options.get(current).copied().unwrap_or_default());
                     let button = select_button(("select", index), label, true, theme).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.row = index + this.fields_offset();
@@ -204,7 +205,7 @@ impl Settings {
                             .iter()
                             .enumerate()
                             .map(|(choice, label)| MenuEntry::Choice {
-                                label: SharedString::from(*label),
+                                label: SharedString::from(tr(label)),
                                 selected: choice == current,
                                 highlighted: choice == self.menu_index,
                             })
@@ -228,7 +229,7 @@ impl Settings {
                 }
             };
             list = list.child(form_line(
-                field.title,
+                tr(field.title),
                 description,
                 control,
                 selected,

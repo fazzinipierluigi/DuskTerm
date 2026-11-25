@@ -29,6 +29,7 @@ Format: decision, reason, alternative, cost to reverse.
 | Add the `notify` crate for config hot reload | Reacts to edits with no polling, so idle CPU stays at 0% | Reload on window focus, with no extra thread | Low |
 | Allow BSL-1.0 for `xxhash-rust` only, a dependency of `notify` | Permissive and compatible with MIT. The exception covers one crate | Replace `notify` | Low |
 | Reuse Tabby's action ids and Linux default hotkeys, leaving shell-editing keys such as `Ctrl-Left` unbound | Same muscle memory, while the shell keeps its own editing keys | Bind them as Tabby does | Low |
+| **Reversed on 2026-11-25:** the line editing keys are bound as in Tabby (Ctrl-Left/Right, Ctrl-Backspace, Ctrl-Shift-Backspace, Ctrl-Delete, Alt-Shift-Enter) and send Tabby's bytes | The owner's Tabby uses them; unbound, Ctrl-Backspace deletes one character in bash instead of a word | Keep them unbound | Low |
 | Compile Tabby's 191 community color schemes into the binary | No file I/O at startup | Load files from `assets/` | Low |
 | Settings is an overlay, not a tab | Much less UI code | A Tabby-style settings tab | Medium |
 | The first-run card names Dusk but shows no image | Decoding the mascot pulled in image decoders: binary 30.28 MB against the 30 MB budget, 27.88 MB without | Raise the budget, or ship a pre-decoded image | Low |
@@ -235,3 +236,10 @@ Format: decision, reason, alternative, cost to reverse.
 | Config file page: the file's path and text, Open in editor, Show config file, live "Invalid syntax: ..." check, and a read-only Defaults tab | Tabby's page | — | Low |
 | **Not done:** editing the config file inside the page with "Save and apply" | Needs a multi-line text editor widget; the external editor and live reload cover it | Build the widget | — |
 | Config sync page shows Tabby's rows disabled until the Gist transport exists | Owner order: Gist after AI chat | — | — |
+| Localization: catalogs keyed by the English text, as Tabby's. Italian comes from Tabby's own `it-IT.po` (MIT, attributed in NOTICE.md), plus `duskterm-it-IT.po` for DuskTerm-only strings. Tabby's wording wins on conflict. The catalog loads only when the language is not English | The owner uses Tabby in Italian: the same words. No cost in English | Own translations everywhere | Low |
+| Language setting: Automatic (system `LC_ALL`/`LC_MESSAGES`/`LANG`, Tabby's default), English, Italiano; imported from Tabby's `language`. It switches without a restart | Tabby | — | Low |
+| Translated so far: settings sidebar, page titles, rows, descriptions, headings, choices, the new pages, tab menu, command palette titles, selector placeholders, the Settings tab title. **Still English:** the profile editor, message boxes, the welcome card, SFTP panel and some notices | Settings first; the rest is mechanical work for a later pass | — | — |
+| On Windows "Automatic" reads only the same variables, so it usually means English there; the import of Tabby's `language` sets Italian explicitly | Reading the Windows user locale needs a platform call | Win32 locale API | Low |
+| Tabby's `profileDefaults` are applied to each imported profile of that type (profile values win). **Not done:** applying them to profiles created later in DuskTerm | Tabby applies them at runtime; DuskTerm has no per-kind defaults store yet | Runtime defaults | Low |
+| Tabby's `toggle-window` (a global hotkey) stays unmapped and is listed in the import report | GPUI has no global hotkey API | Platform hotkey code | — |
+| Fixed: settings opened with the keyboard row on a heading; the profile tree text was unreadable (no text color); filter boxes reset the row on other pages | Bugs found while testing in Italian | — | — |

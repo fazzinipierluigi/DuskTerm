@@ -3,6 +3,7 @@
 use crate::workspace::{Tab, Workspace};
 use crate::{chrome, icons};
 use dt_config::TabsLocation;
+use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use dt_ui::tabs::TabId;
@@ -413,7 +414,7 @@ impl Workspace {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child("Settings"),
+                .child(tr("Settings")),
         )
         .child(
             div()

@@ -12,6 +12,7 @@ use crate::settings_model::{
 };
 use crate::text_field::TextField;
 use dt_config::Config;
+use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
@@ -112,28 +113,32 @@ impl Settings {
         collapsed: Vec<String>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let filter = cx.new(|cx| TextField::new("", "Filter", theme, cx));
+        let filter = cx.new(|cx| TextField::new("", tr("Filter"), theme, cx));
         let filter_events = cx.subscribe(&filter, |this: &mut Self, _, _, cx| {
             this.dump(cx);
             cx.notify();
         });
-        let scheme_filter = cx.new(|cx| TextField::new("", "Search color schemes", theme, cx));
+        let scheme_filter = cx.new(|cx| TextField::new("", tr("Search color schemes"), theme, cx));
         let scheme_filter_events = cx.subscribe(&scheme_filter, |_: &mut Self, _, _, cx| {
             cx.notify();
         });
-        let hotkey_filter = cx.new(|cx| TextField::new("", "Search hotkeys", theme, cx));
+        let hotkey_filter = cx.new(|cx| TextField::new("", tr("Search hotkeys"), theme, cx));
         let hotkey_filter_events = cx.subscribe(&hotkey_filter, |this: &mut Self, _, _, cx| {
-            this.row = 0;
+            if this.current() == Section::Hotkeys {
+                this.row = 0;
+            }
             this.dump(cx);
             cx.notify();
         });
-        let plugin_filter = cx.new(|cx| TextField::new("", "Search plugins", theme, cx));
+        let plugin_filter = cx.new(|cx| TextField::new("", tr("Search plugins"), theme, cx));
         let plugin_filter_events = cx.subscribe(&plugin_filter, |this: &mut Self, _, _, cx| {
-            this.row = 0;
+            if this.current() == Section::Plugins {
+                this.row = 0;
+            }
             this.dump(cx);
             cx.notify();
         });
-        let settings = Self {
+        let mut settings = Self {
             config,
             theme,
             section: 0,
@@ -169,6 +174,8 @@ impl Settings {
             config_tab: 0,
             config_text: String::new(),
         };
+        // The first row that is not a heading, as when a page is chosen.
+        settings.select_section(0);
         settings.dump(cx);
         settings
     }
@@ -216,6 +223,7 @@ impl Settings {
         if self.current() == Section::ConfigFile {
             self.load_config_text();
         }
+        self.dump(cx);
         cx.notify();
     }
 
@@ -456,6 +464,7 @@ impl Settings {
             lines.push(section.title().to_owned());
         }
         lines.push(format!("selected={}", self.current().title()));
+        lines.push(format!("page_title={}", tr(self.current().page_title())));
         let field = self
             .row
             .checked_sub(self.fields_offset())
@@ -545,7 +554,7 @@ impl Settings {
                                 theme.foreground
                             })),
                     )
-                    .child(section.title())
+                    .child(tr(section.title()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_section(index);
                         this.dump(cx);
@@ -589,8 +598,9 @@ impl Render for Settings {
             .overflow_y_scroll()
             .py(px(20.0))
             .px(px(30.0))
-            .child(crate::settings_ui::section_header(current.page_title(), theme).mt_0())
-            .children(current.note().map(|note| {
+            .text_color(rgb(theme.foreground))
+            .child(crate::settings_ui::section_header(tr(current.page_title()), theme).mt_0())
+            .children(current.note().map(tr).map(|note| {
                 div()
                     .mb_2()
                     .text_color(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.5))

@@ -292,6 +292,31 @@ fn upsert<T>(list: &mut Vec<T>, item: T, same: impl Fn(&T, &T) -> bool) {
     }
 }
 
+/// Fills what `value` lacks from `defaults`, recursively; `value` wins.
+fn fill_missing(value: &mut Value, defaults: &Value) {
+    if let (Some(target), Some(source)) = (value.as_object_mut(), defaults.as_object()) {
+        for (key, default) in source {
+            match target.get_mut(key) {
+                Some(existing) => fill_missing(existing, default),
+                None => {
+                    target.insert(key.clone(), default.clone());
+                }
+            }
+        }
+    }
+}
+
+/// A profile with Tabby's `profileDefaults` for its type applied, as Tabby applies them.
+fn with_profile_defaults(root: &Value, entry: &Value) -> Value {
+    let mut merged = entry.clone();
+    if let Some(defaults) = text(entry, "type")
+        .and_then(|kind| root.get("profileDefaults").and_then(|all| all.get(kind)))
+    {
+        fill_missing(&mut merged, defaults);
+    }
+    merged
+}
+
 fn import_profiles(root: &Value, config: &mut Config, report: &mut Report) {
     for hidden in strings(root, "profileBlacklist") {
         let id = format!("tabby:{hidden}");
@@ -326,7 +351,8 @@ fn import_profiles(root: &Value, config: &mut Config, report: &mut Report) {
         .into_iter()
         .flatten()
     {
-        if let Some(profile) = convert_profile(entry, report) {
+        let merged = with_profile_defaults(root, entry);
+        if let Some(profile) = convert_profile(&merged, report) {
             upsert(&mut config.profiles, profile, |a, b| a.id == b.id);
         }
     }
@@ -382,11 +408,25 @@ fn set_flag(section: &Value, key: &str, target: &mut bool) {
     }
 }
 
+/// Tabby's top-level `language`, `enableWelcomeTab` and `recoverTabs`.
+fn import_general(root: &Value, config: &mut Config) {
+    if let Some(language) = owned(root, "language") {
+        config.general.language = Some(language);
+    }
+    set_flag(
+        root,
+        "enableWelcomeTab",
+        &mut config.general.enable_welcome_tab,
+    );
+    set_flag(root, "recoverTabs", &mut config.general.recover_tabs);
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     reason = "font sizes are small and clamped afterwards"
 )]
 fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
+    import_general(root, config);
     let empty = Value::Null;
     let appearance = root.get("appearance").unwrap_or(&empty);
     match text(appearance, "tabsLocation") {

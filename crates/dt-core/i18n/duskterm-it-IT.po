@@ -1,0 +1,230 @@
+# DuskTerm's own interface strings in Italian (MIT). Strings shared with Tabby come from
+# tabby-it-IT.po, which wins when both have the same English text.
+
+msgid "Not supported yet"
+msgstr "Non ancora supportato"
+
+msgid "Included"
+msgstr "Incluso"
+
+msgid "Nerd Fonts"
+msgstr "Nerd Fonts"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Choose a font"
+msgstr "Scegli un font"
+
+msgid "Download"
+msgstr "Scarica"
+
+msgid "Automatic"
+msgstr "Automatica"
+
+msgid "Notification"
+msgstr "Notifica"
+
+msgid "Search hotkeys"
+msgstr "Cerca scorciatoie"
+
+msgid "Search plugins"
+msgstr "Cerca plugin"
+
+msgid "Search color schemes"
+msgstr "Cerca schemi di colori"
+
+msgid "Open in editor"
+msgstr "Apri nell'editor"
+
+msgid "Show config file"
+msgstr "Mostra file di configurazione"
+
+msgid "Changes apply when the file is saved."
+msgstr "Le modifiche si applicano al salvataggio del file."
+
+msgid "Press the key now"
+msgstr "Premi il tasto ora"
+
+msgid "Add..."
+msgstr "Aggiungi..."
+
+msgid "Enable"
+msgstr "Abilita"
+
+msgid "Disable"
+msgstr "Disabilita"
+
+msgid "Installing plugins from the network is not supported yet."
+msgstr "L'installazione di plugin dalla rete non è ancora supportata."
+
+msgid "Shell integration"
+msgstr "Integrazione con la shell"
+
+msgid "Reports the directory and command marks of new panes"
+msgstr "Comunica la cartella e i segni dei comandi dei nuovi pannelli"
+
+msgid "Current color scheme"
+msgstr "Schema di colori attuale"
+
+msgid "Dark mode"
+msgstr "Modalità scura"
+
+msgid "Light mode"
+msgstr "Modalità chiara"
+
+msgid "Font"
+msgstr "Font"
+
+msgid "Fallback font"
+msgstr "Font di riserva"
+
+msgid "Included, Nerd Fonts (downloaded when chosen) or installed fonts"
+msgstr "Incluso, Nerd Fonts (scaricati quando scelti) o font installati"
+
+msgid "Loading the Nerd Fonts list…"
+msgstr "Caricamento dell'elenco Nerd Fonts…"
+
+msgid "Vault is locked"
+msgstr "Il vault è bloccato"
+
+msgid "Show vault contents"
+msgstr "Mostra il contenuto del vault"
+
+msgid "A GitHub token with the gist scope"
+msgstr "Un token GitHub con permesso gist"
+
+msgid "Always on: unknown or changed host keys are always shown before connecting"
+msgstr "Sempre attiva: le chiavi host sconosciute o cambiate vengono sempre mostrate prima di connettersi"
+
+msgid "Displays a full tree of profiles in the sidebar."
+msgstr "Mostra l'albero completo dei profili nella barra laterale."
+
+msgid "DuskTerm derives its interface colors from the color scheme"
+msgstr "DuskTerm ricava i colori dell'interfaccia dallo schema di colori"
+
+msgid "DuskTerm has one GPU renderer"
+msgstr "DuskTerm ha un solo renderer GPU"
+
+msgid "DuskTerm syncs through a private GitHub Gist"
+msgstr "DuskTerm sincronizza tramite un Gist GitHub privato"
+
+msgid "Dynamic"
+msgstr "Dinamica"
+
+msgid "Edit word_separator in the config file; double click uses it"
+msgstr "Modifica word_separator nel file di configurazione; il doppio clic lo usa"
+
+msgid "English"
+msgstr "English"
+
+msgid "Italiano"
+msgstr "Italiano"
+
+msgid "Flash taskbar"
+msgstr "Lampeggia nella barra delle applicazioni"
+
+msgid "Flashes the taskbar icon when the terminal bell rings"
+msgstr "Fa lampeggiare l'icona nella barra delle applicazioni quando suona il campanello del terminale"
+
+msgid "Font size"
+msgstr "Dimensione del font"
+
+msgid "Generate 256-color palette"
+msgstr "Genera palette a 256 colori"
+
+msgid "Generate extended 256-color palette from your base 16 colors"
+msgstr "Genera la palette estesa a 256 colori dai 16 colori di base"
+
+msgid "Harmonious palette"
+msgstr "Palette armoniosa"
+
+msgid "Whether to invert generated light theme colors. This helps give the 256-color palette more semantic meaning."
+msgstr "Se invertire i colori generati dei temi chiari. Aiuta a dare alla palette a 256 colori un significato più coerente."
+
+msgid "Hide tray icon"
+msgstr "Nascondi l'icona nell'area di notifica"
+
+msgid "Links are not clickable yet"
+msgstr "I link non sono ancora cliccabili"
+
+msgid "Maximum number of lines of terminal output kept in memory"
+msgstr "Numero massimo di righe di output del terminale tenute in memoria"
+
+msgid "Press Enter, then the new keys. Escape cancels."
+msgstr "Premi Invio, poi i nuovi tasti. Esc annulla."
+
+msgid "Removes whitespace and newlines around the pasted text"
+msgstr "Rimuove spazi e a capo attorno al testo incollato"
+
+msgid "Replace line breaks with spaces"
+msgstr "Sostituisci gli a capo con spazi"
+
+msgid "Replaces line breaks with spaces when pasting multiple lines"
+msgstr "Sostituisce gli a capo con spazi quando si incollano più righe"
+
+msgid "SSH"
+msgstr "SSH"
+
+msgid "Telnet"
+msgstr "Telnet"
+
+msgid "Show profile sidebar"
+msgstr "Mostra la barra laterale dei profili"
+
+msgid "The background always comes from the color scheme"
+msgstr "Lo sfondo viene sempre dallo schema di colori"
+
+msgid "The clipboard receives plain text only"
+msgstr "Gli appunti ricevono solo testo semplice"
+
+msgid "Use bundled ConPTY"
+msgstr "Usa il ConPTY incluso"
+
+msgid "Windows only"
+msgstr "Solo Windows"
+
+msgid "Windows only. DuskTerm uses the system ConPTY"
+msgstr "Solo Windows. DuskTerm usa il ConPTY di sistema"
+
+msgid "Vault is empty"
+msgstr "Il vault è vuoto"
+
+msgid "Options"
+msgstr "Opzioni"
+
+msgid "Encrypt config file"
+msgstr "Cifra il file di configurazione"
+
+msgid "Puts all of the configuration into the vault"
+msgstr "Mette tutta la configurazione nel vault"
+
+msgid "Available"
+msgstr "Disponibili"
+
+msgid "Installed"
+msgstr "Installati"
+
+msgid "Change the master passphrase"
+msgstr "Cambia la passphrase principale"
+
+msgid "Erase the Vault"
+msgstr "Cancella il vault"
+
+msgid "Set master passphrase"
+msgstr "Imposta la passphrase principale"
+
+msgid "Vault is not configured"
+msgstr "Il vault non è configurato"
+
+msgid "Vault is an always-encrypted container for secrets such as SSH passwords and private key passphrases."
+msgstr "Il vault è un contenitore sempre cifrato per segreti come password SSH e passphrase delle chiavi private."
+
+msgid "None"
+msgstr "Nessuno"
+
+msgid "Defaults"
+msgstr "Predefiniti"
+
+msgid "Config file"
+msgstr "File di configurazione"

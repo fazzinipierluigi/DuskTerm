@@ -4,6 +4,7 @@
 use crate::icons;
 use dt_config::{Bell, Config, CursorStyle, RightClick, SchemeMode, TabsLocation, WindowFrame};
 use dt_core::commands::Action;
+use dt_core::i18n::Language;
 
 /// A settings page.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -237,7 +238,25 @@ const CONTRAST: Field = Field {
 
 const APPLICATION: &[Field] = &[
     heading("Application settings"),
-    unsupported("Language", Some("English only")),
+    Field {
+        title: "Language",
+        description: None,
+        kind: Kind::Choice {
+            options: &["Automatic", "English", "Italiano"],
+            get: |c| {
+                Language::CHOICES
+                    .iter()
+                    .position(|(code, _)| *code == c.general.language.as_deref())
+                    .unwrap_or(0)
+            },
+            set: |c, index| {
+                c.general.language = Language::CHOICES
+                    .get(index)
+                    .and_then(|(code, _)| *code)
+                    .map(str::to_owned);
+            },
+        },
+    },
     unsupported(
         "Automatic Updates",
         Some("Enable automatic installation of updates when they become available."),
@@ -330,7 +349,9 @@ const APPEARANCE: &[Field] = &[
     CONTRAST,
     Field {
         title: "Fallback font",
-        description: Some("A secondary font for characters the main font lacks"),
+        description: Some(
+            "A second font family used to display characters missing in the main font",
+        ),
         kind: Kind::Picker {
             picker: Picker::FallbackFont,
             get: |c| {

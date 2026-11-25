@@ -2,6 +2,7 @@
 
 use super::super::{Settings, SettingsEvent};
 use crate::settings_ui::{nav_tab, nav_tabs};
+use dt_core::i18n::tr;
 use gpui::{
     Context, Div, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, font, prelude::FluentBuilder, px, rgb,
@@ -22,7 +23,7 @@ fn button(
         .cursor_pointer()
         .bg(Hsla::from(rgb(theme.foreground)).opacity(0.08))
         .hover(|button| button.bg(Hsla::from(rgb(theme.foreground)).opacity(0.14)))
-        .child(label.to_owned())
+        .child(tr(label).to_owned())
 }
 
 impl Settings {
@@ -73,12 +74,9 @@ impl Settings {
             .text_color(rgb(theme.foreground))
             .child(tabs);
         if self.plugins_tab == 0 {
-            return page.child(
-                div()
-                    .mt_3()
-                    .text_color(muted)
-                    .child("Installing plugins from the network is not supported yet."),
-            );
+            return page.child(div().mt_3().text_color(muted).child(tr(
+                "Installing plugins from the network is not supported yet.",
+            )));
         }
         let mut list = div().flex().flex_col();
         for (row, index) in self.shown_modules(cx).into_iter().enumerate() {
@@ -124,7 +122,7 @@ impl Settings {
                     .child(
                         button(
                             ("plugin-toggle", row),
-                            if module.enabled { "Disable" } else { "Enable" },
+                            tr(if module.enabled { "Disable" } else { "Enable" }),
                             theme,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -195,7 +193,7 @@ impl Settings {
                 match check {
                     Ok(()) => div()
                         .text_color(muted)
-                        .child("Changes apply when the file is saved."),
+                        .child(tr("Changes apply when the file is saved.")),
                     Err(error) => div()
                         .text_color(rgb(theme.ansi[1]))
                         .child(SharedString::from(format!("Invalid syntax: {error}"))),
@@ -258,10 +256,10 @@ impl Settings {
                             .size(px(40.0))
                             .text_color(rgb(theme.foreground)),
                     )
-                    .child(div().text_size(px(20.0)).child(title))
-                    .child(div().text_center().text_color(muted).child(
+                    .child(div().text_size(px(20.0)).child(tr(title)))
+                    .child(div().text_center().text_color(muted).child(tr(
                         "Vault is an always-encrypted container for secrets such as SSH passwords and private key passphrases.",
-                    ))
+                    )))
                     .child(
                         button("vault-main", label, theme)
                             .bg(rgb(theme.selection_bg))
@@ -321,12 +319,12 @@ impl Settings {
         }
         page.child(options)
             .when(empty, |page| {
-                page.child(div().py_4().text_color(muted).child("Vault is empty"))
+                page.child(div().py_4().text_color(muted).child(tr("Vault is empty")))
             })
             .child(list)
-            .child(crate::settings_ui::section_header("Options", theme))
+            .child(crate::settings_ui::section_header(tr("Options"), theme))
             .child(crate::settings_ui::form_line(
-                "Encrypt config file",
+                tr("Encrypt config file"),
                 Some(crate::settings_ui::unsupported(Some(
                     "Puts all of the configuration into the vault",
                 ))),

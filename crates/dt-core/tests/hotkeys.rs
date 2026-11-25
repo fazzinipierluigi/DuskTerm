@@ -134,7 +134,7 @@ fn defaults_match_tabby_linux() {
 #[test]
 fn shell_editing_keys_are_not_intercepted() {
     let mut hotkeys = matcher(&[]);
-    for key in ["Ctrl-C", "Home", "End", "Ctrl-Left", "Ctrl-Backspace"] {
+    for key in ["Ctrl-C", "Home", "End", "Left", "Backspace"] {
         assert_eq!(
             hotkeys.press(chord(key)),
             HotkeyResult::Passthrough(vec![chord(key)]),
@@ -150,4 +150,23 @@ fn chord_text_round_trips() {
         assert_eq!(Chord::parse(&parsed.to_text()).unwrap(), parsed, "{text}");
     }
     assert_eq!(chord("ctrl-shift-t").to_text(), "Ctrl-Shift-T");
+}
+
+#[test]
+fn tabby_line_editing_keys_are_bound() {
+    let mut hotkeys = matcher(&[]);
+    for (key, id) in [
+        ("Ctrl-Left", "previous-word"),
+        ("Ctrl-Right", "next-word"),
+        ("Ctrl-Backspace", "delete-previous-word"),
+        ("Ctrl-Shift-Backspace", "delete-line"),
+        ("Ctrl-Delete", "delete-next-word"),
+        ("Alt-Shift-Enter", "insert-new-line"),
+    ] {
+        assert_eq!(
+            hotkeys.press(chord(key)),
+            HotkeyResult::Matched(id.into()),
+            "{key}"
+        );
+    }
 }

@@ -105,6 +105,9 @@ pub struct General {
     pub recover_tabs: bool,
     pub enable_welcome_tab: bool,
     pub default_profile: Option<String>,
+    /// Interface language as a locale code (`it-IT`), as Tabby's `language`. `None` follows
+    /// the system.
+    pub language: Option<String>,
 }
 
 impl Default for General {
@@ -113,6 +116,7 @@ impl Default for General {
             recover_tabs: true,
             enable_welcome_tab: true,
             default_profile: None,
+            language: None,
         }
     }
 }

@@ -392,27 +392,27 @@ pub const ACTIONS: &[Action] = &[
     Action {
         id: "previous-word",
         title: "Jump to previous word",
-        keys: &[],
+        keys: &["Ctrl-Left"],
     },
     Action {
         id: "next-word",
         title: "Jump to next word",
-        keys: &[],
+        keys: &["Ctrl-Right"],
     },
     Action {
         id: "delete-previous-word",
         title: "Delete previous word",
-        keys: &[],
+        keys: &["Ctrl-Backspace"],
     },
     Action {
         id: "delete-line",
         title: "Delete entire line",
-        keys: &[],
+        keys: &["Ctrl-Shift-Backspace"],
     },
     Action {
         id: "delete-next-word",
         title: "Delete next word",
-        keys: &[],
+        keys: &["Ctrl-Delete"],
     },
     Action {
         id: "search",
@@ -432,7 +432,7 @@ pub const ACTIONS: &[Action] = &[
     Action {
         id: "insert-new-line",
         title: "Insert new line",
-        keys: &[],
+        keys: &["Alt-Shift-Enter"],
     },
     Action {
         id: "scroll-to-top",

@@ -5,6 +5,7 @@ use super::super::{Settings, SettingsEvent};
 use crate::keys::to_chord;
 use crate::settings_model::bindings;
 use dt_core::commands::{Action, action, actions};
+use dt_core::i18n::tr;
 use gpui::{
     Context, Div, Hsla, InteractiveElement, KeyDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
@@ -109,7 +110,7 @@ impl Settings {
             for (index, key) in keys.iter().enumerate() {
                 let replacing = recording.is_some_and(|(_, slot)| slot == Some(index));
                 let body = if replacing {
-                    div().child(chip("Press the key now".to_owned()))
+                    div().child(chip(tr("Press the key now").to_owned()))
                 } else {
                     key.split_whitespace()
                         .fold(div().flex().gap(px(2.0)), |strokes, stroke| {
@@ -158,9 +159,9 @@ impl Settings {
                     }))
                     .hover(|add| add.text_color(faded(0.8)))
                     .child(if adding {
-                        "Press the key now"
+                        tr("Press the key now")
                     } else {
-                        "Add..."
+                        tr("Add...")
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.row = row;
@@ -176,7 +177,7 @@ impl Settings {
                     .px_2()
                     .rounded(px(4.0))
                     .when(selected, |line| line.bg(faded(0.05)))
-                    .child(div().w(px(380.0)).flex_none().child(entry.title))
+                    .child(div().w(px(380.0)).flex_none().child(tr(entry.title)))
                     .child(cell.flex_1()),
             );
         }

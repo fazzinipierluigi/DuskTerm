@@ -2,6 +2,7 @@
 //! under bold headers, the selected row's BACKSPACE and ENTER badges, and its keys.
 
 use crate::icons;
+use dt_core::i18n::tr;
 use dt_core::selector::{SelectorOption, filter, option_text};
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
@@ -152,7 +153,7 @@ impl Selector {
         window.focus(&focus);
         Self {
             state: SelectorState::new(options),
-            placeholder: SharedString::from(placeholder.to_owned()),
+            placeholder: SharedString::from(tr(placeholder).to_owned()),
             theme,
             focus,
         }
