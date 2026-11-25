@@ -138,6 +138,7 @@ fn connector(
     wrap: Option<SinkWrap>,
     scripts: Vec<LoginScript>,
     link: SshLink,
+    verify_host_keys: bool,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
@@ -158,7 +159,11 @@ fn connector(
                 SshAuth::Password(password.clone().unwrap_or_default())
             };
             // The store is read again here, so a key changed since the first check is still refused.
-            let known = KnownHosts::load(&known_hosts_path()).map_err(|error| error.to_string())?;
+            let known = if verify_host_keys {
+                KnownHosts::load(&known_hosts_path()).map_err(|error| error.to_string())?
+            } else {
+                KnownHosts::accept_any()
+            };
             let config = SshConfig {
                 target: target.clone(),
                 auth,
@@ -314,6 +319,10 @@ impl Workspace {
         else {
             return;
         };
+        // Tabby's "Verify host keys" turned off: connect without asking.
+        if !self.config.ssh.verify_host_keys {
+            return self.ask_ssh_credentials(window, cx);
+        }
         let known = match KnownHosts::load(&known_hosts_path()) {
             Ok(known) => known,
             Err(error) => return notice(self, format!("SSH: {error}"), window, cx),
@@ -652,6 +661,7 @@ impl Workspace {
             wrap,
             scripts,
             link.clone(),
+            self.config.ssh.verify_host_keys,
         );
         let pane = if let Some(pane) = into.and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, cx| pane.connect(connector, cx));

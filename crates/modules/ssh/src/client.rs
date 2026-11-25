@@ -151,8 +151,32 @@ enum ChannelKind {
 /// A request for a new channel, answered with its stream.
 type SubsystemRequest = (ChannelKind, oneshot::Sender<Result<SshStream, SshError>>);
 
+/// What the server key must be.
+#[derive(Clone, Debug)]
+enum Expected {
+    /// The stored fingerprint.
+    Pinned(String),
+    /// Nothing is stored: the key is refused and reported.
+    Unknown,
+    /// Host key verification is off.
+    Any,
+}
+
+impl Expected {
+    fn from_store(known: &KnownHosts, target: &SshTarget) -> Self {
+        if known.accepts_any() {
+            return Self::Any;
+        }
+        known
+            .fingerprint(&target.host, target.port)
+            .map_or(Self::Unknown, |fingerprint| {
+                Self::Pinned(fingerprint.to_owned())
+            })
+    }
+}
+
 struct Client {
-    expected: Option<String>,
+    expected: Expected,
     rejection: Arc<Mutex<Option<SshError>>>,
     remote_targets: RemoteTargets,
 }
@@ -208,12 +232,13 @@ impl client::Handler for Client {
         .fingerprint(HashAlg::Sha256)
         .to_string();
         let rejection = match &self.expected {
-            Some(expected) if *expected == found => return Ok(true),
-            Some(expected) => SshError::ChangedHostKey {
+            Expected::Any => return Ok(true),
+            Expected::Pinned(expected) if *expected == found => return Ok(true),
+            Expected::Pinned(expected) => SshError::ChangedHostKey {
                 expected: expected.clone(),
                 found,
             },
-            None => SshError::UnknownHostKey { fingerprint: found },
+            Expected::Unknown => SshError::UnknownHostKey { fingerprint: found },
         };
         if let Ok(mut slot) = self.rejection.lock() {
             *slot = Some(rejection);
@@ -306,7 +331,7 @@ async fn keyboard_interactive(
 
 async fn authenticated(
     config: &SshConfig,
-    expected: Option<String>,
+    expected: Expected,
     cancelled: &CancelCheck,
 ) -> Result<Handle<Client>, SshError> {
     let rejection = Arc::new(Mutex::new(None));
@@ -343,7 +368,7 @@ async fn authenticated(
 
 async fn establish(
     config: &SshConfig,
-    expected: Option<String>,
+    expected: Expected,
     cancelled: &CancelCheck,
 ) -> Result<(Handle<Client>, russh::Channel<client::Msg>), SshError> {
     let handle = authenticated(config, expected, cancelled).await?;
@@ -523,9 +548,7 @@ pub async fn open_subsystem(
     known: &KnownHosts,
     name: &str,
 ) -> Result<(SshConnection, SshStream), SshError> {
-    let expected = known
-        .fingerprint(&config.target.host, config.target.port)
-        .map(str::to_owned);
+    let expected = Expected::from_store(known, &config.target);
     let opened = async {
         let never: CancelCheck = Arc::new(|| false);
         let handle = authenticated(config, expected, &never).await?;
@@ -554,7 +577,7 @@ pub fn probe_host_key(host: &str, port: u16) -> Result<String, SshError> {
     runtime.block_on(async {
         let rejection = Arc::new(Mutex::new(None));
         let handler = Client {
-            expected: None,
+            expected: Expected::Unknown,
             rejection: rejection.clone(),
             remote_targets: Arc::default(),
         };
@@ -605,9 +628,7 @@ impl SshSession {
         sink: impl PtySink,
         cancelled: CancelCheck,
     ) -> Result<Self, SshError> {
-        let expected = known
-            .fingerprint(&config.target.host, config.target.port)
-            .map(str::to_owned);
+        let expected = Expected::from_store(known, &config.target);
         let (commands, receiver) = unbounded_channel();
         let (subsystems, requests) = unbounded_channel();
         let forward_requests = subsystems.clone();

@@ -590,9 +590,11 @@ const SSH: &[Field] = &[
         |c| c.ssh.warn_on_close,
         |c, on| c.ssh.warn_on_close = on,
     ),
-    unsupported(
+    toggle(
         "Verify host keys when connecting",
-        Some("Always on: unknown or changed host keys are always shown before connecting"),
+        None,
+        |c| c.ssh.verify_host_keys,
+        |c, on| c.ssh.verify_host_keys = on,
     ),
     unsupported("WinSCP path", Some("Windows only")),
     unsupported("Agent type", None),

@@ -657,6 +657,7 @@ fn import_window_settings(root: &Value, appearance: &Value, terminal: &Value, co
     import_link_modifier(root, config);
     if let Some(ssh) = root.get("ssh") {
         set_flag(ssh, "warnOnClose", &mut config.ssh.warn_on_close);
+        set_flag(ssh, "verifyHostKeys", &mut config.ssh.verify_host_keys);
     }
     // Tabby's audible bell has no sound here; a desktop notification takes its place.
     match terminal.get("bell").and_then(Value::as_str) {

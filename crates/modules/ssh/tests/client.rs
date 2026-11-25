@@ -436,6 +436,18 @@ fn unknown_host_key_is_rejected_before_auth() {
 }
 
 #[test]
+fn verification_off_accepts_any_host_key() {
+    // Tabby's "Verify host keys" turned off: an unknown server is reached without asking.
+    let server = server();
+    let session = SshSession::connect(
+        config(server.port, password("pw")),
+        &KnownHosts::accept_any(),
+        Arc::new(Recorder::default()),
+    );
+    assert!(session.is_ok(), "{:?}", session.err());
+}
+
+#[test]
 fn changed_host_key_is_rejected() {
     let server = server();
     let mut known = KnownHosts::in_memory();

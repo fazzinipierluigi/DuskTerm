@@ -17,6 +17,8 @@ pub enum HostKeyStatus {
 pub struct KnownHosts {
     path: Option<PathBuf>,
     entries: BTreeMap<String, String>,
+    /// Tabby's `ssh.verifyHostKeys` turned off: every server key is accepted.
+    accept_any: bool,
 }
 
 fn entry(host: &str, port: u16) -> String {
@@ -28,6 +30,21 @@ impl KnownHosts {
     #[must_use]
     pub fn in_memory() -> Self {
         Self::default()
+    }
+
+    /// A store that accepts every server key, for Tabby's "Verify host keys" turned off.
+    #[must_use]
+    pub fn accept_any() -> Self {
+        Self {
+            accept_any: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether every server key is accepted.
+    #[must_use]
+    pub fn accepts_any(&self) -> bool {
+        self.accept_any
     }
 
     /// Loads a store. A missing file is an empty store.
@@ -48,6 +65,7 @@ impl KnownHosts {
         Ok(Self {
             path: Some(path.to_path_buf()),
             entries,
+            accept_any: false,
         })
     }
 

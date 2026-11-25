@@ -244,11 +244,23 @@ pub enum Bell {
 }
 
 /// SSH behavior, as Tabby's `ssh` settings.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct SshSettings {
     /// Asks before closing a tab with a live connection, as Tabby's `ssh.warnOnClose`.
     pub warn_on_close: bool,
+    /// Checks server keys against the trusted ones, as Tabby's `ssh.verifyHostKeys`. Off accepts
+    /// every key without asking.
+    pub verify_host_keys: bool,
+}
+
+impl Default for SshSettings {
+    fn default() -> Self {
+        Self {
+            warn_on_close: false,
+            verify_host_keys: true,
+        }
+    }
 }
 
 /// Terminal behavior.

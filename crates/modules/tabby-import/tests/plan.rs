@@ -411,6 +411,21 @@ fn terminal_page_keys() {
 }
 
 #[test]
+fn ssh_page_keys() {
+    let ssh = plan_import(
+        "ssh:\n  warnOnClose: true\n  verifyHostKeys: false\n",
+        &Config::default(),
+    )
+    .unwrap()
+    .config
+    .ssh;
+    assert!(ssh.warn_on_close);
+    assert!(!ssh.verify_host_keys);
+    // Tabby verifies host keys unless told otherwise.
+    assert!(Config::default().ssh.verify_host_keys);
+}
+
+#[test]
 fn general_keys_from_the_owners_tabby() {
     let yaml = "language: it-IT\nenableWelcomeTab: false\nrecoverTabs: false\n";
     let general = plan_import(yaml, &Config::default())

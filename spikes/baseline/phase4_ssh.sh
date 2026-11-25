@@ -32,7 +32,8 @@ grep -q ' SHA256:' "$DUSKTERM_CONFIG_DIR/known_hosts"; check key_trusted "$?" 0
 check password_authenticates "$(grep -c '^auth' /tmp/ssh1.log)" 1
 xdotool type --delay 15 'hello'; sleep 0.5
 grep -q '^data:o' /tmp/ssh1.log; check input_reaches_server "$?" 0
-grep -rqs 'pw' "$DUSKTERM_CONFIG_DIR/config.toml" "$DUSKTERM_CONFIG_DIR/known_hosts"; check password_not_stored "$?" 1
+# Whole words only: the random host key fingerprint can contain the letters "pw".
+grep -rqsw 'pw' "$DUSKTERM_CONFIG_DIR/config.toml" "$DUSKTERM_CONFIG_DIR/known_hosts"; check password_not_stored "$?" 1
 # --- restore and reconnect, as Tabby ---
 sleep 1; kill "$APP"; sleep 0.8
 duskterm >/tmp/app.log 2>&1 & APP=$!; window; sleep 1.5
@@ -42,7 +43,7 @@ xdotool type --delay 15 'pw'; sleep 0.2; key Tab; key Return; sleep 1.5
 check restore_reconnects_ssh "$(grep -c '^auth' /tmp/ssh1.log)" 2
 check restore_opens_no_extra_shell "$(pgrep -P "$APP" -c bash)" 1
 check remembered_password_in_keychain "$(secret-tool lookup url "$SECRET_URL")" pw
-grep -rqs 'pw' "$DUSKTERM_CONFIG_DIR"; check remembered_password_not_in_files "$?" 1
+grep -rqsw 'pw' "$DUSKTERM_CONFIG_DIR"; check remembered_password_not_in_files "$?" 1
 kill "$SRV"; sleep 1
 test_server 2222 /tmp/ssh1.log /tmp/hostkey & SRV=$!; sleep 0.5
 # Any key reconnects, and the saved password logs in without a prompt.
@@ -201,6 +202,17 @@ palette 'SFTP: Create directory'; xdotool type --delay 15 'rootdir'; key Return;
 key Escape; sleep 0.5
 xdotool type --delay 15 'zq'; sleep 0.5
 grep -q '^data:z' /tmp/ssh6.log; check sftp_escape_returns_to_terminal "$?" 0
+kill "$APP" "$SRV" 2>/dev/null
+# --- Verify host keys off, as Tabby's ssh.verifyHostKeys: no trust prompt, nothing stored ---
+sleep 0.5
+export DUSKTERM_CONFIG_DIR=/tmp/dt-noverify; mkdir -p "$DUSKTERM_CONFIG_DIR"
+printf 'version = 1\n[ssh]\nverify_host_keys = false\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2229\nuser = "dusk"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+test_server 2229 /tmp/ssh9.log /tmp/hostkey9 & SRV=$!; sleep 0.5
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+open_profile
+xdotool type --delay 15 'pw'; sleep 0.2; key Return; sleep 1
+check noverify_connects_without_prompt "$(grep -c '^auth' /tmp/ssh9.log)" 1
+[ -e "$DUSKTERM_CONFIG_DIR/known_hosts" ]; check noverify_stores_no_key "$?" 1
 kill "$APP" "$SRV" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"
