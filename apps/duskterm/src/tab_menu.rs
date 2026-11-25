@@ -229,7 +229,8 @@ mod tests {
                 "Close tabs to the right",
                 "Close tabs to the left",
                 "Rename",
-                "Duplicate"
+                "Duplicate",
+                "Color"
             ]
         );
     }
