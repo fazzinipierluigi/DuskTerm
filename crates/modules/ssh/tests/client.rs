@@ -524,6 +524,7 @@ fn local_port_forwarding_reaches_a_service_through_the_server() {
         bind_port: local_port,
         target_host: "127.0.0.1".to_owned(),
         target_port: service_port,
+        dynamic: false,
     }];
     let _session = SshSession::connect(settings, &trusted(&server), sink.clone()).unwrap();
     assert!(sink.wait("ready"));
@@ -535,4 +536,50 @@ fn local_port_forwarding_reaches_a_service_through_the_server() {
     let mut answer = [0; 5];
     client.read_exact(&mut answer).unwrap();
     assert_eq!(&answer, b"olleh");
+}
+
+#[test]
+fn dynamic_forwarding_is_a_socks5_proxy_through_the_server() {
+    use std::io::{Read, Write};
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let service_port = service.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut socket, _) = service.accept().unwrap();
+        socket.write_all(b"hi from target").unwrap();
+    });
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy_port = free.local_addr().unwrap().port();
+    drop(free);
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let mut settings = config(server.port, password("pw"));
+    settings.forwards = vec![LocalForward {
+        bind_host: "127.0.0.1".to_owned(),
+        bind_port: proxy_port,
+        target_host: String::new(),
+        target_port: 0,
+        dynamic: true,
+    }];
+    let _session = SshSession::connect(settings, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", proxy_port)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    // SOCKS5: no authentication, then CONNECT to the service by domain name.
+    client.write_all(&[5, 1, 0]).unwrap();
+    let mut choice = [0; 2];
+    client.read_exact(&mut choice).unwrap();
+    assert_eq!(choice, [5, 0]);
+    let name = b"localhost";
+    let mut request = vec![5, 1, 0, 3, u8::try_from(name.len()).unwrap()];
+    request.extend_from_slice(name);
+    request.extend_from_slice(&service_port.to_be_bytes());
+    client.write_all(&request).unwrap();
+    let mut reply = [0; 10];
+    client.read_exact(&mut reply).unwrap();
+    assert_eq!(reply[1], 0, "the proxy accepted the connection");
+    let mut answer = [0; 14];
+    client.read_exact(&mut answer).unwrap();
+    assert_eq!(&answer, b"hi from target");
 }

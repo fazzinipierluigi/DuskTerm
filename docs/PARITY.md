@@ -44,7 +44,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `quake` dropdown window | built-in | `tabby-core/src/configDefaults.yaml:4` | 7 | todo |
 | `ssh` client | built-in | `tabby-ssh/src/services/ssh.service.ts` | 4 | done (in the default build: password, key, keychain or vault passwords, host keys, reconnect) |
 | SSH jump hosts | built-in | `tabby-core/src/services/config.service.ts:376` | 4 | todo |
-| SSH port forwarding | built-in | `tabby-electron/src/sshImporters.ts:32` | 4 | in-progress (Local forwarding works and imports; Remote, Dynamic and the editor page to do) |
+| SSH port forwarding | built-in | `tabby-electron/src/sshImporters.ts:32` | 4 | in-progress (Local and Dynamic work and import; Remote and the editor page to do) |
 | SSH X11 forwarding | built-in | `tabby-electron/src/sshImporters.ts:24` | 4 | todo |
 | SSH agent forwarding | built-in | `tabby-electron/src/sshImporters.ts:30` | 4 | todo |
 | Pageant | built-in | `tabby-ssh/src/components/sshSettingsTab.component.pug:39` | 4 | todo |

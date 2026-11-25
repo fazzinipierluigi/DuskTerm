@@ -65,6 +65,56 @@ pub struct LocalForward {
     pub bind_port: u16,
     pub target_host: String,
     pub target_port: u16,
+    /// Tabby's "Dynamic": a SOCKS5 proxy whose clients choose the target; `target_*` unused.
+    pub dynamic: bool,
+}
+
+/// Reads a SOCKS5 CONNECT request (no authentication) and returns its target. Replies to the
+/// greeting; the caller sends the final reply once the channel is open.
+async fn socks5_target(socket: &mut tokio::net::TcpStream) -> Option<(String, u16)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut head = [0u8; 2];
+    socket.read_exact(&mut head).await.ok()?;
+    if head[0] != 5 {
+        return None;
+    }
+    let mut methods = vec![0u8; usize::from(head[1])];
+    socket.read_exact(&mut methods).await.ok()?;
+    if !methods.contains(&0) {
+        let _ = socket.write_all(&[5, 0xff]).await;
+        return None;
+    }
+    socket.write_all(&[5, 0]).await.ok()?;
+    let mut request = [0u8; 4];
+    socket.read_exact(&mut request).await.ok()?;
+    if request[0] != 5 || request[1] != 1 {
+        // Only CONNECT: BIND and UDP are refused with "command not supported".
+        let _ = socket.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+        return None;
+    }
+    let host = match request[3] {
+        1 => {
+            let mut ip = [0u8; 4];
+            socket.read_exact(&mut ip).await.ok()?;
+            std::net::Ipv4Addr::from(ip).to_string()
+        }
+        3 => {
+            let mut length = [0u8; 1];
+            socket.read_exact(&mut length).await.ok()?;
+            let mut name = vec![0u8; usize::from(length[0])];
+            socket.read_exact(&mut name).await.ok()?;
+            String::from_utf8(name).ok()?
+        }
+        4 => {
+            let mut ip = [0u8; 16];
+            socket.read_exact(&mut ip).await.ok()?;
+            std::net::Ipv6Addr::from(ip).to_string()
+        }
+        _ => return None,
+    };
+    let mut port = [0u8; 2];
+    socket.read_exact(&mut port).await.ok()?;
+    Some((host, u16::from_be_bytes(port)))
 }
 
 /// How to open a session.
@@ -329,19 +379,40 @@ async fn forward_local(
         let Ok((mut socket, origin)) = listener.accept().await else {
             return;
         };
-        let (reply, answer) = oneshot::channel();
-        let kind = ChannelKind::DirectTcpip(
-            forward.target_host.clone(),
-            forward.target_port,
-            origin.ip().to_string(),
-            origin.port(),
-        );
-        if requests.send((kind, reply)).is_err() {
-            return;
-        }
+        let requests = requests.clone();
+        let forward = forward.clone();
         tokio::spawn(async move {
-            if let Ok(Ok(mut stream)) = answer.await {
-                let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+            use tokio::io::AsyncWriteExt;
+            let target = if forward.dynamic {
+                socks5_target(&mut socket).await
+            } else {
+                Some((forward.target_host.clone(), forward.target_port))
+            };
+            let Some((host, port)) = target else {
+                return;
+            };
+            let (reply, answer) = oneshot::channel();
+            let kind = ChannelKind::DirectTcpip(host, port, origin.ip().to_string(), origin.port());
+            if requests.send((kind, reply)).is_err() {
+                return;
+            }
+            match answer.await {
+                Ok(Ok(mut stream)) => {
+                    if forward.dynamic
+                        && socket
+                            .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+                            .await
+                            .is_err()
+                    {
+                        return;
+                    }
+                    let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+                }
+                _ if forward.dynamic => {
+                    // "Host unreachable".
+                    let _ = socket.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+                }
+                _ => {}
             }
         });
     }

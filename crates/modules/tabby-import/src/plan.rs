@@ -100,8 +100,12 @@ fn ssh_profile(
             options
                 .get("forwardedPorts")
                 .and_then(Value::as_array)
-                .is_some_and(|ports| ports.iter().any(|port| text(port, "type") != Some("Local"))),
-            "remote and dynamic port forwarding (kept, not active yet)",
+                .is_some_and(|ports| {
+                    ports
+                        .iter()
+                        .any(|port| text(port, "type") == Some("Remote"))
+                }),
+            "remote port forwarding (kept, not active yet)",
         ),
         (flag(options, "agentForward"), "agent forwarding"),
         (flag(options, "x11"), "X11 forwarding"),

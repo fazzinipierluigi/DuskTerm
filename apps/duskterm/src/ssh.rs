@@ -625,7 +625,7 @@ impl Workspace {
         };
         #[cfg(not(feature = "auto-sudo"))]
         let wrap: Option<SinkWrap> = None;
-        // Tabby's Local forwarded ports open with the session; Remote and Dynamic are not yet.
+        // Tabby's Local and Dynamic forwarded ports open with the session; Remote is not yet.
         let forwards = profile.ssh.as_ref().map_or_else(Vec::new, |ssh| {
             ssh.forwarded_ports
                 .iter()
