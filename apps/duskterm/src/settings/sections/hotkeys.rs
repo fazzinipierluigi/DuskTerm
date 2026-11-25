@@ -11,6 +11,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
 };
 
+/// The pause that ends a recorded key sequence.
+const RECORD_PAUSE_MS: u64 = 1000;
+
 impl Settings {
     /// Actions whose name or id contains the search text, as Tabby's `hotkeyFilterFn`.
     pub(in crate::settings) fn shown_actions(&self, cx: &gpui::App) -> Vec<&'static Action> {
@@ -50,22 +53,55 @@ impl Settings {
         ) {
             return;
         }
+        if event.keystroke.key == "escape" {
+            self.recording = None;
+            self.recorded.clear();
+            self.record_task = None;
+            return;
+        }
+        // Tabby records sequences such as Ctrl-K Ctrl-S: more chords may follow within a second.
+        self.recorded.push(to_chord(&event.keystroke).to_text());
+        self.record_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(RECORD_PAUSE_MS))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_recording(id, slot, cx);
+                this.dump(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Stores the recorded chords as one hotkey.
+    fn finish_recording(&mut self, id: &'static str, slot: Option<usize>, cx: &mut Context<Self>) {
         self.recording = None;
+        self.record_task = None;
+        let sequence = std::mem::take(&mut self.recorded).join(" ");
         let Some(entry) = action(id) else {
             return;
         };
-        if event.keystroke.key == "escape" {
+        if sequence.is_empty() {
             return;
         }
-        let chord = to_chord(&event.keystroke).to_text();
         let mut keys = bindings(&self.config, entry);
         match slot {
-            Some(index) if index < keys.len() => keys[index] = chord,
-            _ if keys.contains(&chord) => {}
-            _ => keys.push(chord),
+            Some(index) if index < keys.len() => keys[index] = sequence,
+            _ if keys.contains(&sequence) => {}
+            _ => keys.push(sequence),
         }
         self.config.hotkeys.insert(id.to_owned(), keys);
         cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
+    }
+
+    /// "Press the key now", then the chords pressed so far.
+    fn recording_label(&self) -> String {
+        if self.recorded.is_empty() {
+            tr("Press the key now").to_owned()
+        } else {
+            self.recorded.join(" ")
+        }
     }
 
     /// Removes chip `index` of `id`, as Tabby's ×.
@@ -110,7 +146,7 @@ impl Settings {
             for (index, key) in keys.iter().enumerate() {
                 let replacing = recording.is_some_and(|(_, slot)| slot == Some(index));
                 let body = if replacing {
-                    div().child(chip(tr("Press the key now").to_owned()))
+                    div().child(chip(self.recording_label()))
                 } else {
                     key.split_whitespace()
                         .fold(div().flex().gap(px(2.0)), |strokes, stroke| {
@@ -159,9 +195,9 @@ impl Settings {
                     }))
                     .hover(|add| add.text_color(faded(0.8)))
                     .child(if adding {
-                        tr("Press the key now")
+                        self.recording_label()
                     } else {
-                        tr("Add...")
+                        tr("Add...").to_owned()
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.row = row;

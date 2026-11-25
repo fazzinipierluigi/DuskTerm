@@ -24,7 +24,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Profile selector | built-in | `tabby-core/src/commands.ts:21` | 2 | done |
 | Command palette | built-in | `tabby-core/src/components/appRoot.component.ts:13` | 2 | done |
 | Custom shell profiles | built-in | `tabby-local/src/api.ts:66` | 2 | done (profile editor and profiles page) |
-| Multi-chord hotkeys | built-in | `tabby-core/src/services/hotkeys.service.ts:266` | 2 | in-progress (matcher and config done; the hotkey table records one chord per chip) |
+| Multi-chord hotkeys | built-in | `tabby-core/src/services/hotkeys.service.ts:266` | 2 | done |
 | UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | in-progress (UI follows the color scheme, no separate themes) |
 | Community color schemes | built-in | `tabby-community-color-schemes/src/colorSchemes.ts:2` | 2 | done |
 | Fonts and ligatures | built-in | `tabby-terminal/src/components/appearanceSettingsTab.component.pug:24` | 1 | done |

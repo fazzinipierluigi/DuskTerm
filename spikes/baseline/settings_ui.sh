@@ -82,8 +82,12 @@ check tab_menu_closes_other_tabs "$BEFORE>$(cat $T/tabs.txt)" "3>1"
 key ctrl+comma
 for _ in 1 2 3 4 5 6; do key Tab; done
 check reached_hotkeys "$(sed -n 's/^selected=//p' $T/dump.txt)" "Hotkeys"
-key Return; key F7; sleep 1
+key Return; key F7; sleep 1.5
 check hotkey_recorded_in_table "$(grep -c '"F7"' "$CONFIG")" 1
+# A sequence: two chords pressed within a second become one hotkey.
+key Down; key Return; key ctrl+k; key ctrl+s; sleep 1.5
+check hotkey_sequence_recorded "$(grep -c '"Ctrl-K Ctrl-S"' "$CONFIG")" 1
+key Up
 [ -d /out ] && import -window root /out/hotkeys.png
 key Delete; sleep 1
 check hotkey_removed "$(grep -c '"F7"' "$CONFIG")" 0

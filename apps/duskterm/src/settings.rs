@@ -72,6 +72,9 @@ pub struct Settings {
     row: usize,
     /// The action whose next key press is recorded, and the chip it replaces (`None` adds).
     recording: Option<(&'static str, Option<usize>)>,
+    /// Chords pressed so far while recording, and the timer that ends the sequence.
+    recorded: Vec<String>,
+    record_task: Option<gpui::Task<()>>,
     pub(crate) status: Option<String>,
     path: String,
     modules: Vec<ModuleRow>,
@@ -157,6 +160,8 @@ impl Settings {
             section: 0,
             row: 0,
             recording: None,
+            recorded: Vec::new(),
+            record_task: None,
             status,
             path,
             modules,
