@@ -1,5 +1,7 @@
 # Tabby Settings, Profiles and Profile Selector Implementation Plan
 
+**Status:** Closed on 2026-11-25. Every step is done; gaps are listed in docs/AUTONOMOUS-DECISIONS.md.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The settings tab (every section, every item, and its look), profile management and the profile selector look and behave exactly as Tabby's.
@@ -193,4 +195,4 @@ Each item in Tabby's order. **Works** = wired to a setting with live effect; **D
 
 ### Task 11: Verification
 
-- [ ] fmt, clippy (default and minimal features), all tests, all Docker flows (`phase2_ui`, `phase4_ssh`, `connections`, `profiles_ui`, `settings_ui`, `zmodem_ui`), idle memory, binary size against the 35 MB budget, screenshots of every settings section, the selector, the profiles page and the editor for the owner to compare with Tabby. List every Disabled item in the handoff. Record rulings in `docs/AUTONOMOUS-DECISIONS.md`.
+- [x] fmt, clippy (default and minimal features), all tests, all Docker flows (`phase2_ui`, `phase4_ssh`, `connections`, `profiles_ui`, `settings_ui`, `zmodem_ui`), idle memory, binary size against the 35 MB budget, screenshots of every settings section, the selector, the profiles page and the editor for the owner to compare with Tabby. List every Disabled item in the handoff. Record rulings in `docs/AUTONOMOUS-DECISIONS.md`.

@@ -1,5 +1,7 @@
 # Connections UI Plan
 
+**Status:** Closed on 2026-11-25. Every step is done; gaps are listed in docs/AUTONOMOUS-DECISIONS.md.
+
 **Goal:** Wire the tested connection cores into the app as Tabby has them: the SFTP panel of SSH tabs with transfers, Telnet and serial profiles, ZMODEM, and the AI chat with real providers. Close with an optimization round.
 
 **Architecture:** SFTP opens a channel on the tab's existing SSH connection, as Tabby does, so no second login is needed. The panel is an overlay over the bottom 80% of the SSH tab. Transfers report progress to a tab-bar button that appears only while transfers run. Telnet and serial become pane backends like SSH. AI providers use one small HTTP/TLS client (`ureq` with `rustls` on `ring`, approved by the owner).
@@ -68,12 +70,12 @@ The owner could not open or configure an SSH connection from the UI.
 ### Task 7: AI chat
 
 - [x] HTTP/TLS client (`dt-http`, done 2026-11-25) and the first providers: Anthropic Messages, OpenAI Chat Completions (also Ollama, LM Studio, OpenRouter, vLLM through a base URL) and Gemini, with streaming and tool calling, tested against a local fake server only.
-- [ ] Chat panel wired to the existing agent, policy, redaction and audit.
+- [x] Chat panel wired to the existing agent, policy, redaction and audit.
 - [x] Agent protocol: tool calls and results carry the provider's ids; tool definitions as JSON schema shared by every provider.
-- [ ] AI settings page (DuskTerm extra, shown when the module is on): provider, base URL, model, API key into the vault or keychain, approval mode.
-- [ ] Approval dialog: exact editable command, pane, host highlighted when remote, the model's reason; Run and Deny.
-- [ ] Real-key flow against the fake provider: explain error, propose fix, approve, run, verify on a local pane.
+- [x] AI settings page (DuskTerm extra, shown when the module is on): provider, base URL, model, API key into the vault or keychain, approval mode.
+- [x] Approval dialog: exact editable command, pane, host highlighted when remote, the model's reason; Run and Deny.
+- [x] Real-key flow against the fake provider: explain error, propose fix, approve, run, verify on a local pane.
 
 ### Task 8: Verification and optimization round
 
-- [ ] fmt, clippy, tests, deny, flows, benchmarks, binary size, docs.
+- [x] fmt, clippy, tests, deny, flows, benchmarks, binary size, docs.
