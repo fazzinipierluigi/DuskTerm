@@ -41,6 +41,162 @@ pub enum ToolCall {
     },
 }
 
+/// A tool as providers describe it to the model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSpec {
+    pub name: &'static str,
+    pub description: &'static str,
+    /// JSON schema of the arguments.
+    pub parameters: serde_json::Value,
+}
+
+fn pane_param() -> serde_json::Value {
+    serde_json::json!({"type": "string", "description": "Pane id from list_panes"})
+}
+
+/// The tools every provider offers, in a stable order.
+#[must_use]
+pub fn tool_specs() -> Vec<ToolSpec> {
+    use serde_json::json;
+    let pane_only =
+        || json!({"type": "object", "properties": {"pane": pane_param()}, "required": ["pane"]});
+    vec![
+        ToolSpec {
+            name: "list_panes",
+            description: "Lists the terminal panes with id, title, kind, host, working directory and shell.",
+            parameters: json!({"type": "object", "properties": {}}),
+        },
+        ToolSpec {
+            name: "read_screen",
+            description: "Reads the visible screen of a pane the user shared.",
+            parameters: pane_only(),
+        },
+        ToolSpec {
+            name: "read_scrollback",
+            description: "Reads lines of a shared pane's scrollback, counted from the oldest line.",
+            parameters: json!({"type": "object", "properties": {
+                "pane": pane_param(),
+                "start": {"type": "integer", "minimum": 0},
+                "count": {"type": "integer", "minimum": 1, "maximum": 2000}
+            }, "required": ["pane", "start", "count"]}),
+        },
+        ToolSpec {
+            name: "read_last_command_output",
+            description: "Reads the output and exit code of the last finished command in a shared pane.",
+            parameters: pane_only(),
+        },
+        ToolSpec {
+            name: "run_command",
+            description: "Runs a shell command in a pane after the user approves it, and returns its output and exit code.",
+            parameters: json!({"type": "object", "properties": {
+                "pane": pane_param(),
+                "command": {"type": "string"},
+                "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 600}
+            }, "required": ["pane", "command"]}),
+        },
+        ToolSpec {
+            name: "open_tab",
+            description: "Opens a new tab with a profile, after the user approves it.",
+            parameters: json!({"type": "object", "properties": {
+                "profile": {"type": "string", "description": "Profile name or id"}
+            }, "required": ["profile"]}),
+        },
+        ToolSpec {
+            name: "send_keys",
+            description: "Types keys into a pane after the user approves them.",
+            parameters: json!({"type": "object", "properties": {
+                "pane": pane_param(),
+                "keys": {"type": "string"}
+            }, "required": ["pane", "keys"]}),
+        },
+    ]
+}
+
+impl ToolCall {
+    /// The tool's name in `tool_specs`.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::ListPanes => "list_panes",
+            Self::ReadScreen { .. } => "read_screen",
+            Self::ReadScrollback { .. } => "read_scrollback",
+            Self::ReadLastCommandOutput { .. } => "read_last_command_output",
+            Self::RunCommand { .. } => "run_command",
+            Self::OpenTab { .. } => "open_tab",
+            Self::SendKeys { .. } => "send_keys",
+        }
+    }
+
+    /// The call's arguments as the model sent them.
+    #[must_use]
+    pub fn arguments(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            Self::ListPanes => json!({}),
+            Self::ReadScreen { pane } | Self::ReadLastCommandOutput { pane } => {
+                json!({"pane": pane})
+            }
+            Self::ReadScrollback { pane, start, count } => {
+                json!({"pane": pane, "start": start, "count": count})
+            }
+            Self::RunCommand {
+                pane,
+                command,
+                timeout_secs,
+            } => json!({"pane": pane, "command": command, "timeout_secs": timeout_secs}),
+            Self::OpenTab { profile } => json!({"profile": profile}),
+            Self::SendKeys { pane, keys } => json!({"pane": pane, "keys": keys}),
+        }
+    }
+
+    /// Reads a call from a provider. Missing or wrong arguments are an error for the model.
+    ///
+    /// # Errors
+    /// Returns a message for an unknown tool or invalid arguments.
+    pub fn from_parts(name: &str, args: &serde_json::Value) -> Result<Self, String> {
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{name}: missing text argument \"{key}\""))
+        };
+        let number = |key: &str, default: Option<u64>| {
+            args.get(key)
+                .and_then(serde_json::Value::as_u64)
+                .or(default)
+                .ok_or_else(|| format!("{name}: missing number argument \"{key}\""))
+        };
+        let size = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
+        Ok(match name {
+            "list_panes" => Self::ListPanes,
+            "read_screen" => Self::ReadScreen {
+                pane: text("pane")?,
+            },
+            "read_scrollback" => Self::ReadScrollback {
+                pane: text("pane")?,
+                start: size(number("start", Some(0))?),
+                count: size(number("count", Some(200))?),
+            },
+            "read_last_command_output" => Self::ReadLastCommandOutput {
+                pane: text("pane")?,
+            },
+            "run_command" => Self::RunCommand {
+                pane: text("pane")?,
+                command: text("command")?,
+                timeout_secs: number("timeout_secs", Some(60))?,
+            },
+            "open_tab" => Self::OpenTab {
+                profile: text("profile")?,
+            },
+            "send_keys" => Self::SendKeys {
+                pane: text("pane")?,
+                keys: text("keys")?,
+            },
+            other => return Err(format!("unknown tool \"{other}\"")),
+        })
+    }
+}
+
 /// What the model may know about a pane.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PaneInfo {

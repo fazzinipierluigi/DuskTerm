@@ -134,6 +134,7 @@ impl InferenceProvider for Scripted {
 
 fn say(text: &str) -> ProviderReply {
     ProviderReply {
+        call_ids: Vec::new(),
         text: text.to_owned(),
         tool_calls: Vec::new(),
         tokens: 10,
@@ -142,6 +143,7 @@ fn say(text: &str) -> ProviderReply {
 
 fn call(tool: ToolCall) -> ProviderReply {
     ProviderReply {
+        call_ids: Vec::new(),
         text: "I will do this".to_owned(),
         tool_calls: vec![tool],
         tokens: 10,
@@ -602,6 +604,7 @@ fn fence_variants_cannot_escape() {
 #[test]
 fn one_reply_cannot_exceed_the_tool_call_limit() {
     let many = ProviderReply {
+        call_ids: Vec::new(),
         text: String::new(),
         tool_calls: vec![run("1", "ls"); 500],
         tokens: 1,
@@ -623,6 +626,7 @@ fn one_reply_cannot_exceed_the_tool_call_limit() {
 #[test]
 fn token_limit_stops_tools_of_the_same_reply() {
     let reply = ProviderReply {
+        call_ids: Vec::new(),
         text: String::new(),
         tool_calls: vec![run("1", "ls")],
         tokens: 100,
@@ -704,4 +708,47 @@ fn approval_shows_control_characters() {
     let seen = rig.seen.borrow();
     assert!(!seen[0].display.contains('\u{1b}'), "{:?}", seen[0].display);
     assert!(seen[0].display.contains("\\u{1b}"), "{:?}", seen[0].display);
+}
+
+#[test]
+fn tool_results_answer_the_providers_call_ids() {
+    let mut first = call(run("1", "ls"));
+    first.call_ids = vec!["toolu_42".to_owned()];
+    let mut rig = default_rig(
+        vec![first, call(run("1", "pwd")), say("done")],
+        Answer::Approve,
+    );
+    rig.agent.run_turn("list", &mut |_| {}).unwrap();
+    let requests = rig.requests.borrow();
+    let last = requests.last().unwrap();
+    let assistant: Vec<&ChatMessage> = last.iter().filter(|m| !m.calls.is_empty()).collect();
+    assert_eq!(assistant[0].calls[0].0, "toolu_42");
+    // A missing id is generated, and every result names its call.
+    assert!(!assistant[1].calls[0].0.is_empty());
+    let answered: Vec<&str> = last.iter().filter_map(|m| m.call_id.as_deref()).collect();
+    assert_eq!(answered, ["toolu_42", assistant[1].calls[0].0.as_str()]);
+}
+
+#[test]
+fn orphaned_tool_results_become_user_text() {
+    use dt_mod_ai::provider::{Role, paired};
+    let messages = vec![
+        ChatMessage::new(Role::System, "system"),
+        ChatMessage {
+            role: Role::Tool,
+            text: "old output".to_owned(),
+            calls: Vec::new(),
+            call_id: Some("gone".to_owned()),
+        },
+        ChatMessage {
+            role: Role::Assistant,
+            text: String::new(),
+            calls: vec![("unanswered".to_owned(), ToolCall::ListPanes)],
+            call_id: None,
+        },
+    ];
+    let fixed = paired(&messages);
+    assert_eq!(fixed[1].role, Role::User);
+    assert!(fixed[1].text.contains("old output"));
+    assert!(fixed[2].calls.is_empty());
 }

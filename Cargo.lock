@@ -1761,6 +1761,7 @@ dependencies = [
 name = "dt-mod-ai"
 version = "0.0.0"
 dependencies = [
+ "dt-http",
  "regex",
  "serde",
  "serde_json",

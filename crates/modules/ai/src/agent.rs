@@ -66,10 +66,7 @@ impl<P: InferenceProvider, H: TerminalHost, A: Approver> Agent<P, H, A> {
         redactor: Redactor,
         limits: AgentLimits,
     ) -> Self {
-        let system = ChatMessage {
-            role: Role::System,
-            text: SYSTEM_PROMPT.to_owned(),
-        };
+        let system = ChatMessage::new(Role::System, SYSTEM_PROMPT);
         Self {
             provider,
             runner,
@@ -98,13 +95,7 @@ impl<P: InferenceProvider, H: TerminalHost, A: Approver> Agent<P, H, A> {
         if let Some(index) = request {
             let text = truncate_to(&rest[index].text, left);
             left -= text.len();
-            pinned = Some((
-                index,
-                ChatMessage {
-                    role: Role::User,
-                    text,
-                },
-            ));
+            pinned = Some((index, ChatMessage::new(Role::User, text)));
         }
         let mut kept: Vec<(usize, ChatMessage)> = pinned.into_iter().collect();
         for (index, message) in rest.iter().enumerate().rev() {
@@ -120,8 +111,8 @@ impl<P: InferenceProvider, H: TerminalHost, A: Approver> Agent<P, H, A> {
                     kept.push((
                         index,
                         ChatMessage {
-                            role: message.role,
                             text: OMITTED.to_owned(),
+                            ..message.clone()
                         },
                     ));
                 }
@@ -153,21 +144,38 @@ impl<P: InferenceProvider, H: TerminalHost, A: Approver> Agent<P, H, A> {
         user_text: &str,
         on_text: &mut dyn FnMut(&str),
     ) -> Result<TurnEnd, AgentError> {
-        self.messages.push(ChatMessage {
-            role: Role::User,
-            text: self.redactor.redact(user_text),
-        });
+        self.messages.push(ChatMessage::new(
+            Role::User,
+            self.redactor.redact(user_text),
+        ));
         let mut tokens = 0;
-        for _ in 0..self.limits.max_steps {
-            let context = self.context();
+        for step in 0..self.limits.max_steps {
+            let context = crate::provider::paired(&self.context());
             let reply = self
                 .provider
                 .complete(&context, on_text)
                 .map_err(AgentError::Provider)?;
             tokens += reply.tokens;
+            let calls: Vec<(String, crate::tools::ToolCall)> = reply
+                .tool_calls
+                .iter()
+                .take(MAX_CALLS_PER_REPLY)
+                .enumerate()
+                .map(|(index, call)| {
+                    let id = reply
+                        .call_ids
+                        .get(index)
+                        .filter(|id| !id.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| format!("call_{step}_{index}"));
+                    (id, call.clone())
+                })
+                .collect();
             self.messages.push(ChatMessage {
                 role: Role::Assistant,
                 text: self.redactor.redact(&reply.text),
+                calls: calls.clone(),
+                call_id: None,
             });
             if reply.tool_calls.is_empty() {
                 return Ok(TurnEnd::Finished);
@@ -175,11 +183,13 @@ impl<P: InferenceProvider, H: TerminalHost, A: Approver> Agent<P, H, A> {
             if tokens >= self.limits.max_tokens {
                 return Ok(TurnEnd::TokenLimit);
             }
-            for call in reply.tool_calls.iter().take(MAX_CALLS_PER_REPLY) {
-                let result = self.runner.run(call, &reply.text);
+            for (id, call) in calls {
+                let result = self.runner.run(&call, &reply.text);
                 self.messages.push(ChatMessage {
                     role: Role::Tool,
                     text: result.text,
+                    calls: Vec::new(),
+                    call_id: Some(id),
                 });
             }
         }

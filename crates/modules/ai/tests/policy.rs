@@ -267,3 +267,40 @@ fn keys_are_checked_after_line_editing() {
     assert!(blocked_keys("q").is_none());
     assert!(blocked_keys("ls -la\r").is_none());
 }
+
+#[test]
+fn every_tool_round_trips_through_json() {
+    use dt_mod_ai::tools::{ToolCall, tool_specs};
+    let calls = [
+        ToolCall::ListPanes,
+        ToolCall::ReadScreen { pane: "1".into() },
+        ToolCall::ReadScrollback {
+            pane: "1".into(),
+            start: 3,
+            count: 9,
+        },
+        ToolCall::ReadLastCommandOutput { pane: "1".into() },
+        ToolCall::RunCommand {
+            pane: "1".into(),
+            command: "ls".into(),
+            timeout_secs: 5,
+        },
+        ToolCall::OpenTab {
+            profile: "bash".into(),
+        },
+        ToolCall::SendKeys {
+            pane: "1".into(),
+            keys: "q".into(),
+        },
+    ];
+    let names: Vec<&str> = tool_specs().iter().map(|spec| spec.name).collect();
+    for call in calls {
+        assert!(names.contains(&call.name()));
+        assert_eq!(
+            ToolCall::from_parts(call.name(), &call.arguments()).unwrap(),
+            call
+        );
+    }
+    assert!(ToolCall::from_parts("rm_rf", &serde_json::json!({})).is_err());
+    assert!(ToolCall::from_parts("run_command", &serde_json::json!({"pane": "1"})).is_err());
+}
