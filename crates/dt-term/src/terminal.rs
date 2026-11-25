@@ -53,6 +53,9 @@ pub struct Terminal {
     parser: Parser,
     state: State,
     guard: OscGuard,
+    /// Characters that end a word for double-click selection, besides whitespace, as Tabby's
+    /// `terminal.wordSeparator`. `None` uses the built-in set.
+    word_separators: Option<String>,
 }
 
 impl Terminal {
@@ -61,7 +64,13 @@ impl Terminal {
             parser: Parser::new(),
             state: State::new(config),
             guard: OscGuard::default(),
+            word_separators: None,
         }
+    }
+
+    /// Sets the characters that end a word for double-click selection.
+    pub fn set_word_separators(&mut self, separators: &str) {
+        self.word_separators = Some(separators.to_owned());
     }
 
     /// Processes bytes from the child process.
@@ -243,7 +252,15 @@ impl Terminal {
         let is_word = |at: Point| {
             self.row_at(at.line)
                 .and_then(|row| row.cells.get(usize::from(at.col)).copied())
-                .is_some_and(|cell| cell.is_spacer() || is_word_char(cell.ch))
+                .is_some_and(|cell| {
+                    cell.is_spacer()
+                        || match &self.word_separators {
+                            Some(separators) => {
+                                !cell.ch.is_whitespace() && !separators.contains(cell.ch)
+                            }
+                            None => is_word_char(cell.ch),
+                        }
+                })
         };
         if !is_word(point) {
             return (start, end);

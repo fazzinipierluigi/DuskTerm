@@ -711,6 +711,13 @@ impl TerminalPane {
         .detach();
     }
 
+    /// Tabby's `wordSeparator` for double-click selection.
+    pub(crate) fn set_word_separators(&mut self, separators: &str) {
+        if let Ok(mut term) = self.terminal.lock() {
+            term.set_word_separators(separators);
+        }
+    }
+
     /// Uses new highlight rules; `None` turns highlighting off.
     pub(crate) fn set_highlighter(
         &mut self,

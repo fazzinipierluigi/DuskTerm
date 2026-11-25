@@ -287,3 +287,4 @@ Format: decision, reason, alternative, cost to reverse.
 | Window Opacity (0.1 to 1.0) and Acrylic background work: the window asks the compositor for a transparent or blurred background, and the terminal, panes, tab bar and settings paint their backgrounds with that alpha. Blur depends on the compositor (KDE yes, GNOME no). Not checked visually: the test container has no compositor that shows transparency | Tabby's Window page | — | Low |
 | The tab menu has Tabby's Color with Tabby's seven colors (palette list, current one checked) | Tabby | Color picker | Low |
 | The hotkey table records sequences: chords pressed within one second of each other become one hotkey (Ctrl-K Ctrl-S), shown while recording | Tabby's hotkey input | — | Low |
+| Word separators work: Tabby's `wordSeparator` drives double-click selection (whitespace always separates), editable from the Terminal page; before tonight the setting was stored but unused | Tabby | — | Low |

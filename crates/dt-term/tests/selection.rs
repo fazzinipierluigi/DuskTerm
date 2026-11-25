@@ -74,3 +74,18 @@ fn selection_survives_scrolling() {
     t.scroll_by(isize::MAX);
     assert!(range.contains(t.point_at(0, 0)));
 }
+
+#[test]
+fn word_separators_follow_the_setting() {
+    let mut t = term(40, 2);
+    t.feed(b"user@host:/var/log");
+    // The built-in set keeps the whole address as one word.
+    assert_eq!(
+        select(&t, (3, 0), (3, 0), SelectionKind::Word),
+        "user@host:/var/log"
+    );
+    // Tabby's wordSeparator with "@:/" splits it.
+    t.set_word_separators(" ()[]{}'\"@:/");
+    assert_eq!(select(&t, (3, 0), (3, 0), SelectionKind::Word), "user");
+    assert_eq!(select(&t, (6, 0), (6, 0), SelectionKind::Word), "host");
+}

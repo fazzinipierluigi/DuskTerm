@@ -432,9 +432,11 @@ impl Workspace {
         options.settings = self.pane_settings();
         let pane = cx.new(|cx| TerminalPane::new(options, window, cx));
         let highlighter = self.highlighter.clone();
-        if highlighter.is_some() {
-            pane.update(cx, |pane, cx| pane.set_highlighter(highlighter, cx));
-        }
+        let separators = self.config.terminal.word_separator.clone();
+        pane.update(cx, |pane, cx| {
+            pane.set_highlighter(highlighter, cx);
+            pane.set_word_separators(&separators);
+        });
         let events = cx.subscribe_in(&pane, window, Self::on_pane_event);
         PaneSlot {
             pane,
@@ -466,9 +468,11 @@ impl Workspace {
         self.highlighter = self.build_highlighter();
         for pane in self.all_panes() {
             let highlighter = self.highlighter.clone();
+            let separators = self.config.terminal.word_separator.clone();
             pane.update(cx, |pane, cx| {
                 pane.apply_settings(settings, cx);
                 pane.set_highlighter(highlighter, cx);
+                pane.set_word_separators(&separators);
             });
         }
     }

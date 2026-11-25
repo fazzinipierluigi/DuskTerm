@@ -193,6 +193,7 @@ pub enum Picker {
     SyncNow,
     #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
     TabbyImport,
+    WordSeparators,
 }
 
 /// One `form-line` of a page.
@@ -484,10 +485,14 @@ const TERMINAL: &[Field] = &[
         |c| c.terminal.paste_on_middle_click,
         |c, on| c.terminal.paste_on_middle_click = on,
     ),
-    unsupported(
-        "Word separators",
-        Some("Edit word_separator in the config file; double click uses it"),
-    ),
+    Field {
+        title: "Word separators",
+        description: Some("Double-click selection stops at these characters"),
+        kind: Kind::Picker {
+            picker: Picker::WordSeparators,
+            get: |c| c.terminal.word_separator.clone(),
+        },
+    },
     Field {
         title: "Require a key to click links",
         description: Some("When enabled, links are only clickable while holding this key"),

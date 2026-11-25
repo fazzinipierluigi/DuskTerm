@@ -577,3 +577,9 @@ msgstr "Importa da Tabby: Impostazioni, Applicazione, Importa da Tabby"
 
 msgid "Config sync: Sync now"
 msgstr "Sincronizzazione: sincronizza ora"
+
+msgid "Double-click selection stops at these characters"
+msgstr "La selezione con doppio clic si ferma a questi caratteri"
+
+msgid "Tabby's default"
+msgstr "Predefinito di Tabby"

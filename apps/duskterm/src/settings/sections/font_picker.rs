@@ -63,6 +63,23 @@ impl Settings {
             #[cfg(not(feature = "sync"))]
             Picker::SyncGist | Picker::SyncToken | Picker::SyncPassphrase | Picker::SyncNow => {}
             Picker::TabbyImport => cx.emit(SettingsEvent::ImportTabby),
+            Picker::WordSeparators => {
+                let options = vec![
+                    SelectorOption {
+                        id: " ()[]{}'\"".to_owned(),
+                        name: tr("Tabby's default").to_owned(),
+                        description: Some(" ()[]{}'\"".to_owned()),
+                        ..SelectorOption::default()
+                    },
+                    SelectorOption {
+                        id: "free".to_owned(),
+                        free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
+                        weight: 10,
+                        ..SelectorOption::default()
+                    },
+                ];
+                self.show_picker("Word separators", options, picker, window, cx);
+            }
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -114,8 +131,6 @@ impl Settings {
             this.base_selector = None;
             window.focus(&this.focus);
             if let SelectorEvent::Chosen { id, query } = event {
-                #[cfg(not(any(feature = "ai", feature = "sync")))]
-                let _ = query;
                 match picker {
                     #[cfg(feature = "ai")]
                     Picker::AiBaseUrl | Picker::AiModel => {
@@ -154,6 +169,16 @@ impl Settings {
                     }
                     #[cfg(not(feature = "sync"))]
                     Picker::SyncGist => {}
+                    Picker::WordSeparators => {
+                        // The typed text is kept as is: a space can be a separator.
+                        let value = if id == "free" {
+                            query.clone()
+                        } else {
+                            id.clone()
+                        };
+                        this.config.terminal.word_separator = value;
+                        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
+                    }
                     Picker::SyncToken
                     | Picker::SyncPassphrase
                     | Picker::SyncNow
