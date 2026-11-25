@@ -167,5 +167,5 @@ times to a local JSONL file only (never sent anywhere; off in normal builds).
   readable summary): hardware, Windows version, GPU and renderer, build variant, every
   measurement with min/median/p95, failures and logs. No personal data (no user name, host
   names or paths in the file).
-- [ ] **Step 4:** `cargo xtask win-kit` builds the zip; dry-run the PowerShell logic on Linux
+- [x] **Step 4:** `cargo xtask win-kit` builds the zip; dry-run the PowerShell logic on Linux
   (pwsh in the container) for syntax and the result schema; commit.
