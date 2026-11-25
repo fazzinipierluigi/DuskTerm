@@ -132,6 +132,9 @@ pub struct Workspace {
     /// What to do once the AI agent starts, such as sending "Explain the last error".
     #[cfg(feature = "ai")]
     pub(crate) ai_after_start: Option<crate::ai::AfterStart>,
+    /// Config sync: a run in progress, a pull being saved, a quiet automatic run.
+    #[cfg(feature = "sync")]
+    pub(crate) sync: SyncState,
     #[cfg(feature = "ssh")]
     pub(crate) pending_ssh: Option<Profile>,
     #[cfg(feature = "ssh")]
@@ -190,6 +193,19 @@ fn theme_for(config: &Config, system_dark: bool) -> Theme {
     } else {
         theme
     }
+}
+
+/// Config sync state of the workspace.
+#[cfg(feature = "sync")]
+#[derive(Default)]
+pub(crate) struct SyncState {
+    pub(crate) running: bool,
+    /// A pull is being saved: it must not schedule another automatic sync.
+    pub(crate) from_remote: bool,
+    /// An automatic run reports only failures.
+    pub(crate) quiet: bool,
+    /// The pending automatic run.
+    pub(crate) auto: Option<gpui::Task<()>>,
 }
 
 /// Applies the terminal font and returns the theme for the desktop's current appearance.
@@ -329,6 +345,8 @@ impl Workspace {
             ai: None,
             #[cfg(feature = "ai")]
             ai_after_start: None,
+            #[cfg(feature = "sync")]
+            sync: SyncState::default(),
             #[cfg(feature = "ssh")]
             pending_ssh: None,
             #[cfg(feature = "ssh")]
@@ -361,6 +379,11 @@ impl Workspace {
         }
         workspace.watch_config(window, cx);
         workspace.watch_appearance(window, cx);
+        #[cfg(feature = "sync")]
+        if !command_mode && crate::sync_ui::flag(&workspace.config, "auto", false) {
+            workspace.sync.quiet = true;
+            workspace.run_sync(std::collections::BTreeMap::new(), window, cx);
+        }
         workspace
     }
 
@@ -534,7 +557,7 @@ impl Workspace {
     }
 
     /// Applies an edit from the UI and saves it.
-    fn commit_config(&mut self, config: Config, cx: &mut Context<Self>) {
+    pub(crate) fn commit_config(&mut self, config: Config, cx: &mut Context<Self>) {
         if let Some(store) = &mut self.store {
             *store.config_mut() = config.clone();
             self.status = store.save().err().map(|error| error.to_string());
@@ -693,7 +716,40 @@ impl Workspace {
     ) {
         match event {
             SettingsEvent::Close => self.close_settings(window, cx),
-            SettingsEvent::Changed(config) => self.commit_config((**config).clone(), cx),
+            SettingsEvent::Changed(config) => {
+                self.commit_config((**config).clone(), cx);
+                #[cfg(feature = "sync")]
+                self.schedule_auto_sync(window, cx);
+            }
+            #[cfg(feature = "sync")]
+            SettingsEvent::SyncNow => {
+                self.sync.quiet = false;
+                self.run_sync(std::collections::BTreeMap::new(), window, cx);
+            }
+            #[cfg(feature = "sync")]
+            SettingsEvent::SetSyncToken => {
+                self.open_overlay(
+                    PaletteKind::SyncToken,
+                    Vec::new(),
+                    String::new(),
+                    window,
+                    cx,
+                );
+            }
+            #[cfg(feature = "sync")]
+            SettingsEvent::SetSyncPassphrase => {
+                self.open_overlay(
+                    PaletteKind::SyncPassphrase,
+                    Vec::new(),
+                    String::new(),
+                    window,
+                    cx,
+                );
+            }
+            #[cfg(not(feature = "sync"))]
+            SettingsEvent::SyncNow
+            | SettingsEvent::SetSyncToken
+            | SettingsEvent::SetSyncPassphrase => {}
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
             SettingsEvent::RunProfile(id) => self.open_profile(id, window, cx),
             SettingsEvent::SetAiKey => {
@@ -1515,6 +1571,20 @@ impl Workspace {
                 }
             }
             (PaletteEvent::Dismissed, PaletteKind::SavePassword) => self.password_to_save = None,
+            #[cfg(feature = "sync")]
+            (PaletteEvent::Text(text), PaletteKind::SyncToken) => {
+                let value = zeroize::Zeroizing::new(text.trim().to_owned());
+                self.store_secret(crate::sync_ui::TOKEN_KEY.to_owned(), value, window, cx);
+            }
+            #[cfg(feature = "sync")]
+            (PaletteEvent::Text(text), PaletteKind::SyncPassphrase) => {
+                let value = zeroize::Zeroizing::new(text.clone());
+                self.store_secret(crate::sync_ui::PASSPHRASE_KEY.to_owned(), value, window, cx);
+            }
+            #[cfg(feature = "sync")]
+            (PaletteEvent::Chosen(id), PaletteKind::SyncConflict) => {
+                self.on_sync_conflict(id, window, cx);
+            }
             #[cfg(feature = "ai")]
             (PaletteEvent::Text(text), PaletteKind::AiKey) => {
                 self.save_ai_key(zeroize::Zeroizing::new(text.clone()), window, cx);

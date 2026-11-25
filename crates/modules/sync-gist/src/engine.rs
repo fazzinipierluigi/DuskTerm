@@ -238,6 +238,12 @@ impl<B: SyncBackend> SyncEngine<B> {
         Ok(())
     }
 
+    /// The transport, for state it learned such as a newly created remote.
+    #[must_use]
+    pub const fn backend(&self) -> &B {
+        &self.backend
+    }
+
     /// Runs one sync. On conflicts or errors neither side is changed.
     ///
     /// # Errors

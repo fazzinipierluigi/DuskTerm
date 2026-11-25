@@ -37,6 +37,31 @@ impl Settings {
             Picker::AiKey => cx.emit(SettingsEvent::SetAiKey),
             #[cfg(not(feature = "ai"))]
             Picker::AiBaseUrl | Picker::AiModel | Picker::AiKey => {}
+            #[cfg(feature = "sync")]
+            Picker::SyncGist => {
+                let options = vec![
+                    SelectorOption {
+                        id: String::new(),
+                        name: tr("New private Gist").to_owned(),
+                        ..SelectorOption::default()
+                    },
+                    SelectorOption {
+                        id: "free".to_owned(),
+                        free_input_pattern: Some(tr("Use the Gist \"%s\"").to_owned()),
+                        weight: 10,
+                        ..SelectorOption::default()
+                    },
+                ];
+                self.show_picker("Gist", options, picker, window, cx);
+            }
+            #[cfg(feature = "sync")]
+            Picker::SyncToken => cx.emit(SettingsEvent::SetSyncToken),
+            #[cfg(feature = "sync")]
+            Picker::SyncPassphrase => cx.emit(SettingsEvent::SetSyncPassphrase),
+            #[cfg(feature = "sync")]
+            Picker::SyncNow => cx.emit(SettingsEvent::SyncNow),
+            #[cfg(not(feature = "sync"))]
+            Picker::SyncGist | Picker::SyncToken | Picker::SyncPassphrase | Picker::SyncNow => {}
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -88,7 +113,7 @@ impl Settings {
             this.base_selector = None;
             window.focus(&this.focus);
             if let SelectorEvent::Chosen { id, query } = event {
-                #[cfg(not(feature = "ai"))]
+                #[cfg(not(any(feature = "ai", feature = "sync")))]
                 let _ = query;
                 match picker {
                     #[cfg(feature = "ai")]
@@ -110,6 +135,25 @@ impl Settings {
                     Picker::AiKey => {}
                     #[cfg(not(feature = "ai"))]
                     Picker::AiBaseUrl | Picker::AiModel | Picker::AiKey => {}
+                    #[cfg(feature = "sync")]
+                    Picker::SyncGist => {
+                        let value = if id == "free" {
+                            query.trim()
+                        } else {
+                            id.as_str()
+                        };
+                        // A Gist URL works too: its last path part is the id.
+                        let value = value.rsplit('/').next().unwrap_or_default().to_owned();
+                        crate::sync_ui::set_value(
+                            &mut this.config,
+                            "gist_id",
+                            toml::Value::String(value),
+                        );
+                        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
+                    }
+                    #[cfg(not(feature = "sync"))]
+                    Picker::SyncGist => {}
+                    Picker::SyncToken | Picker::SyncPassphrase | Picker::SyncNow => {}
                     Picker::FallbackFont => {
                         this.config.terminal.fallback_font = (!id.is_empty()).then(|| id.clone());
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));

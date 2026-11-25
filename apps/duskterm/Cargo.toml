@@ -16,9 +16,10 @@ name = "duskterm"
 path = "src/main.rs"
 
 [features]
-default = ["ai", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem"]
+default = ["ai", "sync", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ai = ["dep:dt-mod-ai"]
+sync = ["dep:dt-mod-sync-gist"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
 sftp = ["ssh", "dep:dt-mod-sftp"]
 telnet = ["dep:dt-mod-telnet"]
@@ -37,6 +38,7 @@ dt-fonts = { path = "../../crates/dt-fonts" }
 dt-http = { path = "../../crates/dt-http" }
 dt-mod-quick-cmds = { path = "../../crates/modules/quick-cmds", optional = true }
 dt-mod-ai = { path = "../../crates/modules/ai", optional = true }
+dt-mod-sync-gist = { path = "../../crates/modules/sync-gist", optional = true }
 dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }
 dt-mod-sftp = { path = "../../crates/modules/sftp", optional = true }
 dt-mod-telnet = { path = "../../crates/modules/telnet", optional = true }

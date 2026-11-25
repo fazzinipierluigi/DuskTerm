@@ -120,7 +120,7 @@ impl Workspace {
 
     /// Stores a secret under `key`: in the vault when one exists (unlocking it if needed), else
     /// in the system keychain.
-    #[cfg(feature = "ai")]
+    #[cfg(any(feature = "ai", feature = "sync"))]
     pub(crate) fn store_secret(
         &mut self,
         key: String,

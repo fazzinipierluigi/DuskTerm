@@ -181,6 +181,14 @@ pub enum Picker {
     AiModel,
     #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     AiKey,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncGist,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncToken,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncPassphrase,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncNow,
 }
 
 /// One `form-line` of a page.
@@ -555,8 +563,74 @@ const SSH: &[Field] = &[
     unsupported("Override X11 display", None),
 ];
 
-/// Tabby's Config sync page. Sync goes through a GitHub Gist in `DuskTerm`; until its transport
-/// exists every row is shown disabled.
+/// Tabby's Config sync page, with a private GitHub Gist in place of Tabby Web.
+#[cfg(feature = "sync")]
+const CONFIG_SYNC: &[Field] = &[
+    Field {
+        title: "Gist",
+        description: Some("A private Gist holds the encrypted settings; empty creates one"),
+        kind: Kind::Picker {
+            picker: Picker::SyncGist,
+            get: |c| {
+                let id = crate::sync_ui::gist_id(c);
+                if id.is_empty() {
+                    "New private Gist".to_owned()
+                } else {
+                    id
+                }
+            },
+        },
+    },
+    Field {
+        title: "Secret sync token",
+        description: Some("A GitHub token with the gist scope"),
+        kind: Kind::Picker {
+            picker: Picker::SyncToken,
+            get: |_| "Set...".to_owned(),
+        },
+    },
+    Field {
+        title: "Sync passphrase",
+        description: Some(
+            "Encrypts the settings before they leave this device; the same on every device",
+        ),
+        kind: Kind::Picker {
+            picker: Picker::SyncPassphrase,
+            get: |_| "Set...".to_owned(),
+        },
+    },
+    Field {
+        title: "Sync now",
+        description: None,
+        kind: Kind::Picker {
+            picker: Picker::SyncNow,
+            get: |_| "Sync".to_owned(),
+        },
+    },
+    toggle(
+        "Sync automatically",
+        Some("Syncs at start and a few seconds after settings change"),
+        |c| crate::sync_ui::flag(c, "auto", false),
+        |c, on| crate::sync_ui::set_value(c, "auto", toml::Value::Boolean(on)),
+    ),
+    heading("Advanced"),
+    toggle(
+        "Sync hotkeys",
+        None,
+        |c| crate::sync_ui::flag(c, "hotkeys", true),
+        |c, on| crate::sync_ui::set_value(c, "hotkeys", toml::Value::Boolean(on)),
+    ),
+    toggle(
+        "Sync window settings",
+        None,
+        |c| crate::sync_ui::flag(c, "settings", true),
+        |c, on| crate::sync_ui::set_value(c, "settings", toml::Value::Boolean(on)),
+    ),
+    unsupported("Sync Vault", Some("The vault stays on this device")),
+];
+
+/// Tabby's Config sync page without the sync feature.
+#[cfg(not(feature = "sync"))]
 const CONFIG_SYNC: &[Field] = &[
     unsupported(
         "Sync host",

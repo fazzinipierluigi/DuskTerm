@@ -48,6 +48,13 @@ pub enum PaletteKind {
     /// The AI provider's API key, from the AI settings page.
     #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     AiKey,
+    /// Config sync: the GitHub token, the passphrase, and the answer to a conflict.
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncToken,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncPassphrase,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncConflict,
 }
 
 impl PaletteKind {
@@ -61,6 +68,8 @@ impl PaletteKind {
                 | Self::SudoPassword
                 | Self::SavePassword
                 | Self::AiKey
+                | Self::SyncToken
+                | Self::SyncPassphrase
         )
     }
 
@@ -211,6 +220,9 @@ impl Palette {
             PaletteKind::SudoPassword => "Password for sudo",
             PaletteKind::SavePassword => "Password to save in the keychain",
             PaletteKind::AiKey => "API key",
+            PaletteKind::SyncToken => "GitHub token with the gist scope",
+            PaletteKind::SyncPassphrase => "Sync passphrase, the same on every device",
+            PaletteKind::SyncConflict => "Settings changed on both sides",
             PaletteKind::SshUser => "Username",
         }
     }

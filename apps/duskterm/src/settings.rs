@@ -28,6 +28,13 @@ pub enum SettingsEvent {
     Changed(Box<Config>),
     OpenConfig,
     ToggleModule(String),
+    /// Config sync: run now, and ask for the token or the passphrase.
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncNow,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SetSyncToken,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SetSyncPassphrase,
     /// The AI page's "API key" row: ask for the key and store it.
     #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     SetAiKey,

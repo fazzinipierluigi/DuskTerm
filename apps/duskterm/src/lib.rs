@@ -49,6 +49,8 @@ mod sftp_panel;
 mod ssh;
 #[cfg(feature = "auto-sudo")]
 mod sudo;
+#[cfg(feature = "sync")]
+mod sync_ui;
 mod tab_bar;
 mod tab_menu;
 #[cfg(feature = "telnet")]

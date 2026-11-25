@@ -342,3 +342,60 @@ msgstr "LM Studio su questo computer"
 
 msgid "Default (OpenAI)"
 msgstr "Predefinito (OpenAI)"
+
+msgid "Gist"
+msgstr "Gist"
+
+msgid "New private Gist"
+msgstr "Nuovo Gist privato"
+
+msgid "Use the Gist \"%s\""
+msgstr "Usa il Gist \"%s\""
+
+msgid "A private Gist holds the encrypted settings; empty creates one"
+msgstr "Un Gist privato contiene le impostazioni cifrate; se vuoto ne viene creato uno"
+
+msgid "Sync passphrase"
+msgstr "Passphrase di sincronizzazione"
+
+msgid "Encrypts the settings before they leave this device; the same on every device"
+msgstr "Cifra le impostazioni prima che lascino questo dispositivo; uguale su ogni dispositivo"
+
+msgid "Sync now"
+msgstr "Sincronizza ora"
+
+msgid "Sync"
+msgstr "Sincronizza"
+
+msgid "Syncs at start and a few seconds after settings change"
+msgstr "Sincronizza all'avvio e pochi secondi dopo ogni modifica"
+
+msgid "The vault stays on this device"
+msgstr "Il vault resta su questo dispositivo"
+
+msgid "Set the GitHub token and the sync passphrase under Settings, Config sync."
+msgstr "Imposta il token GitHub e la passphrase in Impostazioni, Backup configurazione."
+
+msgid "Sync failed"
+msgstr "Sincronizzazione non riuscita"
+
+msgid "Settings are up to date."
+msgstr "Le impostazioni sono aggiornate."
+
+msgid "Settings uploaded."
+msgstr "Impostazioni caricate."
+
+msgid "Settings downloaded and applied."
+msgstr "Impostazioni scaricate e applicate."
+
+msgid "Decide later"
+msgstr "Decidi dopo"
+
+msgid "Changed on both sides"
+msgstr "Modificate su entrambi i lati"
+
+msgid "Keep this device's settings"
+msgstr "Mantieni le impostazioni di questo dispositivo"
+
+msgid "Keep the synced settings"
+msgstr "Mantieni le impostazioni sincronizzate"
