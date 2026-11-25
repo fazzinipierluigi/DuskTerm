@@ -118,9 +118,21 @@
 **Files:** `crates/dt-wasm-host` (wasmtime, component model per ADR), feature `wasm`; plugins list under Plugins → Installed.
 
 - [x] **Step 1:** Test: load a tiny component exporting `on-output`, call it, assert result; disabled host costs no threads.
-- [ ] **Step 2:** Implement; binary size and idle memory measured; verify.sh, commit.
+- [x] **Step 2:** Implement; binary size and idle memory measured; verify.sh, commit.
 
 ### Task 11: `quake` dropdown window
+
+> **Handoff (2026-11-25, session stopped by the owner to save tokens):** work in progress is
+> uncommitted in the tree: `apps/duskterm/src/quake.rs` (X11 dock and global grab via `x11rb`,
+> `dock_rect` + chord tests), `dt-config` `Appearance.dock*` and `Dock`, the `toggle-window`
+> action (Ctrl-Space, Tabby's), Window page "Docking" fields, Tabby import of `dock*` (test
+> `docking_is_imported` passes), app wiring (`sync_quake` in render, `run_action`). It compiles;
+> verify.sh has not run yet. Owner decision: X11 now; Windows and macOS with their builds
+> (macOS included, owner 2026-11-25); GNOME Wayland shows the option and minimizes only.
+> Next: run verify.sh, write `spikes/baseline/quake_ui.sh` (config dock=top, hotkey F12;
+> check geometry with `xdotool getwindowgeometry`, F12 hides with `--onlyvisible` empty, F12
+> shows again), update the `pages_follow_tabbys_order` test for the Docking rows, commit.
+> Continue with subagents (owner request).
 
 **Files:** `apps/duskterm/src/quake.rs`; X11 global hotkey (Tabby's `toggle-window`), dock to the top edge; Wayland: documented limitation (no global hotkeys).
 
