@@ -48,3 +48,16 @@ since it changes how the budget is read.
 
 Final release binary: 34,824,040 bytes, under the CI gate of 35,000,000 after building crates off
 the hot path for size. All 16 real-key flows pass on it (see the morning report).
+
+## WASM plugin host (afternoon of 2026-11-25)
+
+Release binary with wasmtime 51 and the component model: 48,347,968 bytes (budget 60 MB; it
+was 34.8 MB without). Idle anonymous memory, three runs each, same headless setup:
+
+| Case | Anonymous memory |
+|---|---:|
+| No plugin enabled (the engine is never created) | 9.11 MiB |
+| The `hello` example plugin enabled and loaded | 9.11 MiB |
+
+The 0.4 MiB over the morning's 8.7 MiB comes from the features added since (MCP server,
+prompts, start page), not from wasmtime, which allocates nothing until a plugin is on.
