@@ -10,10 +10,11 @@ const EXCLUDED_CHILDREN: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "sleep
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Memory {
     pub rss_kib: u64,
+    /// Resident anonymous memory, the memory budget metric: steady between runs.
     pub rss_anon_kib: u64,
     pub rss_file_kib: u64,
     pub pss_kib: u64,
-    /// `Private_Clean + Private_Dirty`, the memory budget metric.
+    /// `Private_Clean + Private_Dirty`. Includes code pages, which move with the page cache.
     pub private_kib: u64,
     /// GPU memory resident for this tree, deduplicated by DRM client.
     pub gpu_kib: u64,

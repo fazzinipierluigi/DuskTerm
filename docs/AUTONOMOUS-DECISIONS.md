@@ -123,6 +123,22 @@ Format: decision, reason, alternative, cost to reverse.
 | Localization | The owner uses Tabby in Italian. Add a string catalog with English and Italian and make Language work. Order: after the settings plan, before AI chat |
 | Owner's Tabby config | Read locally (never committed). Import gaps to close: `enableWelcomeTab`, `profileDefaults`, `language`, `toggle-window`, `insert-new-line` |
 
+## Owner decisions (2026-11-25 morning review)
+
+| Topic | Decision |
+|---|---|
+| Binary budget | Raised so the WASM host (wasmtime, +15 MB) fits in the default build. Disk size matters little; RAM is what counts. Set to 60 MB by Claude, the CI gate follows |
+| Verify host keys | Interface 1:1 with Tabby: the switch exists |
+| Real AI provider | The owner tests it in another instance, with keys generated there |
+| Memory metric | Delegated to Claude, choosing what best drives optimization: see the row below |
+| Priority | Rest of Phase 7 and the SSH gaps first; the Windows build last, right before the real release |
+| Settings | Bug: the last rows of a settings page could not be scrolled to. Fonts: a search in the font dropdown and Tabby's live terminal preview on the Appearance page |
+
+| Decision | Reason | Alternative | Cost to reverse |
+|---|---|---|---|
+| The idle memory budget counts anonymous memory (`Anonymous` in `smaps_rollup`, which equals `RssAnon` here): heap, stacks, buffers. Code pages mapped from files (`Private_Clean`) are reported next to it, not counted | Anonymous memory is what the app allocates and what grows with use; it repeats within 50 kB between runs (8.7 MiB at idle). Code pages move by several MiB with the page cache state for the same binary and the kernel can drop them under pressure, so they hid real changes | Keep `Private_Clean + Private_Dirty` (noisy); PSS (depends on other processes) | Low: both numbers are already sampled |
+| Binary budget: 60 MB (60,000,000 bytes in CI) | Leaves room for wasmtime (about 48 MB) and the rest of Phase 7. The crates built for size stay so, since code pages also cost RAM when touched | 50 MB (2 MB margin after wasmtime) | Low |
+
 ## Tabby window chrome (after the 2026-11-24 review)
 
 | Choice | Why | Alternative | Cost to reverse |

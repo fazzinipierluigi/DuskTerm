@@ -8,7 +8,7 @@ neither decides, the executor chooses and records the choice in `docs/AUTONOMOUS
 | Kickoff | Current decision |
 |---|---|
 | §4.1, §4.4: `dt-term` wraps `alacritty_terminal` | Own grid and scrollback on `vte` |
-| §3: idle budget counts RSS | Private memory, with 35 MB as a target that may be raised |
+| §3: idle budget counts RSS | Anonymous memory (2026-11-25; private memory before), with 35 MB as a target that may be raised |
 | §1, §9: budgets are hard requirements for Phase 1 | A working, fluid product first, then full memory optimization |
 | §4.5: GPUI or iced by measured budgets | GPUI, chosen by the owner. iced is dropped |
 | §11: verify the name before publishing | Conflict found with `dusk-song/duskterm`. The owner keeps DuskTerm |

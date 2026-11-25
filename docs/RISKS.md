@@ -5,7 +5,7 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 ## Owner decisions (2026-11-23)
 
 1. **Name:** keep DuskTerm despite the active project `dusk-song/duskterm`. The collision risk is accepted.
-2. **RAM:** count private memory only. 35 MB is the target and may be raised after evaluation.
+2. **RAM:** count anonymous memory (`Anonymous` in `smaps_rollup`), with code pages reported beside it (owner, 2026-11-25). 35 MB is the target and may be raised after evaluation.
 3. **Scrollback:** a row cap is accepted.
 4. **Open budget:** cold start is 210 ms against 150 ms. Profile it in Phase 1.
 
@@ -60,7 +60,7 @@ Ordered by what needs attention first. Evidence labels follow `docs/benchmarks/P
 
 ## Phase 4 open issues
 
-- **Binary budget:** raised to 35 MB by the owner on 2026-11-24. SSH and auto sudo password are in the default build, at 32.77 MB. HTTP/TLS and WASM still have to fit in 2.2 MB, so the optimization round must look for size first.
+- **Binary budget:** raised to 35 MB by the owner on 2026-11-24, then to 60 MB on 2026-11-25 so the WASM host fits; the owner cares about RAM, not disk.
 - **Not wired to the UI:** vault, Telnet, serial, SFTP browser and ZMODEM transfers.
 - **Not tested against real systems:** OpenSSH servers, serial hardware, Telnet devices, Windows paths.
 - **Passwords in memory:** the prompt keeps the password in plain strings until they are dropped.
