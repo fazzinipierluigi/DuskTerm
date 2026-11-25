@@ -8,6 +8,7 @@ pub mod hotkeys;
 pub mod input;
 pub mod login_scripts;
 pub mod mouse;
+pub mod palette256;
 pub mod paste;
 pub mod profile_form;
 pub mod profile_selector;

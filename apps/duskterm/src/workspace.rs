@@ -4,11 +4,11 @@ use crate::keys::to_chord;
 use crate::palette::{Palette, PaletteEvent, PaletteItem, PaletteKind};
 use crate::pane::{PaneEvent, PaneOptions, PaneSettings, TerminalPane};
 use crate::settings::{ModuleRow, Settings, SettingsEvent};
-use dt_config::{Config, ConfigStore, LoadStatus, TabsLocation, config_dir};
+use dt_config::{Config, ConfigStore, LoadStatus, SchemeMode, TabsLocation, config_dir};
 use dt_core::commands::actions;
 use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
 use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
-use dt_core::schemes::{builtin_schemes, find_scheme};
+use dt_core::schemes::find_scheme;
 use dt_core::theme::Theme;
 use dt_module_api::{CommandOutcome, Registry};
 use dt_pty::CommandSpec;
@@ -97,6 +97,10 @@ pub struct Workspace {
     /// Kept alive to receive configuration file events.
     watcher: Option<notify::RecommendedWatcher>,
     pub(crate) theme: Theme,
+    /// The desktop's appearance, for `SchemeMode::Auto`.
+    system_dark: bool,
+    /// Kept alive to follow the desktop's light or dark appearance.
+    appearance_watch: Option<Subscription>,
     font_size: f32,
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
@@ -158,8 +162,33 @@ fn protected_message(reason: &str) -> String {
     format!("Settings are not being saved because {reason}")
 }
 
-fn theme_for(scheme: &str) -> Theme {
-    find_scheme(scheme).map_or_else(Theme::dusk, |scheme| Theme::dusk().with_scheme(scheme))
+/// The scheme the configuration selects for the desktop's appearance, as Tabby's
+/// `colorSchemeMode`, with the generated 256-color palette when enabled.
+fn theme_for(config: &Config, system_dark: bool) -> Theme {
+    let light = match config.appearance.color_scheme_mode {
+        SchemeMode::Auto => !system_dark,
+        SchemeMode::Dark => false,
+        SchemeMode::Light => true,
+    };
+    let name = if light {
+        &config.appearance.light_color_scheme
+    } else {
+        &config.appearance.color_scheme
+    };
+    let theme =
+        find_scheme(name).map_or_else(Theme::dusk, |scheme| Theme::dusk().with_scheme(scheme));
+    if config.terminal.palette_generate {
+        theme.with_generated_palette(config.terminal.palette_harmonious)
+    } else {
+        theme
+    }
+}
+
+fn is_dark(appearance: gpui::WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    )
 }
 
 fn pane_state(slot: &PaneSlot, cx: &gpui::App) -> PaneState {
@@ -226,7 +255,8 @@ impl Workspace {
         let status = store
             .as_ref()
             .and_then(|store| store.protected_reason().map(protected_message));
-        let config_theme = config.appearance.color_scheme.clone();
+        let system_dark = is_dark(window.appearance());
+        let theme = theme_for(&config, system_dark);
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
         let welcome = first_run && !command_mode && config.general.enable_welcome_tab;
@@ -253,7 +283,9 @@ impl Workspace {
             settings: None,
             settings_selected: false,
             watcher: None,
-            theme: theme_for(&config_theme),
+            theme,
+            system_dark,
+            appearance_watch: None,
             font_size,
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
@@ -300,7 +332,19 @@ impl Workspace {
             workspace.open_tab(options, window, cx);
         }
         workspace.watch_config(window, cx);
+        workspace.watch_appearance(window, cx);
         workspace
+    }
+
+    /// Re-applies the color scheme when the desktop switches between light and dark.
+    fn watch_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.appearance_watch = Some(cx.observe_window_appearance(window, |this, window, cx| {
+            let dark = is_dark(window.appearance());
+            if dark != this.system_dark {
+                this.system_dark = dark;
+                this.apply_config(this.config.clone(), cx);
+            }
+        }));
     }
 
     fn spawn_slot(
@@ -350,7 +394,7 @@ impl Workspace {
         if (config.terminal.font_size - self.config.terminal.font_size).abs() > f32::EPSILON {
             self.font_size = config.terminal.font_size;
         }
-        self.theme = theme_for(&config.appearance.color_scheme);
+        self.theme = theme_for(&config, self.system_dark);
         if let Some(registry) = &mut self.modules {
             crate::modules::apply_config(registry, &config);
         }
@@ -637,17 +681,6 @@ impl Workspace {
             }
             #[cfg(feature = "vault")]
             SettingsEvent::Vault(action) => self.on_vault_action(action, window, cx),
-            SettingsEvent::PickScheme => {
-                let items = builtin_schemes()
-                    .iter()
-                    .map(|scheme| PaletteItem {
-                        id: scheme.name.to_owned(),
-                        title: scheme.name.to_owned(),
-                        detail: None,
-                    })
-                    .collect();
-                self.open_overlay(PaletteKind::Schemes, items, String::new(), window, cx);
-            }
             SettingsEvent::OpenConfig => {
                 if let Some(store) = &self.store {
                     cx.open_url(&format!("file://{}", store.path().display()));
@@ -1383,11 +1416,6 @@ impl Workspace {
                 if let Some(text) = text {
                     self.send_text(text, cx);
                 }
-            }
-            (PaletteEvent::Chosen(id), PaletteKind::Schemes) => {
-                let mut config = self.config.clone();
-                config.appearance.color_scheme.clone_from(id);
-                self.commit_config(config, cx);
             }
             #[cfg(feature = "ssh")]
             (PaletteEvent::Chosen(id), PaletteKind::SshTrust) => self.on_ssh_trust(id, window, cx),

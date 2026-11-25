@@ -2,7 +2,7 @@
 #![allow(clippy::semicolon_if_nothing_returned, reason = "compact field tables")]
 
 use crate::icons;
-use dt_config::{Config, CursorStyle, RightClick, TabsLocation, WindowFrame};
+use dt_config::{Config, CursorStyle, RightClick, SchemeMode, TabsLocation, WindowFrame};
 use dt_core::commands::{Action, actions};
 
 /// A settings page.
@@ -519,6 +519,40 @@ const WINDOW: &[Field] = &[
     ),
 ];
 
+const SCHEME_MODES: [SchemeMode; 3] = [SchemeMode::Auto, SchemeMode::Dark, SchemeMode::Light];
+
+/// The rows above the scheme lists of the Color scheme page.
+pub const COLOR_SCHEME: &[Field] = &[
+    Field {
+        title: "Switch color scheme",
+        description: None,
+        kind: Kind::Radio {
+            options: &["From system", "Always dark", "Always light"],
+            get: |c| {
+                SCHEME_MODES
+                    .iter()
+                    .position(|v| *v == c.appearance.color_scheme_mode)
+                    .unwrap_or(1)
+            },
+            set: |c, index| c.appearance.color_scheme_mode = SCHEME_MODES[index.min(2)],
+        },
+    },
+    toggle(
+        "Generate 256-color palette",
+        Some("Generate extended 256-color palette from your base 16 colors"),
+        |c| c.terminal.palette_generate,
+        |c, on| c.terminal.palette_generate = on,
+    ),
+    toggle(
+        "Harmonious palette",
+        Some(
+            "Whether to invert generated light theme colors. This helps give the 256-color palette more semantic meaning.",
+        ),
+        |c| c.terminal.palette_harmonious,
+        |c, on| c.terminal.palette_harmonious = on,
+    ),
+];
+
 /// The Advanced tab of Profiles & connections.
 pub const PROFILES_ADVANCED: &[Field] = &[
     Field {
@@ -569,6 +603,7 @@ pub const fn fields(section: Section) -> &'static [Field] {
         Section::Appearance => APPEARANCE,
         Section::Terminal => TERMINAL,
         Section::Window => WINDOW,
+        Section::ColorScheme => COLOR_SCHEME,
         _ => &[],
     }
 }

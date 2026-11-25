@@ -1,5 +1,5 @@
 //! Default palette.
-#![allow(clippy::unreadable_literal)]
+#![allow(clippy::unreadable_literal, clippy::unwrap_used)]
 
 use dt_core::theme::{Theme, contrast_ratio, ensure_contrast};
 
@@ -92,4 +92,26 @@ fn ensure_contrast_keeps_readable_colors_and_ratio_one() {
     assert_eq!(ensure_contrast(0x3a3a3a, 0x1e1e1e, 1.0), 0x3a3a3a);
     // Hidden text (fg equal to bg) stays hidden.
     assert_eq!(ensure_contrast(0x1e1e1e, 0x1e1e1e, 4.0), 0x1e1e1e);
+}
+
+#[test]
+fn generated_palette_replaces_cube_and_ramp_only() {
+    let theme = Theme::dusk().with_generated_palette(false);
+    assert_eq!(theme.indexed(1), theme.ansi[1]);
+    // Index 16 is the background corner of the generated cube, not xterm's black.
+    assert_eq!(theme.indexed(16), theme.background);
+    assert_eq!(theme.indexed(231), theme.foreground);
+    assert_ne!(theme.indexed(232), 0x08_0808);
+}
+
+#[test]
+fn tabby_default_schemes_are_built_in() {
+    use dt_core::schemes::{builtin_schemes, find_scheme};
+    assert_eq!(find_scheme("Tabby Default").unwrap().background, 0x17_1717);
+    assert_eq!(
+        find_scheme("Tabby Default Light").unwrap().background,
+        0xff_ffff
+    );
+    let names: Vec<&str> = builtin_schemes().iter().take(3).map(|s| s.name).collect();
+    assert_eq!(names, ["Dusk", "Tabby Default", "Tabby Default Light"]);
 }

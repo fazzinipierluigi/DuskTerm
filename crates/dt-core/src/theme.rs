@@ -20,6 +20,9 @@ pub struct Theme {
     pub selection_bg: u32,
     pub selection_fg: u32,
     pub ansi: [u32; 16],
+    /// Colors 16 to 255 generated from the scheme, as Tabby's `terminal.paletteGenerate`.
+    /// `None` keeps the standard xterm cube and grayscale ramp.
+    pub extended: Option<&'static [u32; 240]>,
 }
 
 impl Theme {
@@ -44,6 +47,7 @@ impl Theme {
                 0xD5_D8_F0, 0x7F_84_B3, 0xFF_9A_AC, 0xB0_F2_B9, 0xFF_DD_8F, 0xA8_C4_FF, 0xDB_C2_FF,
                 0x9B_EE_F2, 0xFF_FF_FF,
             ],
+            extended: None,
         }
     }
 
@@ -78,7 +82,20 @@ impl Theme {
             selection_bg: highlight,
             selection_fg: highlight_text,
             ansi: scheme.ansi,
+            extended: None,
         }
+    }
+
+    /// Generates colors 16 to 255 from the 16 base colors, background and foreground.
+    #[must_use]
+    pub fn with_generated_palette(mut self, harmonious: bool) -> Self {
+        self.extended = Some(crate::palette256::interned(crate::palette256::generate(
+            &self.ansi,
+            self.background,
+            self.foreground,
+            harmonious,
+        )));
+        self
     }
 
     /// Resolves an xterm 256-color index.
@@ -86,6 +103,9 @@ impl Theme {
     pub const fn indexed(&self, index: u8) -> u32 {
         const fn level(value: u32) -> u32 {
             if value == 0 { 0 } else { 55 + value * 40 }
+        }
+        if let (Some(extended), 16..=255) = (self.extended, index) {
+            return extended[index as usize - 16];
         }
         match index {
             0..=15 => self.ansi[index as usize],

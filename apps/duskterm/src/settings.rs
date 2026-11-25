@@ -28,7 +28,6 @@ use gpui::{
 pub enum SettingsEvent {
     Close,
     Changed(Box<Config>),
-    PickScheme,
     OpenConfig,
     ToggleModule(String),
     /// Opens a tab with this profile, as the Run button of Tabby's profile list.
@@ -79,6 +78,10 @@ pub struct Settings {
     /// The field whose dropdown is open, and the highlighted choice in it.
     open_choice: Option<usize>,
     menu_index: usize,
+    /// Color scheme: the Dark mode (0) or Light mode (1) list, and its search.
+    scheme_tab: usize,
+    scheme_filter: Entity<TextField>,
+    _scheme_filter_events: Subscription,
 }
 
 impl EventEmitter<SettingsEvent> for Settings {}
@@ -101,6 +104,10 @@ impl Settings {
         let filter = cx.new(|cx| TextField::new("", "Filter", theme, cx));
         let filter_events = cx.subscribe(&filter, |this: &mut Self, _, _, cx| {
             this.dump(cx);
+            cx.notify();
+        });
+        let scheme_filter = cx.new(|cx| TextField::new("", "Search color schemes", theme, cx));
+        let scheme_filter_events = cx.subscribe(&scheme_filter, |_: &mut Self, _, _, cx| {
             cx.notify();
         });
         let settings = Self {
@@ -127,6 +134,9 @@ impl Settings {
             base_selector: None,
             open_choice: None,
             menu_index: 0,
+            scheme_tab: 0,
+            scheme_filter,
+            _scheme_filter_events: scheme_filter_events,
         };
         settings.dump(cx);
         settings
@@ -191,6 +201,7 @@ impl Settings {
         self.open_choice = None;
         self.page_menu = None;
         self.profiles_tab = 0;
+        self.scheme_tab = self.default_scheme_tab();
     }
 
     /// The typed fields of the current page, including the Advanced tab of profiles.
@@ -218,10 +229,6 @@ impl Settings {
     /// Rows of the pages that are plain lists; field pages and Profiles have their own.
     fn rows(&self) -> Vec<(String, String)> {
         match self.current() {
-            Section::ColorScheme => vec![(
-                "Scheme".to_owned(),
-                self.config.appearance.color_scheme.clone(),
-            )],
             Section::Hotkeys => bindable_actions()
                 .map(|entry| {
                     let value = if self.recording == Some(entry.id) {
@@ -257,7 +264,6 @@ impl Settings {
 
     fn change(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
         match self.current() {
-            Section::ColorScheme => cx.emit(SettingsEvent::PickScheme),
             Section::ConfigFile => cx.emit(SettingsEvent::OpenConfig),
             Section::Plugins => {
                 if let Some(module) = self.modules.get(self.row) {
@@ -496,6 +502,8 @@ impl Render for Settings {
         let current = self.current();
         let content = if current == Section::Profiles {
             self.render_profiles(cx)
+        } else if current == Section::ColorScheme {
+            self.render_color_scheme(cx)
         } else if self.has_fields() {
             self.render_fields(self.current_fields(), cx)
         } else {

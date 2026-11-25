@@ -50,6 +50,17 @@ goto 'Spaciness'
 key Right; sleep 1
 grep -q 'spaciness = 1.1' "$CONFIG"; check spaciness_steps_by_tenth "$?" 0
 key Escape
+# Color scheme: Tabby's mode switch and palette toggles, then a screenshot of the lists.
+key ctrl+comma
+for _ in 1 2 3 4; do key Tab; done
+check reached_color_scheme "$(sed -n 's/^selected=//p' $T/dump.txt)" "Color scheme"
+check scheme_first_row "$(row)" "Switch color scheme"
+key Right; sleep 1
+grep -q 'color_scheme_mode = "light"' "$CONFIG"; check scheme_mode_saved "$?" 0
+key Down; key space; sleep 1
+grep -q 'palette_generate = true' "$CONFIG"; check palette_generate_saved "$?" 0
+[ -d /out ] && import -window root /out/color-scheme.png
+key Escape
 # Tabby's tab context menu: right click a tab, then "Close other tabs".
 key ctrl+shift+t; key ctrl+shift+t; sleep 0.5
 BEFORE=$(cat $T/tabs.txt)

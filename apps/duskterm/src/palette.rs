@@ -19,7 +19,6 @@ const VISIBLE_ROWS: usize = 12;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaletteKind {
     Commands,
-    Schemes,
     ModulePick,
     SshTrust,
     Password,
@@ -192,7 +191,6 @@ impl Palette {
     fn placeholder(&self) -> &'static str {
         match self.kind {
             PaletteKind::Commands => "Type a command",
-            PaletteKind::Schemes => "Choose a color scheme",
             PaletteKind::ModulePick => "Choose an item",
             PaletteKind::SshTrust => "Check the server key",
             PaletteKind::Password => "Password",
