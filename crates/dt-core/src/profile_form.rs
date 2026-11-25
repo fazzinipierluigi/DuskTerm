@@ -336,6 +336,12 @@ impl ProfileForm {
                 let host = self.text(FieldId::Host).ok_or(FormError::MissingHost)?;
                 // Empty is Tabby's "Ask every time".
                 let user = self.text(FieldId::User).unwrap_or_default();
+                // The editor has no port forwarding page yet: keep what the profile had.
+                let forwarded_ports = self
+                    .original
+                    .as_ref()
+                    .and_then(|original| original.ssh.as_ref())
+                    .map_or_else(Vec::new, |ssh| ssh.forwarded_ports.clone());
                 profile.ssh = Some(SshProfile {
                     host,
                     port: self.port(SSH_PORT)?,
@@ -344,6 +350,7 @@ impl ProfileForm {
                     private_keys: self.options.private_keys.clone(),
                     key_file: None,
                     login_scripts,
+                    forwarded_ports,
                 });
             }
             ProfileKind::Telnet => {

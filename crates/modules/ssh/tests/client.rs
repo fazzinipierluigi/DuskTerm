@@ -9,7 +9,9 @@
     clippy::semicolon_if_nothing_returned
 )]
 
-use dt_mod_ssh::{HostKeyStatus, KnownHosts, SshAuth, SshConfig, SshError, SshSession, SshTarget};
+use dt_mod_ssh::{
+    HostKeyStatus, KnownHosts, LocalForward, SshAuth, SshConfig, SshError, SshSession, SshTarget,
+};
 use dt_pty::PtySink;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
 use russh::keys::{PrivateKey, PublicKey};
@@ -23,6 +25,8 @@ use zeroize::Zeroizing;
 #[derive(Default)]
 struct Shared {
     auth_attempts: AtomicUsize,
+    /// Forwarded channels relay their bytes and are never echoed.
+    forwarded: Mutex<Vec<ChannelId>>,
     sizes: Mutex<Vec<(u32, u32)>>,
     client_key: Mutex<Option<PublicKey>>,
 }
@@ -32,6 +36,29 @@ struct Server(Arc<Shared>);
 
 impl russh::server::Handler for Server {
     type Error = russh::Error;
+
+    /// Port forwarding: the server connects to the target and relays bytes.
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let address = format!("{host}:{port}");
+        self.0.forwarded.lock().unwrap().push(channel.id());
+        reply.accept().await;
+        tokio::spawn(async move {
+            if let Ok(mut target) = tokio::net::TcpStream::connect(address).await {
+                let mut stream = channel.into_stream();
+                let _ = tokio::io::copy_bidirectional(&mut stream, &mut target).await;
+            }
+        });
+        Ok(())
+    }
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         self.0.auth_attempts.fetch_add(1, Ordering::SeqCst);
@@ -106,6 +133,9 @@ impl russh::server::Handler for Server {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.0.forwarded.lock().unwrap().contains(&channel) {
+            return Ok(());
+        }
         if data == b"exit" {
             session.exit_status_request(channel, 7)?;
             session.close(channel)?;
@@ -226,6 +256,7 @@ fn config(port: u16, auth: SshAuth) -> SshConfig {
         auth,
         cols: 80,
         rows: 24,
+        forwards: Vec::new(),
     }
 }
 
@@ -467,4 +498,41 @@ fn cancelled_connection_sends_no_credentials() {
     assert!(matches!(result, Err(SshError::Cancelled)));
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(server.shared.auth_attempts.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn local_port_forwarding_reaches_a_service_through_the_server() {
+    use std::io::{Read, Write};
+    // A service only the "server side" talks to: it answers with what it received, reversed.
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let service_port = service.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut socket, _) = service.accept().unwrap();
+        let mut buffer = [0; 5];
+        socket.read_exact(&mut buffer).unwrap();
+        buffer.reverse();
+        socket.write_all(&buffer).unwrap();
+    });
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let local_port = free.local_addr().unwrap().port();
+    drop(free);
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let mut settings = config(server.port, password("pw"));
+    settings.forwards = vec![LocalForward {
+        bind_host: "127.0.0.1".to_owned(),
+        bind_port: local_port,
+        target_host: "127.0.0.1".to_owned(),
+        target_port: service_port,
+    }];
+    let _session = SshSession::connect(settings, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("ready"));
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", local_port)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client.write_all(b"hello").unwrap();
+    let mut answer = [0; 5];
+    client.read_exact(&mut answer).unwrap();
+    assert_eq!(&answer, b"olleh");
 }

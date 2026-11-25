@@ -141,7 +141,8 @@ fn imports_local_and_ssh_profiles() {
 fn reports_unsupported_options() {
     let report = plan_import(FIXTURE, &Config::default()).unwrap().report;
     let adapted = report.adapted.join("\n");
-    for feature in ["jump host", "port forwarding", "agent forwarding"] {
+    // Local port forwarding is imported now; only jump hosts and agent forwarding are lost.
+    for feature in ["jump host", "agent forwarding"] {
         assert!(adapted.contains(feature), "{feature} missing in {adapted}");
     }
     // Every usable private key is kept now.
@@ -431,4 +432,26 @@ fn profile_defaults_fill_imported_profiles() {
     let b = profile(&config, "tabby:b");
     assert!(!b.disable_dynamic_title);
     assert_eq!(b.ssh.as_ref().unwrap().port, 22);
+}
+
+#[test]
+fn forwarded_ports_are_imported() {
+    let yaml = "profiles:\n  - id: f\n    type: ssh\n    name: f\n    options:\n      host: h\n      user: u\n      forwardedPorts:\n        - type: Local\n          host: 127.0.0.1\n          port: 8080\n          targetAddress: db.internal\n          targetPort: 5432\n          description: db\n        - type: Dynamic\n          host: 127.0.0.1\n          port: 1080\n";
+    let config = plan_import(yaml, &Config::default()).unwrap().config;
+    let ports = &profile(&config, "tabby:f")
+        .ssh
+        .as_ref()
+        .unwrap()
+        .forwarded_ports;
+    assert_eq!(ports.len(), 2);
+    assert_eq!(ports[0].kind, dt_config::ForwardKind::Local);
+    assert_eq!(
+        (
+            ports[0].port,
+            ports[0].target_address.as_str(),
+            ports[0].target_port
+        ),
+        (8080, "db.internal", 5432)
+    );
+    assert_eq!(ports[1].kind, dt_config::ForwardKind::Dynamic);
 }

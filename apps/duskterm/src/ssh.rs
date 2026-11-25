@@ -125,8 +125,13 @@ fn notice(
     workspace.open_overlay(PaletteKind::ModulePick, items, String::new(), window, cx);
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one connection's settings, captured once"
+)]
 fn connector(
     target: SshTarget,
+    forwards: Vec<dt_mod_ssh::LocalForward>,
     password: Option<Zeroizing<String>>,
     key_file: Option<String>,
     outcome: Option<UnboundedSender<bool>>,
@@ -159,6 +164,7 @@ fn connector(
                 auth,
                 cols,
                 rows,
+                forwards: forwards.clone(),
             };
             let report = |accepted: bool| {
                 if let Some(outcome) = &outcome {
@@ -619,8 +625,26 @@ impl Workspace {
         };
         #[cfg(not(feature = "auto-sudo"))]
         let wrap: Option<SinkWrap> = None;
+        // Tabby's Local forwarded ports open with the session; Remote and Dynamic are not yet.
+        let forwards = profile.ssh.as_ref().map_or_else(Vec::new, |ssh| {
+            ssh.forwarded_ports
+                .iter()
+                .filter(|port| port.kind == dt_config::ForwardKind::Local)
+                .map(|port| dt_mod_ssh::LocalForward {
+                    bind_host: if port.host.is_empty() {
+                        "127.0.0.1".to_owned()
+                    } else {
+                        port.host.clone()
+                    },
+                    bind_port: port.port,
+                    target_host: port.target_address.clone(),
+                    target_port: port.target_port,
+                })
+                .collect()
+        });
         let connector = connector(
             target.clone(),
+            forwards,
             password.clone(),
             key_file,
             watched.then_some(outcome),

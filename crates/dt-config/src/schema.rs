@@ -418,6 +418,32 @@ pub struct TelnetProfile {
     pub login_scripts: Vec<LoginScript>,
 }
 
+/// Kind of a forwarded port, as Tabby's `PortForwardType`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForwardKind {
+    /// A port on this machine reaching a target from the server.
+    #[default]
+    Local,
+    /// A port on the server reaching a target from this machine.
+    Remote,
+    /// A SOCKS proxy on this machine.
+    Dynamic,
+}
+
+/// One forwarded port of an SSH profile.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ForwardedPort {
+    pub kind: ForwardKind,
+    /// The listening address; Tabby's `host`.
+    pub host: String,
+    pub port: u16,
+    pub target_address: String,
+    pub target_port: u16,
+    pub description: String,
+}
+
 const fn default_telnet_port() -> u16 {
     23
 }
@@ -458,6 +484,9 @@ pub struct SshProfile {
     /// Text sent when the output shows `expect`, as Tabby's login scripts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub login_scripts: Vec<LoginScript>,
+    /// Tabby's `forwardedPorts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forwarded_ports: Vec<ForwardedPort>,
 }
 
 /// One login script step. An empty `expect` at the start of the list is sent at connect.

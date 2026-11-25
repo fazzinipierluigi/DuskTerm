@@ -2,9 +2,9 @@
 
 use crate::vault::{ImportError, StoredVault};
 use dt_config::{
-    Bell, Config, CursorStyle, LinkModifier, LoginScript, ProfileConfig, ProfileGroup, RightClick,
-    SchemeMode, SerialProfile, SessionEnd, SshAuth, SshProfile, TabsLocation, TelnetProfile,
-    WindowFrame,
+    Bell, Config, CursorStyle, ForwardKind, ForwardedPort, LinkModifier, LoginScript,
+    ProfileConfig, ProfileGroup, RightClick, SchemeMode, SerialProfile, SessionEnd, SshAuth,
+    SshProfile, TabsLocation, TelnetProfile, WindowFrame,
 };
 use dt_core::commands::action;
 use dt_core::hotkeys::parse_sequence;
@@ -46,13 +46,6 @@ fn owned(value: &Value, key: &str) -> Option<String> {
 
 fn flag(value: &Value, key: &str) -> bool {
     value.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
-fn non_empty_list(value: &Value, key: &str) -> bool {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .is_some_and(|list| !list.is_empty())
 }
 
 fn port(value: &Value, key: &str, default: u16) -> u16 {
@@ -103,7 +96,13 @@ fn ssh_profile(
             "private key stored in the Tabby vault",
         ),
         (text(options, "jumpHost").is_some(), "jump host"),
-        (non_empty_list(options, "forwardedPorts"), "port forwarding"),
+        (
+            options
+                .get("forwardedPorts")
+                .and_then(Value::as_array)
+                .is_some_and(|ports| ports.iter().any(|port| text(port, "type") != Some("Local"))),
+            "remote and dynamic port forwarding (kept, not active yet)",
+        ),
         (flag(options, "agentForward"), "agent forwarding"),
         (flag(options, "x11"), "X11 forwarding"),
         (text(options, "proxyCommand").is_some(), "proxy command"),
@@ -134,7 +133,37 @@ fn ssh_profile(
         private_keys: usable.iter().map(|entry| key_path(entry)).collect(),
         key_file: None,
         login_scripts: login_scripts(profile_id, options, report),
+        forwarded_ports: forwarded_ports(options),
     })
+}
+
+/// Tabby's `forwardedPorts`: `type`, `host`, `port`, `targetAddress`, `targetPort`.
+fn forwarded_ports(options: &Value) -> Vec<ForwardedPort> {
+    options
+        .get("forwardedPorts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let kind = match text(entry, "type") {
+                Some("Remote") => ForwardKind::Remote,
+                Some("Dynamic") => ForwardKind::Dynamic,
+                _ => ForwardKind::Local,
+            };
+            Some(ForwardedPort {
+                kind,
+                host: owned(entry, "host").unwrap_or_else(|| "127.0.0.1".to_owned()),
+                port: u16::try_from(entry.get("port")?.as_u64()?).ok()?,
+                target_address: owned(entry, "targetAddress").unwrap_or_default(),
+                target_port: entry
+                    .get("targetPort")
+                    .and_then(Value::as_u64)
+                    .and_then(|port| u16::try_from(port).ok())
+                    .unwrap_or(0),
+                description: owned(entry, "description").unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
 /// Tabby's `scripts`: `expect`, `send`, `isRegex` and `optional`. An answer to a password-like

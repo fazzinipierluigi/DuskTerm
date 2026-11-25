@@ -105,6 +105,12 @@ fn editing_keeps_what_the_form_does_not_show() {
                 send: "uptime\n".to_owned(),
                 ..LoginScript::default()
             }],
+            forwarded_ports: vec![dt_config::ForwardedPort {
+                port: 8080,
+                target_address: "localhost".to_owned(),
+                target_port: 80,
+                ..dt_config::ForwardedPort::default()
+            }],
         }),
         ..ProfileConfig::default()
     };
@@ -127,6 +133,8 @@ fn editing_keeps_what_the_form_does_not_show() {
     let ssh = saved.ssh.as_ref().unwrap();
     assert!(ssh.private_keys.is_empty());
     assert_eq!(ssh.login_scripts.len(), 1);
+    // The editor has no forwarding page yet; editing must keep the imported forwards.
+    assert_eq!(ssh.forwarded_ports.len(), 1);
 }
 
 #[test]

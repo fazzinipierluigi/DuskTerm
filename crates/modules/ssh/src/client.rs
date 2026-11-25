@@ -57,12 +57,24 @@ pub enum SshAuth {
     },
 }
 
+/// A local port forwarded through the server, as Tabby's "Local" forwarded ports: connections to
+/// `bind_host:bind_port` on this machine reach `target_host:target_port` from the server.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalForward {
+    pub bind_host: String,
+    pub bind_port: u16,
+    pub target_host: String,
+    pub target_port: u16,
+}
+
 /// How to open a session.
 pub struct SshConfig {
     pub target: SshTarget,
     pub auth: SshAuth,
     pub cols: u16,
     pub rows: u16,
+    /// Local ports opened for the life of the session.
+    pub forwards: Vec<LocalForward>,
 }
 
 enum Command {
@@ -76,6 +88,8 @@ enum ChannelKind {
     Subsystem(String),
     /// A command run by the server's shell.
     Exec(String),
+    /// A TCP connection made by the server, for port forwarding: target and originator.
+    DirectTcpip(String, u16, String, u16),
 }
 
 /// A request for a new channel, answered with its stream.
@@ -267,13 +281,70 @@ async fn pump(
 /// Opens a new channel of an authenticated connection.
 async fn open_channel(handle: &Handle<Client>, kind: &ChannelKind) -> Result<SshStream, SshError> {
     let connect = |error: russh::Error| SshError::Connect(error.to_string());
+    if let ChannelKind::DirectTcpip(host, port, origin, origin_port) = kind {
+        let channel = handle
+            .channel_open_direct_tcpip(
+                host.as_str(),
+                u32::from(*port),
+                origin.as_str(),
+                u32::from(*origin_port),
+            )
+            .await
+            .map_err(connect)?;
+        return Ok(channel.into_stream());
+    }
     let channel = handle.channel_open_session().await.map_err(connect)?;
     match kind {
         ChannelKind::Subsystem(name) => channel.request_subsystem(true, name.as_str()).await,
         ChannelKind::Exec(command) => channel.exec(true, command.as_str()).await,
+        ChannelKind::DirectTcpip(..) => Ok(()),
     }
     .map_err(connect)?;
     Ok(channel.into_stream())
+}
+
+/// Accepts local connections for one forward and carries each over a new SSH channel. Ends with
+/// the session's runtime.
+async fn forward_local(
+    forward: LocalForward,
+    requests: UnboundedSender<SubsystemRequest>,
+    sink_note: std::sync::mpsc::Sender<String>,
+) {
+    let listener = match tokio::net::TcpListener::bind((
+        forward.bind_host.as_str(),
+        forward.bind_port,
+    ))
+    .await
+    {
+        Ok(listener) => listener,
+        Err(error) => {
+            let _ = sink_note.send(format!(
+                "Port forwarding {}:{} failed: {error}",
+                forward.bind_host, forward.bind_port
+            ));
+            return;
+        }
+    };
+    loop {
+        let Ok((mut socket, origin)) = listener.accept().await else {
+            return;
+        };
+        let (reply, answer) = oneshot::channel();
+        let kind = ChannelKind::DirectTcpip(
+            forward.target_host.clone(),
+            forward.target_port,
+            origin.ip().to_string(),
+            origin.port(),
+        );
+        if requests.send((kind, reply)).is_err() {
+            return;
+        }
+        tokio::spawn(async move {
+            if let Ok(Ok(mut stream)) = answer.await {
+                let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+            }
+        });
+    }
 }
 
 /// Keeps an authenticated connection open.
@@ -379,6 +450,9 @@ impl SshSession {
             .map(str::to_owned);
         let (commands, receiver) = unbounded_channel();
         let (subsystems, requests) = unbounded_channel();
+        let forward_requests = subsystems.clone();
+        let forwards = config.forwards.clone();
+        let (notes, notes_rx) = std::sync::mpsc::channel::<String>();
         let (ready, started) = std::sync::mpsc::channel();
         let (closed, closed_rx) = oneshot::channel();
         std::thread::Builder::new()
@@ -413,6 +487,19 @@ impl SshSession {
                     match opened {
                         Ok(Ok((handle, channel))) => {
                             if ready.send(Ok(())).is_ok() {
+                                for forward in forwards {
+                                    tokio::spawn(forward_local(
+                                        forward,
+                                        forward_requests.clone(),
+                                        notes.clone(),
+                                    ));
+                                }
+                                drop(forward_requests);
+                                // Failures to open a forwarded port are shown in the terminal.
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                                for note in notes_rx.try_iter() {
+                                    sink.output(format!("\r\n{note}\r\n").as_bytes());
+                                }
                                 pump(handle, channel, &sink, receiver, requests, closed_rx).await;
                             }
                         }

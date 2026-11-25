@@ -515,6 +515,7 @@ fn config(port: u16) -> SshConfig {
         auth: SshAuth::Password(Zeroizing::new("pw".to_owned())),
         cols: 80,
         rows: 24,
+        forwards: Vec::new(),
     }
 }
 

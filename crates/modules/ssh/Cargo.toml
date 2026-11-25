@@ -12,14 +12,14 @@ dt-config = { path = "../../dt-config" }
 dt-pty.workspace = true
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 thiserror.workspace = true
-tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tracing.workspace = true
 zeroize = "1"
 
 [dev-dependencies]
 rand = "0.10"
 russh-sftp = "4"
-tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [lints]
 workspace = true
