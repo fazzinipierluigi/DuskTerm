@@ -710,16 +710,17 @@ impl Workspace {
         };
         let (changed, mut events) = unbounded::<()>();
         let name = path.file_name().map(std::ffi::OsStr::to_os_string);
-        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            if let Ok(event) = event
-                && event
-                    .paths
-                    .iter()
-                    .any(|file| file.file_name() == name.as_deref())
-            {
-                let _ = changed.unbounded_send(());
-            }
-        });
+        let watcher =
+            crate::file_watch::writes_only(move |event: notify::Result<notify::Event>| {
+                if let Ok(event) = event
+                    && event
+                        .paths
+                        .iter()
+                        .any(|file| file.file_name() == name.as_deref())
+                {
+                    let _ = changed.unbounded_send(());
+                }
+            });
         let mut watcher = match watcher {
             Ok(watcher) => watcher,
             Err(error) => {
