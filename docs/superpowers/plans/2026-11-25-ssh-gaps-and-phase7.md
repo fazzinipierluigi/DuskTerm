@@ -110,8 +110,8 @@
 
 **Files:** `dt-config` `appearance.custom_color_schemes` (name, foreground, background, cursor, 16 colors); theme lookup searches them before the built-in list; Color scheme page lists them; `tabby-import` reads `terminal.customColorSchemes` and `ssh.knownHosts` (Tabby's base64 SHA-256 `digest` becomes `SHA256:<digest without padding>` in `known_hosts`).
 
-- [ ] **Step 1:** Tests: import of a custom scheme selected as `colorScheme`; `knownHosts` digest conversion and merge without duplicates.
-- [ ] **Step 2:** Implement, flow check on the Color scheme page, verify.sh, commit.
+- [x] **Step 1:** Tests: import of a custom scheme selected as `colorScheme`; `knownHosts` digest conversion and merge without duplicates.
+- [x] **Step 2:** Implement, flow check on the Color scheme page, verify.sh, commit.
 
 ### Task 10: WASM plugin host
 
@@ -127,8 +127,14 @@
 - [ ] **Step 1:** Flow on X11: hotkey shows and hides the docked window.
 - [ ] **Step 2:** Implement; verify.sh, commit.
 
+### Task 12: Optimization round and report
+
+- [ ] **Step 1:** Release build, all flows, idle anonymous memory, binary size, `cargo deny`. Find why `settings_ui.sh` fails at random under load since the preview and module pages (slower frames on llvmpipe?), with hotpath.
+- [ ] **Step 2:** Update `docs/PARITY.md`, the benchmarks doc and a report for the owner; close this plan (all boxes ticked, hidden in the side panel).
+
 ### Task 13: Windows benchmark kit (owner request, 2026-11-25)
 
+Last step before the deploy (owner, 2026-11-25): only once the product is complete and comparable.
 The owner runs it on the office PC (weak, managed) and on his Windows laptop, to choose
 optimizations, check compatibility and above all pick the build method.
 
@@ -151,8 +157,3 @@ times to a local JSONL file only (never sent anywhere; off in normal builds).
   names or paths in the file).
 - [ ] **Step 4:** `cargo xtask win-kit` builds the zip; dry-run the PowerShell logic on Linux
   (pwsh in the container) for syntax and the result schema; commit.
-
-### Task 12: Optimization round and report
-
-- [ ] **Step 1:** Release build, all flows, idle anonymous memory, binary size, `cargo deny`. Find why `settings_ui.sh` fails at random under load since the preview and module pages (slower frames on llvmpipe?), with hotpath.
-- [ ] **Step 2:** Update `docs/PARITY.md`, the benchmarks doc and a report for the owner; close this plan (all boxes ticked, hidden in the side panel).
