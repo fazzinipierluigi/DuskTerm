@@ -17,7 +17,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Tabs on any window side | built-in | `tabby-core/src/components/appRoot.component.pug:18` | 2 | done |
 | Tab reorder | built-in | `tabby-core/src/components/appRoot.component.ts:5` | 2 | done |
 | Tab rename | built-in | `tabby-core/src/components/appRoot.component.pug:48` | 2 | done |
-| Tab and profile color | built-in | `tabby-core/src/api/profileProvider.ts:16` | 2 | in-progress (stored and drawn, no picker yet) |
+| Tab and profile color | built-in | `tabby-core/src/api/profileProvider.ts:16` | 2 | done |
 | Unlimited nested splits | built-in | `tabby-core/src/components/splitTab.component.ts:199` | 2 | done |
 | Keyboard pane navigation | built-in | `tabby-core/src/components/splitTab.component.ts:309` | 2 | done |
 | Tab and layout restore | built-in | `tabby-core/src/configDefaults.yaml:42` | 2 | done |

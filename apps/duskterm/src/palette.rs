@@ -69,6 +69,8 @@ pub enum PaletteKind {
     /// The Tabby import preview: Import, Cancel, and what would change.
     #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
     TabbyImport,
+    /// Tabby's tab colors, for the tab the menu was opened on.
+    TabColor,
 }
 
 impl PaletteKind {
@@ -246,6 +248,7 @@ impl Palette {
             PaletteKind::WorkspaceOpen => "Open a workspace",
             PaletteKind::WorkspaceDelete => "Delete a workspace",
             PaletteKind::TabbyImport => "Import from Tabby",
+            PaletteKind::TabColor => "Change tab color",
             PaletteKind::SshUser => "Username",
         }
     }

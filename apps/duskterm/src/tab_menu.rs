@@ -19,10 +19,22 @@ pub(crate) enum TabMenuAction {
     CloseLeft,
     Rename,
     Duplicate,
+    Color,
 }
 
+/// Tabby's `TAB_COLORS`: the name and the color, `None` for no color.
+pub(crate) const TAB_COLORS: [(&str, Option<&str>); 7] = [
+    ("No color", None),
+    ("Blue", Some("#0275d8")),
+    ("Green", Some("#5cb85c")),
+    ("Orange", Some("#f0ad4e")),
+    ("Purple", Some("#613d7c")),
+    ("Red", Some("#d9534f")),
+    ("Yellow", Some("#ffd500")),
+];
+
 /// The menu's lines: `None` is Tabby's separator between groups.
-pub(crate) const ITEMS: [Option<(TabMenuAction, &str)>; 7] = [
+pub(crate) const ITEMS: [Option<(TabMenuAction, &str)>; 8] = [
     Some((TabMenuAction::Close, "Close")),
     Some((TabMenuAction::CloseOthers, "Close other tabs")),
     Some((TabMenuAction::CloseRight, "Close tabs to the right")),
@@ -30,6 +42,7 @@ pub(crate) const ITEMS: [Option<(TabMenuAction, &str)>; 7] = [
     None,
     Some((TabMenuAction::Rename, "Rename")),
     Some((TabMenuAction::Duplicate, "Duplicate")),
+    Some((TabMenuAction::Color, "Color")),
 ];
 
 /// The actions in menu order, without separators.
@@ -44,7 +57,7 @@ pub(crate) fn closed_positions(action: TabMenuAction, position: usize, count: us
         TabMenuAction::CloseOthers => (0..count).filter(|p| *p != position).collect(),
         TabMenuAction::CloseRight => (position + 1..count).collect(),
         TabMenuAction::CloseLeft => (0..position.min(count)).collect(),
-        TabMenuAction::Rename | TabMenuAction::Duplicate => Vec::new(),
+        TabMenuAction::Rename | TabMenuAction::Duplicate | TabMenuAction::Color => Vec::new(),
     }
 }
 
@@ -104,6 +117,25 @@ impl Workspace {
             return;
         };
         match action {
+            TabMenuAction::Color => {
+                let current = self.tabs.get(menu.tab).and_then(|tab| tab.color.clone());
+                let items = TAB_COLORS
+                    .iter()
+                    .map(|(name, value)| crate::palette::PaletteItem {
+                        id: value.unwrap_or_default().to_owned(),
+                        title: tr(name).to_owned(),
+                        detail: (current.as_deref() == *value).then(|| "\u{2713}".to_owned()),
+                    })
+                    .collect();
+                self.color_tab = Some(menu.tab);
+                self.open_overlay(
+                    crate::palette::PaletteKind::TabColor,
+                    items,
+                    String::new(),
+                    window,
+                    cx,
+                );
+            }
             TabMenuAction::Rename | TabMenuAction::Duplicate => {
                 self.tabs.activate(menu.tab);
                 self.select_settings(false, window, cx);

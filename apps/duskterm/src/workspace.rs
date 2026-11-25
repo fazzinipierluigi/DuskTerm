@@ -130,6 +130,8 @@ pub struct Workspace {
     /// A Tabby import waiting for the user's confirmation.
     #[cfg(feature = "tabby-import")]
     pub(crate) tabby_plan: Option<Box<dt_mod_tabby_import::ImportPlan>>,
+    /// The tab whose color the palette is choosing.
+    pub(crate) color_tab: Option<TabId>,
     /// Compiled highlight rules shared by every pane, while the module is on.
     highlighter: Option<dt_render::Highlighter>,
     /// The AI chat panel, while open.
@@ -360,6 +362,7 @@ impl Workspace {
             modules,
             module_picks: Vec::new(),
             highlighter: None,
+            color_tab: None,
             #[cfg(feature = "tabby-import")]
             tabby_plan: None,
             #[cfg(feature = "ai")]
@@ -1626,6 +1629,13 @@ impl Workspace {
                 let value = zeroize::Zeroizing::new(text.clone());
                 self.store_secret(crate::sync_ui::PASSPHRASE_KEY.to_owned(), value, window, cx);
             }
+            (PaletteEvent::Chosen(id), PaletteKind::TabColor) => {
+                if let Some(tab) = self.color_tab.take().and_then(|tab| self.tabs.get_mut(tab)) {
+                    tab.color = (!id.is_empty()).then(|| id.clone());
+                }
+                self.after_change(window, cx);
+            }
+            (PaletteEvent::Dismissed, PaletteKind::TabColor) => self.color_tab = None,
             #[cfg(feature = "tabby-import")]
             (PaletteEvent::Chosen(id), PaletteKind::TabbyImport) => {
                 if id == "apply" {
