@@ -4,6 +4,12 @@ use crate::commands::Action;
 
 /// Every built-in action.
 pub const ACTIONS: &[Action] = &[
+    // Global: shows and hides the window from any application, where the platform allows it.
+    Action {
+        id: "toggle-window",
+        title: "Toggle terminal window",
+        keys: &["Ctrl-Space"],
+    },
     Action {
         id: "toggle-fullscreen",
         title: "Toggle fullscreen mode",

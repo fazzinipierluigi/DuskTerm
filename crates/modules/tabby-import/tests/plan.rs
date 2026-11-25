@@ -507,3 +507,17 @@ fn known_hosts_become_sha256_fingerprints() {
             .any(|line| line.contains("1 trusted host key"))
     );
 }
+
+#[test]
+fn docking_is_imported() {
+    let yaml =
+        "appearance:\n  dock: top\n  dockAlwaysOnTop: false\n  dockFill: 0.4\n  dockSpace: 0.8\n";
+    let appearance = plan_import(yaml, &Config::default())
+        .unwrap()
+        .config
+        .appearance;
+    assert_eq!(appearance.dock, dt_config::Dock::Top);
+    assert!(!appearance.dock_always_on_top);
+    assert!((appearance.dock_fill - 0.4).abs() < 1e-6);
+    assert!((appearance.dock_space - 0.8).abs() < 1e-6);
+}

@@ -155,6 +155,8 @@ pub struct Workspace {
     pub(crate) mcp: crate::ai::mcp::McpState,
     #[cfg(feature = "wasm")]
     pub(crate) plugins: crate::plugins::PluginState,
+    /// Tabby's docking and global toggle-window hotkey.
+    pub(crate) quake: crate::quake::QuakeState,
     #[cfg(feature = "vault")]
     pub(crate) vault: crate::vault::VaultSession,
     #[cfg(feature = "sftp")]
@@ -389,6 +391,7 @@ impl Workspace {
             mcp: crate::ai::mcp::McpState::default(),
             #[cfg(feature = "wasm")]
             plugins: crate::plugins::PluginState::default(),
+            quake: crate::quake::QuakeState::default(),
             #[cfg(feature = "vault")]
             vault: crate::vault::VaultSession::default(),
             #[cfg(feature = "sftp")]
@@ -1363,6 +1366,7 @@ impl Workspace {
     pub(crate) fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let cycle = self.config.appearance.cycle_tabs;
         match id {
+            "toggle-window" => self.toggle_window(window, cx),
             "open-sftp"
             | "sftp-refresh"
             | "sftp-upload-files"
@@ -2126,6 +2130,7 @@ impl Render for Workspace {
         self.apply_background(window);
         #[cfg(feature = "mcp-server")]
         self.sync_mcp(window, cx);
+        self.sync_quake(window, cx);
         let location = self.config.appearance.tabs_location;
         // Tabby hides the tab bar in fullscreen unless "Show tabs in fullscreen mode" is on.
         let show_bar = !window.is_fullscreen() || self.config.appearance.tabs_in_fullscreen;

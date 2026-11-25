@@ -3,7 +3,8 @@
 
 use crate::icons;
 use dt_config::{
-    Bell, Config, CursorStyle, LinkModifier, RightClick, SchemeMode, TabsLocation, WindowFrame,
+    Bell, Config, CursorStyle, Dock, LinkModifier, RightClick, SchemeMode, TabsLocation,
+    WindowFrame,
 };
 use dt_core::commands::Action;
 use dt_core::i18n::Language;
@@ -467,6 +468,8 @@ const LINK_KEYS: [LinkModifier; 5] = [
 
 const BELLS: [Bell; 3] = [Bell::Off, Bell::Visual, Bell::Notify];
 
+const DOCKS: [Dock; 5] = [Dock::Off, Dock::Top, Dock::Left, Dock::Right, Dock::Bottom];
+
 const TERMINAL: &[Field] = &[
     heading("Rendering"),
     unsupported("Frontend", Some("DuskTerm has one GPU renderer")),
@@ -852,6 +855,47 @@ const WINDOW: &[Field] = &[
         "Show profile sidebar",
         Some("Displays a full tree of profiles in the sidebar."),
     ),
+    heading("Docking"),
+    Field {
+        title: "Dock the terminal",
+        description: Some("Snaps the window to a side of the screen"),
+        kind: Kind::Radio {
+            options: &["Off", "Top", "Left", "Right", "Bottom"],
+            get: |c| {
+                DOCKS
+                    .iter()
+                    .position(|v| *v == c.appearance.dock)
+                    .unwrap_or(0)
+            },
+            set: |c, index| c.appearance.dock = DOCKS[index.min(4)],
+        },
+    },
+    toggle(
+        "Dock always on top",
+        Some("Keep docked terminal always on top"),
+        |c| c.appearance.dock_always_on_top,
+        |c, on| c.appearance.dock_always_on_top = on,
+    ),
+    Field {
+        title: "Docked terminal size",
+        description: Some("Window dimension away from the edge"),
+        kind: Kind::Number {
+            get: |c| decimal(c.appearance.dock_fill),
+            step: |c, step| {
+                c.appearance.dock_fill = stepped(c.appearance.dock_fill, step, 0.05, 0.05, 1.0);
+            },
+        },
+    },
+    Field {
+        title: "Docked terminal space",
+        description: Some("Window dimension along the edge"),
+        kind: Kind::Number {
+            get: |c| decimal(c.appearance.dock_space),
+            step: |c, step| {
+                c.appearance.dock_space = stepped(c.appearance.dock_space, step, 0.05, 0.2, 1.0);
+            },
+        },
+    },
     heading("Tabs"),
     Field {
         title: "Tabs location",
@@ -1264,6 +1308,11 @@ mod tests {
                 "Window frame",
                 "Hide tray icon",
                 "Show profile sidebar",
+                "Docking",
+                "Dock the terminal",
+                "Dock always on top",
+                "Docked terminal size",
+                "Docked terminal space",
                 "Tabs",
                 "Tabs location",
                 "Tabs width",

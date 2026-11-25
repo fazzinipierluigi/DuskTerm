@@ -44,6 +44,7 @@ mod probe;
 mod profile_editor;
 mod profile_launcher;
 mod profiles_page;
+mod quake;
 mod secret_env;
 mod selector;
 #[cfg(feature = "serial")]

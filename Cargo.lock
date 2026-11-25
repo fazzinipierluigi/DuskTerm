@@ -2328,12 +2328,14 @@ dependencies = [
  "hotpath",
  "notify",
  "pbkdf2 0.12.2",
+ "raw-window-handle",
  "rpassword",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "x11rb",
  "zeroize",
 ]
 

@@ -88,6 +88,12 @@ rpassword = { version = "7", optional = true }
 zeroize = "1"
 hotpath = "0.33"
 
+raw-window-handle = "0.6"
+
+# Docking and the global toggle-window hotkey on X11, as Tabby's.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["randr"] }
+
 [dev-dependencies]
 aes = "0.8"
 base64 = "0.22"

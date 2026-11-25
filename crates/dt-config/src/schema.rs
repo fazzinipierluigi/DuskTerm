@@ -121,6 +121,18 @@ impl Default for General {
     }
 }
 
+/// Side of the screen the window docks to, as Tabby's `appearance.dock`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Dock {
+    #[default]
+    Off,
+    Top,
+    Left,
+    Right,
+    Bottom,
+}
+
 /// Side of the window that holds the tab bar.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -182,6 +194,14 @@ pub struct Appearance {
     /// built-in ones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_color_schemes: Vec<CustomColorScheme>,
+    /// Tabby's docking: the window snaps to a side of the screen and the toggle-window hotkey
+    /// shows and hides it.
+    pub dock: Dock,
+    pub dock_always_on_top: bool,
+    /// Size away from the docked edge, as a fraction of the screen.
+    pub dock_fill: f32,
+    /// Size along the docked edge, as a fraction of the screen.
+    pub dock_space: f32,
 }
 
 impl Default for Appearance {
@@ -201,6 +221,10 @@ impl Default for Appearance {
             tabs_in_fullscreen: false,
             animations: true,
             custom_color_schemes: Vec::new(),
+            dock: Dock::Off,
+            dock_always_on_top: true,
+            dock_fill: 0.5,
+            dock_space: 1.0,
         }
     }
 }

@@ -652,6 +652,33 @@ fn import_link_modifier(root: &Value, config: &mut Config) {
     };
 }
 
+/// Tabby's docking: side, always on top, and the two size fractions.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "fractions of the screen, clamped afterwards"
+)]
+fn import_docking(appearance: &Value, config: &mut Config) {
+    match text(appearance, "dock") {
+        Some("off") => config.appearance.dock = dt_config::Dock::Off,
+        Some("top") => config.appearance.dock = dt_config::Dock::Top,
+        Some("left") => config.appearance.dock = dt_config::Dock::Left,
+        Some("right") => config.appearance.dock = dt_config::Dock::Right,
+        Some("bottom") => config.appearance.dock = dt_config::Dock::Bottom,
+        _ => {}
+    }
+    set_flag(
+        appearance,
+        "dockAlwaysOnTop",
+        &mut config.appearance.dock_always_on_top,
+    );
+    if let Some(fill) = appearance.get("dockFill").and_then(Value::as_f64) {
+        config.appearance.dock_fill = (fill as f32).clamp(0.05, 1.0);
+    }
+    if let Some(space) = appearance.get("dockSpace").and_then(Value::as_f64) {
+        config.appearance.dock_space = (space as f32).clamp(0.2, 1.0);
+    }
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -680,6 +707,7 @@ fn import_window_settings(root: &Value, appearance: &Value, terminal: &Value, co
     if let Some(spaciness) = appearance.get("spaciness").and_then(Value::as_f64) {
         config.appearance.spaciness = spaciness as f32;
     }
+    import_docking(appearance, config);
     set_flag(
         appearance,
         "tabsInFullscreen",

@@ -11,5 +11,6 @@ GPUI is Apache-2.0. Reapply these changes when upgrading it.
 
 7. **Quiet window teardown:** platform window callbacks in `window.rs` ignore a window that is already gone (`.ok()` instead of `.log_err()`), so closing the app no longer logs `window not found`.
 8. **`f32` literals in `taffy.rs`:** `0.0_f32` and `1.0_f32` in `to_grid_repeat`, for the `float_literal_f32_fallback` future-incompatibility warning.
+9. **X11 window handle:** `X11Window::window_handle` returns the XCB window id instead of `unimplemented!()`, which panicked. DuskTerm's docking reads it to move, map and unmap its window. `display_handle` is still unimplemented and must not be called.
 
 The `examples` directory was removed from the vendored copy.
