@@ -40,11 +40,16 @@ check focus_left "$(cat /tmp/t/left)" "$(cat /tmp/t/second)"
 
 key ctrl+shift+d
 check split_nested "$(shells)" 4
-run 'exit'; sleep 0.6
-key Return
+# A clean exit closes the pane by itself, as Tabby's "Auto" on session end.
+run 'exit'; sleep 1
 check close_nested_pane "$(shells)" 3
 run 'tty > /tmp/t/after'
 check focus_after_close "$(cat /tmp/t/after)" "$(cat /tmp/t/second)"
+# The same for a whole tab: exit in a new tab's only pane closes the tab.
+key ctrl+shift+t; sleep 0.5
+check exit_tab_opened "$(shells)" 4
+run 'exit'; sleep 1
+check exit_closes_tab "$(shells)" 3
 
 key alt+1
 run 'tty > /tmp/t/back'

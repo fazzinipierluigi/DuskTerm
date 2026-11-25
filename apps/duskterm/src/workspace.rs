@@ -1006,7 +1006,9 @@ impl Workspace {
         };
         let behavior = profile_id
             .and_then(|id| self.config.profiles.iter().find(|p| p.id == id))
-            .map_or(dt_config::SessionEnd::Keep, |p| p.behavior_on_session_end);
+            // Panes without a saved profile, such as the default shell, behave as Tabby's
+            // default "Auto": a clean exit closes the tab.
+            .map_or(dt_config::SessionEnd::Auto, |p| p.behavior_on_session_end);
         match behavior {
             dt_config::SessionEnd::Close => self.close_pane(tab_id, pane_id, window, cx),
             dt_config::SessionEnd::Auto if status == Some(Some(0)) => {
