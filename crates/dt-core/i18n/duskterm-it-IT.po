@@ -538,3 +538,39 @@ msgstr "Aggiungi una porta"
 
 msgid "Remote forwarding is saved but not opened yet."
 msgstr "L'inoltro remoto viene salvato ma non ancora aperto."
+
+msgid "Import from Tabby"
+msgstr "Importa da Tabby"
+
+msgid "Import"
+msgstr "Importa"
+
+msgid "Imported"
+msgstr "Importato"
+
+msgid "Adapted"
+msgstr "Adattato"
+
+msgid "Skipped"
+msgstr "Saltato"
+
+msgid "Preview..."
+msgstr "Anteprima..."
+
+msgid "Profiles, groups, hotkeys and settings; Tabby's files are never changed"
+msgstr "Profili, gruppi, scorciatoie e impostazioni; i file di Tabby non vengono mai modificati"
+
+msgid "No Tabby configuration found."
+msgstr "Nessuna configurazione di Tabby trovata."
+
+msgid "Tabby's vault: run duskterm --import-tabby --apply --vault to move its secrets"
+msgstr "Vault di Tabby: esegui duskterm --import-tabby --apply --vault per spostarne i segreti"
+
+msgid "Could not back up the config"
+msgstr "Impossibile fare il backup della configurazione"
+
+msgid "Import complete. SSH passwords Tabby kept in the keychain: run duskterm --import-tabby --apply to copy them."
+msgstr "Importazione completata. Per copiare le password SSH che Tabby tiene nel portachiavi esegui duskterm --import-tabby --apply."
+
+msgid "Import from Tabby: Settings, Application, Import from Tabby"
+msgstr "Importa da Tabby: Impostazioni, Applicazione, Importa da Tabby"

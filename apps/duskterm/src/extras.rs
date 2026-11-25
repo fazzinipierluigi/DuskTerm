@@ -25,7 +25,8 @@ impl Workspace {
             feature = "search-web",
             feature = "save-output",
             feature = "docker",
-            feature = "workspaces"
+            feature = "workspaces",
+            feature = "tabby-import"
         )),
         allow(clippy::unused_self)
     )]
@@ -368,5 +369,97 @@ impl Workspace {
             self.add_stored_tab(state, window, cx);
         }
         self.after_change(window, cx);
+    }
+
+    /// Plans an import of Tabby's configuration and shows what it would change.
+    #[cfg(feature = "tabby-import")]
+    pub(crate) fn preview_tabby_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = crate::import::candidates()
+            .into_iter()
+            .find(|path| path.is_file())
+        else {
+            self.extra_notice(tr("No Tabby configuration found."), window, cx);
+            return;
+        };
+        let text = match std::fs::read_to_string(&source) {
+            Ok(text) => text,
+            Err(error) => {
+                self.extra_notice(&format!("{}: {error}", source.display()), window, cx);
+                return;
+            }
+        };
+        let plan = match dt_mod_tabby_import::plan_import(&text, &self.config) {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.extra_notice(&error.to_string(), window, cx);
+                return;
+            }
+        };
+        let mut items = vec![
+            PaletteItem {
+                id: "apply".to_owned(),
+                title: tr("Import").to_owned(),
+                detail: Some(source.display().to_string()),
+            },
+            PaletteItem {
+                id: String::new(),
+                title: tr("Cancel").to_owned(),
+                detail: None,
+            },
+        ];
+        let report = &plan.report;
+        for (label, lines) in [
+            (tr("Imported"), &report.imported),
+            (tr("Adapted"), &report.adapted),
+            (tr("Skipped"), &report.skipped),
+        ] {
+            items.extend(lines.iter().map(|line| PaletteItem {
+                id: "info".to_owned(),
+                title: line.clone(),
+                detail: Some(label.to_owned()),
+            }));
+        }
+        if plan.vault.is_some() {
+            items.push(PaletteItem {
+                id: "info".to_owned(),
+                title: tr("Tabby's vault: run duskterm --import-tabby --apply --vault to move its secrets").to_owned(),
+                detail: None,
+            });
+        }
+        self.tabby_plan = Some(Box::new(plan));
+        self.open_overlay(PaletteKind::TabbyImport, items, String::new(), window, cx);
+    }
+
+    /// Applies the previewed import: a backup of the config, the new config, then its secrets.
+    #[cfg(feature = "tabby-import")]
+    pub(crate) fn apply_tabby_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(plan) = self.tabby_plan.take() else {
+            return;
+        };
+        if let Some(store) = &self.store
+            && let Err(error) = crate::import::backup_config(&store.path())
+        {
+            self.extra_notice(
+                &format!("{}: {error}", tr("Could not back up the config")),
+                window,
+                cx,
+            );
+            return;
+        }
+        let plan = *plan;
+        self.commit_config(plan.config, cx);
+        for secret in &plan.report.secrets {
+            self.store_secret(
+                secret.key().to_owned(),
+                zeroize::Zeroizing::new(secret.value().to_owned()),
+                window,
+                cx,
+            );
+        }
+        self.extra_notice(
+            tr("Import complete. SSH passwords Tabby kept in the keychain: run duskterm --import-tabby --apply to copy them."),
+            window,
+            cx,
+        );
     }
 }

@@ -28,6 +28,9 @@ pub enum SettingsEvent {
     Changed(Box<Config>),
     OpenConfig,
     ToggleModule(String),
+    /// Application page: preview an import of Tabby's configuration.
+    #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
+    ImportTabby,
     /// Config sync: run now, and ask for the token or the passphrase.
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SyncNow,

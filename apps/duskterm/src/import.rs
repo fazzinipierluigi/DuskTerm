@@ -38,7 +38,7 @@ fn parse(args: &[String]) -> anyhow::Result<Options> {
     Ok(options)
 }
 
-fn candidates() -> Vec<PathBuf> {
+pub(crate) fn candidates() -> Vec<PathBuf> {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let mut dirs: Vec<PathBuf> = var("TABBY_CONFIG_DIRECTORY").into_iter().collect();
     dirs.extend(var("APPDATA").map(|dir| dir.join("tabby")));
@@ -99,8 +99,17 @@ fn open_target_vault(path: &Path) -> anyhow::Result<Vault> {
 }
 
 fn backup(config: &Path) -> anyhow::Result<()> {
+    if let Some(target) = backup_config(config)? {
+        println!("Backup: {}", target.display());
+    }
+    Ok(())
+}
+
+/// Copies the `DuskTerm` config next to itself before an import changes it. `None` when there is
+/// no config yet.
+pub(crate) fn backup_config(config: &Path) -> anyhow::Result<Option<PathBuf>> {
     if !config.exists() {
-        return Ok(());
+        return Ok(None);
     }
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -113,8 +122,7 @@ fn backup(config: &Path) -> anyhow::Result<()> {
         .open(&target)?;
     file.write_all(&bytes)?;
     file.sync_all()?;
-    println!("Backup: {}", target.display());
-    Ok(())
+    Ok(Some(target))
 }
 
 fn execute(options: Options) -> anyhow::Result<()> {

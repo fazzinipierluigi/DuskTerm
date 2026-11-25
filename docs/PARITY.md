@@ -74,6 +74,6 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `mcp-server` | plugin | README, `tabby-mcp-server` | 7 | todo |
 | `ai` | new | Inspired by iTerm2 AI Chat, no code reuse | 6 | done (Anthropic, OpenAI-compatible and Gemini providers, chat, approval, audit; not yet tested against a real provider) |
 | `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | in-progress (Gist transport, settings page, conflicts per side; no diff dialog, interval sync or restore UI) |
-| `tabby-import` | new | Vault format in `docs/RISKS.md` | 5 | in-progress (CLI with vault, keychain and owner keys; no wizard UI) |
+| `tabby-import` | new | Vault format in `docs/RISKS.md` | 5 | done (in-app preview and import; CLI for Tabby vault and keychain passwords) |
 | `updater` | new | none | 8 | todo |
 | WASM plugin host | new | Tabby uses JavaScript plugins | 7 | todo |

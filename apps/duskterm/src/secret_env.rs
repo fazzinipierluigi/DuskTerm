@@ -120,7 +120,7 @@ impl Workspace {
 
     /// Stores a secret under `key`: in the vault when one exists (unlocking it if needed), else
     /// in the system keychain.
-    #[cfg(any(feature = "ai", feature = "sync"))]
+    #[cfg(any(feature = "ai", feature = "sync", feature = "tabby-import"))]
     pub(crate) fn store_secret(
         &mut self,
         key: String,

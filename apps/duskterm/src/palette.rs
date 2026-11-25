@@ -66,6 +66,9 @@ pub enum PaletteKind {
     WorkspaceOpen,
     #[cfg_attr(not(feature = "workspaces"), allow(dead_code))]
     WorkspaceDelete,
+    /// The Tabby import preview: Import, Cancel, and what would change.
+    #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
+    TabbyImport,
 }
 
 impl PaletteKind {
@@ -242,6 +245,7 @@ impl Palette {
             PaletteKind::WorkspaceName => "Workspace name",
             PaletteKind::WorkspaceOpen => "Open a workspace",
             PaletteKind::WorkspaceDelete => "Delete a workspace",
+            PaletteKind::TabbyImport => "Import from Tabby",
             PaletteKind::SshUser => "Username",
         }
     }

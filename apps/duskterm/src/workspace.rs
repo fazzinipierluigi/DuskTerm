@@ -126,6 +126,9 @@ pub struct Workspace {
     welcome: bool,
     modules: Option<Registry>,
     module_picks: Vec<String>,
+    /// A Tabby import waiting for the user's confirmation.
+    #[cfg(feature = "tabby-import")]
+    pub(crate) tabby_plan: Option<Box<dt_mod_tabby_import::ImportPlan>>,
     /// Compiled highlight rules shared by every pane, while the module is on.
     highlighter: Option<dt_render::Highlighter>,
     /// The AI chat panel, while open.
@@ -344,6 +347,8 @@ impl Workspace {
             modules,
             module_picks: Vec::new(),
             highlighter: None,
+            #[cfg(feature = "tabby-import")]
+            tabby_plan: None,
             #[cfg(feature = "ai")]
             ai: None,
             #[cfg(feature = "ai")]
@@ -770,6 +775,10 @@ impl Workspace {
             | SettingsEvent::SetSyncPassphrase => {}
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
             SettingsEvent::RunProfile(id) => self.open_profile(id, window, cx),
+            #[cfg(feature = "tabby-import")]
+            SettingsEvent::ImportTabby => self.preview_tabby_import(window, cx),
+            #[cfg(not(feature = "tabby-import"))]
+            SettingsEvent::ImportTabby => {}
             SettingsEvent::SetAiKey => {
                 self.open_overlay(PaletteKind::AiKey, Vec::new(), String::new(), window, cx);
             }
@@ -1599,6 +1608,16 @@ impl Workspace {
                 let value = zeroize::Zeroizing::new(text.clone());
                 self.store_secret(crate::sync_ui::PASSPHRASE_KEY.to_owned(), value, window, cx);
             }
+            #[cfg(feature = "tabby-import")]
+            (PaletteEvent::Chosen(id), PaletteKind::TabbyImport) => {
+                if id == "apply" {
+                    self.apply_tabby_import(window, cx);
+                } else {
+                    self.tabby_plan = None;
+                }
+            }
+            #[cfg(feature = "tabby-import")]
+            (PaletteEvent::Dismissed, PaletteKind::TabbyImport) => self.tabby_plan = None,
             #[cfg(feature = "workspaces")]
             (PaletteEvent::Text(text), PaletteKind::WorkspaceName) => {
                 self.save_workspace(text, window, cx);

@@ -40,11 +40,9 @@ impl Workspace {
                     )
                     .child("Ctrl+Shift+P opens commands.")
                     .child("Ctrl+, opens settings.")
-                    .child(
-                        div()
-                            .text_color(rgb(theme.muted))
-                            .child("Import from Tabby: duskterm --import-tabby"),
-                    ),
+                    .child(div().text_color(rgb(theme.muted)).child(dt_core::i18n::tr(
+                        "Import from Tabby: Settings, Application, Import from Tabby",
+                    ))),
             )
             .child(
                 div()

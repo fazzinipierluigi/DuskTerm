@@ -62,6 +62,7 @@ impl Settings {
             Picker::SyncNow => cx.emit(SettingsEvent::SyncNow),
             #[cfg(not(feature = "sync"))]
             Picker::SyncGist | Picker::SyncToken | Picker::SyncPassphrase | Picker::SyncNow => {}
+            Picker::TabbyImport => cx.emit(SettingsEvent::ImportTabby),
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -153,7 +154,10 @@ impl Settings {
                     }
                     #[cfg(not(feature = "sync"))]
                     Picker::SyncGist => {}
-                    Picker::SyncToken | Picker::SyncPassphrase | Picker::SyncNow => {}
+                    Picker::SyncToken
+                    | Picker::SyncPassphrase
+                    | Picker::SyncNow
+                    | Picker::TabbyImport => {}
                     Picker::FallbackFont => {
                         this.config.terminal.fallback_font = (!id.is_empty()).then(|| id.clone());
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));

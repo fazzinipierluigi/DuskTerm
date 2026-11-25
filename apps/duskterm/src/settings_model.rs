@@ -191,6 +191,8 @@ pub enum Picker {
     SyncPassphrase,
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SyncNow,
+    #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
+    TabbyImport,
 }
 
 /// One `form-line` of a page.
@@ -287,6 +289,16 @@ const APPLICATION: &[Field] = &[
         Some("Enable automatic installation of updates when they become available."),
     ),
     unsupported("Debugging", None),
+    Field {
+        title: "Import from Tabby",
+        description: Some(
+            "Profiles, groups, hotkeys and settings; Tabby's files are never changed",
+        ),
+        kind: Kind::Picker {
+            picker: Picker::TabbyImport,
+            get: |_| "Preview...".to_owned(),
+        },
+    },
     heading("Accessibility"),
     toggle(
         "Enable animations",
@@ -1054,6 +1066,7 @@ mod tests {
                 "Language",
                 "Automatic Updates",
                 "Debugging",
+                "Import from Tabby",
                 "Accessibility",
                 "Enable animations",
                 "Minimum contrast ratio"
