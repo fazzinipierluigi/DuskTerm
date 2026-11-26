@@ -14,6 +14,16 @@ use std::collections::HashMap;
 /// git's own maximum `pack.depth` is 4095.
 const MAX_DEPTH: u32 = 4095;
 
+/// The most entries reserved up front; the vectors grow past it as real entries arrive.
+const MAX_RESERVE: usize = 4096;
+
+/// Entries to reserve for a pack announcing `count` objects in `data_len` bytes. The count is
+/// untrusted, and every entry takes at least a header byte and a short zlib stream, so a count
+/// the data cannot hold reserves no more than the data could.
+fn reserve_for(count: usize, data_len: usize) -> usize {
+    count.min(data_len / 8).min(MAX_RESERVE)
+}
+
 /// What one pack entry holds before deltas are applied.
 enum Entry {
     Whole(Kind, Vec<u8>),
@@ -33,7 +43,8 @@ fn corrupt(what: &str) -> GitError {
     GitError::Corrupt(what.to_owned())
 }
 
-/// Parses a whole pack and resolves its deltas.
+/// Parses a whole pack and resolves its deltas. The inflated entries and the rebuilt delta
+/// results together take at most `limit` bytes.
 pub(crate) fn parse(pack: &[u8], limit: u64) -> Result<Parsed, GitError> {
     let body_len = pack
         .len()
@@ -64,8 +75,8 @@ pub(crate) fn parse(pack: &[u8], limit: u64) -> Result<Parsed, GitError> {
     if count > rest.len() / 2 + 1 {
         return Err(corrupt("the pack holds fewer objects than it announces"));
     }
-    let mut offsets = Vec::with_capacity(count);
-    let mut entries = Vec::with_capacity(count);
+    let mut offsets = Vec::with_capacity(reserve_for(count, rest.len()));
+    let mut entries = Vec::with_capacity(reserve_for(count, rest.len()));
     let mut budget = limit;
     let mut inflater = Decompress::new(true);
     let (mut ofs_deltas, mut ref_deltas) = (0, 0);
@@ -122,7 +133,8 @@ pub(crate) fn parse(pack: &[u8], limit: u64) -> Result<Parsed, GitError> {
     if !rest.is_empty() {
         return Err(corrupt("data after the last object"));
     }
-    let store = resolve(entries, limit)?;
+    // Delta results draw on what the inflated entries left, so all of it stays within `limit`.
+    let store = resolve(entries, budget)?;
     Ok(Parsed {
         store,
         ofs_deltas,
@@ -214,7 +226,8 @@ fn inflate(
 }
 
 /// Applies every delta to its base and keys the results by their computed ids.
-fn resolve(entries: Vec<Entry>, limit: u64) -> Result<Store, GitError> {
+/// `budget` is what the inflated entries left of the caller's limit.
+fn resolve(entries: Vec<Entry>, mut budget: u64) -> Result<Store, GitError> {
     let total = entries.len();
     let mut resolved: Vec<Option<(Kind, Vec<u8>, u32)>> = Vec::with_capacity(total);
     let mut deltas: Vec<Option<Vec<u8>>> = Vec::with_capacity(total);
@@ -241,7 +254,6 @@ fn resolve(entries: Vec<Entry>, limit: u64) -> Result<Store, GitError> {
         }
     }
     let mut ids: Vec<Option<Id>> = vec![None; total];
-    let mut budget = limit;
     while let Some(index) = queue.pop() {
         let Some((kind, data, depth)) = resolved.get(index).and_then(Option::as_ref) else {
             continue;
@@ -537,6 +549,48 @@ mod tests {
         }
         let error = parse(&pack(&raw), 1 << 30).err().unwrap();
         assert_eq!(error, GitError::Corrupt("a delta chain is too deep".into()));
+    }
+
+    #[test]
+    fn inflated_objects_and_delta_results_share_one_budget() {
+        // A 30 kB base and a delta rebuilding all 30 kB: 60 kB in all, over a 50 kB limit.
+        let base = vec![b'a'; 30_000];
+        let copy = [
+            0xb0,
+            0xea,
+            0x01,
+            0xb0,
+            0xea,
+            0x01,
+            0x80 | 0x10 | 0x20,
+            0x30,
+            0x75,
+        ];
+        let data = pack(&[Raw::Whole(3, &base), Raw::Offset(0, &copy)]);
+        assert!(parse(&data, 100_000).is_ok());
+        assert_eq!(parse(&data, 50_000).err(), Some(GitError::TooLarge));
+    }
+
+    #[test]
+    fn a_forged_count_reserves_little() {
+        // About 4 kB of incompressible data announcing half as many objects as it has bytes:
+        // refused, and the vectors start small.
+        let mut seed = 1u32;
+        let noise: Vec<u8> = (0..4096)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                (seed >> 16) as u8
+            })
+            .collect();
+        let mut data = pack(&[Raw::Whole(3, &noise)]);
+        let count = u32::try_from((data.len() - 32) / 2).unwrap();
+        data[8..12].copy_from_slice(&count.to_be_bytes());
+        let body = data.len() - 20;
+        let digest: [u8; 20] = Sha1::digest(&data[..body]).into();
+        data[body..].copy_from_slice(&digest);
+        assert!(matches!(parse(&data, 1 << 20), Err(GitError::Corrupt(_))));
+        assert!(reserve_for(2000, 100) <= 100 / 8);
+        assert!(reserve_for(u32::MAX as usize, usize::MAX) <= MAX_RESERVE);
     }
 
     #[test]

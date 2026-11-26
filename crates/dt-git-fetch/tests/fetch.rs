@@ -5,6 +5,8 @@
 
 use dt_git_fetch::{Fetched, GitError, RefSpec, fetch};
 use dt_http::Client;
+use flate2::write::ZlibEncoder;
+use flate2::{Compression, Decompress, FlushDecompress};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -552,14 +554,63 @@ fn corrupt_pack_is_refused() {
     assert_cwd_empty(fixture);
 }
 
+/// Edits the commit entry of a pack that has no `OFS_DELTA` objects: inflates it, lets
+/// `change` edit it in place, deflates it again and fixes the trailer, so the pack itself is
+/// valid and only the commit's content no longer matches its id.
+fn rewrite_commit(pack: &mut Vec<u8>, change: impl Fn(&mut [u8])) {
+    let count = u32::from_be_bytes(pack[8..12].try_into().unwrap());
+    let mut out = pack[..12].to_vec();
+    let mut at = 12;
+    let mut rewritten = false;
+    for _ in 0..count {
+        let start = at;
+        let mut byte = pack[at];
+        at += 1;
+        let kind = (byte >> 4) & 7;
+        while byte & 0x80 != 0 {
+            byte = pack[at];
+            at += 1;
+        }
+        assert_ne!(kind, 6, "the pack must have no OFS_DELTA objects");
+        if kind == 7 {
+            at += 20;
+        }
+        let header_end = at;
+        let mut inflater = Decompress::new(true);
+        let mut data = Vec::with_capacity(1 << 20);
+        inflater
+            .decompress_vec(&pack[at..], &mut data, FlushDecompress::Finish)
+            .unwrap();
+        at += usize::try_from(inflater.total_in()).unwrap();
+        if kind == 1 {
+            change(&mut data);
+            out.extend_from_slice(&pack[start..header_end]);
+            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(&data).unwrap();
+            out.extend(encoder.finish().unwrap());
+            rewritten = true;
+        } else {
+            out.extend_from_slice(&pack[start..at]);
+        }
+    }
+    assert!(rewritten, "the pack holds no commit");
+    out.extend_from_slice(&[0; 20]);
+    fix_trailer(&mut out);
+    *pack = out;
+}
+
 #[test]
 fn id_mismatch_is_refused() {
     let fixture = fixture_or_skip!();
     let shim = Shim::start(fixture);
+    // One byte of the commit changes; the zlib stream and the pack checksum stay valid.
     shim.set(Mode {
+        strip_ofs_delta: true,
         pack: Some(Box::new(|pack: &mut Vec<u8>| {
-            let at = pack.len() / 2;
-            pack[at] ^= 0x01;
+            rewrite_commit(pack, |commit| {
+                let last = commit.len() - 1;
+                commit[last] ^= 0x01;
+            });
         })),
         ..Mode::default()
     });
@@ -569,11 +620,7 @@ fn id_mismatch_is_refused() {
         &RefSpec::LatestTag,
         LIMIT,
     );
-    assert!(
-        matches!(result, Err(GitError::IdMismatch | GitError::Corrupt(_))),
-        "{:?}",
-        result.err()
-    );
+    assert_eq!(result.err(), Some(GitError::IdMismatch));
     assert_cwd_empty(fixture);
 }
 

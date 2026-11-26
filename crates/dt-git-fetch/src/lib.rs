@@ -212,19 +212,20 @@ fn discover(
             .map_err(http_error)?
         {
             Answer::Body(body) => return Ok((base, capabilities(&body)?)),
-            Answer::Redirect(location) => {
-                let target = redirect_target(&url, &location)?;
-                target
-                    .strip_suffix(INFO_REFS)
-                    .ok_or_else(|| {
-                        GitError::Protocol("a redirect to another kind of address".into())
-                    })?
-                    .trim_end_matches('/')
-                    .clone_into(&mut base);
-            }
+            Answer::Redirect(location) => base = redirect_base(&url, &location)?,
         }
     }
     Err(GitError::Protocol("too many redirects".into()))
+}
+
+/// The repository base a redirect of the capability request at `from` points to. It passes
+/// the same checks as a URL the user gave.
+fn redirect_base(from: &str, location: &str) -> Result<String, GitError> {
+    let target = redirect_target(from, location)?;
+    let base = target
+        .strip_suffix(INFO_REFS)
+        .ok_or_else(|| GitError::Protocol("a redirect to another kind of address".into()))?;
+    check_url(base)
 }
 
 /// Resolves a `Location` against `from`: only to https, or from loopback http to loopback
@@ -580,6 +581,19 @@ mod tests {
         }
         let local = "http://127.0.0.1:9/a/info/refs?service=git-upload-pack";
         assert!(redirect_target(local, "http://127.0.0.1:9/b").is_ok());
+
+        // The base taken from a redirect passes the same checks as the URL the user gave.
+        let full = |path: &str| format!("https://g{path}{INFO_REFS}");
+        assert_eq!(
+            redirect_base(from, &full("/b.git")).unwrap(),
+            "https://g/b.git"
+        );
+        for bad in ["/b?x", "/b#x", "/b?x=/c"] {
+            assert!(
+                matches!(redirect_base(from, &full(bad)), Err(GitError::Protocol(_))),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
