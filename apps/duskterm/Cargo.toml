@@ -41,8 +41,9 @@ telnet = ["dep:dt-mod-telnet"]
 serial = ["dep:dt-mod-serial"]
 zmodem = ["dep:dt-mod-zmodem"]
 ssh = ["dep:dt-mod-ssh", "vault"]
-vault = ["dep:dt-secrets"]
-tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword"]
+vault = ["dep:dt-secrets", "dep:rpassword"]
+# The import moves passwords into the vault, so it brings the vault in.
+tabby-import = ["vault", "dep:dt-mod-tabby-import"]
 bench-probe = []
 # `DUSKTERM_TEST_*` environment hooks for the real-key flows (src/test_hooks.rs). Never in
 # `default`, release, kit or bench builds: without it the hooks compile out.

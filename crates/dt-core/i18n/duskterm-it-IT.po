@@ -581,14 +581,35 @@ msgstr "Profili, gruppi, scorciatoie e impostazioni; i file di Tabby non vengono
 msgid "No Tabby configuration found."
 msgstr "Nessuna configurazione di Tabby trovata."
 
-msgid "Tabby's vault: run duskterm --import-tabby --apply --vault to move its secrets"
-msgstr "Vault di Tabby: esegui duskterm --import-tabby --apply --vault per spostarne i segreti"
+msgid "Tabby's vault: its secrets can be moved after the import"
+msgstr "Cassaforte di Tabby: i suoi segreti si possono spostare dopo l'importazione"
 
 msgid "Could not back up the config"
 msgstr "Impossibile fare il backup della configurazione"
 
-msgid "Import complete. SSH passwords Tabby kept in the keychain: run duskterm --import-tabby --apply to copy them."
-msgstr "Importazione completata. Per copiare le password SSH che Tabby tiene nel portachiavi esegui duskterm --import-tabby --apply."
+msgid "Import complete"
+msgstr "Importazione completata"
+
+msgid "Passwords from Tabby"
+msgstr "Password da Tabby"
+
+msgid "Import the Tabby vault"
+msgstr "Importa la cassaforte di Tabby"
+
+msgid "Import keychain passwords"
+msgstr "Importa le password dal portachiavi"
+
+msgid "Tabby's vault. Master passphrase"
+msgstr "Cassaforte di Tabby. Passphrase principale"
+
+msgid "Secrets moved to the vault: {moved}. Already present and kept: {kept}"
+msgstr "Segreti spostati nella cassaforte: {moved}. Già presenti e mantenuti: {kept}"
+
+msgid "Passwords stored in the system keychain: {stored}. Already present and kept: {kept}"
+msgstr "Password salvate nel portachiavi di sistema: {stored}. Già presenti e mantenute: {kept}"
+
+msgid "The system keychain could not be read: {error}"
+msgstr "Impossibile leggere il portachiavi di sistema: {error}"
 
 msgid "Import from Tabby: Settings, Application, Import from Tabby"
 msgstr "Importa da Tabby: Impostazioni, Applicazione, Importa da Tabby"

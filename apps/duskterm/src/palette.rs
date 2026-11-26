@@ -69,6 +69,12 @@ pub enum PaletteKind {
     /// The Tabby import preview: Import, Cancel, and what would change.
     #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
     TabbyImport,
+    /// After a Tabby import: move the vault secrets and the keychain passwords.
+    #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
+    TabbyPasswords,
+    /// The master passphrase of Tabby's vault, to read it once.
+    #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
+    TabbyVaultPassphrase,
     /// Tabby's tab colors, for the tab the menu was opened on.
     TabColor,
     /// The password of a jump host the connection goes through.
@@ -116,6 +122,7 @@ impl PaletteKind {
                 | Self::AiKey
                 | Self::SyncToken
                 | Self::SyncPassphrase
+                | Self::TabbyVaultPassphrase
         )
     }
 
@@ -155,7 +162,7 @@ pub struct Palette {
     titles: Vec<String>,
     query: String,
     matches: Vec<usize>,
-    selected: usize,
+    pub(crate) selected: usize,
     focus: FocusHandle,
     theme: Theme,
     /// Password prompts: save the password after a successful login, as Tabby's "Remember".
@@ -288,6 +295,8 @@ impl Palette {
             PaletteKind::WorkspaceOpen => "Open a workspace",
             PaletteKind::WorkspaceDelete => "Delete a workspace",
             PaletteKind::TabbyImport => "Import from Tabby",
+            PaletteKind::TabbyPasswords => "Passwords from Tabby",
+            PaletteKind::TabbyVaultPassphrase => "Tabby's vault. Master passphrase",
             PaletteKind::TabColor => "Change tab color",
             PaletteKind::SshUser => "Username",
         }

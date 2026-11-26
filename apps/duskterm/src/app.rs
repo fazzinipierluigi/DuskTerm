@@ -23,6 +23,8 @@ fn parse_args(
             println!("{USAGE}");
             #[cfg(feature = "tabby-import")]
             println!("{}", crate::import::USAGE);
+            #[cfg(feature = "vault")]
+            println!("{}", crate::vault::USAGE);
             Ok(None)
         }
         "-V" | "--version" => {
@@ -50,10 +52,15 @@ pub fn run() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     crate::telemetry::start();
-    #[cfg(feature = "tabby-import")]
+    #[cfg(any(feature = "tabby-import", feature = "vault"))]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
+        #[cfg(feature = "tabby-import")]
         if let Some(result) = crate::import::run_cli(&args) {
+            return result;
+        }
+        #[cfg(feature = "vault")]
+        if let Some(result) = crate::vault::run_cli(&args) {
             return result;
         }
     }

@@ -1,13 +1,15 @@
 //! `duskterm --import-tabby`: preview by default, and never writes to Tabby's files.
 
+use crate::vault::read_secret;
 use anyhow::{Context as _, bail};
 use dt_config::{ConfigStore, config_dir};
 use dt_mod_tabby_import::{
-    ImportSecret, Report, TabbyVault, decrypt_vault, keychain_lookups, move_secrets, plan_import,
+    ImportError, ImportSecret, KeychainLookup, MoveReport, Report, StoredVault, TabbyVault,
+    decrypt_vault, keychain_lookups, move_secrets, plan_import,
 };
 use dt_secrets::{KdfParams, Vault};
 use std::fs;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -50,17 +52,6 @@ pub(crate) fn candidates() -> Vec<PathBuf> {
     dirs.into_iter()
         .map(|dir| dir.join("config.yaml"))
         .collect()
-}
-
-fn read_secret(prompt: &str) -> anyhow::Result<Zeroizing<String>> {
-    if std::io::stdin().is_terminal() {
-        return Ok(Zeroizing::new(rpassword::prompt_password(prompt)?));
-    }
-    let mut line = Zeroizing::new(String::new());
-    std::io::stdin().read_line(&mut line)?;
-    let trimmed = line.trim_end_matches(['\r', '\n']).len();
-    line.truncate(trimmed);
-    Ok(line)
 }
 
 fn print_section(title: &str, lines: &[String]) {
@@ -155,10 +146,13 @@ fn execute(options: Options) -> anyhow::Result<()> {
         println!("SSH passwords Tabby saved in the system keychain are copied with --apply.");
         return Ok(());
     }
-    let secrets: Option<TabbyVault> = match (&plan.vault, options.vault) {
+    // The passphrase is checked before the DuskTerm vault is opened or created, so a wrong one
+    // leaves nothing behind.
+    let secrets: Option<(&StoredVault, Zeroizing<String>)> = match (&plan.vault, options.vault) {
         (Some(stored), true) => {
             let passphrase = read_secret("Tabby vault passphrase: ")?;
-            Some(decrypt_vault(stored, &passphrase)?)
+            decrypt_vault(stored, &passphrase)?;
+            Some((stored, passphrase))
         }
         (Some(_), false) => {
             println!("The Tabby vault was left out. Add --vault to move its secrets.");
@@ -169,9 +163,10 @@ fn execute(options: Options) -> anyhow::Result<()> {
     // Secrets are stored first, so a failure leaves the configuration untouched.
     let vault_path = dir.join("vault.bin");
     let mut target = None;
-    if let Some(secrets) = &secrets {
+    if let Some((stored, passphrase)) = secrets {
         let mut vault = open_target_vault(&vault_path)?;
-        let moved = move_secrets(secrets, &mut vault);
+        let moved = import_tabby_vault(stored, &passphrase, &mut vault)?;
+        drop(passphrase);
         vault.save().context("could not save the DuskTerm vault")?;
         println!(
             "Secrets moved to the encrypted vault: {}. Already present and kept: {}",
@@ -241,6 +236,54 @@ fn merge_known_hosts(
     (added, conflicts)
 }
 
+/// Moves the secrets of Tabby's vault into `target`, which the caller saves. A wrong passphrase
+/// is [`ImportError::VaultDecrypt`] and moves nothing. Entries already in `target` are kept.
+pub(crate) fn import_tabby_vault(
+    stored: &StoredVault,
+    passphrase: &str,
+    target: &mut Vault,
+) -> Result<MoveReport, ImportError> {
+    let secrets: TabbyVault = decrypt_vault(stored, passphrase)?;
+    Ok(move_secrets(&secrets, target))
+}
+
+/// Copies the SSH passwords Tabby kept in the system keychain into `target`, which the caller
+/// saves. It runs its own headless keychain session, so it is for the command line; the app
+/// reads the keychain through its own context and then calls [`store_keychain_passwords`].
+/// A keychain that cannot be read moves nothing and says so.
+pub(crate) fn import_keychain(config: &dt_config::Config, target: &mut Vault) -> MoveReport {
+    let lookups = keychain_lookups(config);
+    if lookups.is_empty() {
+        return MoveReport::default();
+    }
+    match crate::import_keychain::session(lookups, Vec::new(), false) {
+        Ok(outcome) => store_keychain_passwords(&outcome.found, target),
+        Err(error) => {
+            println!("The system keychain could not be read, passwords were left there: {error}");
+            MoveReport::default()
+        }
+    }
+}
+
+/// Stores passwords found in Tabby's keychain entries under the vault names SSH logins read.
+/// Entries already in `target` are kept.
+pub(crate) fn store_keychain_passwords(
+    found: &[(KeychainLookup, Zeroizing<String>)],
+    target: &mut Vault,
+) -> MoveReport {
+    let mut report = MoveReport::default();
+    for (lookup, secret) in found {
+        let key = format!("ssh/{}@{}:{}", lookup.account, lookup.host, lookup.port);
+        if target.get(&key).is_some() {
+            report.kept += 1;
+        } else {
+            target.set(&key, secret);
+            report.moved += 1;
+        }
+    }
+    report
+}
+
 /// Stores what the import brings besides the config: SSH passwords Tabby kept in the system
 /// keychain, secret environment values and login script answers. They go to the app vault when
 /// it exists, as the app then reads secrets there, else to the system keychain. Nothing that is
@@ -257,36 +300,21 @@ fn store_secrets(
     if lookups.is_empty() && secrets.is_empty() {
         return Ok(());
     }
-    let writes = if use_vault {
-        Vec::new()
-    } else {
-        secrets
+    if !use_vault {
+        let writes = secrets
             .iter()
             .map(|secret| KeychainWrite {
                 url: format!("secret://{}", secret.key()),
                 user: secret.name.clone(),
                 secret: Zeroizing::new(secret.value().to_owned()),
             })
-            .collect()
-    };
-    let needs_session = !lookups.is_empty() || !writes.is_empty();
-    let outcome = if needs_session {
-        match session(lookups, writes, !use_vault) {
+            .collect();
+        let outcome = match session(lookups, writes, true) {
             Ok(outcome) => outcome,
-            Err(error) if use_vault => {
-                println!(
-                    "The system keychain could not be read, passwords were left there: {error}"
-                );
-                crate::import_keychain::KeychainOutcome::default()
-            }
             Err(error) => {
                 bail!("the system keychain could not be used, nothing was imported: {error}")
             }
-        }
-    } else {
-        crate::import_keychain::KeychainOutcome::default()
-    };
-    if !use_vault {
+        };
         println!(
             "Secrets stored in the system keychain: {}. Already present and kept: {}",
             outcome.stored, outcome.kept
@@ -299,26 +327,20 @@ fn store_secrets(
     let Some(vault) = target.as_mut() else {
         return Ok(());
     };
-    let (mut stored, mut kept) = (0, 0);
-    let found = outcome.found.iter().map(|(lookup, secret)| {
-        (
-            format!("ssh/{}@{}:{}", lookup.account, lookup.host, lookup.port),
-            secret.as_str(),
-        )
-    });
-    let imported = secrets
-        .iter()
-        .map(|secret| (secret.key().to_owned(), secret.value()));
-    for (key, value) in found.chain(imported) {
-        if vault.get(&key).is_some() {
-            kept += 1;
+    let mut report = import_keychain(config, vault);
+    for secret in secrets {
+        if vault.get(secret.key()).is_some() {
+            report.kept += 1;
         } else {
-            vault.set(&key, value);
-            stored += 1;
+            vault.set(secret.key(), secret.value());
+            report.moved += 1;
         }
     }
     vault.save().context("could not save the DuskTerm vault")?;
-    println!("Secrets stored in the vault: {stored}. Already present and kept: {kept}");
+    println!(
+        "Secrets stored in the vault: {}. Already present and kept: {}",
+        report.moved, report.kept
+    );
     Ok(())
 }
 
@@ -326,6 +348,73 @@ fn store_secrets(
 pub fn run_cli(args: &[String]) -> Option<anyhow::Result<()>> {
     let (first, rest) = args.split_first()?;
     (first == "--import-tabby").then(|| parse(rest).and_then(execute))
+}
+
+#[cfg(test)]
+mod password_tests {
+    #![allow(clippy::unwrap_used, clippy::format_collect)]
+    use super::import_tabby_vault;
+    use aes::Aes256;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use cbc::cipher::block_padding::Pkcs7;
+    use cbc::cipher::{BlockEncryptMut, KeyIvInit};
+    use dt_mod_tabby_import::{ImportError, MoveReport, StoredVault};
+    use dt_secrets::{KdfParams, Vault};
+    use sha2::Sha512;
+
+    // Throwaway test passphrases and values, never real secrets.
+    const TABBY_PHRASE: &str = "tabby test phrase";
+    const BODY: &str = r#"{"secrets":[{"type":"ssh:password","key":{"user":"dusk","host":"lab.test","port":22},"value":"one"},{"type":"ssh:password","key":{"user":"dusk","host":"db.test","port":2222},"value":"two"}]}"#;
+
+    fn stored() -> StoredVault {
+        let (salt, iv) = ([3u8; 8], [4u8; 16]);
+        let mut key = [0; 32];
+        pbkdf2::pbkdf2_hmac::<Sha512>(TABBY_PHRASE.as_bytes(), &salt, 100_000, &mut key);
+        let encrypted = cbc::Encryptor::<Aes256>::new(&key.into(), &iv.into())
+            .encrypt_padded_vec_mut::<Pkcs7>(BODY.as_bytes());
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        StoredVault {
+            version: 1,
+            contents: STANDARD.encode(encrypted),
+            key_salt: hex(&salt),
+            iv: hex(&iv),
+        }
+    }
+
+    fn target(name: &str) -> Vault {
+        let dir = std::env::temp_dir().join(format!("dt-import-ui-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fast = KdfParams {
+            memory_kib: 8,
+            iterations: 1,
+            parallelism: 1,
+        };
+        Vault::create(&dir.join("vault.bin"), "duskterm test phrase", fast).unwrap()
+    }
+
+    #[test]
+    fn wrong_tabby_passphrase_is_reported() {
+        let mut vault = target("wrong");
+        let result = import_tabby_vault(&stored(), "not the phrase", &mut vault);
+        assert!(
+            matches!(result, Err(ImportError::VaultDecrypt)),
+            "{result:?}"
+        );
+        assert_eq!(vault.keys(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn vault_import_reports_counts() {
+        let mut vault = target("counts");
+        let report = import_tabby_vault(&stored(), TABBY_PHRASE, &mut vault).unwrap();
+        assert_eq!(report, MoveReport { moved: 2, kept: 0 });
+        assert_eq!(vault.get("ssh/dusk@db.test:2222"), Some("two"));
+        // A second import keeps what is there.
+        let again = import_tabby_vault(&stored(), TABBY_PHRASE, &mut vault).unwrap();
+        assert_eq!(again, MoveReport { moved: 0, kept: 2 });
+    }
 }
 
 #[cfg(all(test, feature = "ssh"))]

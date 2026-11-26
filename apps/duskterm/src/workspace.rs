@@ -142,6 +142,9 @@ pub struct Workspace {
     /// A Tabby import waiting for the user's confirmation.
     #[cfg(feature = "tabby-import")]
     pub(crate) tabby_plan: Option<Box<dt_mod_tabby_import::ImportPlan>>,
+    /// Passwords an applied Tabby import can still move: its vault and keychain entries.
+    #[cfg(feature = "tabby-import")]
+    pub(crate) tabby_passwords: Option<crate::extras::TabbyPasswords>,
     /// The tab whose color the palette is choosing.
     pub(crate) color_tab: Option<TabId>,
     /// Compiled highlight rules shared by every pane, while the module is on.
@@ -429,6 +432,8 @@ impl Workspace {
             color_tab: None,
             #[cfg(feature = "tabby-import")]
             tabby_plan: None,
+            #[cfg(feature = "tabby-import")]
+            tabby_passwords: None,
             #[cfg(feature = "ai")]
             ai: None,
             #[cfg(feature = "ai")]
@@ -2066,6 +2071,22 @@ impl Workspace {
             }
             #[cfg(feature = "tabby-import")]
             (PaletteEvent::Dismissed, PaletteKind::TabbyImport) => self.tabby_plan = None,
+            #[cfg(feature = "tabby-import")]
+            (PaletteEvent::Chosen(id), PaletteKind::TabbyPasswords) => match id.as_str() {
+                "vault" => self.ask_tabby_vault_passphrase(window, cx),
+                "keychain" => self.import_tabby_keychain(window, cx),
+                _ => self.tabby_passwords = None,
+            },
+            #[cfg(feature = "tabby-import")]
+            (PaletteEvent::Dismissed, PaletteKind::TabbyPasswords) => self.tabby_passwords = None,
+            #[cfg(feature = "tabby-import")]
+            (PaletteEvent::Text(text), PaletteKind::TabbyVaultPassphrase) => {
+                self.on_tabby_vault_passphrase(zeroize::Zeroizing::new(text.clone()), window, cx);
+            }
+            #[cfg(feature = "tabby-import")]
+            (PaletteEvent::Dismissed, PaletteKind::TabbyVaultPassphrase) => {
+                self.show_tabby_passwords(None, window, cx);
+            }
             #[cfg(feature = "workspaces")]
             (PaletteEvent::Text(text), PaletteKind::WorkspaceName) => {
                 self.save_workspace(text, window, cx);
@@ -2130,6 +2151,10 @@ impl Workspace {
             #[cfg(feature = "vault")]
             (PaletteEvent::Text(text), PaletteKind::VaultNew) => {
                 self.on_vault_new_passphrase(text, window, cx);
+            }
+            #[cfg(feature = "vault")]
+            (PaletteEvent::Dismissed, PaletteKind::VaultNew) => {
+                self.on_vault_setup_cancelled(window, cx);
             }
             #[cfg(feature = "sftp")]
             (PaletteEvent::Chosen(id), PaletteKind::SftpChoice) => {

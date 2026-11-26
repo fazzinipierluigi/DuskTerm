@@ -11,6 +11,56 @@ use std::path::PathBuf;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
+/// Reads a passphrase on the command line: hidden on a terminal, else one line of stdin.
+pub(crate) fn read_secret(prompt: &str) -> anyhow::Result<Zeroizing<String>> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        return Ok(Zeroizing::new(rpassword::prompt_password(prompt)?));
+    }
+    let mut line = Zeroizing::new(String::new());
+    std::io::stdin().read_line(&mut line)?;
+    let trimmed = line.trim_end_matches(['\r', '\n']).len();
+    line.truncate(trimmed);
+    Ok(line)
+}
+
+/// Help text for the vault command.
+pub const USAGE: &str =
+    "      vault list     List the names of the vault entries, never their values";
+
+/// `duskterm vault list`: the entry names after the passphrase, one per line. Values are never
+/// printed. Returns `None` for any other command line.
+pub fn run_cli(args: &[String]) -> Option<anyhow::Result<()>> {
+    if args.first().map(String::as_str) != Some("vault") {
+        return None;
+    }
+    Some(list_entries(args.get(1..).unwrap_or_default()))
+}
+
+fn list_entries(args: &[String]) -> anyhow::Result<()> {
+    if !matches!(args, [command] if command == "list") {
+        anyhow::bail!("usage: duskterm vault list");
+    }
+    let path = config_dir().join("vault.bin");
+    if !path.exists() {
+        anyhow::bail!("no vault is set up");
+    }
+    let passphrase = read_secret("Vault passphrase: ")?;
+    let vault = Vault::open(&path, &passphrase)?;
+    drop(passphrase);
+    let mut keys = vault.keys();
+    keys.sort_unstable();
+    for key in keys {
+        // Names may come from an import, so they must not drive the terminal.
+        let shown: String = key
+            .chars()
+            .map(|c| if c.is_control() { '?' } else { c })
+            .collect();
+        println!("{shown}");
+    }
+    Ok(())
+}
+
 /// Remember choices of the unlock prompt, in minutes, as Tabby's. 0 is "Do not remember".
 pub(crate) const REMEMBER_MINUTES: [u32; 7] = [0, 1, 5, 15, 60, 1440, 10080];
 /// Tabby remembers the passphrase for 1 minute unless told otherwise.
@@ -159,6 +209,66 @@ impl Workspace {
         }
     }
 
+    /// As [`Self::with_vault`], but without a vault it asks for a new master passphrase first,
+    /// as Tabby does before it stores a secret.
+    #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
+    pub(crate) fn with_vault_or_setup(
+        &mut self,
+        op: VaultOp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vault.exists() {
+            return self.with_vault(op, window, cx);
+        }
+        self.vault.waiting.push(op);
+        if !self.vault.prompting {
+            self.vault.prompting = true;
+            self.open_overlay(PaletteKind::VaultNew, Vec::new(), String::new(), window, cx);
+        }
+    }
+
+    /// The new passphrase prompt was closed without one.
+    pub(crate) fn on_vault_setup_cancelled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.prompting && !self.vault.exists() {
+            self.run_waiting(false, window, cx);
+        }
+    }
+
+    /// Runs `work` on the open vault off the UI thread, then `done` with its result, or `None`
+    /// when the vault is locked. The vault comes back afterwards unless it was locked or
+    /// unlocked again meanwhile.
+    #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
+    pub(crate) fn vault_in_background<R: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Vault) -> R + Send + 'static,
+        done: impl FnOnce(&mut Self, Option<R>, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut vault) = self.vault.unlocked.take() else {
+            return done(self, None, window, cx);
+        };
+        let generation = self.vault.unlock_generation;
+        cx.spawn_in(window, async move |this, cx| {
+            let (vault, result) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = work(&mut vault);
+                    (vault, result)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.vault.unlock_generation == generation && this.vault.unlocked.is_none() {
+                    this.vault.unlocked = Some(vault);
+                }
+                this.refresh_vault_rows(cx);
+                done(this, Some(result), window, cx);
+            });
+        })
+        .detach();
+    }
+
     fn run_waiting(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.vault.prompting = false;
         for op in std::mem::take(&mut self.vault.waiting) {
@@ -223,6 +333,8 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 if this.vault.unlock_generation == generation {
                     this.vault.unlocked = None;
+                    // A vault out in the background must not come back after the lock.
+                    this.vault.unlock_generation += 1;
                     this.refresh_vault_rows(cx);
                 }
             });
@@ -238,7 +350,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if passphrase.is_empty() {
-            return;
+            return self.on_vault_setup_cancelled(window, cx);
         }
         let path = self.vault.path.clone();
         let passphrase = Zeroizing::new(passphrase.to_owned());
@@ -261,14 +373,23 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(vault) => {
                     this.keep_unlocked(vault, cx);
+                    // What waited for the new vault (an import) runs now.
+                    if this.vault.prompting {
+                        this.run_waiting(true, window, cx);
+                    }
                     this.refresh_vault_rows(cx);
                 }
-                Err(error) => notice(
-                    this,
-                    &format!("{}: {}", tr("Vault"), error_text(&error)),
-                    window,
-                    cx,
-                ),
+                Err(error) => {
+                    if this.vault.prompting {
+                        this.run_waiting(false, window, cx);
+                    }
+                    notice(
+                        this,
+                        &format!("{}: {}", tr("Vault"), error_text(&error)),
+                        window,
+                        cx,
+                    );
+                }
             });
         })
         .detach();
@@ -457,7 +578,7 @@ impl Workspace {
 }
 
 /// A vault failure in the interface language. The system's own message stays as it is.
-fn error_text(error: &VaultError) -> String {
+pub(crate) fn error_text(error: &VaultError) -> String {
     use dt_core::i18n::tr_with;
     match error {
         VaultError::Io(error) => tr_with(
