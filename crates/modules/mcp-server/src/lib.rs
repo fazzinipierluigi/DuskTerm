@@ -143,19 +143,32 @@ pub fn serve(
     Ok(())
 }
 
-/// Where the running app listens: `$XDG_RUNTIME_DIR/duskterm/mcp.sock`, or a private directory
-/// in the temporary directory when there is no runtime directory.
+/// Where the running app listens: `$XDG_RUNTIME_DIR/duskterm/mcp.sock`, or on macOS the
+/// per-user `$TMPDIR`. `None` without a private runtime directory: a shared temporary
+/// directory such as `/tmp` would let another user prepare the path first.
 #[must_use]
-pub fn socket_path() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(
-        || {
-            let user = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
-            std::env::temp_dir().join(format!("duskterm-{user}"))
-        },
-        |dir| PathBuf::from(dir).join("duskterm"),
-    );
-    base.join("mcp.sock")
+pub fn socket_path() -> Option<PathBuf> {
+    socket_path_in(
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        cfg!(target_os = "macos")
+            .then(|| std::env::var_os("TMPDIR"))
+            .flatten(),
+    )
 }
+
+fn socket_path_in(
+    runtime: Option<std::ffi::OsString>,
+    private_tmp: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    runtime
+        .or(private_tmp)
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join("duskterm").join("mcp.sock"))
+}
+
+/// Why there is no socket path, for logs and the bridge.
+pub const NO_RUNTIME_DIR: &str =
+    "XDG_RUNTIME_DIR is not set, so there is no private directory for the MCP socket";
 
 /// `duskterm mcp`: copies stdin to the app's socket and the socket to stdout.
 ///
@@ -164,7 +177,8 @@ pub fn socket_path() -> PathBuf {
 #[cfg(unix)]
 pub fn bridge_stdio() -> std::io::Result<()> {
     use std::os::unix::net::UnixStream;
-    let path = socket_path();
+    let path = socket_path()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, NO_RUNTIME_DIR))?;
     let stream = UnixStream::connect(&path).map_err(|error| {
         std::io::Error::new(
             error.kind(),
@@ -258,6 +272,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answer["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn the_socket_needs_a_private_directory() {
+        assert_eq!(socket_path_in(None, None), None);
+        assert_eq!(socket_path_in(Some("".into()), None), None);
+        assert_eq!(
+            socket_path_in(Some("/run/user/1000".into()), None),
+            Some(PathBuf::from("/run/user/1000/duskterm/mcp.sock"))
+        );
+        assert_eq!(
+            socket_path_in(None, Some("/var/folders/x/T".into())),
+            Some(PathBuf::from("/var/folders/x/T/duskterm/mcp.sock"))
+        );
     }
 
     #[test]

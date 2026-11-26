@@ -109,6 +109,8 @@ pub struct Workspace {
     content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
     pub(crate) overlay: Option<(Entity<Palette>, Subscription)>,
+    /// Questions another overlay covered, shown again once it closes.
+    covered_overlays: Vec<(Entity<Palette>, Subscription)>,
     /// Tabby's tab context menu, when open.
     pub(crate) tab_menu: Option<crate::tab_menu::TabMenu>,
     /// The window frame last requested from the platform.
@@ -359,6 +361,7 @@ impl Workspace {
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
             overlay: None,
+            covered_overlays: Vec::new(),
             selector: None,
             password_to_save: None,
             tab_menu: None,
@@ -1530,8 +1533,44 @@ impl Workspace {
         let palette = cx.new(|cx| Palette::new(kind, items, query, theme, cx));
         let events = cx.subscribe_in(&palette, window, Self::on_palette_event);
         window.focus(&palette.read(cx).focus_handle());
-        self.overlay = Some((palette, events));
+        crate::palette::cover(
+            &mut self.overlay,
+            (palette, events),
+            &mut self.covered_overlays,
+            |(old, _)| old.read(cx).kind.awaits_answer(),
+        );
         cx.notify();
+    }
+
+    /// Shows again the question the closed overlay covered, if any.
+    fn uncover_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::palette::uncover(&mut self.overlay, &mut self.covered_overlays)
+            && let Some((palette, _)) = &self.overlay
+        {
+            window.focus(&palette.read(cx).focus_handle());
+            cx.notify();
+        }
+    }
+
+    /// Closes the overlays of `kind`, on screen or covered, when their question is gone.
+    #[cfg_attr(not(feature = "mcp-server"), allow(dead_code))]
+    pub(crate) fn drop_overlays(
+        &mut self,
+        kind: PaletteKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.covered_overlays
+            .retain(|(palette, _)| palette.read(cx).kind != kind);
+        if self
+            .overlay
+            .as_ref()
+            .is_some_and(|(palette, _)| palette.read(cx).kind == kind)
+        {
+            self.overlay = None;
+            self.uncover_overlay(window, cx);
+            self.after_change(window, cx);
+        }
     }
 
     fn open_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1847,6 +1886,7 @@ impl Workspace {
             }
             _ => {}
         }
+        self.uncover_overlay(window, cx);
         self.after_change(window, cx);
     }
 

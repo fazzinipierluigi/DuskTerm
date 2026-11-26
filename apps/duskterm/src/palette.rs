@@ -86,6 +86,22 @@ pub enum PaletteKind {
 }
 
 impl PaletteKind {
+    /// A question something waits on: covered by another overlay, it comes back when that one
+    /// closes, so its queue (approvals, server prompts, connections) never stalls.
+    pub(crate) const fn awaits_answer(self) -> bool {
+        matches!(
+            self,
+            Self::McpApproval
+                | Self::SshPrompt
+                | Self::SshPromptShown
+                | Self::SshTrust
+                | Self::Password
+                | Self::JumpPassword
+                | Self::SshUser
+                | Self::VaultUnlock
+        )
+    }
+
     /// Typed text is hidden and returned as is.
     const fn is_secret(self) -> bool {
         matches!(
@@ -416,5 +432,76 @@ impl Palette {
             "{remember} (Tab). The master passphrase is kept in memory only. \
              Closing DuskTerm requires unlocking the vault again."
         )
+    }
+}
+
+/// Puts `next` on screen. The overlay it replaces is kept in `covered` when `waits` says it
+/// awaits an answer, and dropped otherwise.
+pub(crate) fn cover<T>(
+    current: &mut Option<T>,
+    next: T,
+    covered: &mut Vec<T>,
+    waits: impl FnOnce(&T) -> bool,
+) {
+    if let Some(old) = current.replace(next)
+        && waits(&old)
+    {
+        covered.push(old);
+    }
+}
+
+/// Brings back the last covered overlay once nothing is on screen. Returns whether one came back.
+pub(crate) fn uncover<T>(current: &mut Option<T>, covered: &mut Vec<T>) -> bool {
+    if current.is_some() {
+        return false;
+    }
+    *current = covered.pop();
+    current.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PaletteKind, cover, uncover};
+
+    #[test]
+    fn a_covered_question_comes_back_when_the_cover_closes() {
+        let (mut current, mut covered) = (None, Vec::new());
+        cover(&mut current, PaletteKind::McpApproval, &mut covered, |_| {
+            false
+        });
+        // The command palette opens over the approval, then a notice over the palette.
+        cover(&mut current, PaletteKind::Commands, &mut covered, |kind| {
+            kind.awaits_answer()
+        });
+        cover(
+            &mut current,
+            PaletteKind::ModulePick,
+            &mut covered,
+            |kind| kind.awaits_answer(),
+        );
+        assert_eq!(covered, [PaletteKind::McpApproval]);
+        current = None;
+        assert!(uncover(&mut current, &mut covered));
+        assert_eq!(current, Some(PaletteKind::McpApproval));
+        assert!(!uncover(&mut current, &mut covered));
+        current = None;
+        assert!(!uncover(&mut current, &mut covered));
+    }
+
+    #[test]
+    fn queued_questions_await_answers() {
+        for kind in [
+            PaletteKind::McpApproval,
+            PaletteKind::SshPrompt,
+            PaletteKind::SshPromptShown,
+            PaletteKind::SshTrust,
+            PaletteKind::Password,
+            PaletteKind::JumpPassword,
+            PaletteKind::VaultUnlock,
+        ] {
+            assert!(kind.awaits_answer(), "{kind:?}");
+        }
+        assert!(!PaletteKind::Commands.awaits_answer());
+        assert!(!PaletteKind::ModulePick.awaits_answer());
     }
 }

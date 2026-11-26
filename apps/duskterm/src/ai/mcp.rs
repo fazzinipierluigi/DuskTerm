@@ -14,6 +14,7 @@ use dt_mod_ai::tools::{Approval, ApprovalRequest, Approver, ToolCall};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{Context, Window};
+use std::collections::HashMap;
 use std::collections::{HashSet, VecDeque};
 use std::io::BufReader;
 #[cfg(unix)]
@@ -21,14 +22,17 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 
-/// The listening socket; dropping it stops the listener and removes the socket.
+/// The listening socket; dropping it stops the listener, disconnects every client and removes
+/// the socket.
 pub(crate) struct McpListener {
     path: PathBuf,
     stop: Arc<AtomicBool>,
+    #[cfg(unix)]
+    clients: Clients,
 }
 
 impl Drop for McpListener {
@@ -38,6 +42,55 @@ impl Drop for McpListener {
         #[cfg(unix)]
         let _ = UnixStream::connect(&self.path);
         let _ = std::fs::remove_file(&self.path);
+        // A client thread blocked reading its stream ends once the stream is shut down.
+        #[cfg(unix)]
+        self.clients.shut_down();
+    }
+}
+
+/// The connected clients' streams, so turning the module off disconnects them.
+#[cfg(unix)]
+#[derive(Clone, Default)]
+struct Clients {
+    streams: Arc<Mutex<HashMap<u64, UnixStream>>>,
+    next: Arc<AtomicU64>,
+}
+
+/// Removes a client from [`Clients`] when its thread ends.
+#[cfg(unix)]
+struct Connected {
+    clients: Clients,
+    id: u64,
+}
+
+#[cfg(unix)]
+impl Drop for Connected {
+    fn drop(&mut self) {
+        if let Ok(mut streams) = self.clients.streams.lock() {
+            streams.remove(&self.id);
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Clients {
+    /// Keeps a handle on `stream` while the returned guard lives; `None` if it cannot be shared.
+    fn add(&self, stream: &UnixStream) -> Option<Connected> {
+        let handle = stream.try_clone().ok()?;
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        self.streams.lock().ok()?.insert(id, handle);
+        Some(Connected {
+            clients: self.clone(),
+            id,
+        })
+    }
+
+    fn shut_down(&self) {
+        if let Ok(mut streams) = self.streams.lock() {
+            for (_, stream) in streams.drain() {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        }
     }
 }
 
@@ -52,11 +105,18 @@ pub(crate) struct McpState {
     tried: bool,
 }
 
-/// Binds the socket in a directory only this user can open.
+/// Binds the socket in a directory only this user can open. A symbolic link in its place is
+/// refused, so the permissions are never set on another directory.
 #[cfg(unix)]
 fn bind(path: &PathBuf) -> std::io::Result<UnixListener> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
+        if !std::fs::symlink_metadata(dir)?.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the MCP socket directory is not a plain directory",
+            ));
+        }
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
     // A socket left by a crashed run is replaced; a live one refuses the connection test.
@@ -68,9 +128,9 @@ fn bind(path: &PathBuf) -> std::io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Serves one MCP client until it disconnects.
+/// Serves one MCP client until it disconnects or the module turns off (`stop`).
 #[cfg(unix)]
-fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>) {
+fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>, stop: &AtomicBool) {
     let audit = dt_config::data_dir().join("mcp-audit.log");
     let (mut runner, mut approver) = match bridge::mcp_runner(requests, &audit) {
         Ok(parts) => parts,
@@ -84,6 +144,9 @@ fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>) {
     };
     let mut shared: HashSet<String> = HashSet::new();
     let mut call = |name: &str, args: &dt_mod_mcp_server::Value| -> dt_mod_mcp_server::ToolAnswer {
+        if stop.load(Ordering::SeqCst) {
+            return ("The DuskTerm MCP server is off.".to_owned(), true);
+        }
         let call = match ToolCall::from_parts(name, args) {
             Ok(call) => call,
             Err(error) => return (error, true),
@@ -125,7 +188,12 @@ impl Workspace {
     pub(crate) fn sync_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.module_enabled(dt_mod_mcp_server::ID);
         if !wanted {
-            self.mcp.listener = None;
+            if self.mcp.listener.take().is_some() || !self.mcp.approvals.is_empty() {
+                // Dropped replies are denials; the clients are already disconnected.
+                self.mcp.approvals.clear();
+                self.mcp.asking = false;
+                self.drop_overlays(PaletteKind::McpApproval, window, cx);
+            }
             self.mcp.tried = false;
             return;
         }
@@ -146,7 +214,13 @@ impl Workspace {
     /// Binds the socket and serves each client on its own thread.
     #[cfg(unix)]
     fn listen_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let path = dt_mod_mcp_server::socket_path();
+        let Some(path) = dt_mod_mcp_server::socket_path() else {
+            tracing::warn!(
+                "MCP server cannot listen: {}",
+                dt_mod_mcp_server::NO_RUNTIME_DIR
+            );
+            return;
+        };
         let listener = match bind(&path) {
             Ok(listener) => listener,
             Err(error) => {
@@ -155,8 +229,9 @@ impl Workspace {
             }
         };
         let stop = Arc::new(AtomicBool::new(false));
+        let clients = Clients::default();
         let (requests, incoming) = unbounded::<HostRequest>();
-        let stopped = stop.clone();
+        let (stopped, connected) = (stop.clone(), clients.clone());
         let spawned = std::thread::Builder::new()
             .name("mcp-server".to_owned())
             .spawn(move || {
@@ -165,16 +240,26 @@ impl Workspace {
                         break;
                     }
                     let Ok(stream) = stream else { continue };
-                    let requests = requests.clone();
+                    let Some(guard) = connected.add(&stream) else {
+                        continue;
+                    };
+                    let (requests, stopped) = (requests.clone(), stopped.clone());
                     let _ = std::thread::Builder::new()
                         .name("mcp-client".to_owned())
-                        .spawn(move || serve_client(stream, &requests));
+                        .spawn(move || {
+                            let _guard = guard;
+                            serve_client(stream, &requests, &stopped);
+                        });
                 }
             });
         if spawned.is_err() {
             return;
         }
-        self.mcp.listener = Some(McpListener { path, stop });
+        self.mcp.listener = Some(McpListener {
+            path,
+            stop,
+            clients,
+        });
         self.mcp.incoming = Some(incoming);
         if let Some(mut incoming) = self.mcp.incoming.take() {
             cx.spawn_in(window, async move |this, cx| {
@@ -254,5 +339,57 @@ impl Workspace {
             let _ = reply.send(answer);
         }
         self.next_mcp_approval(window, cx);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::Clients;
+    use std::io::BufReader;
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    #[test]
+    fn turning_the_server_off_disconnects_its_clients() {
+        let clients = Clients::default();
+        let (app, client) = UnixStream::pair().unwrap();
+        let guard = clients.add(&app).unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _guard = guard;
+            let writer = app.try_clone().unwrap();
+            let served = dt_mod_mcp_server::serve(BufReader::new(app), writer, &mut |_, _| {
+                (String::new(), false)
+            });
+            let _ = done.send(served.is_ok());
+        });
+        clients.shut_down();
+        assert_eq!(finished.recv_timeout(Duration::from_secs(5)), Ok(true));
+        assert!(clients.streams.lock().unwrap().is_empty());
+        drop(client);
+    }
+
+    #[test]
+    fn a_linked_socket_directory_is_refused() {
+        let base = std::env::temp_dir().join(format!("dt-mcp-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, base.join("duskterm")).unwrap();
+        let refused = super::bind(&base.join("duskterm").join("mcp.sock"));
+        assert!(refused.is_err());
+        assert!(!elsewhere.join("mcp.sock").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_client_that_leaves_is_forgotten() {
+        let clients = Clients::default();
+        let (app, _client) = UnixStream::pair().unwrap();
+        let guard = clients.add(&app).unwrap();
+        assert_eq!(clients.streams.lock().unwrap().len(), 1);
+        drop(guard);
+        assert!(clients.streams.lock().unwrap().is_empty());
     }
 }
