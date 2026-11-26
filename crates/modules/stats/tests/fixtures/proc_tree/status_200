@@ -1,0 +1,11 @@
+Name:	node
+Umask:	0022
+State:	R (running)
+Pid:	200
+PPid:	100
+VmPeak:	 1200000 kB
+VmSize:	 900000 kB
+VmHWM:	  250000 kB
+VmRSS:	  240000 kB
+RssAnon:	  200000 kB
+Threads:	11

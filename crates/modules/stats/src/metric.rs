@@ -35,6 +35,19 @@ pub enum Metric {
     Temperature,
     /// Battery charge, in percent, the mean of every battery.
     Battery,
+    /// Tokens of the focused pane's AI harness session, input plus output, from its hooks.
+    HarnessTokens,
+    /// Estimated cost of that session in US dollars, as the harness reports it.
+    HarnessCost,
+    /// Time since that session started.
+    HarnessSessionTime,
+    /// CPU of the focused pane's process tree, in percent of one core.
+    ProcessCpu,
+    /// Resident memory of the focused pane's process tree.
+    ProcessRam,
+    /// Network of the focused pane's process tree: no unprivileged source on Linux or
+    /// Windows, so always "not available".
+    ProcessNet,
 }
 
 /// How a metric's value reads.
@@ -46,10 +59,16 @@ pub enum Unit {
     Seconds,
     Count,
     Celsius,
+    /// Bytes, in decimal units.
+    Bytes,
+    /// A token count: `950`, `16.7k`, `2.3M`.
+    Tokens,
+    /// US dollars.
+    Usd,
 }
 
 impl Metric {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 23] = [
         Self::Cpu,
         Self::CpuPerCore,
         Self::Load1,
@@ -67,6 +86,12 @@ impl Metric {
         Self::Processes,
         Self::Temperature,
         Self::Battery,
+        Self::HarnessTokens,
+        Self::HarnessCost,
+        Self::HarnessSessionTime,
+        Self::ProcessCpu,
+        Self::ProcessRam,
+        Self::ProcessNet,
     ];
 
     /// The name in the config file.
@@ -90,6 +115,12 @@ impl Metric {
             Self::Processes => "processes",
             Self::Temperature => "temperature",
             Self::Battery => "battery",
+            Self::HarnessTokens => "harness_tokens",
+            Self::HarnessCost => "harness_cost",
+            Self::HarnessSessionTime => "harness_session_time",
+            Self::ProcessCpu => "process_cpu",
+            Self::ProcessRam => "process_ram",
+            Self::ProcessNet => "process_net",
         }
     }
 
@@ -101,14 +132,24 @@ impl Metric {
     #[must_use]
     pub const fn unit(self) -> Unit {
         match self {
-            Self::Cpu | Self::CpuPerCore | Self::Ram | Self::Swap | Self::Disk | Self::Battery => {
-                Unit::Percent
-            }
+            Self::Cpu
+            | Self::CpuPerCore
+            | Self::Ram
+            | Self::Swap
+            | Self::Disk
+            | Self::Battery
+            | Self::ProcessCpu => Unit::Percent,
             Self::Load1 | Self::Load5 | Self::Load15 => Unit::Load,
-            Self::DiskRead | Self::DiskWrite | Self::Net | Self::NetRx | Self::NetTx => {
-                Unit::BytesPerSec
-            }
-            Self::Uptime => Unit::Seconds,
+            Self::DiskRead
+            | Self::DiskWrite
+            | Self::Net
+            | Self::NetRx
+            | Self::NetTx
+            | Self::ProcessNet => Unit::BytesPerSec,
+            Self::Uptime | Self::HarnessSessionTime => Unit::Seconds,
+            Self::HarnessTokens => Unit::Tokens,
+            Self::HarnessCost => Unit::Usd,
+            Self::ProcessRam => Unit::Bytes,
             Self::Processes => Unit::Count,
             Self::Temperature => Unit::Celsius,
         }
@@ -117,9 +158,13 @@ impl Metric {
     /// The value a gauge is full at; `None` scales to the largest recent value.
     #[must_use]
     pub const fn full_scale(self) -> Option<f64> {
-        match self.unit() {
-            Unit::Percent | Unit::Celsius => Some(100.0),
-            _ => None,
+        match self {
+            // A busy tree goes past one core.
+            Self::ProcessCpu => None,
+            _ => match self.unit() {
+                Unit::Percent | Unit::Celsius => Some(100.0),
+                _ => None,
+            },
         }
     }
 
@@ -137,6 +182,8 @@ impl Metric {
             Self::Uptime => Needs::UPTIME,
             Self::Temperature => Needs::THERMAL,
             Self::Battery => Needs::BATTERY,
+            Self::ProcessCpu | Self::ProcessRam | Self::ProcessNet => Needs::PROCESS,
+            Self::HarnessTokens | Self::HarnessCost | Self::HarnessSessionTime => Needs::HARNESS,
         })
     }
 }
@@ -156,12 +203,29 @@ impl Needs {
     const DISK_IO: u16 = 1 << 7;
     const THERMAL: u16 = 1 << 8;
     const BATTERY: u16 = 1 << 9;
+    /// The focused pane's process tree: sampled by the app, never by the remote script.
+    const PROCESS: u16 = 1 << 10;
+    /// Harness hook data: kept by the app, nothing to sample.
+    const HARNESS: u16 = 1 << 11;
     /// The letter each source has in the remote script's wish list, in bit order.
     const LETTERS: [char; 10] = ['c', 'k', 'm', 'n', 'd', 'l', 'u', 'i', 't', 'b'];
 
     /// CPU, memory, disk and network: what [`crate::local_snapshot`] reads.
     pub const BASE: Self = Self(Self::CPU | Self::MEM | Self::NET | Self::DISK);
+    /// Every machine source: what a sample can read.
     pub const ALL: Self = Self((1 << 10) - 1);
+
+    /// Whether the focused pane's process tree is shown.
+    #[must_use]
+    pub const fn process(self) -> bool {
+        self.has(Self::PROCESS)
+    }
+
+    /// Whether a harness metric is shown.
+    #[must_use]
+    pub const fn harness(self) -> bool {
+        self.has(Self::HARNESS)
+    }
 
     #[must_use]
     pub fn of(metrics: impl IntoIterator<Item = Metric>) -> Self {
@@ -265,10 +329,17 @@ pub fn value(stats: &Stats, metric: Metric) -> Option<f64> {
         Metric::Processes => stats.processes.map(f64::from),
         Metric::Temperature => stats.temperature_c.map(f64::from),
         Metric::Battery => stats.battery_percent.map(f64::from),
+        Metric::HarnessTokens => stats.harness_tokens.map(bytes),
+        Metric::HarnessCost => stats.harness_cost_usd.map(f64::from),
+        Metric::HarnessSessionTime => stats.harness_session_s.map(f64::from),
+        Metric::ProcessCpu => stats.process_cpu_percent.map(f64::from),
+        Metric::ProcessRam => stats.process_ram_bytes.map(bytes),
+        Metric::ProcessNet => None,
     }
 }
 
-/// `value` as the bar prints it: `12%`, `1.2 MB/s`, `0.52`, `3d 4h`, `523`, `48°C`.
+/// `value` as the bar prints it: `12%`, `1.2 MB/s`, `0.52`, `3d 4h`, `523`, `48°C`, `254 MB`,
+/// `16.7k`, `$0.01`.
 #[must_use]
 pub fn format_value(metric: Metric, value: f64) -> String {
     match metric.unit() {
@@ -277,6 +348,20 @@ pub fn format_value(metric: Metric, value: f64) -> String {
         Unit::Load => format!("{value:.2}"),
         Unit::Count => format!("{value:.0}"),
         Unit::Celsius => format!("{value:.0}°C"),
+        Unit::Bytes => format_rate(to_u64(value))
+            .strip_suffix("/s")
+            .unwrap_or_default()
+            .to_owned(),
+        Unit::Tokens => {
+            if value < 1000.0 {
+                format!("{value:.0}")
+            } else if value < 1_000_000.0 {
+                format!("{:.1}k", value / 1000.0)
+            } else {
+                format!("{:.1}M", value / 1_000_000.0)
+            }
+        }
+        Unit::Usd => format!("${value:.2}"),
         Unit::Seconds => {
             let s = to_u64(value);
             let (d, h, m) = (s / 86_400, s / 3_600 % 24, s / 60 % 60);

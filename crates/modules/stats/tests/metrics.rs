@@ -40,7 +40,11 @@ fn every_metric_has_value_or_unavailable() {
     let mut after = before.clone();
     after.at = t0 + Duration::from_secs(2);
     let stats = rates(&before, &after);
-    for metric in Metric::ALL {
+    // The machine's metrics; the pane's process and harness ones are in `tests/process.rs`.
+    for metric in Metric::ALL
+        .into_iter()
+        .filter(|metric| Needs::ALL.contains(metric.needs()))
+    {
         let v = value(&stats, metric);
         assert!(v.is_some(), "{metric:?} has no value with every source");
         assert!(v.unwrap().is_finite(), "{metric:?}");

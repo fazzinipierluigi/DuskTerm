@@ -27,8 +27,19 @@ pub enum TermEvent {
     Cwd(String),
     Prompt,
     CommandStart,
-    CommandEnd { exit: Option<i32> },
-    Progress { state: u8, percent: u8 },
+    CommandEnd {
+        exit: Option<i32>,
+    },
+    Progress {
+        state: u8,
+        percent: u8,
+    },
+    /// A desktop notification asked for with OSC 9 (`ESC ] 9 ; text`, iTerm2's form; `title`
+    /// is empty) or OSC 777 (`ESC ] 777 ; notify ; title ; body`, urxvt's form).
+    Notify {
+        title: String,
+        body: String,
+    },
 }
 
 /// Rows changed since the last call to [`Terminal::take_damage`].

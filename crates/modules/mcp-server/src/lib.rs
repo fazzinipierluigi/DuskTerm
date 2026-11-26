@@ -199,6 +199,97 @@ pub fn bridge_stdio() -> std::io::Result<()> {
     Ok(())
 }
 
+/// The method of a harness event line, which `duskterm harness-event` sends instead of an MCP
+/// session.
+pub const HARNESS_EVENT: &str = "duskterm/harnessEvent";
+
+/// The largest hook payload `duskterm harness-event` forwards, as the harness module's cap.
+pub const MAX_EVENT_PAYLOAD: usize = 1 << 20;
+
+/// The longest first line the app reads: a payload escaped as a JSON string and its envelope.
+pub const MAX_EVENT_LINE: usize = 2 * MAX_EVENT_PAYLOAD + 4096;
+
+/// A harness event line, read back.
+#[derive(Debug, Eq, PartialEq)]
+pub struct EventLine {
+    pub harness: String,
+    pub pane: Option<String>,
+    pub payload: String,
+}
+
+/// The line that carries a harness's hook `payload` from `pane` to the app.
+#[must_use]
+pub fn event_line(harness: &str, pane: Option<&str>, payload: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "method": HARNESS_EVENT,
+        "params": {"harness": harness, "pane": pane, "payload": payload},
+    })
+    .to_string()
+}
+
+/// The event in `line`, when it is a harness event line; any other line (an MCP message) is
+/// `None`. A pane id is digits only, so it cannot name anything else.
+#[must_use]
+pub fn harness_event(line: &str) -> Option<EventLine> {
+    let message: Value = serde_json::from_str(line.trim_end()).ok()?;
+    if message.get("method").and_then(Value::as_str) != Some(HARNESS_EVENT)
+        || message.get("id").is_some()
+    {
+        return None;
+    }
+    let params = message.get("params")?;
+    let harness = params.get("harness").and_then(Value::as_str)?;
+    let payload = params.get("payload").and_then(Value::as_str)?;
+    if harness.is_empty() || harness.len() > 32 || payload.len() > MAX_EVENT_PAYLOAD {
+        return None;
+    }
+    let pane = params
+        .get("pane")
+        .and_then(Value::as_str)
+        .filter(|pane| {
+            !pane.is_empty() && pane.len() <= 20 && pane.bytes().all(|b| b.is_ascii_digit())
+        })
+        .map(str::to_owned);
+    Some(EventLine {
+        harness: harness.to_owned(),
+        pane,
+        payload: payload.to_owned(),
+    })
+}
+
+/// `duskterm harness-event`: sends one hook payload to the running app and returns. Waits at
+/// most a few seconds, so a harness never hangs on its hook.
+///
+/// # Errors
+/// When the payload is too large, the app is not listening, or the write fails.
+#[cfg(unix)]
+pub fn send_harness_event(harness: &str, pane: Option<&str>, payload: &str) -> std::io::Result<()> {
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+    if payload.len() > MAX_EVENT_PAYLOAD {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "hook payload too large",
+        ));
+    }
+    let path = socket_path()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, NO_RUNTIME_DIR))?;
+    let mut stream = UnixStream::connect(&path).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "DuskTerm is not listening at {}: start it and turn on the MCP server under Settings, Plugins ({error})",
+                path.display()
+            ),
+        )
+    })?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    writeln!(stream, "{}", event_line(harness, pane, payload))?;
+    stream.flush()?;
+    stream.shutdown(std::net::Shutdown::Write)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -209,6 +300,25 @@ mod tests {
             calls.push((name.to_owned(), args.clone()));
             ("done".to_owned(), false)
         })
+    }
+
+    #[test]
+    fn harness_event_lines_round_trip() {
+        let line = event_line("claude-code", Some("42"), "{\"a\":\"b\nc\"}");
+        assert!(!line.contains('\n'));
+        let event = harness_event(&format!("{line}\n")).unwrap();
+        assert_eq!(event.harness, "claude-code");
+        assert_eq!(event.pane.as_deref(), Some("42"));
+        assert_eq!(event.payload, "{\"a\":\"b\nc\"}");
+        // A pane id that is not digits is dropped; MCP messages are not events.
+        let odd = event_line("codex", Some("../x"), "{}");
+        assert_eq!(harness_event(&odd).unwrap().pane, None);
+        assert!(harness_event(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#).is_none());
+        assert!(
+            harness_event(r#"{"jsonrpc":"2.0","id":1,"method":"duskterm/harnessEvent","params":{"harness":"x","payload":"{}"}}"#)
+                .is_none()
+        );
+        assert!(harness_event("not json").is_none());
     }
 
     #[test]

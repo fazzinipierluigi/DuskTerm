@@ -2033,6 +2033,8 @@ name = "dt-mod-harness"
 version = "0.0.0"
 dependencies = [
  "dt-module-api",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2256,6 +2258,7 @@ dependencies = [
  "portable-pty",
  "thiserror 2.0.21",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

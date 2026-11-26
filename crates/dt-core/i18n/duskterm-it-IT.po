@@ -1720,3 +1720,150 @@ msgstr "Claude Code, Codex, OpenCode, Gemini CLI, pi e DeepSeek Harness, con la 
 
 msgid "Version unknown"
 msgstr "Versione sconosciuta"
+
+msgid "On"
+msgstr "Attivo"
+
+msgid "High"
+msgstr "Alta"
+
+msgid "Above normal"
+msgstr "Sopra il normale"
+
+msgid "Acceleration"
+msgstr "Accelerazione"
+
+msgid "CPU and IO priority, memory limit and cache folders when it launches"
+msgstr "Priorità CPU e IO, limite di memoria e cartelle di cache all'avvio"
+
+msgid "Send events to DuskTerm"
+msgstr "Invia gli eventi a DuskTerm"
+
+msgid "Notices, tokens and cost of its sessions, from its hooks"
+msgstr "Avvisi, token e costo delle sue sessioni, dai suoi hook"
+
+msgid "CPU priority"
+msgstr "Priorità CPU"
+
+msgid "Above normal may need rights DuskTerm never asks for"
+msgstr "Sopra il normale può richiedere permessi che DuskTerm non chiede mai"
+
+msgid "IO priority"
+msgstr "Priorità IO"
+
+msgid "Memory limit"
+msgstr "Limite di memoria"
+
+msgid "Cache folders"
+msgstr "Cartelle di cache"
+
+msgid "Node, npm and pip caches under DuskTerm's cache folder"
+msgstr "Cache di Node, npm e pip nella cartella di cache di DuskTerm"
+
+msgid "Add this to {file}:"
+msgstr "Aggiungi questo a {file}:"
+
+msgid "DuskTerm never edits this file."
+msgstr "DuskTerm non modifica mai questo file."
+
+msgid "Send {name}'s events to DuskTerm?"
+msgstr "Inviare gli eventi di {name} a DuskTerm?"
+
+msgid "This launch adds:"
+msgstr "Questo avvio aggiunge:"
+
+msgid "Launch {name} with acceleration?"
+msgstr "Avviare {name} con l'accelerazione?"
+
+msgid "Above normal priority"
+msgstr "Priorità sopra il normale"
+
+msgid "High priority"
+msgstr "Priorità alta"
+
+msgid "A priority above normal needs CAP_SYS_NICE: without it nice prints a refusal and the harness runs at normal priority"
+msgstr "Una priorità sopra il normale richiede CAP_SYS_NICE: senza, nice stampa un rifiuto e l'harness gira a priorità normale"
+
+msgid "Memory limit: not available, it needs systemd-run with a user session"
+msgstr "Limite di memoria: non disponibile, richiede systemd-run con una sessione utente"
+
+msgid "CPU priority: not available, nice is not installed"
+msgstr "Priorità CPU: non disponibile, nice non è installato"
+
+msgid "IO priority: not available, ionice is not installed"
+msgstr "Priorità IO: non disponibile, ionice non è installato"
+
+msgid "IO priority: not available on Windows without administrator rights"
+msgstr "Priorità IO: non disponibile su Windows senza diritti di amministratore"
+
+msgid "tokens"
+msgstr "token"
+
+msgid "{span} ago"
+msgstr "{span} fa"
+
+msgid "No harness events yet"
+msgstr "Ancora nessun evento degli harness"
+
+msgid "Set up a harness's hooks with \"Send events to DuskTerm\" in its actions"
+msgstr "Configura gli hook di un harness con \"Invia gli eventi a DuskTerm\" tra le sue azioni"
+
+msgid "Session ended"
+msgstr "Sessione terminata"
+
+msgid "Usage"
+msgstr "Utilizzo"
+
+msgid "Waiting for input"
+msgstr "In attesa di input"
+
+msgid "Turn complete"
+msgstr "Turno completato"
+
+msgid "Session idle"
+msgstr "Sessione inattiva"
+
+msgid "Permission asked"
+msgstr "Permesso richiesto"
+
+msgid "AI harness events"
+msgstr "Eventi degli harness IA"
+
+msgid "AI harnesses: Session events"
+msgstr "Harness IA: eventi della sessione"
+
+msgid "Harness tokens"
+msgstr "Token dell'harness"
+
+msgid "Harness cost"
+msgstr "Costo dell'harness"
+
+msgid "Harness session time"
+msgstr "Durata della sessione dell'harness"
+
+msgid "Process CPU"
+msgstr "CPU del processo"
+
+msgid "Process memory"
+msgstr "Memoria del processo"
+
+msgid "Process network"
+msgstr "Rete del processo"
+
+msgid "Tokens"
+msgstr "Token"
+
+msgid "Cost"
+msgstr "Costo"
+
+msgid "Session"
+msgstr "Sessione"
+
+msgid "Proc CPU"
+msgstr "CPU proc"
+
+msgid "Proc RAM"
+msgstr "RAM proc"
+
+msgid "Proc net"
+msgstr "Rete proc"

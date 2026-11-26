@@ -18,6 +18,8 @@ use unicode_width::UnicodeWidthChar;
 use vte::{Params, Perform};
 
 const MAX_TITLE_BYTES: usize = 4096;
+/// A notification's title or body beyond this is cut.
+const MAX_NOTIFY_BYTES: usize = 1024;
 const MAX_REPLY_BYTES: usize = 64 * 1024;
 const MAX_EVENTS: usize = 1024;
 const MAX_LINKS: usize = 4096;
@@ -995,6 +997,27 @@ impl State {
         }
     }
 
+    /// A notification from untrusted output: control characters dropped, each text capped.
+    fn notify(&mut self, title: &[u8], body: &[u8]) {
+        let clean = |raw: &[u8]| {
+            let text = String::from_utf8_lossy(raw);
+            let mut end = text.len().min(MAX_NOTIFY_BYTES);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text[..end]
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        let (title, body) = (clean(title), clean(body));
+        if !title.is_empty() || !body.is_empty() {
+            self.event(TermEvent::Notify { title, body });
+        }
+    }
+
     fn osc(&mut self, params: &[&[u8]]) {
         let Some(&code) = params.first() else { return };
         match code {
@@ -1014,7 +1037,27 @@ impl State {
                 return;
             }
             b"9" => {
-                self.progress(params);
+                // ConEmu's `9;<number>;…` commands (progress is `9;4`) are no notifications.
+                let numeric = params
+                    .get(1)
+                    .is_some_and(|first| !first.is_empty() && first.iter().all(u8::is_ascii_digit));
+                if numeric {
+                    self.progress(params);
+                } else if params.len() > 1 {
+                    self.notify(&[], &params[1..].join(&b';'));
+                }
+                return;
+            }
+            b"777" => {
+                if params.get(1).copied() == Some(b"notify".as_slice()) {
+                    let title = params.get(2).copied().unwrap_or_default();
+                    let body = if params.len() > 3 {
+                        params[3..].join(&b';')
+                    } else {
+                        Vec::new()
+                    };
+                    self.notify(title, &body);
+                }
                 return;
             }
             b"133" => {

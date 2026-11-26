@@ -10,5 +10,53 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         return dt_mod_mcp_server::bridge_stdio().map_err(anyhow::Error::from);
     }
+    // `duskterm harness-event`: what a harness's hook runs, to pass its payload to the app.
+    #[cfg(all(unix, feature = "mcp-server", feature = "harness"))]
+    if std::env::args().nth(1).as_deref() == Some("harness-event") {
+        return harness_event(std::env::args().skip(2));
+    }
     duskterm_app::run()
+}
+
+/// `duskterm harness-event --harness <id> [--pane <id>] [<payload>]`: the payload is the last
+/// argument (Codex `notify`) or stdin (the other harnesses' hooks). The pane defaults to
+/// `$DUSKTERM_PANE`, which `DuskTerm` exports to its panes' processes. Prints nothing on
+/// stdout, so a status line command shows nothing of its own.
+#[cfg(all(unix, feature = "mcp-server", feature = "harness"))]
+fn harness_event(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    use std::io::Read as _;
+    let (mut harness, mut pane, mut payload) = (None, std::env::var("DUSKTERM_PANE").ok(), None);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--harness" => harness = args.next(),
+            "--pane" => pane = args.next(),
+            _ if payload.is_none() && !arg.starts_with("--") => payload = Some(arg),
+            _ => anyhow::bail!(
+                "usage: duskterm harness-event --harness <id> [--pane <id>] [<payload>]"
+            ),
+        }
+    }
+    let harness = harness
+        .filter(|id| dt_mod_harness::Harness::from_id(id).is_some())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "--harness must be one of: {}",
+                dt_mod_harness::ALL
+                    .map(dt_mod_harness::Harness::id)
+                    .join(", ")
+            )
+        })?;
+    let payload = if let Some(payload) = payload {
+        payload
+    } else {
+        let mut text = String::new();
+        let limit = u64::try_from(dt_mod_mcp_server::MAX_EVENT_PAYLOAD + 1).unwrap_or(u64::MAX);
+        std::io::stdin()
+            .lock()
+            .take(limit)
+            .read_to_string(&mut text)?;
+        text
+    };
+    dt_mod_mcp_server::send_harness_event(&harness, pane.as_deref(), &payload)?;
+    Ok(())
 }

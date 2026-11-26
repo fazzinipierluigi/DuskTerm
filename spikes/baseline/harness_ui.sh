@@ -2,12 +2,14 @@
 # AI harnesses module with real X11 input. No harness is installed and none is ever installed
 # for real: a fake `claude` (prints the documented `--version` form, logs `mcp` arguments and the
 # folder it was launched in) and a fake `npm` (logs its arguments) stand in. Waits poll the
-# harness dump, the tab count and the fakes' logs.
+# harness dump, the tab count and the fakes' logs. A `fakeharness` script prints OSC 777 and
+# passes payloads recorded from the official docs to `duskterm harness-event`; no AI provider is
+# ever called.
 T=/tmp
 export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=$T/run
 export DT_PROBE_WINDOW=1100x750 DUSKTERM_CONFIG_DIR=$T/dt-harness DUSKTERM_NO_SHELL_INTEGRATION=1
 export DUSKTERM_TEST_TABS=$T/tabs.txt DUSKTERM_TEST_SCREEN=$T/screen.txt DUSKTERM_TEST_DUMP=$T/dump.txt
-export DUSKTERM_TEST_HARNESS=$T/harness.txt
+export DUSKTERM_TEST_HARNESS=$T/harness.txt DUSKTERM_TEST_NOTICES=$T/notices.txt DUSKTERM_TEST_STATS=$T/stats.txt
 mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR" $T/bin $T/proj; chmod 700 "$XDG_RUNTIME_DIR"
 fake() { cat > "$1"; chmod +x "$1"; }
 fake $T/bin/claude <<'SH'
@@ -15,12 +17,30 @@ fake $T/bin/claude <<'SH'
 case "$1" in
   --version) echo '2.1.211 (Claude Code)' ;;
   mcp) shift; echo "$@" >> /tmp/claude-mcp.log; PS1='claude-mcp-ok$ ' exec sh ;;
-  *) echo "launch $(pwd) $*" >> /tmp/claude-launch.log; PS1='claude-ok$ ' exec sh ;;
+  *) echo "launch $(pwd) $*" >> /tmp/claude-launch.log
+     # Field 19 of /proc/<pid>/stat is the niceness.
+     echo "nice=$(cut -d' ' -f19 /proc/$$/stat) cache=$NODE_COMPILE_CACHE npm=$npm_config_cache tmp=$TMPDIR" >> /tmp/claude-accel.log
+     PS1='claude-ok$ ' exec sh ;;
 esac
 SH
 fake $T/bin/npm <<'SH'
 #!/bin/sh
 echo "$@" >> /tmp/npm.log; PS1='npm-ok$ ' exec sh
+SH
+# Payloads as code.claude.com/docs/en/statusline and /hooks document them.
+cat > $T/statusline.json <<'JSON'
+{"session_id":"abc123...","model":{"id":"claude-opus-5-5","display_name":"Opus"},"version":"2.1.90","cost":{"total_cost_usd":0.01234,"total_duration_ms":45000},"context_window":{"total_input_tokens":15500,"total_output_tokens":1200,"context_window_size":200000}}
+JSON
+cat > $T/notification.json <<'JSON'
+{"session_id":"abc123","transcript_path":"/tmp/t.jsonl","cwd":"/tmp","hook_event_name":"Notification","message":"Claude needs your permission","notification_type":"permission_prompt"}
+JSON
+fake $T/bin/fakeharness <<'SH'
+#!/bin/sh
+printf '\033]777;notify;Fake harness;Build finished\033\\'
+echo "pane=$DUSKTERM_PANE"
+duskterm harness-event --harness claude-code < /tmp/statusline.json; echo "statusline-exit=$?"
+duskterm harness-event --harness claude-code < /tmp/notification.json; echo "notification-exit=$?"
+duskterm harness-event --harness codex '{"type":"agent-turn-complete","last-assistant-message":"Codex done"}'; echo "codex-exit=$?"
 SH
 export PATH=$T/bin:$PATH
 Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1
@@ -34,7 +54,7 @@ pick() { xdotool type --delay 20 "$1"; sleep 0.4; key Return; sleep 0.8; }
 wait_in() { for _ in $(seq 1 100); do grep -qF -- "$2" "$1" 2>/dev/null && return 0; sleep 0.2; done; return 1; }
 wait_tabs() { for _ in $(seq 1 50); do [ "$(cat $T/tabs.txt 2>/dev/null)" = "$1" ] && break; sleep 0.2; done; cat $T/tabs.txt 2>/dev/null; }
 CONFIG=$DUSKTERM_CONFIG_DIR/config.toml
-printf 'version = 2\n[terminal]\ncursor_blink = false\n[modules]\nharness = true\n' > $CONFIG
+printf 'version = 2\n[terminal]\ncursor_blink = false\n[modules]\nharness = true\nstats = true\n[module_settings.stats]\nside = "bottom"\ninterval_s = 1\nitems = [{metric = "harness_tokens"}, {metric = "harness_cost"}, {metric = "process_cpu"}, {metric = "process_ram"}, {metric = "process_net"}]\n' > $CONFIG
 duskterm >$T/app.log 2>&1 & APP=$!
 for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done
 xdotool windowfocus "$W"; sleep 1
@@ -104,6 +124,73 @@ xdotool type --delay 15 'echo PASTED:'; key ctrl+shift+v
 wait_in $T/screen.txt 'PASTED:claude mcp add duskterm -- /usr/local/bin/duskterm mcp'; check clipboard "$?" 0
 key ctrl+u
 
+# --- Hooks: the card shows the settings snippet, Copy only ---
+palette 'AI harnesses: Manage'; pick 'Claude Code'
+wait_in $T/harness.txt 'action hooks:claude-code|Send events to DuskTerm|'; check hooks_row "$?" 0
+pick 'Send events'
+wait_in $T/harness.txt "card Send Claude Code's events to DuskTerm? ~/.claude/settings.json server=true"; check hooks_card "$?" 0
+sleep 0.5; [ -d /out ] && import -window root /out/harness-hooks-card.png
+key Left; key Return
+wait_in $T/harness.txt 'copied {'; check hooks_copied "$?" 0
+grep -q '"command": "/usr/local/bin/duskterm harness-event --harness claude-code"' $T/harness.txt; check hooks_snippet_command "$?" 0
+key Escape
+
+# --- A fake harness: OSC 777 and hook payloads become notices and the tokens item ---
+xdotool type --delay 15 'fakeharness'; key Return
+wait_in $T/notices.txt 'notice Fake harness|Build finished'; check osc777_notice "$?" 0
+wait_in $T/screen.txt 'codex-exit=0'; check forwarder_exits "$(grep -c -- '-exit=0' $T/screen.txt)" 3
+grep -Eq 'pane=[0-9]+' $T/screen.txt; check pane_id_exported "$?" 0
+PANE=$(grep -Eo 'pane=[0-9]+' $T/screen.txt | tail -1 | cut -d= -f2)
+wait_in $T/harness.txt "event claude-code pane=$PANE [Usage"; check event_reached_pane "$?" 0
+wait_in $T/notices.txt 'notice Claude Code|Claude needs your permission'; check hook_notice "$?" 0
+wait_in $T/notices.txt 'notice Codex|Codex done'; check codex_notice "$?" 0
+wait_in $T/stats.txt 'Tokens 16.7k'; check tokens_item "$?" 0
+wait_in $T/stats.txt 'Cost $0.01'; check cost_item "$?" 0
+# The last notice (Codex's) is still in the pane's corner.
+[ -d /out ] && import -window root /out/harness-notice-stats.png
+wait_in $T/stats.txt 'Proc RAM '; check process_ram_item "$(grep -c 'Proc RAM Not available' $T/stats.txt)" 0
+grep -q 'Proc net Not available' $T/stats.txt; check process_net_not_available "$?" 0
+palette 'AI harnesses: Session events'
+wait_in $T/harness.txt 'panel Usage: 16700 tokens · $0.01 · Opus|Claude Code · Pane'; check panel_usage "$?" 0
+wait_in $T/harness.txt 'panel Notification: Fake harness: Build finished|Terminal'; check panel_terminal_notice "$?" 0
+wait_in $T/harness.txt 'panel Waiting for input: Claude needs your permission'; check panel_waiting "$?" 0
+sleep 0.5; [ -d /out ] && import -window root /out/harness-events-panel.png
+key Escape
+# A payload for an undocumented harness is refused, never shown.
+xdotool type --delay 15 "duskterm harness-event --harness pi '{}'; echo pi-exit=\$?"; key Return
+wait_in $T/harness.txt 'event-error pi not available'; check pi_unavailable "$?" 0
+
+# --- Acceleration: set on the profile, shown and confirmed before the first launch ---
+palette 'AI harnesses: Manage'; pick 'Claude Code'; pick 'Acceleration'
+wait_in $T/harness.txt 'accel accel-cpu:claude-code|CPU priority: Normal|'; check accel_rows "$?" 0
+pick 'CPU priority'; wait_in $T/harness.txt 'CPU priority: Above normal'
+pick 'CPU priority'; wait_in $T/harness.txt 'CPU priority: High'; check cpu_high "$?" 0
+pick 'IO priority'; wait_in $T/harness.txt 'IO priority: On'; check io_on "$?" 0
+pick 'Memory limit'; wait_in $T/harness.txt 'Memory limit: 2048 MiB'; check memory_2048 "$?" 0
+pick 'Cache folders'; wait_in $T/harness.txt 'Cache folders: On'; check cache_on "$?" 0
+key Escape
+for _ in $(seq 1 25); do grep -q 'cpu_priority = "high"' $CONFIG && break; sleep 0.2; done
+check accel_saved "$(grep -c 'cpu_priority = "high"' $CONFIG)" 1
+rm -f /tmp/claude-launch.log /tmp/claude-accel.log
+palette 'AI harnesses: Manage'; pick 'Claude Code'; pick 'Launch'
+wait_in $T/harness.txt 'card Launch Claude Code with acceleration? wrapper=nice -n -5 ionice -c2 -n0 env=NODE_COMPILE_CACHE=/root/.cache/duskterm/harness/node-compile-cache'; check accel_card "$?" 0
+grep -q 'Memory limit: not available' $T/harness.txt; check memory_note "$?" 0
+sleep 0.5; [ -d /out ] && import -window root /out/harness-accel-card.png
+check accel_nothing_before_confirm "$(cat /tmp/claude-launch.log 2>/dev/null | wc -l)" 0
+key Left; key Return
+wait_in /tmp/claude-accel.log 'nice='; check accel_cache_env "$(grep -c 'cache=/root/.cache/duskterm/harness/node-compile-cache npm=/root/.cache/duskterm/harness/npm tmp=/tmp/run/duskterm-harness-tmp' /tmp/claude-accel.log)" 1
+NICE=$(sed -n 's/^nice=\([^ ]*\).*/\1/p' /tmp/claude-accel.log | tail -1)
+wait_in $T/screen.txt 'claude-ok$'
+# Docker drops CAP_SYS_NICE: nice prints its refusal and the harness runs at 0, never escalated.
+if [ "$NICE" = "-5" ]; then check accel_nice "$NICE" "-5"; else check accel_nice_refused "$NICE/$(grep -c 'cannot set niceness' $T/screen.txt)" "0/1"; fi
+echo "accel_nice_value: $NICE"
+grep -q 'confirmed = true' $CONFIG; check accel_confirmed_saved "$?" 0
+# The second launch asks nothing.
+rm -f $T/harness.txt; palette 'AI harnesses: Manage'; pick 'Claude Code'; pick 'Launch'
+wait_in /tmp/claude-accel.log 'nice=' ; sleep 1
+check second_launch_no_card "$(grep -c 'card Launch' $T/harness.txt)" 0
+check second_launch_ran "$(grep -c 'nice=' /tmp/claude-accel.log)" 2
+
 # --- DeepSeek Harness on PATH: its undocumented actions are "not available" ---
 fake $T/bin/dsh <<'SH'
 #!/bin/sh
@@ -127,6 +214,6 @@ rm -f $T/harness.txt
 key Return
 wait_in $T/harness.txt 'action launch:claude-code|Launch|'; check page_opens_actions "$?" 0
 
-[ "$FAILED" -ne 0 ] && { tail -5 $T/app.log; cat $T/harness.txt; tail -20 $T/screen.txt; }
+[ "$FAILED" -ne 0 ] && { tail -5 $T/app.log; cat $T/harness.txt $T/notices.txt $T/stats.txt; tail -20 $T/screen.txt; }
 kill $APP 2>/dev/null
 exit $FAILED

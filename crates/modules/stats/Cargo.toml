@@ -12,7 +12,7 @@ dt-module-api = { path = "../../dt-module-api" }
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+rustix = { version = "1", default-features = false, features = ["fs", "param", "std"] }
 
 [target.'cfg(windows)'.dependencies]
 tracing.workspace = true
@@ -21,6 +21,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",

@@ -8,6 +8,9 @@ pub struct CommandSpec {
     pub env: Vec<(String, String)>,
     /// Variables of this process's environment the command does not inherit.
     pub env_remove: Vec<String>,
+    /// Priority class and memory limit set on the started process (Windows; elsewhere a
+    /// wrapper such as `nice` does it).
+    pub limits: crate::ProcessLimits,
 }
 
 impl CommandSpec {
@@ -22,6 +25,7 @@ impl CommandSpec {
             args: args.into_iter().map(Into::into).collect(),
             env: Vec::new(),
             env_remove: Vec::new(),
+            limits: crate::ProcessLimits::default(),
         }
     }
 }

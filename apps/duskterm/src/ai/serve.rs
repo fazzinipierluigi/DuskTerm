@@ -33,8 +33,7 @@ fn is_local(settings: &AiSettings) -> bool {
 
 /// The AI tools' id of a pane: stable while the pane lives.
 fn pane_id(pane: &Entity<TerminalPane>) -> String {
-    // The low half is the entity's slot, unique among live entities and short to read.
-    (pane.entity_id().as_u64() & 0xffff_ffff).to_string()
+    crate::pane::pane_id(pane.entity_id())
 }
 
 fn screen_text(pane: &Entity<TerminalPane>, cx: &gpui::App) -> Result<String, String> {
@@ -352,6 +351,12 @@ impl Workspace {
                     });
                 }
             }
+            #[cfg(feature = "harness")]
+            HostRequest::HarnessEvent {
+                harness,
+                pane,
+                payload,
+            } => self.on_harness_event(&harness, pane.as_deref(), &payload, window, cx),
         }
     }
 

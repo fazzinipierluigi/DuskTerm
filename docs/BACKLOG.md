@@ -4,29 +4,26 @@ Owner requests to plan after the current implementation work. Each becomes an op
 
 ## Plugins requested on 2026-11-24
 
-### AI harness integration
+### Done (pre-benchmark plan, 2026-11-26)
 
-Integration with the main AI coding harnesses. Scope, harness list and depth (launch profiles, session awareness, shared context with the DuskTerm AI module) to be agreed with the owner before planning.
+The four plugins below are implemented as optional modules, off by default, in
+`docs/superpowers/plans/2026-11-26-pre-benchmark-realism.md`:
 
-### System stats bar
-
-A bar the user can place on any of the four window sides. It shows statistics of the machine the focused tab runs on: the local computer, or the server of an SSH tab.
-
-- Metrics: CPU load, RAM, disk, network.
-- Local data from the operating system. Remote data over the existing SSH connection, without installing anything on the server.
-- Open points: refresh rate and its CPU cost (idle CPU budget ~0%), how remote stats are gathered on non-Linux servers, and per-tab or per-pane source.
-
-### tmux integration
-
-Use tmux sessions from DuskTerm, locally or over SSH: list, attach and create sessions, and control mode with tmux windows as tabs and panes as splits (owner, 2026-11-26; planned in `docs/superpowers/plans/2026-11-26-pre-benchmark-realism.md`, Tasks 19 and 19b). Only the public tmux protocol is used; GPL code must not be copied.
+- AI harness integration (`harness`, Tasks 21 and 21b): Claude Code, Codex, OpenCode, Gemini CLI,
+  pi and DeepSeek Harness; detection, official install and update commands, launch profiles,
+  MCP connection, hook events (notices, tokens, cost), OSC 9/777 notices and launch
+  acceleration. See `docs/harnesses.md`.
+- System stats bar (`stats`, Tasks 17, 18 and 18b): local and SSH sources, a customizable bar on
+  any side, plus the harness and process items of Task 21b.
+- tmux integration (`tmux`, Tasks 19 and 19b): list, attach and create sessions locally or over
+  SSH, and control mode with windows as tabs and panes as splits. Only the public tmux protocol
+  is used.
+- Virtualization and containers (`docker`, shown as "Containers", Task 20): Docker, Podman,
+  Incus/LXC, libvirt and Proxmox shells.
 
 ### Less common connection protocols
 
 Telnet and serial cores exist and need UI wiring (already in the agreed plan). Further candidates to evaluate: Mosh, RDP or VNC launchers, and others the owner names.
-
-### Virtualization and containers
-
-Native integration with container and virtualization systems: list and open shells in containers (Docker, Podman), and possibly LXC, libvirt or Proxmox machines. A `docker` module crate exists as an empty scaffold.
 
 ## Public module API (owner, 2026-11-26)
 

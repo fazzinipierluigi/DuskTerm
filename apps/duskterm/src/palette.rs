@@ -64,6 +64,9 @@ pub enum PaletteKind {
     HarnessPick,
     #[cfg_attr(not(feature = "harness"), allow(dead_code))]
     HarnessAction,
+    /// AI harnesses: the session events and notices; choosing one does nothing.
+    #[cfg_attr(not(feature = "harness"), allow(dead_code))]
+    HarnessEvents,
     /// tmux: the sessions to attach, and the name of a new one.
     #[cfg_attr(not(feature = "tmux"), allow(dead_code))]
     TmuxPick,
@@ -304,6 +307,7 @@ impl Palette {
             PaletteKind::DockerPick => "Choose a container",
             PaletteKind::HarnessPick => "Choose an AI harness",
             PaletteKind::HarnessAction => "Choose an action",
+            PaletteKind::HarnessEvents => "AI harness events",
             PaletteKind::WorkspaceName => "Workspace name",
             PaletteKind::TmuxPick => "Choose a tmux session",
             PaletteKind::TmuxName => "Session name, empty for a number",

@@ -108,3 +108,50 @@ fn title_query_gets_no_reply() {
     t.feed(b"\x1b]2;rm -rf ~\x07\x1b[21t\x1b[20t");
     assert!(t.take_replies().is_empty());
 }
+
+#[test]
+fn osc9_and_osc777_become_notifications() {
+    let mut t = term();
+    t.feed(b"\x1b]9;done\x07");
+    t.feed(b"\x1b]777;notify;Title;Body\x1b\\");
+    // Semicolons in the text stay; a body without a title is still a notification.
+    t.feed(b"\x1b]9;a;b c\x07\x1b]777;notify;Only title\x07");
+    assert_eq!(
+        t.take_events(),
+        [
+            TermEvent::Notify {
+                title: String::new(),
+                body: "done".to_owned()
+            },
+            TermEvent::Notify {
+                title: "Title".to_owned(),
+                body: "Body".to_owned()
+            },
+            TermEvent::Notify {
+                title: String::new(),
+                body: "a;b c".to_owned()
+            },
+            TermEvent::Notify {
+                title: "Only title".to_owned(),
+                body: String::new()
+            },
+        ]
+    );
+    // ConEmu's numeric OSC 9 commands (progress, sleep, ...) are not notifications, nor are
+    // empty ones, other OSC 777 verbs, or control characters.
+    t.feed(b"\x1b]9;4;1;42\x07\x1b]9;1;100\x07\x1b]9;\x07\x1b]777;precmd\x07\x1b]777;notify;;\x07");
+    let events = t.take_events();
+    assert!(
+        events
+            .iter()
+            .all(|e| !matches!(e, TermEvent::Notify { .. })),
+        "{events:?}"
+    );
+    t.feed(b"\x1b]777;notify;T\x1bx;B\x07");
+    t.feed("\x1b]9;caf\u{e9} \u{1b}[31mred\x07".as_bytes());
+    for event in t.take_events() {
+        if let TermEvent::Notify { title, body } = event {
+            assert!(!title.chars().chain(body.chars()).any(char::is_control));
+        }
+    }
+}

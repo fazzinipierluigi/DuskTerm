@@ -141,6 +141,7 @@ pub struct PtySession {
     writer: JoinHandle<()>,
     waiter: JoinHandle<()>,
     reader_done: Arc<AtomicBool>,
+    pid: Option<u32>,
 }
 
 fn size(cols: u16, rows: u16) -> PtySize {
@@ -234,6 +235,10 @@ impl PtySession {
             .openpty(size(config.cols, config.rows))
             .map_err(|error| PtyError::Open(error.to_string()))?;
         let command = build_command(&config);
+        let limits = config
+            .command
+            .as_ref()
+            .map_or_else(crate::ProcessLimits::default, |spec| spec.limits);
         let program = command
             .get_argv()
             .first()
@@ -246,6 +251,12 @@ impl PtySession {
                 message: error.to_string(),
             })?;
         drop(pair.slave);
+        let pid = child.process_id();
+        if let Some(pid) = pid {
+            for error in crate::limits::apply(pid, &limits) {
+                tracing::warn!(%error, "process limit not applied");
+            }
+        }
         let killer = child.clone_killer();
         let read = pair
             .master
@@ -295,7 +306,14 @@ impl PtySession {
             writer,
             waiter,
             reader_done,
+            pid,
         })
+    }
+
+    /// The started process's id, for its CPU and memory figures.
+    #[must_use]
+    pub const fn process_id(&self) -> Option<u32> {
+        self.pid
     }
 
     /// Queues bytes for the child and never blocks the caller.
@@ -335,6 +353,7 @@ impl PtySession {
             writer,
             waiter,
             reader_done,
+            pid: _,
         } = self;
         child.hang_up();
         drop(input);

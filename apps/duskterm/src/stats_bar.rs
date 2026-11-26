@@ -315,6 +315,12 @@ pub(crate) const fn metric_title(metric: Metric) -> &'static str {
         Metric::Processes => "Processes",
         Metric::Temperature => "Temperature",
         Metric::Battery => "Battery",
+        Metric::HarnessTokens => "Harness tokens",
+        Metric::HarnessCost => "Harness cost",
+        Metric::HarnessSessionTime => "Harness session time",
+        Metric::ProcessCpu => "Process CPU",
+        Metric::ProcessRam => "Process memory",
+        Metric::ProcessNet => "Process network",
     }
 }
 
@@ -339,6 +345,12 @@ const fn short_label(metric: Metric) -> &'static str {
         Metric::Processes => "Procs",
         Metric::Temperature => "Temp",
         Metric::Battery => "Battery",
+        Metric::HarnessTokens => "Tokens",
+        Metric::HarnessCost => "Cost",
+        Metric::HarnessSessionTime => "Session",
+        Metric::ProcessCpu => "Proc CPU",
+        Metric::ProcessRam => "Proc RAM",
+        Metric::ProcessNet => "Proc net",
     }
 }
 
@@ -533,6 +545,10 @@ fn needs_restart(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per bar; `Stats` is `Copy` and kept inline as in the history"
+)]
 pub(crate) enum View {
     Waiting,
     Values(Stats),
@@ -561,9 +577,29 @@ impl BarData {
     }
 }
 
+/// The focused pane's AI harness session figures, laid over each sample.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HarnessFigures {
+    pub(crate) tokens: Option<u64>,
+    pub(crate) cost_usd: Option<f64>,
+    pub(crate) session_s: Option<u64>,
+}
+
+impl HarnessFigures {
+    fn lay_over(self, stats: &mut Stats) {
+        stats.harness_tokens = self.tokens;
+        #[expect(clippy::cast_possible_truncation, reason = "a shown cost")]
+        let cost = self.cost_usd.map(|cost| cost as f32);
+        stats.harness_cost_usd = cost;
+        stats.harness_session_s = self.session_s.map(|s| u32::try_from(s).unwrap_or(u32::MAX));
+    }
+}
+
 /// The bar's state while the module is on. Nothing samples while it is hidden.
 #[derive(Default)]
 pub(crate) struct StatsBar {
+    /// The focused pane's harness figures, set before each sample is pushed.
+    harness: HarnessFigures,
     settings: Option<BarSettings>,
     key: Option<SourceKey>,
     /// The focused pane, so a failed local source retries when the focus moves.
@@ -607,7 +643,8 @@ impl StatsBar {
         let Some(after) = self.last.as_ref() else {
             return false;
         };
-        let stats = dt_mod_stats::rates(&before, after);
+        let mut stats = dt_mod_stats::rates(&before, after);
+        self.harness.lay_over(&mut stats);
         if self.data.history.len() == HISTORY {
             self.data.history.pop_front();
         }
@@ -713,6 +750,7 @@ impl Workspace {
         self.share_stats(cx);
     }
 
+    #[allow(clippy::too_many_lines, reason = "one linear choice of the source")]
     fn sync_stats_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = BarSettings::from_table(self.config.module_settings.get(dt_mod_stats::ID));
         let (focused, key, source, label) = match self.active_pane() {
@@ -776,15 +814,27 @@ impl Workspace {
                         // Win32 and `/proc` reads can take milliseconds: never on the UI thread.
                         // The items are read each time, so a new item is sampled from the next
                         // tick on and an unused source is never read.
-                        let Ok((minimized, needs)) = this.update_in(cx, |this, window, _| {
-                            (window.is_minimized(), this.stats_needs())
+                        let Ok((minimized, needs, pid)) = this.update_in(cx, |this, window, cx| {
+                            let needs = this.stats_needs();
+                            let pid = needs
+                                .process()
+                                .then(|| this.active_pane())
+                                .flatten()
+                                .and_then(|pane| pane.read(cx).child_pid());
+                            (window.is_minimized(), needs, pid)
                         }) else {
                             break;
                         };
                         if !minimized && !needs.is_empty() {
                             let sample = cx
                                 .background_executor()
-                                .spawn(async move { dt_mod_stats::local_sample(needs) })
+                                .spawn(async move {
+                                    dt_mod_stats::local_sample(needs).map(|mut snapshot| {
+                                        snapshot.process =
+                                            pid.and_then(dt_mod_stats::process_sample);
+                                        snapshot
+                                    })
+                                })
                                 .await;
                             let go_on = this
                                 .update(cx, |this, cx| this.apply_local(sample, cx))
@@ -808,6 +858,43 @@ impl Workspace {
             Source::Unavailable => bar.data.view = Some(View::NotAvailable),
         }
         bar.dump();
+    }
+
+    /// The focused pane's harness figures for the bar; none without the harness module.
+    #[allow(clippy::unused_self, reason = "the harness module may be built out")]
+    fn stats_harness(&self) -> HarnessFigures {
+        #[cfg(feature = "harness")]
+        if let Some(figures) = self.harness_figures() {
+            return HarnessFigures {
+                tokens: figures.tokens,
+                cost_usd: figures.cost_usd,
+                session_s: figures.session_s,
+            };
+        }
+        HarnessFigures::default()
+    }
+
+    /// A harness event changed the figures: the bar shows them now, not at the next sample.
+    #[cfg(feature = "harness")]
+    pub(crate) fn refresh_stats_harness(&mut self, cx: &mut Context<Self>) {
+        let harness = self.stats_harness();
+        let Some(bar) = self.stats.as_mut() else {
+            return;
+        };
+        if bar.harness == harness {
+            return;
+        }
+        bar.harness = harness;
+        if let Some(View::Values(stats)) = bar.data.view.as_mut() {
+            harness.lay_over(stats);
+            if let Some(last) = bar.data.history.back_mut() {
+                harness.lay_over(last);
+            }
+            bar.generation += 1;
+            bar.dump();
+            self.share_stats(cx);
+            cx.notify();
+        }
     }
 
     fn stats_needs(&self) -> Needs {
@@ -838,9 +925,11 @@ impl Workspace {
         sample: Result<Snapshot, dt_mod_stats::StatsError>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let harness = self.stats_harness();
         let Some(bar) = self.stats.as_mut() else {
             return false;
         };
+        bar.harness = harness;
         match sample {
             Ok(snapshot) => {
                 if bar.push(snapshot) {
@@ -1265,9 +1354,11 @@ mod remote {
             window: &mut Window,
             cx: &mut Context<Self>,
         ) -> bool {
+            let harness = self.stats_harness();
             let Some(bar) = self.stats.as_mut() else {
                 return false;
             };
+            bar.harness = harness;
             match event {
                 Event::Sample(snapshot) => {
                     let minimized = window.is_minimized();

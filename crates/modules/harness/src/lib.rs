@@ -6,10 +6,21 @@
 //! Detection looks at files on `PATH` and starts no process; the app reads versions off the UI
 //! thread, and runs an install, update or connect command only after the user confirms the
 //! exact command line.
+//!
+//! Hooks: [`decode`] reads the payloads each harness documents (Claude Code hooks and status
+//! line, Codex `notify`, `OpenCode` plugin events, Gemini CLI hooks), which
+//! `duskterm harness-event` forwards to the running app; [`hook_setup`] gives the config text
+//! that runs it. [`launch_plan`] plans an accelerated launch.
 
+mod accel;
 mod catalog;
+mod events;
 
+pub use accel::{Accel, Host, LaunchPlan, Priority, launch_plan, launch_plan_on};
 pub use catalog::{Entry, McpHook, catalog, connect, entry};
+pub use events::{
+    HarnessError, HarnessEvent, HookSetup, MAX_PAYLOAD, clean, decode, has_hooks, hook_setup,
+};
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -25,6 +36,9 @@ pub const ID: &str = "harness";
 /// Lists the harnesses with their versions and actions.
 pub const MANAGE: &str = "harness.manage";
 
+/// Lists this run's harness events and notices.
+pub const EVENTS: &str = "harness.events";
+
 /// What the app shows for a command or feature the docs do not document.
 pub const NOT_AVAILABLE: &str = "not available";
 
@@ -33,11 +47,17 @@ static MANIFEST: ModuleManifest = ModuleManifest {
     name: "AI harnesses",
     description: "Find, install, launch and connect AI coding harnesses",
     depends_on: &[],
-    activation: &[Activation::OnCommand(MANAGE)],
-    commands: &[CommandDecl {
-        id: MANAGE,
-        title: "AI harnesses: Manage",
-    }],
+    activation: &[Activation::OnCommand(MANAGE), Activation::OnCommand(EVENTS)],
+    commands: &[
+        CommandDecl {
+            id: MANAGE,
+            title: "AI harnesses: Manage",
+        },
+        CommandDecl {
+            id: EVENTS,
+            title: "AI harnesses: Session events",
+        },
+    ],
     default_enabled: false,
     estimated_kib: 8,
 };

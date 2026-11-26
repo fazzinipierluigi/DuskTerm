@@ -159,6 +159,9 @@ pub struct Workspace {
     /// The AI harnesses last surveyed, for the actions on one.
     #[cfg(feature = "harness")]
     pub(crate) harnesses: Vec<crate::harness::Found>,
+    /// AI harness sessions, usage and notices from hook events; empty until one arrives.
+    #[cfg(feature = "harness")]
+    pub(crate) harness_log: crate::harness_panel::HarnessLog,
     /// tmux control clients, each with its windows as tabs.
     #[cfg(feature = "tmux")]
     pub(crate) tmux_clients: Vec<crate::tmux_control::TmuxClient>,
@@ -482,6 +485,8 @@ impl Workspace {
             container_host: None,
             #[cfg(feature = "harness")]
             harnesses: Vec::new(),
+            #[cfg(feature = "harness")]
+            harness_log: crate::harness_panel::HarnessLog::default(),
             #[cfg(feature = "tmux")]
             tmux_clients: Vec::new(),
             #[cfg(feature = "tmux")]
@@ -611,6 +616,10 @@ impl Workspace {
         let mut settings =
             PaneSettings::from_config(&self.config.terminal, self.theme, self.font_size);
         settings.links = self.module_enabled("linkifier");
+        #[cfg(feature = "harness")]
+        {
+            settings.export_pane_id = self.module_enabled(dt_mod_harness::ID);
+        }
         settings
     }
 
@@ -1305,6 +1314,12 @@ impl Workspace {
             return;
         };
         match event {
+            PaneEvent::Notified { title, body } => {
+                #[cfg(feature = "harness")]
+                self.log_terminal_notice(pane, title, body);
+                #[cfg(not(feature = "harness"))]
+                let _ = (title, body);
+            }
             PaneEvent::CommandFinished(output) => {
                 #[cfg(feature = "wasm")]
                 self.plugins_on_output(pane, output, window, cx);

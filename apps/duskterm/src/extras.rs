@@ -88,6 +88,11 @@ impl Workspace {
                 self.manage_harnesses(window, cx);
                 true
             }
+            #[cfg(feature = "harness")]
+            dt_mod_harness::EVENTS => {
+                self.show_harness_events(window, cx);
+                true
+            }
             #[cfg(feature = "docker")]
             dt_mod_docker::OPEN => {
                 self.list_guests(window, cx);

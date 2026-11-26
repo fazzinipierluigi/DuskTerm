@@ -75,6 +75,8 @@ pub struct PaneSettings {
     /// The linkifier module is on: text that looks like a link opens on click.
     pub links: bool,
     pub link_modifier: LinkModifier,
+    /// The harness module is on: the pane's id is exported to its process as `DUSKTERM_PANE`.
+    pub export_pane_id: bool,
 }
 
 impl PaneSettings {
@@ -115,6 +117,7 @@ impl PaneSettings {
             bell: config.bell,
             links: false,
             link_modifier: config.link_modifier,
+            export_pane_id: false,
         }
     }
 }
@@ -244,6 +247,11 @@ pub enum PaneEvent {
     PinToggled,
     /// A command finished, with its output; sent only while a plugin may read output.
     CommandFinished(String),
+    /// The program asked for a notification (OSC 9 or OSC 777); the pane shows it.
+    Notified {
+        title: String,
+        body: String,
+    },
     /// The output log hit a disk error and stopped.
     #[cfg(feature = "save-output")]
     LogFailed {
@@ -297,6 +305,12 @@ pub struct TerminalPane {
     blink_stale: bool,
     /// Tabby's visual bell: the pane flashes briefly.
     bell_flash: bool,
+    /// A notice the program or a harness asked for, shown for a few seconds.
+    notice: Option<(String, String)>,
+    notice_task: Option<Task<()>>,
+    /// The local process started for this pane, for its CPU and memory figures.
+    #[cfg_attr(not(feature = "stats"), allow(dead_code))]
+    child_pid: Option<u32>,
     /// The highlight module's rules, when it is on.
     highlighter: Option<dt_render::Highlighter>,
     /// The background module's image and its opacity.
@@ -543,6 +557,29 @@ fn is_modifier_key(key: &str) -> bool {
     )
 }
 
+/// How long a notice stays in the pane's corner.
+const NOTICE_TIME: Duration = Duration::from_secs(6);
+
+/// The id the AI tools, the MCP server and `DUSKTERM_PANE` give a pane: its entity's slot,
+/// unique among live entities and short to read.
+pub(crate) fn pane_id(entity: gpui::EntityId) -> String {
+    (entity.as_u64() & 0xffff_ffff).to_string()
+}
+
+/// Records a notice for the real-key flows; nothing without the hook.
+fn dump_notice(title: &str, body: &str) {
+    if let Some(path) = crate::test_hooks::var("DUSKTERM_TEST_NOTICES") {
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(file, "notice {title}|{body}");
+        }
+    }
+}
+
 fn notify_desktop(note: &Notification) {
     if !cfg!(target_os = "linux") {
         return;
@@ -624,6 +661,7 @@ impl TerminalPane {
             _ => sink,
         };
         let mut start_error = None;
+        let mut child_pid = None;
         let live = Arc::new(AtomicBool::new(true));
         // A tmux pane has no process here: tmux draws it, the control client carries it.
         #[cfg(feature = "tmux")]
@@ -643,6 +681,10 @@ impl TerminalPane {
         } else if let Some(message) = &options.waiting {
             bridge.output(format!("{message}\r\n").as_bytes());
         } else {
+            let mut env = options.env;
+            if settings.export_pane_id {
+                env.push(("DUSKTERM_PANE".to_owned(), pane_id(cx.entity_id())));
+            }
             let spawn = SpawnConfig {
                 cols: INITIAL_COLS,
                 rows: INITIAL_ROWS,
@@ -652,10 +694,13 @@ impl TerminalPane {
                     settings.shell_integration,
                 )),
                 cwd: start_cwd.clone(),
-                env: options.env,
+                env,
             };
             match PtySession::spawn(spawn, sink.clone()) {
-                Ok(session) => backend.attach(Arc::new(session)),
+                Ok(session) => {
+                    child_pid = session.process_id();
+                    backend.attach(Arc::new(session));
+                }
                 Err(error) => start_error = Some(error.to_string()),
             }
         }
@@ -756,6 +801,9 @@ impl TerminalPane {
             blink_task: None,
             blink_stale: true,
             bell_flash: false,
+            notice: None,
+            notice_task: None,
+            child_pid,
             highlighter: None,
             background: None,
             report_output: false,
@@ -1357,6 +1405,21 @@ impl TerminalPane {
                         cx.emit(PaneEvent::CommandFinished(block.output));
                     }
                 }
+                TermEvent::Notify { title, body } => {
+                    let title = if title.is_empty() {
+                        self.title.clone()
+                    } else {
+                        title
+                    };
+                    if !window.is_window_active() {
+                        notes.push(Notification {
+                            title: title.clone(),
+                            body: body.clone(),
+                        });
+                    }
+                    self.show_notice(title.clone(), body.clone(), cx);
+                    cx.emit(PaneEvent::Notified { title, body });
+                }
                 TermEvent::Bell => match self.settings.bell {
                     Bell::Visual => self.flash(cx),
                     Bell::Notify if !window.is_window_active() => {
@@ -1891,6 +1954,66 @@ impl TerminalPane {
     }
 
     /// The end-of-session or start error line, at the bottom of the pane.
+    /// Shows a notice in the pane's corner for a few seconds; a newer one replaces it.
+    pub(crate) fn show_notice(&mut self, title: String, body: String, cx: &mut Context<Self>) {
+        dump_notice(&title, &body);
+        self.notice = Some((title, body));
+        self.notice_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_TIME).await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                this.notice_task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Shows a desktop notification while the window is not focused.
+    #[cfg_attr(not(feature = "harness"), allow(dead_code))]
+    pub(crate) fn notify_unfocused(title: &str, body: &str, window: &Window) {
+        if !window.is_window_active() {
+            notify_desktop(&Notification {
+                title: title.to_owned(),
+                body: body.to_owned(),
+            });
+        }
+    }
+
+    /// The local process started for this pane, when there is one.
+    #[cfg_attr(not(feature = "stats"), allow(dead_code))]
+    pub(crate) const fn child_pid(&self) -> Option<u32> {
+        self.child_pid
+    }
+
+    fn notice_element(&self) -> Option<gpui::Div> {
+        let (title, body) = self.notice.as_ref()?;
+        Some(
+            div()
+                .absolute()
+                .top_2()
+                .right_2()
+                .max_w(px(420.0))
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(self.theme.accent))
+                .bg(rgb(self.theme.panel))
+                .text_color(rgb(self.theme.foreground))
+                .font(font(FONT_FAMILY))
+                .text_size(px(13.0))
+                .flex()
+                .flex_col()
+                .children((!title.is_empty()).then(|| {
+                    div()
+                        .text_color(rgb(self.theme.accent))
+                        .child(title.clone())
+                }))
+                .children((!body.is_empty()).then(|| div().child(body.clone()))),
+        )
+    }
+
     fn banner_element(&self) -> Option<gpui::Div> {
         self.banner().map(|text| {
             div()
@@ -2018,6 +2141,7 @@ impl Render for TerminalPane {
             .child(input)
             .children(self.preedit_overlay())
             .children(banner)
+            .children(self.notice_element())
             .children(self.bell_flash.then(|| {
                 div()
                     .absolute()

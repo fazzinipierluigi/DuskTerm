@@ -30,6 +30,14 @@ pub(crate) enum HostRequest {
     OpenTab(String, mpsc::Sender<Result<String, String>>),
     SendKeys(String, String, mpsc::Sender<Result<(), String>>),
     Approve(ApprovalRequest, mpsc::Sender<Approval>),
+    /// A hook payload `duskterm harness-event` forwarded: harness id, pane id, payload.
+    #[cfg(feature = "harness")]
+    #[cfg_attr(not(unix), allow(dead_code, reason = "the MCP socket is Unix only"))]
+    HarnessEvent {
+        harness: String,
+        pane: Option<String>,
+        payload: String,
+    },
 }
 
 /// What the chat shows while a turn runs.

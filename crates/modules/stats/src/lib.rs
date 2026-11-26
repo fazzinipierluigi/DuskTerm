@@ -1,6 +1,6 @@
 //! System stats sampling: CPU (total and per core), load, memory, swap, root disk, disk IO,
 //! network, uptime, processes, temperature and battery of the local machine or of a Linux
-//! server over SSH. A sample reads only the sources its [`Needs`] name.
+//! server over SSH, and CPU and memory of a pane's process tree. A sample reads only the sources its [`Needs`] name.
 //!
 //! The crate has no global state, starts no thread and allocates nothing until a snapshot is
 //! asked for. Rates need two snapshots: the caller keeps the previous one and calls [`rates`].
@@ -18,11 +18,16 @@ use dt_module_api::{
 mod local;
 mod metric;
 mod proc;
+mod process;
 mod remote;
 
 pub use local::{local_sample, local_snapshot};
 pub use metric::{Metric, Needs, Unit, format_rate, format_value, value};
 pub use proc::{Sources, parse_proc, parse_sources};
+pub use process::{
+    ProcStat, ProcessSample, parse_pid_stat, parse_vm_rss_kib, process_cpu_percent, process_sample,
+    tree_sample,
+};
 pub use remote::{REMOTE_SCRIPT, RemoteReader, remote_command, remote_command_with};
 
 pub const ID: &str = "stats";
@@ -100,6 +105,8 @@ pub struct Snapshot {
     pub disk_io: Option<(u64, u64)>,
     pub temperature_c: Option<f32>,
     pub battery_percent: Option<f32>,
+    /// The focused pane's process tree, when the bar shows a process metric; the app fills it.
+    pub process: Option<ProcessSample>,
     pub at: Instant,
 }
 
@@ -125,6 +132,7 @@ impl Snapshot {
             disk_io: None,
             temperature_c: None,
             battery_percent: None,
+            process: None,
             at,
         }
     }
@@ -191,6 +199,14 @@ pub struct Stats {
     pub disk_write_per_s: Option<u64>,
     pub temperature_c: Option<f32>,
     pub battery_percent: Option<f32>,
+    /// CPU of the focused pane's process tree, in percent of one core.
+    pub process_cpu_percent: Option<f32>,
+    /// Resident memory of the focused pane's process tree.
+    pub process_ram_bytes: Option<u64>,
+    /// The focused pane's AI harness session, from its hook events; the app fills them.
+    pub harness_tokens: Option<u64>,
+    pub harness_cost_usd: Option<f32>,
+    pub harness_session_s: Option<u32>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -267,6 +283,15 @@ pub fn rates(before: &Snapshot, after: &Snapshot) -> Stats {
         disk_write_per_s: io.map(|((_, w0), (_, w1))| per_s(w0, w1)),
         temperature_c: after.temperature_c,
         battery_percent: after.battery_percent,
+        process_cpu_percent: before
+            .process
+            .as_ref()
+            .zip(after.process.as_ref())
+            .and_then(|(b, a)| process_cpu_percent(b, a)),
+        process_ram_bytes: after.process.map(|p| p.rss_bytes),
+        harness_tokens: None,
+        harness_cost_usd: None,
+        harness_session_s: None,
         mem_used_percent: used_percent(after.mem_total_kib, after.mem_available_kib),
         disk_used_percent: used_percent(after.disk_total_kib, after.disk_free_kib),
         rx_per_s: if net_ok {

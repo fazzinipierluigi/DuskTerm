@@ -36,6 +36,11 @@ a new tab", and offers to turn this module on. `<duskterm>` is the path of the D
 | OpenCode | `opencode mcp add duskterm -- <duskterm> mcp` |
 | Gemini CLI | `gemini mcp add duskterm <duskterm> mcp` |
 | pi | `pi mcp add duskterm -- <duskterm> mcp` |
+
+The same socket carries harness hook events: `duskterm harness-event --harness <id>` sends one
+line (`{"method": "duskterm/harnessEvent", "params": {"harness", "pane", "payload"}}`, no `id`)
+and closes; the app reads it as an event, never as an MCP session, and drops it while the
+`harness` module is off. See `docs/harnesses.md`, "Hooks, usage and notices".
 | DeepSeek Harness | not available (MCP servers are Cordis YAML overlays; no command documented) |
 
 ## Safety

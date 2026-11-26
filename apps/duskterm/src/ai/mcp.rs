@@ -128,9 +128,32 @@ fn bind(path: &PathBuf) -> std::io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Serves one MCP client until it disconnects or the module turns off (`stop`).
+/// Serves one MCP client until it disconnects or the module turns off (`stop`). A client whose
+/// first line is a harness event (`duskterm harness-event`) gets nothing else: the event goes
+/// to the UI thread and the stream closes.
 #[cfg(unix)]
 fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>, stop: &AtomicBool) {
+    use std::io::{BufRead as _, Read as _};
+    let Ok(reader) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(reader);
+    let mut first = String::new();
+    // An event line holds at most the payload twice over (JSON escapes) and a small envelope.
+    let limit = u64::try_from(dt_mod_mcp_server::MAX_EVENT_LINE).unwrap_or(u64::MAX);
+    if (&mut reader).take(limit).read_line(&mut first).is_err() {
+        return;
+    }
+    #[cfg(feature = "harness")]
+    if let Some(event) = dt_mod_mcp_server::harness_event(&first) {
+        let _ = requests.unbounded_send(HostRequest::HarnessEvent {
+            harness: event.harness,
+            pane: event.pane,
+            payload: event.payload,
+        });
+        return;
+    }
+    let reader = std::io::Cursor::new(first.into_bytes()).chain(reader);
     let audit = dt_config::data_dir().join("mcp-audit.log");
     let (mut runner, mut approver) = match bridge::mcp_runner(requests, &audit) {
         Ok(parts) => parts,
@@ -139,9 +162,7 @@ fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>, sto
             return;
         }
     };
-    let Ok(writer) = stream.try_clone() else {
-        return;
-    };
+    let writer = stream;
     let mut shared: HashSet<String> = HashSet::new();
     let mut call = |name: &str, args: &dt_mod_mcp_server::Value| -> dt_mod_mcp_server::ToolAnswer {
         if stop.load(Ordering::SeqCst) {
@@ -181,7 +202,7 @@ fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>, sto
         let result = runner.run(&call, "requested by an MCP client");
         (result.text, result.is_error)
     };
-    if let Err(error) = dt_mod_mcp_server::serve(BufReader::new(stream), writer, &mut call) {
+    if let Err(error) = dt_mod_mcp_server::serve(BufReader::new(reader), writer, &mut call) {
         tracing::debug!(%error, "MCP client disconnected");
     }
 }
