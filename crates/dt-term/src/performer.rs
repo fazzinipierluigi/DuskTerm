@@ -517,6 +517,13 @@ impl State {
         row.clear_range(from, to, bg);
         if to == cols {
             row.wrapped = false;
+            // A row cleared from its first column no longer continues the row above, like
+            // xterm.js. Shells redraw prompts this way after a resize.
+            if from == 0
+                && let Some(above) = y.checked_sub(1)
+            {
+                self.grid.rows[above].wrapped = false;
+            }
         }
         self.mark(y);
         self.pending_wrap = false;
