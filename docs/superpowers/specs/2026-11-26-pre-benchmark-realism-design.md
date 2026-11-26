@@ -27,7 +27,6 @@ plugins. Then the Windows kits are rebuilt.
 ## Non-goals
 
 - The "less common connection protocols" plugin (Mosh, RDP, VNC): explicitly excluded by the owner.
-- tmux control mode (tmux windows and panes mapped to DuskTerm tabs and splits): a later option.
 - API clients for Docker, Podman, Incus, libvirt or Proxmox: the CLIs only.
 - A public update feed: it waits for the public repository (the release key pair is generated
   now, its public key embedded only at release).
@@ -116,6 +115,10 @@ only; the controller runs the xwin build, not the implementer).
 - sync-gist: a diff dialog on conflict (local and remote side by side, per line) and a restore
   page listing the local snapshots.
 - Tabby vault and keychain passwords import through the Import page (today CLI only).
+- Window controls (owner, 2026-11-26): with client-drawn decorations the window buttons sit
+  flush in the right corner on Windows and Linux (the tab-bar end inset applies only to tabs and
+  the settings gear), and in the left corner on macOS with macOS style and order (close,
+  minimize, zoom traffic lights). macOS is compiled only; no macOS run is available.
 - AI real provider test: removed from this work (owner, 2026-11-26: he does it himself when he
   has time). The PARITY note "not yet tested against a real provider" stays.
 
@@ -199,18 +202,39 @@ Each is an optional module, off by default.
   servers through one exec channel on the existing SSH connection that prints `/proc` samples in
   a loop, closed when the bar hides or the focus moves; non-Linux servers show "not available".
   Refresh 2 s by default, configurable; sampling only while the bar is visible.
-- tmux (controller call on depth): list, attach and create sessions locally and over SSH, offered
-  as profile selector and palette entries. Public tmux CLI only (`tmux ls -F`, `attach -t`,
-  `new -s`).
-- Containers and virtualization: list and open shells in Docker and Podman containers
+- tmux: list, attach and create sessions locally and over SSH, offered as profile selector and
+  palette entries (`tmux ls -F`, `attach -t`, `new -s`), and control mode (owner, 2026-11-26):
+  `tmux -CC` over a local PTY or the SSH exec channel, tmux windows mapped to DuskTerm tabs and
+  panes to splits, layout, resize, titles and focus kept in sync both ways, detach on close,
+  re-attach on reconnect. Public tmux protocol only (`man tmux`, "Control Mode"); never iTerm2
+  code (GPL).
+- Containers and virtualization (all five runtimes confirmed by the owner, 2026-11-26): list and open shells in Docker and Podman containers
   (`ps`, `exec -it`), LXC and Incus (`incus`/`lxc exec`), libvirt (`virsh console`), Proxmox
   (`pct enter`, `qm terminal`), locally and over SSH. CLIs only. Reuses the `docker` module
   crate (it already parses `docker ps`); its module id stays `docker` for config compatibility.
-- AI harness integration (controller call on depth): detect Claude Code (`claude`), Codex CLI
-  (`codex`), Gemini CLI (`gemini`), Aider (`aider`) and OpenCode (`opencode`) on `PATH`; launch
-  profiles per harness in the current directory; a one-click "Connect to DuskTerm" that shows
-  and copies the exact command for that harness to add DuskTerm's `mcp-server` (`duskterm mcp`),
-  and runs it only after the user confirms. Harness config files are never edited silently.
+- AI harness integration (owner, 2026-11-26): Claude Code, Codex, OpenCode, Gemini CLI, pi coding
+  agent (pi-mono) and the DeepSeek harness (`deepseek-ai/deepseek-harness`, its TUI); Aider is
+  dropped. Binary names, install and update commands and hooks are verified from each tool's
+  official docs at implementation time and recorded with their source; unknowns show "not
+  available". Features:
+  - detect installed harnesses and their versions;
+  - install and update through each harness's official installer command, run in a visible tab
+    only after the user confirms, never silently;
+  - launch profiles in the current directory;
+  - connect to DuskTerm's `mcp-server`: the command shown with Copy and Run after confirmation;
+    harness config files are never edited silently;
+  - usage, stats and notifications from what each harness officially offers (hooks, statusline
+    JSON, `notify` commands, plugin events, OSC 9/777) and the mcp-server bridge: notifications
+    as DuskTerm notices or system notifications, usage in a panel and as stats-bar items
+    (tokens, cost, session time where reported, else "not available");
+  - "acceleration", opt-in per profile and documented: higher CPU and I/O priority for the
+    harness process (nice/ionice on Linux, priority class on Windows; a refusal is shown, never
+    escalated), optional memory limits, the harness process's CPU, RAM and network in the stats
+    bar, and local cache env (`NODE_COMPILE_CACHE`, npm and pip cache dirs, a RAM-backed tmp dir
+    where available). DuskTerm's own fast, light rendering is the rest, measured in the
+    optimization round.
+  The module is off by default and costs nothing while disabled; every install, update and
+  priority change is visible and confirmed.
 
 ## Left to the builder
 

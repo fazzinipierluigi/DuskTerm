@@ -18,7 +18,7 @@ A bar the user can place on any of the four window sides. It shows statistics of
 
 ### tmux integration
 
-Use tmux sessions from DuskTerm, locally or over SSH. Depth to agree: attach and list sessions, or map tmux windows and panes to DuskTerm tabs and splits (control mode, as iTerm2 does; GPL code must not be copied, only the public tmux protocol used).
+Use tmux sessions from DuskTerm, locally or over SSH: list, attach and create sessions, and control mode with tmux windows as tabs and panes as splits (owner, 2026-11-26; planned in `docs/superpowers/plans/2026-11-26-pre-benchmark-realism.md`, Tasks 19 and 19b). Only the public tmux protocol is used; GPL code must not be copied.
 
 ### Less common connection protocols
 

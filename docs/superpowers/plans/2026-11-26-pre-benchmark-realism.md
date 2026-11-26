@@ -192,11 +192,11 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 - Produces: `pub struct OutputLog`; `OutputLog::create(dir: &Path, tab_title: &str, now: SystemTime) -> io::Result<Self>` (file name `<title>-<YYYY-MM-DD_HH-MM-SS>.log`, title made safe for the file system); `fn write(&mut self, bytes: &[u8]) -> io::Result<()>` (strips escape sequences, keeps text and newlines, buffered); `fn flush(&mut self) -> io::Result<()>`; `fn path(&self) -> &Path`.
 - Produces: settings `module_settings["save-output"]`: `log_dir` (default `<data dir>/logs`), `auto_log` (bool, default false).
 
-- [ ] **Step 1: Write the failing tests** `log_strips_escapes` (`b"\x1b[31mred\x1b[0m\r\nok\n"` → file text `"red\nok\n"`); `escape_split_across_writes` (CSI split over two `write` calls still stripped); `unsafe_title_gives_safe_name` (`"a/b:c"` → no `/` or `:` in the name); `flush_on_drop` (dropping the log leaves all bytes on disk).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-save-output`. Expected: FAIL.
-- [ ] **Step 3: Implement** `OutputLog`; the pane holds `Option<OutputLog>` and writes from the existing output path (no new thread; flush on a 1 s GPUI timer only while a log is open); palette and tab menu "Start logging" / "Stop logging"; `auto_log` starts it for new tabs; a stopped log shows its path in a notice.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `module_settings_ui.sh`: start logging, `echo hi`, stop, assert the log file holds `hi`.
-- [ ] **Step 5: Commit** `feat(save-output): continuous logging to a file` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `log_strips_escapes` (`b"\x1b[31mred\x1b[0m\r\nok\n"` → file text `"red\nok\n"`); `escape_split_across_writes` (CSI split over two `write` calls still stripped); `unsafe_title_gives_safe_name` (`"a/b:c"` → no `/` or `:` in the name); `flush_on_drop` (dropping the log leaves all bytes on disk).
+- [x] **Step 2: Run** `cargo test -p dt-mod-save-output`. Expected: FAIL.
+- [x] **Step 3: Implement** `OutputLog`; the pane holds `Option<OutputLog>` and writes from the existing output path (no new thread; flush on a 1 s GPUI timer only while a log is open); palette and tab menu "Start logging" / "Stop logging"; `auto_log` starts it for new tabs; a stopped log shows its path in a notice.
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow step in `module_settings_ui.sh`: start logging, `echo hi`, stop, assert the log file holds `hi`.
+- [x] **Step 5: Commit** `feat(save-output): continuous logging to a file` after `verify: ok`.
 
 ### Task 8: Sync diff dialog and restore page
 
@@ -209,11 +209,11 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 - Consumes: `SyncOutcome` conflict variant, `SyncEngine::snapshots()`, `SyncEngine::restore(&Path)`, `Resolution`.
 - Produces: `pub enum DiffLine { Same(String), Local(String), Remote(String) }`; `pub fn line_diff(local: &str, remote: &str) -> Vec<DiffLine>` (LCS over lines; no new dependency); `pub fn describe_snapshot(path: &Path) -> Option<SystemTime>`.
 
-- [ ] **Step 1: Write the failing tests** `diff_marks_changed_lines` (`"a\nb\nc"` vs `"a\nx\nc"` → `[Same a, Local b, Remote x, Same c]`); `identical_texts_are_all_same`; `restore_replaces_config` (restore an older snapshot through the engine, the returned `Config` equals it).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-sync-gist`. Expected: FAIL, `line_diff` not found.
-- [ ] **Step 3: Implement** `line_diff` and the UI: on conflict the dialog shows both TOML texts (secrets redacted as in the bundle) with changed lines colored, and "Keep local", "Use remote", "Cancel"; the sync page lists snapshots newest first with "Restore" and a confirmation.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow against the local fake Gist server: force a conflict, assert the dialog lists the changed key, choose "Use remote", assert `config.toml`.
-- [ ] **Step 5: Commit** `feat(sync): diff dialog on conflict and restore page` after `verify: ok`. PARITY `sync-gist` becomes `done`.
+- [x] **Step 1: Write the failing tests** `diff_marks_changed_lines` (`"a\nb\nc"` vs `"a\nx\nc"` → `[Same a, Local b, Remote x, Same c]`); `identical_texts_are_all_same`; `restore_replaces_config` (restore an older snapshot through the engine, the returned `Config` equals it).
+- [x] **Step 2: Run** `cargo test -p dt-mod-sync-gist`. Expected: FAIL, `line_diff` not found.
+- [x] **Step 3: Implement** `line_diff` and the UI: on conflict the dialog shows both TOML texts (secrets redacted as in the bundle) with changed lines colored, and "Keep local", "Use remote", "Cancel"; the sync page lists snapshots newest first with "Restore" and a confirmation.
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow against the local fake Gist server: force a conflict, assert the dialog lists the changed key, choose "Use remote", assert `config.toml`.
+- [x] **Step 5: Commit** `feat(sync): diff dialog on conflict and restore page` after `verify: ok`. PARITY `sync-gist` becomes `done`.
 
 ### Task 9: Tabby vault and keychain passwords from the Import page
 
@@ -225,11 +225,11 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 - Consumes: `tabby_import::{keychain_lookups, decrypt_vault, move_secrets, StoredVault, MoveReport}`.
 - Produces: `pub(crate) fn import_tabby_vault(stored: &StoredVault, passphrase: &str, target: &mut Vault) -> Result<MoveReport, ImportError>`; `pub(crate) fn import_keychain(config: &Config, target: &mut Vault) -> MoveReport` (the CLI calls the same functions).
 
-- [ ] **Step 1: Write the failing tests** `wrong_tabby_passphrase_is_reported` (gives `ImportError` and moves nothing); `vault_import_reports_counts` (fixture vault with two secrets → `MoveReport` counts 2); the CLI tests stay green.
-- [ ] **Step 2: Run** `cargo test -p duskterm --test import_cli`. Expected: FAIL, functions not found.
-- [ ] **Step 3: Implement** the UI step after the preview: a passphrase field when Tabby's config holds a vault, an "Import keychain passwords" button when lookups exist, the report in Tabby's wording; the DuskTerm vault must be unlocked first (reuse the vault prompt).
-- [ ] **Step 4: Run** the tests. Expected: PASS. `import_ui.sh` step: fixture Tabby vault, enter passphrase, assert the DuskTerm vault holds the secret (through `duskterm vault list` in the container).
-- [ ] **Step 5: Commit** `feat(import): Tabby vault and keychain passwords from the UI` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `wrong_tabby_passphrase_is_reported` (gives `ImportError` and moves nothing); `vault_import_reports_counts` (fixture vault with two secrets → `MoveReport` counts 2); the CLI tests stay green.
+- [x] **Step 2: Run** `cargo test -p duskterm --test import_cli`. Expected: FAIL, functions not found.
+- [x] **Step 3: Implement** the UI step after the preview: a passphrase field when Tabby's config holds a vault, an "Import keychain passwords" button when lookups exist, the report in Tabby's wording; the DuskTerm vault must be unlocked first (reuse the vault prompt).
+- [x] **Step 4: Run** the tests. Expected: PASS. `import_ui.sh` step: fixture Tabby vault, enter passphrase, assert the DuskTerm vault holds the secret (through `duskterm vault list` in the container).
+- [x] **Step 5: Commit** `feat(import): Tabby vault and keychain passwords from the UI` after `verify: ok`.
 
 ### Task 9b: Remove settings that cannot apply (owner, 2026-11-26)
 
@@ -243,11 +243,11 @@ Owner: "Rimuovi le opzioni inutili nelle impostazioni come il css personalizzato
 - Produces: `pub(crate) enum Unsupported { Never, OtherPlatform(Platform), NotYet }` classifying each row; `pub(crate) fn shown(row: &Field, platform: Platform) -> bool`.
 - Controller rule: `Never` (no meaning in DuskTerm: web technology, Electron, devtools, a second renderer — e.g. "Custom CSS", "Frontend", "Debugging") is removed from the pages entirely; `OtherPlatform` rows are shown only on that platform (e.g. "WinSCP path" only on Windows; rows Task 1 made real are no longer `unsupported`); `NotYet` (a feature that is planned or in this plan) stays disabled with its note. The report lists every one of the 24 rows with its class.
 
-- [ ] **Step 1: Write the failing tests** `no_web_only_rows` (no page lists "Custom CSS", "Frontend", "Debugging"); `windows_rows_only_on_windows` (`shown` false for "WinSCP path" on Linux, true on Windows); `every_unsupported_row_is_classified` (each remaining `unsupported` row has a class).
-- [ ] **Step 2: Run** `cargo test -p duskterm settings_model`. Expected: FAIL.
-- [ ] **Step 3: Implement** the classification and the filtering; the settings search and Tab navigation skip removed rows; no catalog entries are deleted if other code still uses them.
-- [ ] **Step 4: Run** the tests and `settings_ui.sh`. Expected: PASS; the Appearance page no longer shows "Custom CSS".
-- [ ] **Step 5: Commit** `fix(settings): drop rows that cannot apply to DuskTerm` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `no_web_only_rows` (no page lists "Custom CSS", "Frontend", "Debugging"); `windows_rows_only_on_windows` (`shown` false for "WinSCP path" on Linux, true on Windows); `every_unsupported_row_is_classified` (each remaining `unsupported` row has a class).
+- [x] **Step 2: Run** `cargo test -p duskterm settings_model`. Expected: FAIL.
+- [x] **Step 3: Implement** the classification and the filtering; the settings search and Tab navigation skip removed rows; no catalog entries are deleted if other code still uses them.
+- [x] **Step 4: Run** the tests and `settings_ui.sh`. Expected: PASS; the Appearance page no longer shows "Custom CSS".
+- [x] **Step 5: Commit** `fix(settings): drop rows that cannot apply to DuskTerm` after `verify: ok`.
 
 ### Task 9c: Window and tab spacing (owner, 2026-11-26)
 
@@ -260,11 +260,11 @@ Owner: "Gestiamo meglio gli spazi della finestra, il prompt è attaccato al bord
 **Interfaces:**
 - Produces: `TerminalSettings.padding: f32` (pixels on each side, `#[serde(default)]`, default = Tabby's visual inset, clamped 0–40); `pub fn grid_size(pane: Size<Pixels>, cell: Size<Pixels>, padding: f32) -> (u16, u16)` in the module that computes rows and columns today; mouse-to-cell mapping subtracts the padding.
 
-- [ ] **Step 1: Write the failing tests** `padding_shrinks_the_grid` (a 800×600 pane with 10×20 cells and padding 8 gives `(78, 29)`); `mouse_maps_inside_padding` (a click at x = padding + 15 maps to column 1; a click inside the padding maps to column 0, never negative); `padding_is_clamped_and_defaults`.
-- [ ] **Step 2: Run** the tests. Expected: FAIL.
-- [ ] **Step 3: Implement** the padding (background still fills the whole pane, selection and cursor drawn inside), the tab bar spacing, the settings row; PTY resize uses the padded grid.
-- [ ] **Step 4: Run** the tests and the flow. Expected: PASS. Take before/after screenshots into the flow output for the owner.
-- [ ] **Step 5: Commit** `feat(appearance): terminal padding and tab spacing as Tabby` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `padding_shrinks_the_grid` (a 800×600 pane with 10×20 cells and padding 8 gives `(78, 29)`); `mouse_maps_inside_padding` (a click at x = padding + 15 maps to column 1; a click inside the padding maps to column 0, never negative); `padding_is_clamped_and_defaults`.
+- [x] **Step 2: Run** the tests. Expected: FAIL.
+- [x] **Step 3: Implement** the padding (background still fills the whole pane, selection and cursor drawn inside), the tab bar spacing, the settings row; PTY resize uses the padded grid.
+- [x] **Step 4: Run** the tests and the flow. Expected: PASS. Take before/after screenshots into the flow output for the owner.
+- [x] **Step 5: Commit** `feat(appearance): terminal padding and tab spacing as Tabby` after `verify: ok`.
 
 ### Task 9d: Custom tab color with a color picker (owner, 2026-11-26)
 
@@ -279,11 +279,29 @@ Owner: "per i tab mettiamo un set di colori e un'opzione per sceglierlo personal
 - Produces: `pub(crate) fn hsv_to_rgb(h: f32, s: f32, v: f32) -> u32` and `pub(crate) fn rgb_to_hsv(rgb: u32) -> (f32, f32, f32)`; `pub(crate) fn parse_hex(text: &str) -> Option<u32>` (`#RRGGBB` or `RRGGBB`, case-insensitive); `pub(crate) struct ColorPicker` emitting `ColorPickerEvent::{Picked(u32), Cancelled}`.
 - Tab colors stay the strings stored today (`#RRGGBB`), so saved sessions and Tabby import keep working; a custom color is any valid `#RRGGBB`. The picker opens on the tab's current color, or on the accent color when the tab has none. Keyboard: arrows move in the square, Shift+arrows move the hue, Enter applies, Escape cancels.
 
-- [ ] **Step 1: Write the failing tests** `hsv_round_trip` (pure red, green, blue, white, black and `#3A7BD5` survive `rgb_to_hsv` then `hsv_to_rgb` within 1 per channel); `hex_parsing` (`"#3a7bd5"`, `"3A7BD5"` ok; `"#3a7bd"`, `"zzzzzz"`, `""` → `None`); `custom_entry_is_last` (the tab color items are the 7 presets then "Custom…").
-- [ ] **Step 2: Run** `cargo test -p duskterm color_picker`. Expected: FAIL.
-- [ ] **Step 3: Implement** the picker (drawn with GPUI quads/gradients; no new dependency), the "Custom…" entry, applying the color to the tab and saving it as today.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step: open the tab menu, "Color", "Custom…", type `#3A7BD5` in the hex field, Enter, assert the tab's color pixel.
-- [ ] **Step 5: Commit** `feat(tabs): custom tab color with a color picker` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `hsv_round_trip` (pure red, green, blue, white, black and `#3A7BD5` survive `rgb_to_hsv` then `hsv_to_rgb` within 1 per channel); `hex_parsing` (`"#3a7bd5"`, `"3A7BD5"` ok; `"#3a7bd"`, `"zzzzzz"`, `""` → `None`); `custom_entry_is_last` (the tab color items are the 7 presets then "Custom…").
+- [x] **Step 2: Run** `cargo test -p duskterm color_picker`. Expected: FAIL.
+- [x] **Step 3: Implement** the picker (drawn with GPUI quads/gradients; no new dependency), the "Custom…" entry, applying the color to the tab and saving it as today.
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow step: open the tab menu, "Color", "Custom…", type `#3A7BD5` in the hex field, Enter, assert the tab's color pixel.
+- [x] **Step 5: Commit** `feat(tabs): custom tab color with a color picker` after `verify: ok`.
+
+### Task 9e: Window controls per platform (owner, 2026-11-26)
+
+With client-drawn decorations, the window buttons sit flush in the right corner on Windows and Linux, and in the left corner on macOS with macOS style and order (close, minimize, zoom traffic lights). Task 9c's tab-bar end inset applies only to tabs and the settings gear, never to the window controls.
+
+**Files:**
+- Modify: `apps/duskterm/src/chrome.rs` (window buttons), `apps/duskterm/src/tab_bar.rs` (the inset excludes the controls; on macOS the tabs start after the traffic lights)
+- Test: unit tests in `chrome.rs`, `spikes/baseline/settings_ui.sh` (or the chrome flow)
+
+**Interfaces:**
+- Consumes: Task 9c's tab-bar inset.
+- Produces: `pub(crate) enum Os { Windows, Linux, MacOs }` with `Os::current()` by cfg; `pub(crate) enum Side { Left, Right }`; `pub(crate) enum Order { MinMaxClose, CloseMinZoom }`; `pub(crate) enum Style { Flat, TrafficLights }`; `pub(crate) fn controls_layout(os: Os) -> (Side, Order, Style)` (Windows and Linux → `(Right, MinMaxClose, Flat)`; macOS → `(Left, CloseMinZoom, TrafficLights)`).
+
+- [ ] **Step 1: Write the failing tests** `windows_controls_right_flat`, `linux_controls_right_flat`, `macos_controls_left_traffic_lights` (exact tuples); `inset_skips_controls` (the tab-bar layout model: the close button's right edge equals the window width, while the last tab and the gear keep Task 9c's inset).
+- [ ] **Step 2: Run** `cargo test -p duskterm controls_layout`. Expected: FAIL.
+- [ ] **Step 3: Implement** the layout and the macOS traffic-light buttons (round 12 px close, minimize, zoom in macOS colors, glyphs on hover), behind `cfg(target_os = "macos")` for the macOS path. No macOS run is available: the macOS path is compiled only (`cargo check --target aarch64-apple-darwin` if the toolchain target is installed, else recorded as unchecked).
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow pixel check on Linux: with `frame = thin`, the close button's hover color reaches the last pixel column of the window (x = width − 1) and no tab pixel lies right of the controls.
+- [ ] **Step 5: Commit** `feat(chrome): window controls per platform` after `verify: ok`.
 
 ### Task 10: Removed (owner, 2026-11-26)
 
@@ -306,11 +324,11 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - Produces: `pub enum UpdateError` (`thiserror`): `Signature`, `Manifest(String)`, `Http(String)`, `Size`, `Checksum`, `Io(io::Error)`, `NotWritable`, `PackageManaged`.
 - Signature file: `<manifest url>.sig`, 64 raw bytes, ed25519 over the exact manifest bytes. Format approved (owner, 2026-11-26) on condition that `docs/updater-manifest.md` documents every key.
 
-- [ ] **Step 1: Write the failing tests** `good_signature_parses`; `tampered_manifest_is_refused` (one byte changed → `Err(Signature)`, parse never attempted); `wrong_key_is_refused`; `never_downgrades` (`pick` with current `1.2.0` and manifest `1.1.9` → `None`; `1.2.0` → `None`; `1.10.0` → `Some`); `version_needs_three_parts` (`"v1.2.0"` and `"1.2"` are `Err`).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-updater`. Expected: FAIL.
-- [ ] **Step 3: Implement** with `ed25519-dalek` 3.0.0 (already in `Cargo.lock` through russh; check `cargo tree -d` shows no second copy) and `serde_json`. `updater-keygen` writes `.private/updater-<name>.key` (mode 600) and prints only the public key bytes, for `DEV_PUBLIC_KEY` and `RELEASE_PUBLIC_KEY`; it refuses to overwrite an existing key. Generate both pairs now. Private key bytes never appear in output, logs, test names or reports. Confirm `.private/` is in `.gitignore` and `git status` shows no key. Write `docs/updater-manifest.md`; add the release check `release_key_is_embedded` (fails while `PUBLIC_KEY == DEV_PUBLIC_KEY`). The owner's report says the release private key must be backed up offline.
-- [ ] **Step 4: Run** the tests and `cargo test -p xtask release_key_is_embedded` (expected: the check reports "development key embedded" today, and the test asserts exactly that). Expected: PASS. Check that the example manifest in `docs/updater-manifest.md` parses with `verify_manifest` (a doc test or a test reading the fenced block).
-- [ ] **Step 5: Commit** `feat(updater): signed manifest, documented format and both keys` after `verify: ok` (the commit holds public keys only).
+- [x] **Step 1: Write the failing tests** `good_signature_parses`; `tampered_manifest_is_refused` (one byte changed → `Err(Signature)`, parse never attempted); `wrong_key_is_refused`; `never_downgrades` (`pick` with current `1.2.0` and manifest `1.1.9` → `None`; `1.2.0` → `None`; `1.10.0` → `Some`); `version_needs_three_parts` (`"v1.2.0"` and `"1.2"` are `Err`).
+- [x] **Step 2: Run** `cargo test -p dt-mod-updater`. Expected: FAIL.
+- [x] **Step 3: Implement** with `ed25519-dalek` 3.0.0 (already in `Cargo.lock` through russh; check `cargo tree -d` shows no second copy) and `serde_json`. `updater-keygen` writes `.private/updater-<name>.key` (mode 600) and prints only the public key bytes, for `DEV_PUBLIC_KEY` and `RELEASE_PUBLIC_KEY`; it refuses to overwrite an existing key. Generate both pairs now. Private key bytes never appear in output, logs, test names or reports. Confirm `.private/` is in `.gitignore` and `git status` shows no key. Write `docs/updater-manifest.md`; add the release check `release_key_is_embedded` (fails while `PUBLIC_KEY == DEV_PUBLIC_KEY`). The owner's report says the release private key must be backed up offline.
+- [x] **Step 4: Run** the tests and `cargo test -p xtask release_key_is_embedded` (expected: the check reports "development key embedded" today, and the test asserts exactly that). Expected: PASS. Check that the example manifest in `docs/updater-manifest.md` parses with `verify_manifest` (a doc test or a test reading the fenced block).
+- [x] **Step 5: Commit** `feat(updater): signed manifest, documented format and both keys` after `verify: ok` (the commit holds public keys only).
 
 ### Task 12: Download, verify and replace
 
@@ -322,11 +340,11 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - Consumes: `Artifact`, `UpdateError` (Task 11), `dt_http::Client::get`.
 - Produces: `pub fn download(client: &Client, artifact: &Artifact, dir: &Path) -> Result<PathBuf, UpdateError>` (streams to a temp file in `dir`, stops past `size`, checks size then SHA-256, deletes the temp file on any error); `pub enum ApplyPlan { ReplaceInPlace, RenameAside, NotifyOnly(UpdateError) }`; `pub fn plan_for(exe: &Path) -> ApplyPlan`; `pub fn apply(exe: &Path, new: &Path) -> Result<(), UpdateError>`; `pub fn cleanup_old(exe: &Path)` (removes `<exe>.old` left by a Windows update).
 
-- [ ] **Step 1: Write the failing tests** `good_download_passes`; `truncated_download_fails` (server sends `size - 1` bytes → `Err(Size)`, no file left in `dir`); `oversized_download_stops` (server sends more → `Err(Size)` without reading past `size + 1`); `wrong_checksum_fails` (→ `Err(Checksum)`, nothing left); `apply_rename_aside_keeps_old` (on a temp "exe": after `apply`, `<exe>.old` holds the old bytes and `<exe>` the new; `cleanup_old` removes `.old`); `read_only_binary_is_notify_only` (Linux: a non-writable file → `NotifyOnly(NotWritable)`); `system_path_is_package_managed` (`/usr/bin/duskterm` → `NotifyOnly(PackageManaged)`).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-updater --test apply`. Expected: FAIL.
-- [ ] **Step 3: Implement**: Windows uses `RenameAside` (rename the running exe to `.old`, move the new file in, on failure rename back); Linux uses `ReplaceInPlace` (rename over, same directory) when the file and its directory are user-writable and not package-managed (path under `/usr` or `/opt`, or `dpkg -S`/`rpm -qf` knows it), else `NotifyOnly`. The new file keeps the old file's permissions.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Run the Windows check.
-- [ ] **Step 5: Commit** `feat(updater): verified download and safe replace` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `good_download_passes`; `truncated_download_fails` (server sends `size - 1` bytes → `Err(Size)`, no file left in `dir`); `oversized_download_stops` (server sends more → `Err(Size)` without reading past `size + 1`); `wrong_checksum_fails` (→ `Err(Checksum)`, nothing left); `apply_rename_aside_keeps_old` (on a temp "exe": after `apply`, `<exe>.old` holds the old bytes and `<exe>` the new; `cleanup_old` removes `.old`); `read_only_binary_is_notify_only` (Linux: a non-writable file → `NotifyOnly(NotWritable)`); `system_path_is_package_managed` (`/usr/bin/duskterm` → `NotifyOnly(PackageManaged)`).
+- [x] **Step 2: Run** `cargo test -p dt-mod-updater --test apply`. Expected: FAIL.
+- [x] **Step 3: Implement**: Windows uses `RenameAside` (rename the running exe to `.old`, move the new file in, on failure rename back); Linux uses `ReplaceInPlace` (rename over, same directory) when the file and its directory are user-writable and not package-managed (path under `/usr` or `/opt`, or `dpkg -S`/`rpm -qf` knows it), else `NotifyOnly`. The new file keeps the old file's permissions.
+- [x] **Step 4: Run** the tests. Expected: PASS. Run the Windows check.
+- [x] **Step 5: Commit** `feat(updater): verified download and safe replace` after `verify: ok`.
 
 ### Task 13: Updater module, schedule, UI and kit state
 
@@ -340,11 +358,11 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - Produces: `pub fn due(last_check: Option<u64>, now: u64) -> bool` (true when never checked or ≥ 86 400 s ago); `pub enum CheckResult { UpToDate, Available(Version), Disabled }`.
 - Produces: the kit's result JSON field `"updater": {"enabled": bool, "url_set": bool, "checked": bool}`.
 
-- [ ] **Step 1: Write the failing tests** `checks_at_most_daily` (`due(None, t)`; `!due(Some(t), t + 86_399)`; `due(Some(t), t + 86_400)`); `empty_url_is_disabled` (check returns `Disabled` without any HTTP call); `module_isolation` gains the updater (no thread, no allocation while off).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-updater --test schedule` and `cargo test -p duskterm --test module_isolation`. Expected: FAIL.
-- [ ] **Step 3: Implement**: the check runs off the UI thread once on start when enabled, due and the URL is set; the palette's "Check for updates" runs it on demand; "Update available" offers "Download and restart" (Windows, Linux writable) or a notice with the release URL (`NotifyOnly`); `cleanup_old` runs at start. Settings: switch, URL, "Check for updates" button, last check time. The kit writes the updater state field; `win-kit check` validates it.
-- [ ] **Step 4: Run** the tests. Expected: PASS. `updater_ui.sh`: a local signed feed (dev key) serving a "newer" copy of the binary; click "Check for updates", download, restart, assert the new process prints the new version and `.old` is gone on the second start (Linux path).
-- [ ] **Step 5: Commit** `feat(updater): daily check, manual check and settings` after `verify: ok`. PARITY `updater` becomes `done (feed disabled until the public repository)`.
+- [x] **Step 1: Write the failing tests** `checks_at_most_daily` (`due(None, t)`; `!due(Some(t), t + 86_399)`; `due(Some(t), t + 86_400)`); `empty_url_is_disabled` (check returns `Disabled` without any HTTP call); `module_isolation` gains the updater (no thread, no allocation while off).
+- [x] **Step 2: Run** `cargo test -p dt-mod-updater --test schedule` and `cargo test -p duskterm --test module_isolation`. Expected: FAIL.
+- [x] **Step 3: Implement**: the check runs off the UI thread once on start when enabled, due and the URL is set; the palette's "Check for updates" runs it on demand; "Update available" offers "Download and restart" (Windows, Linux writable) or a notice with the release URL (`NotifyOnly`); `cleanup_old` runs at start. Settings: switch, URL, "Check for updates" button, last check time. The kit writes the updater state field; `win-kit check` validates it.
+- [x] **Step 4: Run** the tests. Expected: PASS. `updater_ui.sh`: a local signed feed (dev key) serving a "newer" copy of the binary; click "Check for updates", download, restart, assert the new process prints the new version and `.old` is gone on the second start (Linux path).
+- [x] **Step 5: Commit** `feat(updater): daily check, manual check and settings` after `verify: ok`. PARITY `updater` becomes `done (feed disabled until the public repository)`.
 
 ### Task 14: Git smart-HTTP fetch client
 
@@ -358,11 +376,11 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - Uses `flate2` and `sha1`, both already in `Cargo.lock` (gpui, russh): check `cargo tree -d` shows no new copy. Any new crate over 1 MB: **needs owner OK**.
 - Latest tag: the highest `X.Y.Z` tag (an optional leading `v` accepted for third-party repos), else `HEAD`.
 
-- [ ] **Step 1: Write the failing tests** `fetches_files_at_latest_tag` (fixture with tags `0.1.0`, `0.2.0`; `commit()` is the `0.2.0` commit; `file("plugin.toml")` and `file("build/hello.wasm")` equal the working tree's bytes); `resolves_named_branch_and_commit`; `delta_pack_is_resolved` (a fixture whose pack holds `OFS_DELTA` and `REF_DELTA` objects, forced with `git repack -adf --depth=50` and a thin pack; files equal the working tree); `missing_ref_is_refused` (`Err(RefNotFound)`); `missing_file_is_refused` (`file("plugin.wasm")` absent → `Err(MissingFile("plugin.wasm"))`); `path_escape_is_refused` (`file("../x")` and `file("/etc/passwd")` → `Err`); `corrupt_pack_is_refused` (the shim truncates the pack → `Err(Corrupt)`); `id_mismatch_is_refused` (the shim flips one byte of an object → `Err(IdMismatch)` or `Err(Corrupt)`); `ssh_url_is_refused` (`git@host:x/y.git` → `Err(SshUrl)`); `oversized_pack_stops` (`limit` exceeded → `Err(TooLarge)`). Each test also asserts that the temp directory given as the process's working directory stays empty.
-- [ ] **Step 2: Run** `cargo test -p dt-git-fetch`. Expected: FAIL.
-- [ ] **Step 3: Implement** pkt-line framing; `ls-refs` with `peel` and `ref-prefix refs/tags/`, `refs/heads/`, `HEAD`; `fetch` with `want <id>`, `deepen 1`, `no-progress`, `done`; sideband demultiplexing; pack header and object parsing (types 1–4, 6, 7), zlib inflate per object, delta application with bounds checks, SHA-1 of `"<type> <len>\0" + body` checked against every id the walk uses; commit → trees → the asked blobs. All in memory, capped by `limit`.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Run the Windows check (the crate has no platform code).
-- [ ] **Step 5: Commit** `feat(plugins): minimal git smart-HTTP v2 fetch` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `fetches_files_at_latest_tag` (fixture with tags `0.1.0`, `0.2.0`; `commit()` is the `0.2.0` commit; `file("plugin.toml")` and `file("build/hello.wasm")` equal the working tree's bytes); `resolves_named_branch_and_commit`; `delta_pack_is_resolved` (a fixture whose pack holds `OFS_DELTA` and `REF_DELTA` objects, forced with `git repack -adf --depth=50` and a thin pack; files equal the working tree); `missing_ref_is_refused` (`Err(RefNotFound)`); `missing_file_is_refused` (`file("plugin.wasm")` absent → `Err(MissingFile("plugin.wasm"))`); `path_escape_is_refused` (`file("../x")` and `file("/etc/passwd")` → `Err`); `corrupt_pack_is_refused` (the shim truncates the pack → `Err(Corrupt)`); `id_mismatch_is_refused` (the shim flips one byte of an object → `Err(IdMismatch)` or `Err(Corrupt)`); `ssh_url_is_refused` (`git@host:x/y.git` → `Err(SshUrl)`); `oversized_pack_stops` (`limit` exceeded → `Err(TooLarge)`). Each test also asserts that the temp directory given as the process's working directory stays empty.
+- [x] **Step 2: Run** `cargo test -p dt-git-fetch`. Expected: FAIL.
+- [x] **Step 3: Implement** pkt-line framing; `ls-refs` with `peel` and `ref-prefix refs/tags/`, `refs/heads/`, `HEAD`; `fetch` with `want <id>`, `deepen 1`, `no-progress`, `done`; sideband demultiplexing; pack header and object parsing (types 1–4, 6, 7), zlib inflate per object, delta application with bounds checks, SHA-1 of `"<type> <len>\0" + body` checked against every id the walk uses; commit → trees → the asked blobs. All in memory, capped by `limit`.
+- [x] **Step 4: Run** the tests. Expected: PASS. Run the Windows check (the crate has no platform code).
+- [x] **Step 5: Commit** `feat(plugins): minimal git smart-HTTP v2 fetch` after `verify: ok`.
 
 ### Task 15: Plugin manifest and install with confirmed permissions
 
@@ -380,11 +398,11 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - SSH git URLs: if `git` is on `PATH` (`git.exe` on Windows), clone with `--depth 1` into the staging directory; else `InstallError::NeedsHttps` with "Use the repository's HTTPS URL".
 - The manifest keys and `install.toml` are the stable layout the public module API phase builds on; any change after this task needs a migration.
 
-- [ ] **Step 1: Write the failing tests** `installs_from_a_git_url` (dir `<root>/hello` holds `plugin.toml`, the component at its `entry` and `install.toml` whose commit equals the fixture's tag commit); `bad_manifest_leaves_nothing`, `missing_wasm_leaves_nothing`, `bad_component_leaves_nothing` (a `.wasm` that is not a component), `missing_ref_leaves_nothing`, `entry_escape_leaves_nothing` (`entry = "../x.wasm"`) (each: `Err`, and `root` lists no entries); `newer_api_is_refused` (`api = 2`); `newer_min_duskterm_is_refused`; `only_granted_permissions_apply` (requested `terminal-input` and `terminal-output`, granted `terminal-output` → `allows(TerminalInput) == false`); `old_hello_manifest_still_loads` (only `name`, `version`, `description`, `permissions` → `id == "hello"`, `api == 1`, `entry == "plugin.wasm"`); `docs_example_parses` (the example in `docs/plugin-manifest.md` parses with `read_manifest`).
-- [ ] **Step 2: Run** `cargo test -p dt-wasm-host --test install`. Expected: FAIL.
-- [ ] **Step 3: Implement** as above and write `docs/plugin-manifest.md`. The engine is created only for validation and dropped after; nothing runs at idle when no plugin is enabled.
-- [ ] **Step 4: Run** the tests and the existing `dt-wasm-host` tests. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(plugins): documented manifest and install from a git repository` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `installs_from_a_git_url` (dir `<root>/hello` holds `plugin.toml`, the component at its `entry` and `install.toml` whose commit equals the fixture's tag commit); `bad_manifest_leaves_nothing`, `missing_wasm_leaves_nothing`, `bad_component_leaves_nothing` (a `.wasm` that is not a component), `missing_ref_leaves_nothing`, `entry_escape_leaves_nothing` (`entry = "../x.wasm"`) (each: `Err`, and `root` lists no entries); `newer_api_is_refused` (`api = 2`); `newer_min_duskterm_is_refused`; `only_granted_permissions_apply` (requested `terminal-input` and `terminal-output`, granted `terminal-output` → `allows(TerminalInput) == false`); `old_hello_manifest_still_loads` (only `name`, `version`, `description`, `permissions` → `id == "hello"`, `api == 1`, `entry == "plugin.wasm"`); `docs_example_parses` (the example in `docs/plugin-manifest.md` parses with `read_manifest`).
+- [x] **Step 2: Run** `cargo test -p dt-wasm-host --test install`. Expected: FAIL.
+- [x] **Step 3: Implement** as above and write `docs/plugin-manifest.md`. The engine is created only for validation and dropped after; nothing runs at idle when no plugin is enabled.
+- [x] **Step 4: Run** the tests and the existing `dt-wasm-host` tests. Expected: PASS.
+- [x] **Step 5: Commit** `feat(plugins): documented manifest and install from a git repository` after `verify: ok`.
 
 ### Task 16: Plugin update, uninstall and UI
 
@@ -397,11 +415,11 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - Produces: `pub fn prepare_update(host: &PluginHost, client: &Client, root: &Path, id: &str) -> Result<Candidate, InstallError>` (re-fetches `install.toml`'s URL at the latest tag, or the same branch); `pub fn permission_changes(old: &Manifest, new: &Manifest) -> (Vec<Permission>, Vec<Permission>)` (added, removed); `pub fn commit_update(candidate: Candidate, root: &Path) -> Result<(), InstallError>` (renames the old directory to `.old-<id>`, the staged one in, then removes `.old-<id>`; on failure renames back); `pub fn uninstall(root: &Path, data_dir: &Path, id: &str, remove_data: bool) -> Result<(), InstallError>`.
 - Palette: "Plugins: Install from repository", "Plugins: Update <name>", "Plugins: Uninstall <name>".
 
-- [ ] **Step 1: Write the failing tests** `update_shows_permission_changes` (fixture tag `0.2.0` adds `terminal-input` → added `[TerminalInput]`); `failed_update_keeps_old_version` (the update's pack is corrupt → `Err`, `<root>/hello/plugin.toml` still says `0.1.0`, no `.staging-*` or `.old-*` left); `uninstall_keeps_data_unless_asked` (data dir survives with `remove_data = false`, is gone with `true`; config entries `plugin:hello` removed in both).
-- [ ] **Step 2: Run** `cargo test -p dt-wasm-host --test install`. Expected: FAIL.
-- [ ] **Step 3: Implement** the functions and the UI: an "Install from URL" field with an optional ref, a confirmation card with name, version, source URL, commit and per-permission checkboxes (all unchecked by default), list rows with "Update" and "Uninstall", a second confirmation for plugin data. Fetch runs off the UI thread with a spinner and can be cancelled.
-- [ ] **Step 4: Run** the tests. Expected: PASS. `wasm_ui.sh` step: serve the fixture over `git http-backend` in the container, install from the field, grant one permission, run its palette command, update, uninstall, assert the plugins directory is empty. Run the Windows check.
-- [ ] **Step 5: Commit** `feat(plugins): update, uninstall and the Plugins page installer` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `update_shows_permission_changes` (fixture tag `0.2.0` adds `terminal-input` → added `[TerminalInput]`); `failed_update_keeps_old_version` (the update's pack is corrupt → `Err`, `<root>/hello/plugin.toml` still says `0.1.0`, no `.staging-*` or `.old-*` left); `uninstall_keeps_data_unless_asked` (data dir survives with `remove_data = false`, is gone with `true`; config entries `plugin:hello` removed in both).
+- [x] **Step 2: Run** `cargo test -p dt-wasm-host --test install`. Expected: FAIL.
+- [x] **Step 3: Implement** the functions and the UI: an "Install from URL" field with an optional ref, a confirmation card with name, version, source URL, commit and per-permission checkboxes (all unchecked by default), list rows with "Update" and "Uninstall", a second confirmation for plugin data. Fetch runs off the UI thread with a spinner and can be cancelled.
+- [x] **Step 4: Run** the tests. Expected: PASS. `wasm_ui.sh` step: serve the fixture over `git http-backend` in the container, install from the field, grant one permission, run its palette command, update, uninstall, assert the plugins directory is empty. Run the Windows check.
+- [x] **Step 5: Commit** `feat(plugins): update, uninstall and the Plugins page installer` after `verify: ok`.
 
 ## Block D: Backlog plugins
 
@@ -416,11 +434,11 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - Produces: `pub fn parse_proc(stat: &str, meminfo: &str, net_dev: &str, df: &str) -> Result<Snapshot, StatsError>` (net excludes `lo`); `pub fn local_snapshot() -> Result<Snapshot, StatsError>` (Linux: `/proc` and `statvfs("/")`; Windows: `GetSystemTimes`, `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetIfTable2` through `windows-sys` already in `Cargo.lock` — if the needed features would pull a new crate, **needs owner OK**; sysinfo is not used).
 - Produces: `pub const REMOTE_SCRIPT: &str` — `uname -s` then, only on `Linux`, a loop printing `/proc/stat` (first line), `/proc/meminfo`, `/proc/net/dev` and `df -kP /` between `@@dt-stats@@` markers every `$1` seconds; `pub struct RemoteReader`; `RemoteReader::feed(&mut self, bytes: &[u8]) -> Vec<Result<Snapshot, StatsError>>`; `StatsError::NotLinux`.
 
-- [ ] **Step 1: Write the failing tests** `proc_fixture_parses` (known fixture → exact `mem_total_kib`, `net_rx` without `lo`); `rates_from_two_snapshots` (busy +50 of total +100 → `cpu_percent == 50.0`; rx +2000 over 2 s → `rx_per_s == 1000`); `counter_wrap_is_zero`; `remote_reader_splits_on_markers` (two samples fed in odd chunk sizes → two `Ok`); `non_linux_remote_is_not_available` (`"Darwin\n"` → `Err(NotLinux)`); `local_snapshot_works_here` (Linux: totals > 0).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-stats`. Expected: FAIL.
-- [ ] **Step 3: Implement** as above. No thread and no allocation until a snapshot is asked for.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Run the Windows check.
-- [ ] **Step 5: Commit** `feat(stats): local and remote samples` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `proc_fixture_parses` (known fixture → exact `mem_total_kib`, `net_rx` without `lo`); `rates_from_two_snapshots` (busy +50 of total +100 → `cpu_percent == 50.0`; rx +2000 over 2 s → `rx_per_s == 1000`); `counter_wrap_is_zero`; `remote_reader_splits_on_markers` (two samples fed in odd chunk sizes → two `Ok`); `non_linux_remote_is_not_available` (`"Darwin\n"` → `Err(NotLinux)`); `local_snapshot_works_here` (Linux: totals > 0).
+- [x] **Step 2: Run** `cargo test -p dt-mod-stats`. Expected: FAIL.
+- [x] **Step 3: Implement** as above. No thread and no allocation until a snapshot is asked for.
+- [x] **Step 4: Run** the tests. Expected: PASS. Run the Windows check.
+- [x] **Step 5: Commit** `feat(stats): local and remote samples` after `verify: ok`.
 
 ### Task 18: System stats bar
 
@@ -433,11 +451,32 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - Produces: module id `stats`, `default_enabled: false`; settings `module_settings["stats"]`: `side` (`top`, `bottom`, `left`, `right`; default `bottom`), `interval_s` (default 2, clamped 1–60), `show` (cpu, ram, disk, net).
 - Produces: `pub(crate) enum Source { Local, Remote, Unavailable }` (`Remote` carries the focused pane's SSH session handle, the one `SshSession::exec` is called on); `pub(crate) fn source_for(pane: &Pane) -> Source`; `pub(crate) fn format_stats(stats: &Stats) -> String` (e.g. `CPU 12% · RAM 41% · Disk 63% · ↓ 1.2 MB/s ↑ 20 kB/s`).
 
-- [ ] **Step 1: Write the failing tests** `format_is_compact` (exact string for a fixed `Stats`); `source_follows_focus` (local pane → `Local`; SSH pane → `Remote`; telnet or serial → `Unavailable`); `interval_is_clamped`; `module_isolation` gains `stats`.
-- [ ] **Step 2: Run** `cargo test -p duskterm stats_bar` and `--test module_isolation`. Expected: FAIL.
-- [ ] **Step 3: Implement**: the bar is laid out on the chosen side, beside the tab bar when they share it; a GPUI timer samples only while the bar is visible and the window is not minimized; switching focus to an SSH pane opens one exec channel with `REMOTE_SCRIPT`, closed on focus change, hide or disable; a remote failure shows "not available" and retries only on the next focus change.
-- [ ] **Step 4: Run** the tests. Expected: PASS. `stats_ui.sh`: bar on the left, local values visible; focus an SSH tab to the test server, assert the bar changes source; hide the bar and assert no exec channel stays open (server log) and idle CPU stays ~0% over 10 s (`pidstat`).
-- [ ] **Step 5: Commit** `feat(stats): system stats bar on any side` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `format_is_compact` (exact string for a fixed `Stats`); `source_follows_focus` (local pane → `Local`; SSH pane → `Remote`; telnet or serial → `Unavailable`); `interval_is_clamped`; `module_isolation` gains `stats`.
+- [x] **Step 2: Run** `cargo test -p duskterm stats_bar` and `--test module_isolation`. Expected: FAIL.
+- [x] **Step 3: Implement**: the bar is laid out on the chosen side, beside the tab bar when they share it; a GPUI timer samples only while the bar is visible and the window is not minimized; switching focus to an SSH pane opens one exec channel with `REMOTE_SCRIPT`, closed on focus change, hide or disable; a remote failure shows "not available" and retries only on the next focus change.
+- [x] **Step 4: Run** the tests. Expected: PASS. `stats_ui.sh`: bar on the left, local values visible; focus an SSH tab to the test server, assert the bar changes source; hide the bar and assert no exec channel stays open (server log) and idle CPU stays ~0% over 10 s (`pidstat`).
+- [x] **Step 5: Commit** `feat(stats): system stats bar on any side` after `verify: ok`.
+
+### Task 18b: More metrics and a fully customizable stats bar (owner, 2026-11-26)
+
+Owner: "prendiamo più statistiche possibili e l'utente può personalizzarla, se vuole un grafico, il numero, il colore, come ordinarla. Deve essere tutta configurabile a colpi di click o trascinando elementi con un'anteprima real time del risultato finale."
+
+**Files:**
+- Modify: `crates/modules/stats` (more metrics in `Snapshot`/`Stats`, `REMOTE_SCRIPT` reads the extra `/proc` files), `apps/duskterm/src/stats_bar.rs` (render items by style), the stats module settings page
+- Create: `apps/duskterm/src/stats_editor.rs` (the bar editor view)
+- Test: `crates/modules/stats/tests/`, unit tests in `stats_bar.rs`/`stats_editor.rs`, `spikes/baseline/stats_ui.sh`
+
+**Interfaces:**
+- Produces in `dt-mod-stats`: `pub enum Metric` with at least `Cpu`, `CpuPerCore`, `Load1`, `Load5`, `Load15`, `Ram`, `Swap`, `Disk`, `DiskRead`, `DiskWrite`, `NetRx`, `NetTx`, `Uptime`, `Processes`, `Temperature` (Linux `/sys/class/hwmon` or thermal zones; "not available" where absent), `Battery` (where present); `pub fn value(stats: &Stats, metric: Metric) -> Option<f64>` and unit/format per metric. Local Linux, local Windows (Win32 equivalents already used, plus `GetPerformanceInfo`/`GetTickCount64`; metrics without a cheap Win32 source are "not available", no new crate over 1 MB) and remote Linux (`/proc/loadavg`, `/proc/uptime`, `/proc/diskstats`, `/proc/stat` per-core lines, `/sys/class/thermal`, `/sys/class/power_supply`).
+- Produces in config: `module_settings["stats"].items = [{ metric, style, color, label }]` with `style` one of `number`, `sparkline`, `gauge`, `number+sparkline`; `color` `"#RRGGBB"` or `"auto"` (accent); order = list order. Old configs (Task 18's shape) load unchanged.
+- Produces: the editor — on the stats settings page a live preview of the bar on the chosen side, a palette of available metrics to drag into the bar, drag to reorder, click an item to change style, color (reuse Task 9d's `ColorPicker`), label, remove; every change updates the preview immediately and is saved; "Reset to default". Keyboard: Tab through items, arrows to reorder, Enter to edit, Delete to remove.
+- Sparklines use a per-source ring buffer of the last 60 samples kept only while the bar is visible.
+
+- [x] **Step 1: Write the failing tests** `every_metric_has_value_or_unavailable` (fixture `/proc` + `/sys` → each `Metric` gives `Some` or documented `None`); `per_core_and_load_parse`; `items_round_trip_and_old_config_loads`; `reorder_moves_item` (editor model: move index 3 → 0); `style_change_updates_preview_model`; `sparkline_points_scale_to_height` (pure function: samples → points within the bar height).
+- [x] **Step 2: Run** `cargo test -p dt-mod-stats` and `cargo test -p duskterm stats_`. Expected: FAIL.
+- [x] **Step 3: Implement** the metrics, the item rendering (number, sparkline drawn with GPUI quads/path, gauge), and the editor with drag-and-drop and live preview. Disabled module: no thread, no allocation, no UI. Sampling cost stays proportional to the items shown (unused metrics are not read).
+- [x] **Step 4: Run** the tests. Expected: PASS. `stats_ui.sh`: open the editor, drag "Load" into the bar, switch CPU to sparkline, change its color, reorder, assert the preview and the real bar match (pixels) and the config holds the new list; idle CPU with 8 items visible stays ~0% (report the value). Windows check.
+- [x] **Step 5: Commit** `feat(stats): more metrics and a customizable bar with live preview` after `verify: ok`.
 
 ### Task 19: tmux sessions, local and over SSH
 
@@ -453,11 +492,35 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 
 - [ ] **Step 1: Write the failing tests** `ls_output_becomes_sessions` (two lines → names, windows, attached flags; `"no server running on /tmp/tmux-1000/default\n"` → empty); `names_are_quoted` (`shell_command(&attach_args("a b'c"))` == `tmux attach -t 'a b'\''c'`); `exec_with_pty_runs_command` (ssh test server: `SshConfig.command = Some("echo hi")` → output `hi`, then the session exits).
 - [ ] **Step 2: Run** `cargo test -p dt-mod-tmux` and `cargo test -p dt-mod-ssh exec_with_pty_runs_command`. Expected: FAIL.
-- [ ] **Step 3: Implement** the module (CLI only, `tmux` missing → "tmux is not installed" notice), `SshConfig.command`, the pane option and the entries. No control mode; it is recorded in BACKLOG as a later option.
+- [ ] **Step 3: Implement** the module (CLI only, `tmux` missing → "tmux is not installed" notice), `SshConfig.command`, the pane option and the entries. Control mode is Task 19b.
 - [ ] **Step 4: Run** the tests. Expected: PASS. `tmux_ui.sh`: create a local session from the palette, detach, attach from the selector, assert the session's marker text; same over SSH against the test server with tmux installed.
 - [ ] **Step 5: Commit** `feat(tmux): list, attach and create sessions` after `verify: ok`.
 
-### Task 20: Containers and virtual machines
+### Task 19b: tmux control mode (owner, 2026-11-26)
+
+The owner chose control mode in addition to list, attach and create. Public tmux protocol only (the "Control Mode" section of `man tmux`); never copy or translate iTerm2 code (GPL).
+
+**Files:**
+- Create: `crates/modules/tmux/src/control.rs` (notification parser and command encoder), `crates/modules/tmux/src/layout.rs` (tmux layout strings to a split tree), `apps/duskterm/src/tmux_control.rs` (the bridge between a control client and the workspace)
+- Modify: `apps/duskterm/src/workspace.rs` and `pane.rs` (panes whose input and output go through the control client), palette ("tmux: Attach in control mode"), `module_isolation.rs`
+- Test: `crates/modules/tmux/tests/control.rs`, `crates/modules/tmux/tests/layout.rs`, `spikes/baseline/tmux_ui.sh` (tmux installed in the smoke image)
+
+**Interfaces:**
+- Consumes: `SshConfig.command`, `PaneOptions.remote_command`, `shell_command`, `attach_args`, `new_args` (Task 19); the local PTY or the SSH exec channel as the transport.
+- Produces: `pub enum Notification { Begin { time: u64, number: u64, flags: u32 }, End { .. }, Error { .. }, Output { pane: u32, data: Vec<u8> }, ExtendedOutput { pane: u32, age_ms: u64, data: Vec<u8> }, WindowAdd(u32), WindowClose(u32), WindowRenamed { window: u32, name: String }, LayoutChange { window: u32, layout: String }, SessionChanged { session: u32, name: String }, SessionRenamed(String), SessionsChanged, WindowPaneChanged { window: u32, pane: u32 }, PaneModeChanged(u32), Exit(Option<String>), Unknown(String) }`; `pub struct ControlParser`; `fn feed(&mut self, bytes: &[u8]) -> Vec<Notification>` (line based, `%output` octal escapes decoded, replies between `%begin` and `%end`/`%error` grouped); never panics on any input.
+- Produces: `pub fn command(cmd: ControlCommand) -> Vec<u8>` with `pub enum ControlCommand { SendKeys { pane: u32, bytes: Vec<u8> }, Resize { cols: u16, rows: u16 }, SelectPane(u32), SelectWindow(u32), NewWindow, SplitPane { pane: u32, vertical: bool }, KillPane(u32), Detach, ListWindows }` (`send-keys -H` hex for input, `refresh-client -C <cols>x<rows>`).
+- Produces: `pub enum LayoutNode { Pane { id: u32, cols: u16, rows: u16 }, Split { vertical: bool, children: Vec<(LayoutNode, u16)> } }`; `pub fn parse_layout(layout: &str) -> Result<LayoutNode, TmuxError>` (checksum prefix checked).
+- Mapping: one tmux window = one DuskTerm tab, one tmux pane = one split, both ways: DuskTerm split/close/focus/resize/rename send the matching command; tmux notifications update tabs, splits, titles and focus. Closing the tab detaches (`detach-client`), never kills the session. Reconnect (Task 3b paths) re-attaches with `-CC attach -t <session>`.
+
+- [ ] **Step 1: Write the failing tests** `parses_begin_end_blocks` (a reply block → one `Begin`, the reply lines, one `End` with the same number); `output_unescapes_octal` (`%output %3 a\\033[1mb\\134` → bytes `a\x1b[1mb\\`); `window_and_layout_notifications_parse`; `layout_string_becomes_tree` (`"b25d,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"` → vertical split of panes 1 and 2 with their sizes; a wrong checksum → `Err`); `commands_encode` (`SendKeys` → `send-keys -t %1 -H 61 0d\n`; `Resize` → `refresh-client -C 120x40\n`); `parser_never_panics` (fuzz-style: 10 000 random byte strings, random splits of valid streams and truncated lines → no panic; property: feeding a valid stream in any chunking gives the same notifications).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-tmux`. Expected: FAIL.
+- [ ] **Step 3: Implement** the parser, encoder, layout parser and the bridge: attach with `tmux -CC attach -t <name>` (or `new -s`) on a local PTY or through `SshConfig.command`; build tabs and splits from `list-windows` and `%layout-change`; keep sizes in sync with `refresh-client -C` on window resize; `%exit` closes the control tabs with a notice. No thread beyond the existing transport reader.
+- [ ] **Step 4: Run** the tests. Expected: PASS. `tmux_ui.sh` control steps: attach in control mode to a session with two windows and a split → two tabs, one with two panes; split in DuskTerm → `tmux list-panes` shows three panes; `tmux new-window` from a shell → a new tab appears; close the tab → the session still exists (`tmux ls`); reconnect re-attaches; same over SSH.
+- [ ] **Step 5: Commit** `feat(tmux): control mode with windows as tabs and panes as splits` after `verify: ok`.
+
+### Task 20: Containers and virtual machines (all five runtimes confirmed, owner 2026-11-26)
+
+Docker, Podman, Incus/LXC, libvirt and Proxmox are all confirmed; no other change.
 
 **Files:**
 - Modify: `crates/modules/docker/src/lib.rs` (new `runtimes.rs`), `apps/duskterm/src/extras.rs` (replace the docker-only path), profile selector provider
@@ -474,24 +537,47 @@ The real AI provider test (Ollama) is out of this plan: the owner runs it himsel
 - [ ] **Step 4: Run** the tests. Expected: PASS. `docker_ui.sh`: a Podman and a Docker container in the smoke image (or the host socket, as today), open each, assert a prompt; over SSH to the test server with a fake `pct` script on `PATH`, assert the command line it received.
 - [ ] **Step 5: Commit** `feat(containers): Podman, Incus, LXC, libvirt and Proxmox shells` after `verify: ok`.
 
-### Task 21: AI harness integration
+### Task 21: AI harnesses: detect, install, launch, connect (owner, 2026-11-26)
+
+Harnesses: Claude Code, Codex, OpenCode, Gemini CLI, pi coding agent (pi-mono), DeepSeek harness (`https://github.com/deepseek-ai/deepseek-harness`, its TUI). Aider is dropped. **No guessing:** at implementation time the implementer reads each tool's official docs or repository and records, in `docs/harnesses.md` with the source link and date, its real binary name, version flag, official install and update commands per OS (npm, curl script, winget, pip, as documented), MCP hook and config hooks. Anything not found is marked `unknown` in the table and the matching feature shows "not available" for that harness.
 
 **Files:**
-- Create: `crates/modules/harness/` (`dt-mod-harness`)
-- Modify: feature `harness`, `apps/duskterm/src/modules.rs`, profile selector and palette providers, `module_isolation.rs`, `docs/mcp-server.md` (per-harness commands)
-- Test: `crates/modules/harness/src/lib.rs` unit tests, `spikes/baseline/harness_ui.sh`
+- Create: `crates/modules/harness/` (`dt-mod-harness`: `lib.rs`, `catalog.rs` holding the verified table), `docs/harnesses.md`
+- Modify: feature `harness`, `apps/duskterm/src/modules.rs`, profile selector and palette providers, the harness settings page, `module_isolation.rs`, `docs/mcp-server.md` (per-harness commands)
+- Test: `crates/modules/harness/tests/`, `spikes/baseline/harness_ui.sh`
 
 **Interfaces:**
 - Consumes: the `mcp-server` module's bridge command `duskterm mcp`.
-- Produces: `pub enum Harness { ClaudeCode, Codex, Gemini, Aider, OpenCode }`; `pub fn binary(h: Harness) -> &'static str` (`claude`, `codex`, `gemini`, `aider`, `opencode`); `pub fn detect(path_var: &OsStr, pathext: Option<&OsStr>) -> Vec<(Harness, PathBuf)>` (no process spawned; Windows `PATHEXT`); `pub enum Connect { Command(Vec<String>), Snippet { file_hint: String, text: String }, Unsupported }`; `pub fn connect(h: Harness, duskterm: &Path) -> Connect`.
-- Exact `mcp add` syntax per harness is pinned in tests after checking each harness's `--help` at implementation time (expected shape: `claude mcp add duskterm -- <duskterm> mcp`, `codex mcp add duskterm -- <duskterm> mcp`, `gemini mcp add duskterm <duskterm> mcp`; OpenCode as a config `Snippet`; Aider `Unsupported` unless its current release supports MCP).
-- Launch profiles "Claude Code", "Codex", … run the harness binary in the focused pane's working directory; "Connect to DuskTerm" shows the command or snippet with "Copy" and "Run in a new tab" (runs only after a confirmation; snippets are copied, never written to the harness's files).
+- Produces: `pub enum Harness { ClaudeCode, Codex, OpenCode, Gemini, Pi, DeepSeek }`; `pub struct Entry { pub harness: Harness, pub binary: &'static str, pub version_args: &'static [&'static str], pub install: &'static [InstallCmd], pub update: &'static [InstallCmd], pub mcp: Connect, pub source_url: &'static str }`; `pub struct InstallCmd { pub os: OsFamily, pub argv: &'static [&'static str] }`; `pub fn catalog() -> &'static [Entry]`.
+- Produces: `pub fn detect(path_var: &OsStr, pathext: Option<&OsStr>) -> Vec<(Harness, PathBuf)>` (no process spawned; Windows `PATHEXT`); `pub fn parse_version(h: Harness, output: &str) -> Option<String>`; `pub enum Connect { Command(Vec<String>), Snippet { file_hint: String, text: String }, Unsupported }`; `pub fn connect(h: Harness, duskterm: &Path) -> Connect`.
+- Expected shapes, to confirm against the docs (tests pin the confirmed values): `claude mcp add duskterm -- <duskterm> mcp`, `codex mcp add duskterm -- <duskterm> mcp`, `gemini mcp add duskterm <duskterm> mcp`, OpenCode as a config `Snippet`; pi and DeepSeek `unknown` until verified.
+- UI: per harness "Install" or "Update" runs the official command in a new visible tab only after a confirmation card showing the exact command; never silent, never with elevated rights added by DuskTerm. Launch profiles "Claude Code", "Codex", … run the binary in the focused pane's working directory. "Connect to DuskTerm" shows the command or snippet with "Copy" and "Run in a new tab" (after confirmation); snippets are copied, never written to the harness's files. Versions are read (`<binary> <version_args>`) only when the harness page or selector opens, off the UI thread.
 
-- [ ] **Step 1: Write the failing tests** `detects_on_path` (temp dir with executable `claude` and `codex` → both found, nothing else; Windows-style `claude.cmd` found with `PATHEXT=.CMD`); `connect_commands_are_exact` (each harness's exact vector or snippet); `module_isolation` gains `harness`.
+- [ ] **Step 1: Write the failing tests** `detects_on_path` (temp dir with executable `claude` and `codex` → both found, nothing else; `claude.cmd` found with `PATHEXT=.CMD`); `versions_parse` (one recorded `--version` output per verified harness → the version); `catalog_has_no_guesses` (every entry has a non-empty `source_url`; entries whose install or MCP is `unknown` produce "not available", not a command); `connect_commands_are_exact` (each verified harness's exact vector or snippet); `module_isolation` gains `harness`.
 - [ ] **Step 2: Run** `cargo test -p dt-mod-harness`. Expected: FAIL.
-- [ ] **Step 3: Implement** the module and the app wiring; detection runs when the selector or palette opens, not at start; a harness that is not installed is not listed. The "Connect" card warns when the `mcp-server` module is off and offers to turn it on.
-- [ ] **Step 4: Run** the tests. Expected: PASS. `harness_ui.sh`: fake `claude` script on `PATH` that records its arguments; launch the profile, assert cwd; "Connect to DuskTerm", confirm, assert the recorded `mcp add` arguments.
-- [ ] **Step 5: Commit** `feat(harness): AI coding harness profiles and MCP connect` after `verify: ok`. Update `docs/BACKLOG.md`: the four plugins move to done, tmux control mode stays as a later option.
+- [ ] **Step 3: Implement** the catalog from the verified docs, detection, versions, install/update cards, launch profiles and the connect card (it warns when `mcp-server` is off and offers to turn it on).
+- [ ] **Step 4: Run** the tests. Expected: PASS. `harness_ui.sh`: fake `claude` and `npm` scripts on `PATH` that record their arguments; "Install" shows the card, nothing runs before confirming, then the tab runs the recorded official command; launch the profile and assert cwd; "Connect to DuskTerm", confirm, assert the recorded `mcp add` arguments. Windows check.
+- [ ] **Step 5: Commit** `feat(harness): detect, install, launch and connect AI harnesses` after `verify: ok`.
+
+### Task 21b: Harness stats, notifications and acceleration (owner, 2026-11-26)
+
+**Files:**
+- Create: `crates/modules/harness/src/events.rs` (event decoding), `crates/modules/harness/src/accel.rs` (priority, limits, cache env), `apps/duskterm/src/harness_panel.rs`
+- Modify: `crates/dt-term` (OSC 9 and OSC 777 `notify` sequences to a notification event, if not already parsed), `apps/duskterm/src/pane.rs` (notices and system notifications from those events), `crates/modules/stats` and `apps/duskterm/src/stats_bar.rs` (new metrics), the `duskterm` CLI (`duskterm harness-event`), `docs/harnesses.md` (hooks and acceleration per harness)
+- Test: `crates/modules/harness/tests/events.rs`, `crates/modules/harness/tests/accel.rs`, `crates/dt-term` tests, `spikes/baseline/harness_ui.sh`
+
+**Interfaces:**
+- Consumes: Task 21's `catalog()`; Task 18b's `Metric`, `value`, item config; `dt_core::activity::Notification`; the mcp-server bridge socket.
+- Produces (e, stats and notifications): `pub enum HarnessEvent { Usage { input_tokens: Option<u64>, output_tokens: Option<u64>, cost_usd: Option<f64>, model: Option<String> }, SessionStart, SessionEnd, Notify { title: String, body: String }, NeedsInput(String) }`; `pub fn decode(h: Harness, json: &str) -> Result<Vec<HarnessEvent>, HarnessError>` for each officially documented source (Claude Code hooks and statusline JSON, Codex `notify`, OpenCode plugin events; others `unknown`); `duskterm harness-event --harness <id> --pane $DUSKTERM_PANE` reads JSON on stdin and forwards it to the running app over the mcp-server bridge (the pane id is exported to child shells as `DUSKTERM_PANE`). Hook setup is shown as a snippet or command with Copy / Run after confirmation; harness config is never edited silently. OSC 9 / 777 from any harness become DuskTerm notices, and system notifications when the window is unfocused (existing `Notification` path).
+- Produces (stats items): `Metric::{HarnessTokens, HarnessCost, HarnessSessionTime, ProcessCpu, ProcessRam, ProcessNet}`; process metrics cover the harness process tree of the focused pane (Linux `/proc/<pid>/stat`, `/proc/<pid>/status`; Windows `GetProcessTimes`, `GetProcessMemoryInfo`); per-process network has no unprivileged source on Linux or Windows: it shows "not available" unless the implementer finds a documented unprivileged one. Harness metrics without data show "not available". A harness panel lists the session's usage events and notifications.
+- Produces (f, acceleration, opt-in per profile): `pub struct Accel { pub cpu_priority: Priority, pub io_priority: bool, pub memory_limit_mib: Option<u32>, pub cache_env: bool }` with `pub enum Priority { Normal, AboveNormal, High }`; `pub fn launch_plan(accel: &Accel, os: OsFamily, cache_root: &Path) -> LaunchPlan`; `pub struct LaunchPlan { pub wrapper: Vec<String>, pub env: Vec<(String, String)>, pub notes: Vec<String> }`. Linux: `nice`/`ionice -c2 -n0` and a memory cap through `systemd-run --user --scope -p MemoryMax=` when available; raising CPU priority above normal needs `CAP_SYS_NICE`, so a refusal is shown as a note, never escalated (no sudo). Windows: priority class through `SetPriorityClass` (`ABOVE_NORMAL`, `HIGH`) and a Job Object memory limit. Cache env: `NODE_COMPILE_CACHE`, `npm_config_cache`, `PIP_CACHE_DIR` under `<cache dir>/harness/`, and `TMPDIR`/`TEMP` on a RAM-backed directory (`$XDG_RUNTIME_DIR` on Linux) when present. Each setting is shown on the profile and confirmed before the first launch; `docs/harnesses.md` documents them.
+- DuskTerm's own fast, light rendering is the remaining part of "acceleration" and is measured in Task 22.
+
+- [ ] **Step 1: Write the failing tests** `claude_hook_json_decodes` (recorded hook and statusline payloads from the official docs → `Usage` and `Notify`); `codex_notify_decodes`; `unknown_harness_source_is_unavailable`; `osc9_and_osc777_become_notifications` (dt-term: `\x1b]9;done\x07` and `\x1b]777;notify;Title;Body\x1b\\` → events with those texts); `launch_plan_linux` (`High` + io + 2048 MiB → wrapper starts with `systemd-run --user --scope -p MemoryMax=2048M` then `nice -n -5` and `ionice -c2 -n0`, plus the cache env vars); `launch_plan_windows` (priority and job limit as notes for the spawn code, same env); `accel_off_is_plain` (default `Accel` → empty wrapper and env); `process_metrics_from_proc_fixture`; `module_isolation` still green.
+- [ ] **Step 2: Run** `cargo test -p dt-mod-harness` and the dt-term test. Expected: FAIL.
+- [ ] **Step 3: Implement** decoding, the CLI forwarder, OSC notifications, the panel, the new metrics as Task 18b items, and the launch plan applied at spawn (Windows through the existing PTY spawn: `SetPriorityClass` and an assigned Job Object). Disabled module: no thread, no allocation, no UI, no env changes.
+- [ ] **Step 4: Run** the tests. Expected: PASS. `harness_ui.sh`: a fake harness that prints OSC 777 and calls `duskterm harness-event` with a recorded Claude hook payload → a notice and the tokens item in the stats bar; launch with acceleration on → `ps -o ni,cmd` shows the nice value or the recorded refusal note, and the env holds `NODE_COMPILE_CACHE`. Windows check.
+- [ ] **Step 5: Commit** `feat(harness): usage, notifications and launch acceleration` after `verify: ok`. Update `docs/BACKLOG.md`: the four plugins move to done.
 
 ## Closing
 
