@@ -1408,3 +1408,6 @@ msgstr "{name} non è stato trovato nel repository"
 
 msgid "{name} {version} is installed"
 msgstr "{name} {version} è stato installato"
+
+msgid "The plugin's data stays at {path}"
+msgstr "I dati del plugin restano in {path}"

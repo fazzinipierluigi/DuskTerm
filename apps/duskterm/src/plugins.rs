@@ -55,8 +55,11 @@ fn plugin_data_dir() -> PathBuf {
 }
 
 /// The installed plugin directories, each with its manifest or why it does not read.
+/// An update interrupted by a crash is put back first, so its plugin is listed again.
 fn installed() -> Vec<(PathBuf, Result<Manifest, PluginError>)> {
-    dt_wasm_host::installed(&plugins_dir())
+    let root = plugins_dir();
+    install::recover_interrupted(&root);
+    dt_wasm_host::installed(&root)
         .into_iter()
         .map(|dir| {
             let manifest = dt_wasm_host::read_manifest(&dir);
@@ -187,6 +190,9 @@ fn install_error_text(error: &InstallError) -> String {
         ),
         InstallError::IdChanged(id) => {
             tr_with("The repository now holds the plugin {id}", &[("id", id)])
+        }
+        InstallError::DataStays(path) => {
+            tr_with("The plugin's data stays at {path}", &[("path", path)])
         }
     }
 }
@@ -975,16 +981,23 @@ impl Workspace {
     ) {
         let root = plugins_dir();
         self.plugins.unload(&root.join(dir), id);
-        match install::uninstall(&root, &plugin_data_dir(), dir, remove_data) {
-            Ok(()) => {
+        let result = install::uninstall(&root, &plugin_data_dir(), dir, remove_data);
+        match result {
+            // Once the directory has moved the plugin is gone: its config goes too, even when
+            // its data could not be removed.
+            Ok(()) | Err(InstallError::DataStays(_)) => {
                 let mut config = self.config.clone();
                 install::forget(&mut config.modules, &mut config.module_settings, id);
                 self.commit_config(config, cx);
-                self.plugin_result(
-                    tr_with("{name} is uninstalled", &[("name", name)]),
-                    false,
-                    cx,
-                );
+                let done = tr_with("{name} is uninstalled", &[("name", name)]);
+                match result {
+                    Err(error) => self.plugin_result(
+                        format!("{done}. {}", install_error_text(&error)),
+                        true,
+                        cx,
+                    ),
+                    Ok(()) => self.plugin_result(done, false, cx),
+                }
             }
             Err(error) => {
                 // The plugin may still be there: load it again.

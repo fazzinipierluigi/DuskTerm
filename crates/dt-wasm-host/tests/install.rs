@@ -9,7 +9,7 @@ use dt_git_fetch::{GitError, RefSpec};
 use dt_http::Client;
 use dt_wasm_host::install::{
     InstallError, commit, commit_update, forget, permission_changes, prepare, prepare_update,
-    read_install_state, sweep_stale, uninstall,
+    read_install_state, recover_interrupted, sweep_stale, uninstall,
 };
 use dt_wasm_host::{LoadedPlugin, Permission, PluginError, PluginHost, read_manifest};
 use std::collections::{BTreeMap, HashMap};
@@ -605,10 +605,16 @@ fn commit_rename_error_leaves_nothing() {
 fn stale_leftovers_are_swept_but_live_ones_stay() {
     let fixture = fixture_or_skip!();
     let root = root("sweep");
-    for name in [".staging-dead", ".old-hello-dead", ".other"] {
+    // Names without a hexadecimal process id, so no running process can own them.
+    for name in [
+        ".staging-zz-left",
+        ".old-zz-left",
+        ".trash-zz-left",
+        ".other",
+    ] {
         std::fs::create_dir_all(root.join(name).join("x")).unwrap();
     }
-    std::fs::write(root.join(".staging-file"), "x").unwrap();
+    std::fs::write(root.join(".staging-zz-file"), "x").unwrap();
     let host = PluginHost::new().unwrap();
     let live = prepare(
         &host,
@@ -629,6 +635,7 @@ fn stale_leftovers_are_swept_but_live_ones_stay() {
     );
     assert_eq!(leftovers(&root, ".staging-").len(), 1);
     assert_eq!(leftovers(&root, ".old-"), Vec::<String>::new());
+    assert_eq!(leftovers(&root, ".trash-"), Vec::<String>::new());
     assert!(
         root.join(".other").is_dir(),
         "only installer leftovers are swept"
@@ -699,4 +706,58 @@ fn windows_reserved_names_are_refused() {
         );
         assert!(read_manifest(&dir).is_ok(), "{entry}");
     }
+}
+
+/// An update that stopped between its two renames (a crash) left the previous version in
+/// `.old-*` and no plugin directory: the sweep puts it back instead of deleting it, whatever
+/// its age and modification time.
+#[test]
+fn interrupted_update_is_put_back() {
+    let fixture = fixture_or_skip!();
+    let root = root("interrupted");
+    install(
+        &root,
+        &fixture.url("hello"),
+        &RefSpec::Named("0.1.0".into()),
+    )
+    .unwrap();
+    // A dead owner (no hexadecimal pid) and a creation time in 1970.
+    let aside = root.join(".old-zz-1-0-0");
+    std::fs::rename(root.join("hello"), &aside).unwrap();
+    assert_eq!(dt_wasm_host::installed(&root), Vec::<PathBuf>::new());
+    let later = std::time::SystemTime::now() + std::time::Duration::from_hours(2);
+    sweep_stale(&root, later);
+    assert_eq!(dt_wasm_host::installed(&root), [root.join("hello")]);
+    assert_eq!(installed_version(&root), "0.1.0");
+    assert_eq!(leftovers(&root, ".old-"), Vec::<String>::new());
+    // The listing path puts it back too.
+    std::fs::rename(root.join("hello"), &aside).unwrap();
+    recover_interrupted(&root);
+    assert_eq!(entries(&root), [root.join("hello")]);
+    // A previous version whose plugin is installed again is only a leftover: swept.
+    std::fs::create_dir(&aside).unwrap();
+    std::fs::write(
+        aside.join("plugin.toml"),
+        std::fs::read(root.join("hello/plugin.toml")).unwrap(),
+    )
+    .unwrap();
+    sweep_stale(&root, later);
+    assert_eq!(entries(&root), [root.join("hello")]);
+}
+
+#[test]
+fn uninstall_whose_data_stays_still_removes_the_plugin() {
+    let fixture = fixture_or_skip!();
+    let base = root("data-stays");
+    let (plugins, data) = (base.join("plugins"), base.join("plugin-data"));
+    std::fs::create_dir_all(&plugins).unwrap();
+    install(&plugins, &fixture.url("hello"), &RefSpec::LatestTag).unwrap();
+    // A file where the data directory should be cannot be removed as a directory.
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("hello"), "x").unwrap();
+    assert!(matches!(
+        uninstall(&plugins, &data, "hello", true),
+        Err(InstallError::DataStays(path)) if path.ends_with("hello")
+    ));
+    assert_eq!(entries(&plugins), Vec::<PathBuf>::new());
 }

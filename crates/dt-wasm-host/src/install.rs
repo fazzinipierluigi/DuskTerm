@@ -7,9 +7,10 @@
 //! WASM host. [`commit`] then moves it into place with one rename. [`prepare_update`] and
 //! [`commit_update`] do the same for a plugin already installed, keeping the old directory aside
 //! as `<root>/.old-<random>` until the new one is in place. [`uninstall`] moves the directory
-//! aside, then removes it. A failure at any point leaves `<root>` as it was: [`Candidate`]
-//! removes its staging directory when dropped, and leftovers of a crash are swept an hour later
-//! by [`sweep_stale`].
+//! aside as `<root>/.trash-<random>`, then removes it. A failure at any point leaves `<root>` as it
+//! was: [`Candidate`] removes its staging directory when dropped, an update interrupted between
+//! its renames is put back by [`recover_interrupted`], and other leftovers of a crash are swept
+//! an hour later by [`sweep_stale`].
 
 use crate::{LoadedPlugin, Manifest, Permission, PluginError, PluginHost, parse_manifest};
 use dt_git_fetch::fetch;
@@ -29,11 +30,16 @@ pub const FETCH_LIMIT: u64 = 64 * 1024 * 1024;
 /// The file `DuskTerm` writes about an installed plugin.
 pub const INSTALL_FILE: &str = "install.toml";
 
-/// How old a `.staging-*` or `.old-*` entry must be before [`sweep_stale`] removes it.
+/// How old a `.staging-*`, `.old-*` or `.trash-*` entry must be before [`sweep_stale`] removes
+/// it.
 pub const STALE_AFTER: Duration = Duration::from_secs(3600);
 
+/// An install or update being staged.
 const STAGING_PREFIX: &str = ".staging-";
+/// The previous version during an update: put back when its plugin directory is missing.
 const OLD_PREFIX: &str = ".old-";
+/// An uninstalled plugin being deleted: never put back.
+const TRASH_PREFIX: &str = ".trash-";
 
 /// What the installer learned at install time, in `<root>/<id>/install.toml`. It is the only
 /// file `DuskTerm` writes about a plugin; a stable layout, a change needs a migration.
@@ -75,6 +81,9 @@ pub enum InstallError {
     /// The repository now holds a plugin with another id.
     #[error("the repository now holds the plugin {0}")]
     IdChanged(String),
+    /// Uninstall removed the plugin but not its data, which stays at this path.
+    #[error("the plugin's data stays at {0}")]
+    DataStays(String),
 }
 
 fn io(error: &std::io::Error) -> InstallError {
@@ -110,15 +119,36 @@ fn is_live(path: &Path) -> bool {
         .any(|other| other == path)
 }
 
-/// A name unique to this process and call: `<pid>-<nanos>-<count>`, hexadecimal. The process id
-/// comes first so [`sweep_stale`] can tell whether its owner still runs.
+/// A name unique to this process and call: `<pid>-<secs>-<nanos>-<count>`, hexadecimal. The
+/// process id comes first so [`sweep_stale`] can tell whether its owner still runs, and the
+/// creation time second, since a rename keeps a directory's old modification time.
 fn unique() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.subsec_nanos());
+        .unwrap_or_default();
     let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{:x}-{nanos:x}-{count:x}", std::process::id())
+    format!(
+        "{:x}-{:x}-{:x}-{count:x}",
+        std::process::id(),
+        now.as_secs(),
+        now.subsec_nanos()
+    )
+}
+
+/// When the leftover named `<pid>-<secs>-...` (the part after its prefix) was made: the time in
+/// its name, else the entry's modification time (a name from an older build).
+fn made_at(rest: &str, entry: &std::fs::DirEntry) -> Option<SystemTime> {
+    rest.split('-')
+        .nth(1)
+        .and_then(|secs| u64::from_str_radix(secs, 16).ok())
+        .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
+        .or_else(|| {
+            entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        })
 }
 
 /// A fetched and validated plugin waiting in its staging directory for [`commit`] or
@@ -233,8 +263,10 @@ fn clear_read_only(path: &Path) {
 /// directory, fails with [`std::io::ErrorKind::AlreadyExists`] and is left as it was.
 ///
 /// On Unix a rename replaces an empty directory, so `to` is first claimed with `create_dir`,
-/// which fails on any existing name, and the rename then replaces only that claim. Windows never
-/// replaces a directory on rename, so the existence check there only gives the clearer error.
+/// which fails on any existing name, and the rename then replaces only that claim. On Windows a
+/// rename onto an existing directory fails with `PermissionDenied`, reported here as
+/// `AlreadyExists`, but one onto a file replaces it: the check before the rename refuses that,
+/// leaving only the moment between the check and the rename open.
 fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -246,10 +278,17 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        if std::fs::symlink_metadata(to).is_ok() {
+        let exists = || std::fs::symlink_metadata(to).is_ok();
+        if exists() {
             return Err(std::io::ErrorKind::AlreadyExists.into());
         }
-        std::fs::rename(from, to)
+        std::fs::rename(from, to).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::PermissionDenied && exists() {
+                std::io::ErrorKind::AlreadyExists.into()
+            } else {
+                error
+            }
+        })
     }
 }
 
@@ -262,29 +301,72 @@ fn plain_name(name: &str) -> bool {
         && Path::new(name).components().count() == 1
 }
 
-/// Removes `.staging-*` and `.old-*` entries of `root` last changed more than [`STALE_AFTER`]
-/// before `now`: what a crash or a power cut left. One this process still uses is never
-/// touched, nor (on Linux) one whose owning process still runs. Run at every install and update.
-pub fn sweep_stale(root: &Path, now: SystemTime) {
+/// Puts back the previous version of an update that stopped between its two renames (a crash,
+/// a power cut): a `.old-*` directory whose `plugin.toml` reads and whose `<root>/<id>` is
+/// missing is renamed to `<root>/<id>`. One this process still uses, or (on Linux) whose owning
+/// process still runs, is left alone. Run when the plugins are listed and before every sweep.
+pub fn recover_interrupted(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(rest) = name
-            .strip_prefix(STAGING_PREFIX)
-            .or_else(|| name.strip_prefix(OLD_PREFIX))
+        let Some(rest) = name.strip_prefix(OLD_PREFIX) else {
+            continue;
+        };
+        let path = entry.path();
+        if is_live(&path) || owner_runs(rest) {
+            continue;
+        }
+        let Ok(manifest) = crate::read_manifest(&path) else {
+            continue;
+        };
+        let target = root.join(&manifest.id);
+        if std::fs::symlink_metadata(&target).is_ok() {
+            continue;
+        }
+        match rename_new(&path, &target) {
+            Ok(()) => {
+                tracing::warn!(plugin = %manifest.id, "put back the version an interrupted update left aside");
+            }
+            Err(error) => {
+                tracing::warn!(plugin = %manifest.id, %error, "an interrupted update cannot be put back");
+            }
+        }
+    }
+}
+
+/// Removes installer leftovers of `root` made more than [`STALE_AFTER`] before `now`: staging
+/// directories, uninstalled plugins (`.trash-*`), and previous versions (`.old-*`) whose plugin
+/// is installed again; an interrupted update is first put back by [`recover_interrupted`]. The
+/// age comes from the time in the name, since a rename keeps the old modification time. One this
+/// process still uses is never touched, nor (on Linux) one whose owning process still runs. Run
+/// at every install and update.
+pub fn sweep_stale(root: &Path, now: SystemTime) {
+    recover_interrupted(root);
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = [STAGING_PREFIX, OLD_PREFIX, TRASH_PREFIX]
+            .iter()
+            .find_map(|prefix| name.strip_prefix(prefix))
         else {
             continue;
         };
         let path = entry.path();
-        let old = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
+        let old = made_at(rest, &entry)
+            .and_then(|made| now.duration_since(made).ok())
             .is_some_and(|age| age > STALE_AFTER);
         if !old || is_live(&path) || owner_runs(rest) {
+            continue;
+        }
+        // A previous version whose plugin is missing was not put back: never delete it.
+        if name.starts_with(OLD_PREFIX)
+            && crate::read_manifest(&path)
+                .is_ok_and(|manifest| std::fs::symlink_metadata(root.join(manifest.id)).is_err())
+        {
             continue;
         }
         let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -533,8 +615,9 @@ fn replace(staged: &Path, target: &Path, old: &Path) -> Result<(), InstallError>
 ///
 /// # Errors
 /// [`InstallError::NotInstalled`] when `id` is not one plain directory name under `root`,
-/// [`InstallError::Io`] when the directory cannot be moved (nothing changed) or the data cannot
-/// be removed (the plugin is already gone).
+/// [`InstallError::Io`] when the directory cannot be moved (nothing changed),
+/// [`InstallError::DataStays`] when the plugin is gone but its data cannot be removed: the
+/// caller still forgets the plugin's config entries.
 pub fn uninstall(
     root: &Path,
     data_dir: &Path,
@@ -545,19 +628,22 @@ pub fn uninstall(
     if !plain_name(id) || std::fs::symlink_metadata(&dir).is_err() {
         return Err(InstallError::NotInstalled(id.to_owned()));
     }
-    let old = root.join(format!("{OLD_PREFIX}{}", unique()));
-    set_live(&old, true);
-    let moved = rename_new(&dir, &old);
-    if moved.is_ok() && !remove_tree(&old) {
+    let trash = root.join(format!("{TRASH_PREFIX}{}", unique()));
+    set_live(&trash, true);
+    let moved = rename_new(&dir, &trash);
+    if moved.is_ok() && !remove_tree(&trash) {
         tracing::warn!(plugin = %id, "the removed plugin's files stay until the next install");
     }
-    set_live(&old, false);
+    set_live(&trash, false);
     moved.map_err(|error| io(&error))?;
     tracing::info!(plugin = %id, "plugin uninstalled");
     let data = data_dir.join(id);
     if remove_data && std::fs::symlink_metadata(&data).is_ok() {
         clear_read_only(&data);
-        std::fs::remove_dir_all(&data).map_err(|error| io(&error))?;
+        if let Err(error) = std::fs::remove_dir_all(&data) {
+            tracing::warn!(plugin = %id, %error, "the plugin's data stays");
+            return Err(InstallError::DataStays(data.display().to_string()));
+        }
     }
     Ok(())
 }

@@ -141,8 +141,13 @@ that are not granted are named on its row.
   installed directory is renamed to `<plugins dir>/.old-<random>/`, the staged one into place,
   then the old one is removed; if the second rename fails the old directory is renamed back. A
   plugin copied by hand (no `install.toml`) has no Update.
-- Uninstall moves `<plugins dir>/<id>/` aside, removes it, and removes `[modules] "plugin:<id>"`
+- Uninstall moves `<plugins dir>/<id>/` aside to `<plugins dir>/.trash-<random>/`, removes it, and removes `[modules] "plugin:<id>"`
   and `[module_settings."plugin:<id>"]` from the config. A plugin's own data,
   `<data dir>/plugin-data/<id>/`, is removed only after a second confirmation.
-- `.staging-*` and `.old-*` entries left by a crash are removed by the next install or update
-  once they are an hour old; one still in use is never touched.
+- An update interrupted between its two renames (a crash, a power cut) leaves the previous
+  version in `.old-*` and no `<id>/`: it is renamed back when the plugins are next listed, and
+  before every install or update.
+- Other `.staging-*`, `.old-*` and `.trash-*` entries left by a crash are removed by the next
+  install or update once they are an hour old, by the creation time in their name; one still in
+  use is never touched. If the data cannot be removed, the plugin is still uninstalled and its
+  config entries removed; the message says where the data stays.

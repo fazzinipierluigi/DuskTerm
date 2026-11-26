@@ -4,6 +4,12 @@
 # the fixture repository served by `git http-backend` (git mounted from the host, see
 # run_flows.sh), installed from the Plugins page with one permission granted, updated to the
 # next tag with the new permission granted, and uninstalled with its data.
+#
+# The smoke image has no git: the installer part needs the host's git (Arch, same libraries)
+# mounted read-only. Run it with these extra `docker run` arguments, as run_flows.sh does:
+#   -v /usr/bin/git:/usr/bin/git:ro -v /usr/lib/git-core:/usr/lib/git-core:ro
+#   -v "$(readlink -f /usr/lib/libz-ng.so.2)":/usr/lib/libz-ng.so.2:ro
+# Without git the installer checks fail with `git: command not found` in the output.
 T=/tmp
 export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=$T/run
 export DT_PROBE_WINDOW=1100x750 DUSKTERM_CONFIG_DIR=$T/dt-set DUSKTERM_NO_SHELL_INTEGRATION=1 DUSKTERM_TEST_DUMP=$T/dump.txt DUSKTERM_TEST_TABS=$T/tabs.txt
