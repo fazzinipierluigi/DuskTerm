@@ -216,8 +216,20 @@ impl Settings {
         cx.notify();
     }
 
+    /// Whether a page shows: a module's page only while the module is on.
+    fn shown(&self, section: Section) -> bool {
+        section.shown(|id| {
+            self.modules
+                .iter()
+                .any(|module| module.id == id && module.enabled)
+        })
+    }
+
     /// Shows one section, as Tabby opens settings at a given tab.
     pub(crate) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if !self.shown(section) {
+            return;
+        }
         if let Some(index) = SECTIONS.iter().position(|candidate| *candidate == section) {
             self.select_section(index);
             cx.notify();
@@ -245,6 +257,12 @@ impl Settings {
         self.theme = theme;
         self.modules = modules;
         self.status = status;
+        // A module turned off takes its page away: Plugins, where it was turned off, shows.
+        if !self.shown(self.current())
+            && let Some(index) = SECTIONS.iter().position(|page| *page == Section::Plugins)
+        {
+            self.select_section(index);
+        }
         if self.current() == Section::ConfigFile {
             self.load_config_text();
         }
@@ -434,11 +452,17 @@ impl Settings {
             "down" if count > 0 => self.row = (self.row + 1) % count,
             "tab" => {
                 let len = SECTIONS.len();
-                let next = if shift {
-                    (self.section + len - 1) % len
-                } else {
-                    (self.section + 1) % len
-                };
+                let mut next = self.section;
+                for _ in 0..len {
+                    next = if shift {
+                        (next + len - 1) % len
+                    } else {
+                        (next + 1) % len
+                    };
+                    if self.shown(SECTIONS[next]) {
+                        break;
+                    }
+                }
                 self.select_section(next);
             }
             "enter" | "space" if fields_page && self.row >= self.fields_offset() => {
@@ -483,7 +507,7 @@ impl Settings {
         };
         let mut lines = Vec::new();
         let mut separated = false;
-        for section in SECTIONS {
+        for section in SECTIONS.into_iter().filter(|section| self.shown(*section)) {
             if section != Section::Application && !section.prioritized() && !separated {
                 lines.push("|".to_owned());
                 separated = true;
@@ -544,6 +568,9 @@ impl Settings {
             .gap(px(2.0));
         let mut separated = false;
         for (index, section) in SECTIONS.iter().enumerate() {
+            if !self.shown(*section) {
+                continue;
+            }
             if *section != Section::Application && !section.prioritized() && !separated {
                 nav = nav.child(div().h(px(16.0)));
                 separated = true;

@@ -142,6 +142,26 @@ impl Section {
     }
 
     /// Prioritized pages come right after Application, before the gap, as Tabby.
+    /// The module whose page this is. A module that is off or not built has no page, as a
+    /// disabled module costs no UI.
+    #[must_use]
+    pub const fn module(self) -> Option<&'static str> {
+        match self {
+            Self::Ai => Some("ai"),
+            Self::QuickCommands => Some("quick-cmds"),
+            Self::Highlight => Some("highlight"),
+            Self::TitleControl => Some("title-control"),
+            Self::Background => Some("background"),
+            _ => None,
+        }
+    }
+
+    /// Whether the page shows, given which modules are on.
+    #[must_use]
+    pub fn shown(self, enabled: impl Fn(&str) -> bool) -> bool {
+        self.module().is_none_or(enabled)
+    }
+
     #[must_use]
     pub const fn prioritized(self) -> bool {
         matches!(self, Self::Appearance | Self::Profiles | Self::Terminal)
@@ -1277,6 +1297,21 @@ mod tests {
             ["Appearance", "Profiles & connections", "Terminal"]
         );
         assert_eq!(cfg!(windows), titles.contains(&"Shell"));
+    }
+
+    #[test]
+    fn module_pages_show_only_while_their_module_is_on() {
+        let on = |id: &str| id == "quick-cmds";
+        let shown: Vec<&str> = SECTIONS
+            .iter()
+            .filter(|section| section.shown(on))
+            .map(|section| section.title())
+            .collect();
+        assert!(shown.contains(&"Quick commands"));
+        for hidden in ["AI assistant", "Highlight", "Title control", "Background"] {
+            assert!(!shown.contains(&hidden), "{hidden}");
+        }
+        assert!(shown.contains(&"Plugins"));
     }
 
     fn titles(section: Section) -> Vec<&'static str> {

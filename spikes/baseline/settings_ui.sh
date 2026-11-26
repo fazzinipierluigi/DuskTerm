@@ -45,7 +45,8 @@ printf 'version = 1\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
 
 key ctrl+comma; sleep 0.3
-check sidebar_order_matches_tabby "$(grep -v '=' $T/dump.txt | tr '\n' ',')" "Application,Appearance,Profiles & connections,Terminal,|,Color scheme,Config sync,Hotkeys,Plugins,SSH,Vault,Window,Config file,AI assistant,Quick commands,Highlight,Title control,Background,"
+# Module pages follow, only for the modules that are on: Quick commands by default.
+check sidebar_order_matches_tabby "$(grep -v '=' $T/dump.txt | tr '\n' ',')" "Application,Appearance,Profiles & connections,Terminal,|,Color scheme,Config sync,Hotkeys,Plugins,SSH,Vault,Window,Config file,Quick commands,"
 # Screenshots of every section, moving down the sidebar with Tab.
 if [ -d /out ]; then
   for i in $(seq 0 16); do import -window root "/out/settings-$(printf %02d "$i").png"; key Tab; done

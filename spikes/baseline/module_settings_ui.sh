@@ -14,14 +14,15 @@ window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class du
 key() { xdotool key --clearmodifiers "$1"; sleep 0.4; }
 # The dump is rewritten on every change: retry a read that lands between truncate and write.
 selected() { for _ in 1 2 3 4 5; do v=$(sed -n 's/^selected=//p' $T/dump.txt); [ -n "$v" ] && break; sleep 0.2; done; echo "$v"; }
-printf 'version = 1\n' > "$CONFIG"
+printf 'version = 1\n[modules]\nhighlight = true\ntitle-control = true\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
-printf 'version = 1\n' > "$CONFIG"
+printf 'version = 1\n[modules]\nhighlight = true\ntitle-control = true\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
+# A module's page shows only while the module is on: Highlight and Title control are turned on.
 saved() { for _ in $(seq 1 25); do grep -q "$1" "$CONFIG" && return 0; sleep 0.2; done; return 1; }
 answer() { xdotool type --delay 20 "$1"; sleep 0.4; key Return; sleep 0.4; }
 key ctrl+comma; sleep 0.3
-for _ in $(seq 1 13); do key Tab; done
+for _ in $(seq 1 20); do [ "$(selected)" = "Quick commands" ] && break; key Tab; done
 check reached_quick_commands "$(selected)" "Quick commands"
 key Return; sleep 0.4; answer 'deploy'; answer 'make deploy'; key Return
 saved 'name = "deploy"'; check quick_command_added "$?" 0
