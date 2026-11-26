@@ -4,6 +4,7 @@
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
 use dt_config::config_dir;
+use dt_core::i18n::tr;
 use dt_secrets::{KdfParams, Vault, VaultError};
 use gpui::{Context, Window};
 use std::path::PathBuf;
@@ -200,7 +201,7 @@ impl Workspace {
                     this.run_waiting(false, window, cx);
                     if this.overlay.is_none() {
                         let message = match error {
-                            VaultError::Decrypt => "Incorrect passphrase".to_owned(),
+                            VaultError::Decrypt => tr("Incorrect passphrase").to_owned(),
                             error => format!("Vault: {error}"),
                         };
                         notice(this, &message, window, cx);
@@ -262,7 +263,7 @@ impl Workspace {
                     this.keep_unlocked(vault, cx);
                     this.refresh_vault_rows(cx);
                 }
-                Err(error) => notice(this, &format!("Vault: {error}"), window, cx),
+                Err(error) => notice(this, &format!("{}: {error}", tr("Vault")), window, cx),
             });
         })
         .detach();
@@ -342,7 +343,7 @@ impl Workspace {
         self.vault.unlocked = None;
         self.vault.unlock_generation += 1;
         if let Err(error) = std::fs::remove_file(&self.vault.path) {
-            notice(self, &format!("Vault: {error}"), window, cx);
+            notice(self, &format!("{}: {error}", tr("Vault")), window, cx);
         }
         self.refresh_vault_rows(cx);
     }
@@ -398,7 +399,7 @@ impl Workspace {
         };
         change(vault);
         if let Err(error) = vault.save() {
-            notice(self, &format!("Vault: {error}"), window, cx);
+            notice(self, &format!("{}: {error}", tr("Vault")), window, cx);
         }
         self.refresh_vault_rows(cx);
     }

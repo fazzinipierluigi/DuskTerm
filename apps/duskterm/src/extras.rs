@@ -175,7 +175,7 @@ impl Workspace {
                     }
                     Ok(output) => {
                         let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-                        this.extra_notice(&format!("docker: {reason}"), window, cx);
+                        this.extra_notice(&format!("{}: {reason}", tr("Docker error")), window, cx);
                         return;
                     }
                     Err(error) => {

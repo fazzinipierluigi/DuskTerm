@@ -234,7 +234,12 @@ impl Workspace {
                     Err(SshError::AuthFailed) if this.retry_jump_login(window, cx) => {}
                     Err(error) => {
                         this.ssh_queue.jump = None;
-                        crate::ssh::notice(this, format!("SSH {}: {error}", hop.name), window, cx);
+                        crate::ssh::notice(
+                            this,
+                            format!("SSH {}: {}", hop.name, crate::ssh::error_text(&error)),
+                            window,
+                            cx,
+                        );
                     }
                 }
             });
@@ -268,9 +273,9 @@ impl Workspace {
                 self.ssh_queue.jump = None;
                 crate::ssh::notice(
                     self,
-                    format!(
-                        "The key of {} CHANGED. Connection refused: {}",
-                        target.host, key.fingerprint
+                    dt_core::i18n::tr_with(
+                        "The key of {host} CHANGED. Connection refused: {fingerprint}",
+                        &[("host", &target.host), ("fingerprint", &key.fingerprint)],
                     ),
                     window,
                     cx,
@@ -353,7 +358,10 @@ impl Workspace {
             self.ssh_queue.jump = None;
             return crate::ssh::notice(
                 self,
-                format!("SSH {}: the private key file cannot be read", hop.name),
+                dt_core::i18n::tr_with(
+                    "SSH {name}: the private key file cannot be read",
+                    &[("name", &hop.name)],
+                ),
                 window,
                 cx,
             );

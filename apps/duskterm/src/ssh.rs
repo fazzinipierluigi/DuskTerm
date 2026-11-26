@@ -189,12 +189,41 @@ pub(crate) fn known_hosts_path() -> std::path::PathBuf {
     config_dir().join("known_hosts")
 }
 
+/// An SSH failure in the interface language. The text after a colon comes from the system or
+/// the server and stays as it is.
+pub(crate) fn error_text(error: &SshError) -> String {
+    use dt_core::i18n::{tr, tr_with};
+    match error {
+        SshError::UnknownHostKey { fingerprint, .. } => tr_with(
+            "The server key is not trusted yet: {detail}",
+            &[("detail", fingerprint)],
+        ),
+        SshError::ChangedHostKey { expected, found } => tr_with(
+            "The server key changed, expected {expected}, found {found}",
+            &[("expected", expected), ("found", found)],
+        ),
+        SshError::AuthFailed => tr("Authentication failed").to_owned(),
+        SshError::BadKey => tr("The private key could not be read").to_owned(),
+        SshError::Cancelled => tr("The connection was cancelled").to_owned(),
+        SshError::Timeout => tr("Connection timed out").to_owned(),
+        SshError::Connect(detail) => tr_with("Connection failed: {error}", &[("error", detail)]),
+        SshError::Agent(detail) => tr_with(
+            "The SSH agent is not available: {detail}",
+            &[("detail", detail)],
+        ),
+    }
+}
+
 pub(crate) fn notice(
     workspace: &mut Workspace,
     message: String,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
+    if let Some(path) = std::env::var_os("DUSKTERM_TEST_NOTICE") {
+        // Real-key flows read the notice here, as the pane's text is read from a file.
+        let _ = std::fs::write(path, &message);
+    }
     workspace.pending_ssh = None;
     workspace.ssh_queue.jump = None;
     // A restored or reconnecting tab shows the reason itself, as Tabby does.
@@ -431,7 +460,9 @@ impl Workspace {
                     Ok(key) => this.on_ssh_fingerprint(&key, window, cx),
                     // A jump host that refused the agent's keys or a saved password asks again.
                     Err(SshError::AuthFailed) if this.retry_jump_login(window, cx) => {}
-                    Err(error) => notice(this, format!("SSH: {error}"), window, cx),
+                    Err(error) => {
+                        notice(this, format!("SSH: {}", error_text(&error)), window, cx);
+                    }
                 }
             });
         })
@@ -468,9 +499,9 @@ impl Workspace {
             HostKeyStatus::Known => self.ask_ssh_credentials(window, cx),
             HostKeyStatus::Changed => notice(
                 self,
-                format!(
-                    "The key of {} CHANGED. Connection refused: {}",
-                    ssh.host, key.fingerprint
+                dt_core::i18n::tr_with(
+                    "The key of {host} CHANGED. Connection refused: {fingerprint}",
+                    &[("host", &ssh.host), ("fingerprint", &key.fingerprint)],
                 ),
                 window,
                 cx,
@@ -903,12 +934,16 @@ impl Workspace {
                         let (line, retry) = if source == PasswordSource::Saved {
                             this.delete_password(&target, window, cx);
                             (
-                                "The saved password was rejected. Asking again...",
+                                dt_core::i18n::tr(
+                                    "The saved password was rejected. Asking again...",
+                                ),
                                 Retry::PasswordRejected,
                             )
                         } else {
                             (
-                                "The SSH agent's keys were rejected. Trying the password...",
+                                dt_core::i18n::tr(
+                                    "The SSH agent's keys were rejected. Trying the password...",
+                                ),
                                 Retry::AgentRejected,
                             )
                         };
@@ -957,7 +992,9 @@ impl Workspace {
                 .iter()
                 .any(|request| request.pane.as_ref() == Some(&target));
         if !queued {
-            pane.update(cx, |pane, _| pane.show_line("Reconnecting..."));
+            pane.update(cx, |pane, _| {
+                pane.show_line(dt_core::i18n::tr("Reconnecting..."));
+            });
             self.queue_ssh(profile, Some(target), window, cx);
         }
     }

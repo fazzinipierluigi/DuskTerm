@@ -23,6 +23,15 @@ fi
 key Escape; key ctrl+comma; key Return; key Up; key Return; sleep 1
 check language_saved "$(grep -c 'language = "en-US"' "$CONFIG")" 1
 check english_again "$(sed -n 's/^page_title=//p' $T/dump.txt)" "Application"
-[ "$FAILED" -ne 0 ] && { cat $T/dump.txt; tail -5 $T/app.log; }
+# An SSH connection that fails says so in Italian (nothing listens on the port).
+kill "$APP" 2>/dev/null; sleep 0.5
+printf 'version = 1\n[general]\nlanguage = "it-IT"\n[ssh]\nverify_host_keys = false\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2229\nuser = "dusk"\n' > "$CONFIG"
+DUSKTERM_TEST_NOTICE=$T/notice.txt duskterm >$T/app.log 2>&1 & APP=$!
+for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done
+xdotool windowfocus "$W"; sleep 0.5
+key ctrl+shift+e; xdotool type --delay 15 'lab'; sleep 0.3; key Return; sleep 0.8
+sleep 2
+check ssh_failure_in_italian "$(grep -c '^SSH: Connessione fallita: ' $T/notice.txt)" 1
+[ "$FAILED" -ne 0 ] && { cat $T/dump.txt; tail -5 $T/app.log; cat $T/notice.txt; }
 kill "$APP" 2>/dev/null
 exit $FAILED

@@ -1874,7 +1874,7 @@ impl Workspace {
             if let Some(telnet) = telnet {
                 let connector = crate::telnet::connector(&telnet);
                 pane.update(cx, |pane, cx| {
-                    pane.show_line("Reconnecting...");
+                    pane.show_line(tr("Reconnecting..."));
                     pane.connect(connector, cx);
                 });
                 return;
@@ -1894,7 +1894,7 @@ impl Workspace {
                 let connector = crate::serial::connector(&serial, editor.clone());
                 pane.update(cx, |pane, cx| {
                     pane.set_serial_editor(editor);
-                    pane.show_line("Reconnecting...");
+                    pane.show_line(tr("Reconnecting..."));
                     pane.connect(connector, cx);
                 });
                 return;

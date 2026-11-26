@@ -7,6 +7,7 @@ use crate::keys::{chord_input, mods, to_key_input};
 use dt_config::{Bell, CursorStyle, LinkModifier, RightClick, TerminalSettings};
 use dt_core::activity::{ActivityTracker, Notification};
 use dt_core::hotkeys::Chord;
+use dt_core::i18n::{tr, tr_with};
 use dt_core::input::{InputModes, Key, KeyInput, Mods, encode_key};
 use dt_core::mouse::{
     MouseAction, MouseButton as TermButton, MouseInput, MouseLevel, MouseModes, encode_mouse,
@@ -462,13 +463,18 @@ fn start_remote(
                     }
                 }
                 Err(message) => {
-                    bridge.output(format!("\r\nConnection failed: {message}\r\n").as_bytes());
+                    let text = tr_with("Connection failed: {error}", &[("error", &message)]);
+                    bridge.output(format!("\r\n{text}\r\n").as_bytes());
                     bridge.exited(None);
                 }
             }
         });
     if let Err(error) = spawned {
-        sink.output(format!("Connection failed: {error}\r\n").as_bytes());
+        let text = tr_with(
+            "Connection failed: {error}",
+            &[("error", &error.to_string())],
+        );
+        sink.output(format!("{text}\r\n").as_bytes());
         sink.exited(None);
     }
 }
@@ -557,7 +563,7 @@ impl TerminalPane {
         let mut start_error = None;
         let live = Arc::new(AtomicBool::new(true));
         if let Some(connector) = options.connector {
-            bridge.output(b"Connecting...\r\n");
+            bridge.output(format!("{}...\r\n", tr("Connecting")).as_bytes());
             start_remote(connector, &sink, &backend, options.clear_on_connect, &live);
         } else if let Some(message) = &options.waiting {
             bridge.output(format!("{message}\r\n").as_bytes());
@@ -736,7 +742,8 @@ impl TerminalPane {
         self.bridge.reset_exit();
         self.exit = None;
         if self.reconnectable {
-            self.bridge.output(b"Connecting...\r\n");
+            self.bridge
+                .output(format!("{}...\r\n", tr("Connecting")).as_bytes());
         }
         start_remote(
             connector,

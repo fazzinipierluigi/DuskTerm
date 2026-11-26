@@ -751,3 +751,45 @@ msgstr "Il file del tema deve avere un nome"
 
 msgid "base must be \"dark\" or \"light\""
 msgstr "base deve essere \"dark\" o \"light\""
+
+msgid "The key of {host} CHANGED. Connection refused: {fingerprint}"
+msgstr "La chiave di {host} è CAMBIATA. Connessione rifiutata: {fingerprint}"
+
+msgid "SSH {name}: the private key file cannot be read"
+msgstr "SSH {name}: impossibile leggere il file della chiave privata"
+
+msgid "Incorrect passphrase"
+msgstr "Passphrase errata"
+
+msgid "Docker error"
+msgstr "Errore di Docker"
+
+msgid "Reconnecting..."
+msgstr "Riconnessione..."
+
+msgid "The saved password was rejected. Asking again..."
+msgstr "La password salvata è stata rifiutata. La chiedo di nuovo..."
+
+msgid "The SSH agent's keys were rejected. Trying the password..."
+msgstr "Le chiavi dell'agente SSH sono state rifiutate. Provo con la password..."
+
+msgid "The server key is not trusted yet: {detail}"
+msgstr "La chiave del server non è ancora attendibile: {detail}"
+
+msgid "The server key changed, expected {expected}, found {found}"
+msgstr "La chiave del server è cambiata, attesa {expected}, trovata {found}"
+
+msgid "Authentication failed"
+msgstr "Autenticazione fallita"
+
+msgid "The private key could not be read"
+msgstr "Impossibile leggere la chiave privata"
+
+msgid "The connection was cancelled"
+msgstr "La connessione è stata annullata"
+
+msgid "Connection timed out"
+msgstr "Connessione scaduta"
+
+msgid "The SSH agent is not available: {detail}"
+msgstr "L'agente SSH non è disponibile: {detail}"
