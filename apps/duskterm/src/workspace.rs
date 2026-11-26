@@ -79,6 +79,23 @@ pub(crate) struct Tab {
     pub(crate) tree: SplitTree<PaneSlot>,
     pub(crate) custom_title: Option<String>,
     pub(crate) color: Option<String>,
+    /// The tmux window this tab shows in control mode.
+    #[cfg(feature = "tmux")]
+    pub(crate) tmux: Option<crate::tmux_control::TmuxTab>,
+}
+
+impl Tab {
+    /// Whether the session file keeps this tab: a tmux window is tmux's to keep.
+    #[cfg(feature = "tmux")]
+    const fn is_saved(&self) -> bool {
+        self.tmux.is_none()
+    }
+
+    #[cfg(not(feature = "tmux"))]
+    #[allow(clippy::unused_self)]
+    const fn is_saved(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +106,7 @@ struct DividerDrag {
 }
 
 /// Owns the tabs of a window.
+#[allow(clippy::struct_excessive_bools, reason = "independent window state")]
 pub struct Workspace {
     pub(crate) tabs: TabSet<Tab>,
     closed: ClosedTabs<TabState>,
@@ -111,7 +129,7 @@ pub struct Workspace {
     /// Kept alive to follow the desktop's light or dark appearance.
     appearance_watch: Option<Subscription>,
     font_size: f32,
-    content: Rc<Cell<Bounds<Pixels>>>,
+    pub(crate) content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
     pub(crate) overlay: Option<(Entity<Palette>, Subscription)>,
     /// Questions another overlay covered, shown again once it closes.
@@ -132,6 +150,14 @@ pub struct Workspace {
     /// The SSH profile whose host the open tmux overlay acts on; `None` is this machine.
     #[cfg(feature = "tmux")]
     pub(crate) tmux_host: Option<String>,
+    /// The open tmux list attaches in control mode.
+    #[cfg(feature = "tmux")]
+    pub(crate) tmux_control_pick: bool,
+    /// tmux control clients, each with its windows as tabs.
+    #[cfg(feature = "tmux")]
+    pub(crate) tmux_clients: Vec<crate::tmux_control::TmuxClient>,
+    #[cfg(feature = "tmux")]
+    pub(crate) tmux_next: u64,
     /// Tabby's selector modal, for profiles.
     pub(crate) selector: Option<(Entity<crate::selector::Selector>, Subscription)>,
     /// `None` when a one-off command runs, so it never replaces the saved session.
@@ -444,6 +470,12 @@ impl Workspace {
             user_for: None,
             #[cfg(feature = "tmux")]
             tmux_host: None,
+            #[cfg(feature = "tmux")]
+            tmux_control_pick: false,
+            #[cfg(feature = "tmux")]
+            tmux_clients: Vec::new(),
+            #[cfg(feature = "tmux")]
+            tmux_next: 1,
             session_path,
             session_lock,
             save_task: None,
@@ -536,7 +568,7 @@ impl Workspace {
         }));
     }
 
-    fn spawn_slot(
+    pub(crate) fn spawn_slot(
         &self,
         mut options: PaneOptions,
         window: &mut Window,
@@ -1147,6 +1179,8 @@ impl Workspace {
             tree: SplitTree::new(slot),
             custom_title: None,
             color: None,
+            #[cfg(feature = "tmux")]
+            tmux: None,
         });
         self.settings_selected = false;
         self.after_change(window, cx);
@@ -1169,6 +1203,8 @@ impl Workspace {
         }
         self.hotkeys.flush();
         self.schedule_save(cx);
+        #[cfg(feature = "tmux")]
+        self.tmux_sync_focus(cx);
         if let Some(pane) = self.active_pane() {
             let (focus, title) = {
                 let pane = pane.read(cx);
@@ -1243,6 +1279,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(feature = "tmux")]
+        if self.tmux_hidden_pane_event(pane, event, window, cx) {
+            return;
+        }
         let Some((tab_id, pane_id)) = self.locate(pane) else {
             return;
         };
@@ -1267,6 +1307,8 @@ impl Workspace {
                 if let Some(tab) = self.tabs.get_mut(tab_id) {
                     tab.tree.focus(pane_id);
                 }
+                #[cfg(feature = "tmux")]
+                self.tmux_sync_focus(cx);
                 cx.notify();
             }
             PaneEvent::CloseRequested => self.close_pane(tab_id, pane_id, window, cx),
@@ -1308,6 +1350,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(feature = "tmux")]
+        if self.tmux_close_pane(tab_id, pane_id, cx) {
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(tab_id) else {
             return;
         };
@@ -1447,6 +1493,10 @@ impl Workspace {
     }
 
     pub(crate) fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "tmux")]
+        if self.tmux_close_tab(id, window, cx) {
+            return;
+        }
         #[cfg(feature = "ssh")]
         if self.config.ssh.warn_on_close && self.tab_has_live_ssh(id, cx) {
             Self::ask_close_connection(id, window, cx);
@@ -1498,7 +1548,7 @@ impl Workspace {
         self.after_change(window, cx);
     }
 
-    fn on_no_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_no_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.appearance.last_tab_closes_window {
             self.save_task = None;
             if let Some(path) = &self.session_path
@@ -1591,6 +1641,8 @@ impl Workspace {
             tree,
             custom_title: state.title,
             color: state.color,
+            #[cfg(feature = "tmux")]
+            tmux: None,
         });
         for (options, pane) in secret {
             self.start_with_secrets(options, &pane, window, cx);
@@ -1639,6 +1691,7 @@ impl Workspace {
             tabs: self
                 .tabs
                 .iter()
+                .filter(|(_, tab)| tab.is_saved())
                 .filter_map(|(_, tab)| tab_state(tab, cx))
                 .collect(),
             ..SessionSnapshot::default()
@@ -1677,6 +1730,10 @@ impl Workspace {
     }
 
     fn split(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "tmux")]
+        if self.tmux_split(direction, cx) {
+            return;
+        }
         let cwd = self.active_cwd(cx);
         let options = PaneOptions {
             cwd,
@@ -1719,6 +1776,10 @@ impl Workspace {
             if !tab.tree.resize(focused, direction, delta) {
                 tab.tree.resize(focused, opposite, delta);
             }
+        }
+        #[cfg(feature = "tmux")]
+        if let Some(focused) = self.tabs.active().and_then(|tab| tab.tree.focused()) {
+            self.tmux_pane_resized(focused, cx);
         }
         self.after_change(window, cx);
     }
@@ -1767,6 +1828,9 @@ impl Workspace {
                 #[cfg(feature = "sftp")]
                 self.run_sftp_action(id, window, cx);
             }
+            // A new tab beside a tmux window is a new tmux window.
+            #[cfg(feature = "tmux")]
+            "new-tab" if self.tmux_new_window() => {}
             "new-tab"
                 if self
                     .config
@@ -2232,6 +2296,10 @@ impl Workspace {
             (PaletteEvent::Dismissed, PaletteKind::SshUser) => {
                 self.user_for = None;
                 self.ssh_queue.user_command = None;
+                #[cfg(feature = "tmux")]
+                {
+                    self.ssh_queue.next_control = None;
+                }
             }
             #[cfg(feature = "ssh")]
             (PaletteEvent::Text(text), PaletteKind::Password) => {
@@ -2298,6 +2366,8 @@ impl Workspace {
             (PaletteEvent::Chosen(id), PaletteKind::VaultSecret) => {
                 self.on_vault_secret(id, window, cx);
             }
+            #[cfg(feature = "tmux")]
+            (PaletteEvent::Text(text), PaletteKind::Rename) if self.tmux_rename(text) => {}
             (PaletteEvent::Text(text), PaletteKind::Rename) => {
                 if let Some(tab) = self.tabs.active_mut() {
                     tab.custom_title = (!text.is_empty()).then(|| text.clone());
@@ -2400,7 +2470,11 @@ impl Workspace {
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.divider.take().is_some() {
+        if let Some(drag) = self.divider.take() {
+            #[cfg(feature = "tmux")]
+            self.tmux_pane_resized(drag.pane, cx);
+            #[cfg(not(feature = "tmux"))]
+            let _ = drag;
             self.schedule_save(cx);
             cx.notify();
         }

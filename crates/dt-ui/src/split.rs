@@ -344,6 +344,18 @@ fn clean_ratios(ratios: &[f32], count: usize) -> Vec<f32> {
     ratios.iter().map(|ratio| ratio / total).collect()
 }
 
+/// A layout decided outside the tree, such as a tmux window's: leaves hold their values, ratios
+/// need not sum to one.
+#[derive(Clone, Debug)]
+pub enum Shape<T> {
+    Leaf(T),
+    Split {
+        axis: Axis,
+        ratios: Vec<f32>,
+        children: Vec<Self>,
+    },
+}
+
 /// A tree of panes with one focused pane.
 #[derive(Clone, Debug)]
 pub struct SplitTree<T> {
@@ -572,6 +584,80 @@ impl<T> SplitTree<T> {
         } else {
             self.focused
         };
+    }
+
+    /// Takes every value out in layout order, leaving the tree empty.
+    pub fn take_values(&mut self) -> Vec<T> {
+        fn drain<T>(node: Node<T>, out: &mut Vec<T>) {
+            match node {
+                Node::Leaf { value, .. } => out.push(value),
+                Node::Split { children, .. } => {
+                    for child in children {
+                        drain(child, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(root) = self.root.take() {
+            drain(root, &mut out);
+        }
+        self.focused = None;
+        self.maximized = None;
+        out
+    }
+
+    /// Builds a tree with `shape`, focusing the first leaf `focus` accepts (else the first).
+    /// Returns `None` when a split has fewer than two children.
+    pub fn from_shape(shape: Shape<T>, focus: impl Fn(&T) -> bool) -> Option<Self> {
+        fn build<T>(
+            shape: Shape<T>,
+            next: &mut PaneId,
+            focused: &mut Option<PaneId>,
+            focus: &impl Fn(&T) -> bool,
+        ) -> Option<Node<T>> {
+            match shape {
+                Shape::Leaf(value) => {
+                    let id = *next;
+                    *next += 1;
+                    if focused.is_none() && focus(&value) {
+                        *focused = Some(id);
+                    }
+                    Some(Node::Leaf { id, value })
+                }
+                Shape::Split {
+                    axis,
+                    ratios,
+                    children,
+                } => {
+                    if children.len() < 2 {
+                        return None;
+                    }
+                    let ratios = clean_ratios(&ratios, children.len());
+                    let children: Option<Vec<_>> = children
+                        .into_iter()
+                        .map(|child| build(child, next, focused, focus))
+                        .collect();
+                    Some(Node::Split {
+                        axis,
+                        ratios,
+                        children: children?,
+                    })
+                }
+            }
+        }
+        let (mut next, mut focused) = (1, None);
+        let root = build(shape, &mut next, &mut focused, &focus)?;
+        let mut tree = Self {
+            root: Some(root),
+            focused,
+            maximized: None,
+            next_id: next,
+        };
+        if tree.focused.is_none() {
+            tree.focused = tree.ids().first().copied();
+        }
+        Some(tree)
     }
 
     /// Exports the layout for session storage.

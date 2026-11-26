@@ -1592,6 +1592,12 @@ msgstr "tmux: Nuova sessione"
 msgid "tmux: Attach in control mode"
 msgstr "tmux: Collegati in modalità controllo"
 
+msgid "tmux control mode ended"
+msgstr "Modalità controllo di tmux terminata"
+
+msgid "tmux control mode ended: {reason}"
+msgstr "Modalità controllo di tmux terminata: {reason}"
+
 msgid "tmux is not installed"
 msgstr "tmux non è installato"
 

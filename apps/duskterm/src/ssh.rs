@@ -38,6 +38,11 @@ pub(crate) struct SshQueue {
     remote_command: Option<String>,
     /// The command of the profile waiting for its username ("Ask every time").
     pub(crate) user_command: Option<String>,
+    /// The tmux control client of the next queued connection, then of the current one.
+    #[cfg(feature = "tmux")]
+    pub(crate) next_control: Option<Arc<crate::tmux_control::Gateway>>,
+    #[cfg(feature = "tmux")]
+    control: Option<Arc<crate::tmux_control::Gateway>>,
 }
 
 struct SshRequest {
@@ -48,6 +53,9 @@ struct SshRequest {
     jump: Option<crate::ssh_jump::JumpState>,
     /// [`crate::pane::PaneOptions::remote_command`] of the tab.
     remote_command: Option<String>,
+    /// [`crate::pane::PaneOptions::tmux_gateway`] of a new tab.
+    #[cfg(feature = "tmux")]
+    control: Option<Arc<crate::tmux_control::Gateway>>,
 }
 
 /// What the server refused on an earlier try of the same connection.
@@ -414,6 +422,20 @@ impl Workspace {
         self.queue_ssh_command(profile, None, command, window, cx);
     }
 
+    /// Opens an SSH profile in a new tab that runs `command`, a `tmux -CC` read by `gateway`.
+    #[cfg(feature = "tmux")]
+    pub(crate) fn begin_ssh_control(
+        &mut self,
+        profile: Profile,
+        command: String,
+        gateway: Arc<crate::tmux_control::Gateway>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ssh_queue.next_control = Some(gateway);
+        self.begin_ssh_command(profile, Some(command), window, cx);
+    }
+
     /// The username typed for an "Ask every time" profile.
     pub(crate) fn on_ssh_user(&mut self, user: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut profile) = self.user_for.take() else {
@@ -455,6 +477,8 @@ impl Workspace {
             retry: Retry::First,
             jump: None,
             remote_command: command,
+            #[cfg(feature = "tmux")]
+            control: self.ssh_queue.next_control.take(),
         });
         if self.pending_ssh.is_none() {
             self.next_ssh(window, cx);
@@ -475,6 +499,10 @@ impl Workspace {
             self.ssh_queue.retry = request.retry;
             self.ssh_queue.jump = request.jump;
             self.ssh_queue.remote_command = request.remote_command;
+            #[cfg(feature = "tmux")]
+            {
+                self.ssh_queue.control = request.control;
+            }
             self.check_host_key(request.profile, window, cx);
             return;
         }
@@ -485,6 +513,10 @@ impl Workspace {
         self.pending_ssh = None;
         self.ssh_queue.jump = None;
         self.ssh_queue.remote_command = None;
+        #[cfg(feature = "tmux")]
+        {
+            self.ssh_queue.control = None;
+        }
         self.ssh_probes.cancel();
         if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, _| {
@@ -941,7 +973,13 @@ impl Workspace {
             Some(pane)
         } else {
             let command = self.ssh_queue.remote_command.clone();
-            self.open_tab(pane_options(&profile, connector, command), window, cx);
+            #[allow(unused_mut)]
+            let mut options = pane_options(&profile, connector, command);
+            #[cfg(feature = "tmux")]
+            {
+                options.tmux_gateway = self.ssh_queue.control.take();
+            }
+            self.open_tab(options, window, cx);
             self.active_pane()
         };
         if let Some(pane) = &pane {
@@ -1021,6 +1059,8 @@ impl Workspace {
                             retry,
                             jump,
                             remote_command,
+                            #[cfg(feature = "tmux")]
+                            control: None,
                         });
                         if this.pending_ssh.is_none() {
                             this.next_ssh(window, cx);

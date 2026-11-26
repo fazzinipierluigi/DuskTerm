@@ -75,6 +75,11 @@ impl Workspace {
                 true
             }
             #[cfg(feature = "tmux")]
+            dt_mod_tmux::CONTROL => {
+                self.list_tmux_control(window, cx);
+                true
+            }
+            #[cfg(feature = "tmux")]
             dt_mod_tmux::NEW => {
                 self.ask_tmux_name(window, cx);
                 true

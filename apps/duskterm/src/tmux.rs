@@ -26,7 +26,7 @@ const HOST: &str = "host:";
 pub(crate) const SELECTOR: &str = "tmux:";
 
 /// Variables a tmux inside a tmux would read as "nested": `DuskTerm` may itself run in tmux.
-const NESTED: [&str; 2] = ["TMUX", "TMUX_PANE"];
+pub(crate) const NESTED: [&str; 2] = ["TMUX", "TMUX_PANE"];
 
 /// What the focused SSH tab's host answered.
 #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
@@ -38,7 +38,7 @@ enum HostList {
 }
 
 /// The local `tmux`, from `PATH`, without starting a shell.
-fn local_tmux() -> Option<PathBuf> {
+pub(crate) fn local_tmux() -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|path| dt_mod_tmux::find_tmux(&path))
 }
 
@@ -101,7 +101,7 @@ fn list_local() -> LocalList {
 }
 
 /// Writes a tmux notice for the real-key flows, then shows it.
-fn notice(
+pub(crate) fn notice(
     workspace: &mut Workspace,
     message: &str,
     window: &mut Window,
@@ -152,6 +152,17 @@ impl Workspace {
     /// "tmux: Attach session": lists here and on the focused SSH tab's host, both off the UI
     /// thread, then offers every session found.
     pub(crate) fn list_tmux(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tmux_control_pick = false;
+        self.list_sessions(window, cx);
+    }
+
+    /// "tmux: Attach in control mode": the same list; the chosen session opens as tabs.
+    pub(crate) fn list_tmux_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tmux_control_pick = true;
+        self.list_sessions(window, cx);
+    }
+
+    fn list_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tmux_host = None;
         let local = cx.background_executor().spawn(async move { list_local() });
         #[cfg(feature = "ssh")]
@@ -311,6 +322,16 @@ impl Workspace {
 
     /// Attaches a session chosen in the palette or the profile selector.
     pub(crate) fn attach_tmux(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.tmux_control_pick) {
+            if let Some(name) = id.strip_prefix(LOCAL) {
+                self.attach_tmux_control(name, None, window, cx);
+            } else if let Some(name) = id.strip_prefix(HOST)
+                && let Some(host) = self.tmux_host.take()
+            {
+                self.attach_tmux_control(name, Some(&host), window, cx);
+            }
+            return;
+        }
         if let Some(name) = id.strip_prefix(LOCAL).or_else(|| id.strip_prefix(SELECTOR)) {
             self.open_local_tmux(dt_mod_tmux::attach_args(name), window, cx);
         } else if let Some(name) = id.strip_prefix(HOST)

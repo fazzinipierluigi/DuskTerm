@@ -92,6 +92,8 @@ mod text_area;
 mod text_field;
 #[cfg(feature = "tmux")]
 mod tmux;
+#[cfg(feature = "tmux")]
+mod tmux_control;
 #[cfg(feature = "updater")]
 mod updater_ui;
 #[cfg(feature = "vault")]

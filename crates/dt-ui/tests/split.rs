@@ -6,7 +6,7 @@
     clippy::assert_is_empty
 )]
 
-use dt_ui::split::{Direction, Rect, SplitTree};
+use dt_ui::split::{Axis, Direction, Rect, Shape, SplitTree};
 
 fn rect(tree: &SplitTree<u32>, id: u64) -> Rect {
     tree.layout()
@@ -158,4 +158,40 @@ fn resize_extent_is_enclosing_split() {
     assert!(near(tree.resize_extent(d, Direction::Left).unwrap(), 0.5));
     assert_eq!(tree.resize_extent(a, Direction::Left), None);
     assert_eq!(tree.resize_extent(999, Direction::Right), None);
+}
+
+#[test]
+fn a_shape_decided_elsewhere_becomes_a_tree() {
+    let mut tree = SplitTree::new(1u32);
+    tree.split(1, Direction::Right, 2);
+    // The values come out, the tree is left empty, and a new shape takes them back.
+    let mut values = tree.take_values();
+    values.sort_unstable();
+    assert_eq!(values, [1, 2]);
+    assert!(tree.is_empty());
+    let shape = Shape::Split {
+        axis: Axis::Horizontal,
+        ratios: vec![3.0, 1.0],
+        children: vec![
+            Shape::Leaf(2),
+            Shape::Split {
+                axis: Axis::Vertical,
+                ratios: vec![1.0, 1.0],
+                children: vec![Shape::Leaf(1), Shape::Leaf(7)],
+            },
+        ],
+    };
+    let tree = SplitTree::from_shape(shape, |value| *value == 7).unwrap();
+    let layout = tree.layout();
+    assert_eq!(layout.len(), 3);
+    assert!(near(layout[0].1.w, 0.75));
+    assert!(near(layout[2].1.h, 0.5));
+    assert_eq!(tree.get(tree.focused().unwrap()), Some(&7));
+    // A split of one child is not a split.
+    let bad = Shape::Split {
+        axis: Axis::Vertical,
+        ratios: vec![1.0],
+        children: vec![Shape::Leaf(1u32)],
+    };
+    assert!(SplitTree::from_shape(bad, |_| false).is_none());
 }

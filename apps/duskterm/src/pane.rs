@@ -217,6 +217,12 @@ pub struct PaneOptions {
     /// profile. A reconnect runs it again.
     #[cfg(feature = "ssh")]
     pub remote_command: Option<String>,
+    /// This pane runs `tmux -CC`: its stream is read as tmux control mode once it starts.
+    #[cfg(feature = "tmux")]
+    pub(crate) tmux_gateway: Option<Arc<crate::tmux_control::Gateway>>,
+    /// This pane shows the tmux pane with this id, through the control client.
+    #[cfg(feature = "tmux")]
+    pub(crate) tmux_pane: Option<(Arc<crate::tmux_control::Gateway>, u32)>,
 }
 
 /// What a pane reports to its container.
@@ -330,6 +336,16 @@ pub struct TerminalPane {
     by_hand: bool,
     /// Whether the current connection may still write into the pane.
     live: Arc<AtomicBool>,
+    /// The tmux control client this pane carries, or the tmux pane it shows.
+    #[cfg(feature = "tmux")]
+    tmux: Option<TmuxRole>,
+}
+
+/// A pane's part in tmux control mode.
+#[cfg(feature = "tmux")]
+enum TmuxRole {
+    Gateway(Arc<crate::tmux_control::Gateway>),
+    Pane(Arc<crate::tmux_control::Gateway>, u32),
 }
 
 /// Stops the current connection's way into the pane and opens one for the next connection.
@@ -590,9 +606,38 @@ impl TerminalPane {
         };
         #[cfg(not(feature = "zmodem"))]
         let sink: Arc<dyn PtySink> = bridge.clone();
+        #[cfg(feature = "tmux")]
+        let tmux = match (options.tmux_gateway, options.tmux_pane) {
+            (Some(gateway), _) => Some(TmuxRole::Gateway(gateway)),
+            (None, Some((gateway, pane))) => Some(TmuxRole::Pane(gateway, pane)),
+            (None, None) => None,
+        };
+        #[cfg(feature = "tmux")]
+        let sink: Arc<dyn PtySink> = match &tmux {
+            Some(TmuxRole::Gateway(gateway)) => {
+                gateway.set_writer(Arc::downgrade(&backend));
+                Arc::new(crate::tmux_control::GatewaySink {
+                    inner: sink,
+                    gateway: gateway.clone(),
+                })
+            }
+            _ => sink,
+        };
         let mut start_error = None;
         let live = Arc::new(AtomicBool::new(true));
-        if let Some(connector) = options.connector {
+        // A tmux pane has no process here: tmux draws it, the control client carries it.
+        #[cfg(feature = "tmux")]
+        let carried = if let Some(TmuxRole::Pane(gateway, pane)) = &tmux {
+            backend.attach(gateway.attach_pane(*pane, sink.clone()));
+            true
+        } else {
+            false
+        };
+        #[cfg(not(feature = "tmux"))]
+        let carried = false;
+        if carried {
+            // Attached above.
+        } else if let Some(connector) = options.connector {
             bridge.output(format!("{}...\r\n", tr("Connecting")).as_bytes());
             start_remote(connector, &sink, &backend, options.clear_on_connect, &live);
         } else if let Some(message) = &options.waiting {
@@ -743,6 +788,8 @@ impl TerminalPane {
             log: None,
             by_hand: false,
             live,
+            #[cfg(feature = "tmux")]
+            tmux,
         }
     }
 
@@ -866,6 +913,39 @@ impl TerminalPane {
             self.cursor_on = true;
         }
         cx.notify();
+    }
+
+    /// The tmux control client this pane runs, if it is a gateway.
+    #[cfg(feature = "tmux")]
+    pub(crate) fn tmux_gateway(&self) -> Option<&Arc<crate::tmux_control::Gateway>> {
+        match &self.tmux {
+            Some(TmuxRole::Gateway(gateway)) => Some(gateway),
+            _ => None,
+        }
+    }
+
+    /// The tmux pane this pane shows, if it is a control pane.
+    #[cfg(feature = "tmux")]
+    pub(crate) fn tmux_pane(&self) -> Option<u32> {
+        match &self.tmux {
+            Some(TmuxRole::Pane(_, pane)) => Some(*pane),
+            _ => None,
+        }
+    }
+
+    /// The grid that `area` would hold with this pane's font and padding, once the pane was
+    /// laid out.
+    #[cfg(feature = "tmux")]
+    pub(crate) fn grid_for(&self, area: gpui::Bounds<gpui::Pixels>) -> Option<(u16, u16)> {
+        let geometry = self.geometry.get()?;
+        let full = Geometry::new(area, geometry.metrics, geometry.padding);
+        Some((full.cols, full.rows))
+    }
+
+    /// The terminal's size in cells.
+    #[cfg(feature = "tmux")]
+    pub(crate) fn cell_size(&self) -> Option<(u16, u16)> {
+        self.terminal.lock().ok().map(|term| term.size())
     }
 
     /// Whether the session was closed by hand since the last connect.
