@@ -49,6 +49,26 @@ impl Iterator for Lines {
     }
 }
 
+/// A streamed answer body from [`Client::get_stream`].
+pub struct Body {
+    length: Option<u64>,
+    reader: ureq::BodyReader<'static>,
+}
+
+impl Body {
+    /// The length the server announced, if any. The bytes read may still differ from it.
+    #[must_use]
+    pub fn length(&self) -> Option<u64> {
+        self.length
+    }
+}
+
+impl Read for Body {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.reader.read(buf)
+    }
+}
+
 impl Default for Client {
     fn default() -> Self {
         Self::new()
@@ -113,6 +133,26 @@ impl Client {
             progress(data.len() as u64, total);
         }
         Ok(data)
+    }
+
+    /// GETs `url` and returns the body as a stream, for answers too large to hold in memory.
+    ///
+    /// The stream has no size limit of its own: the caller caps what it reads, for example
+    /// with [`Read::take`].
+    ///
+    /// # Errors
+    /// Network failures or a non-success status.
+    pub fn get_stream(&self, url: &str, headers: &[(&str, &str)]) -> Result<Body, HttpError> {
+        let mut request = self.agent.get(url);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = check(request.call()?)?;
+        let length = response.body().content_length();
+        Ok(Body {
+            length,
+            reader: response.into_body().into_reader(),
+        })
     }
 
     /// GETs `url` as text, up to `limit` bytes.

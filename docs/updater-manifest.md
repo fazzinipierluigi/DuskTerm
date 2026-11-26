@@ -21,16 +21,16 @@ identifiers.
 
 | Key | Required | Type | Must contain |
 | --- | --- | --- | --- |
-| `version` | yes | string | The release version, exactly `X.Y.Z`: three groups of ASCII digits separated by dots, each fitting in a 32-bit unsigned number. No `v` prefix, no pre-release or build suffix (`1.2.0-rc1` is refused). It is the same string as the release tag. |
+| `version` | yes | string | The release version, exactly `X.Y.Z`: three groups of ASCII digits separated by dots, each fitting in a 32-bit unsigned number and without leading zeros, as in semver (`0.2.0` is accepted, `01.2.0` is refused). No `v` prefix, no pre-release or build suffix (`1.2.0-rc1` is refused). It is the same string as the release tag. |
 | `targets` | yes | object | At least one entry. Each key is a Rust target triple, each value an artifact object (below). |
 
 ### Artifact object (each value of `targets`)
 
 | Key | Required | Type | Must contain |
 | --- | --- | --- | --- |
-| `url` | yes | string | The absolute URL of the binary for that target. It must start with `https://`. `http://` is accepted only for a loopback host (`127.0.0.1`, `localhost`, `[::1]`), which is how tests use a local feed. |
+| `url` | yes | string | The absolute URL of the binary for that target. It must start with `https://`. `http://` is accepted only for a loopback host (`127.0.0.1`, `localhost`, `[::1]`), which is how tests use a local feed: the host must be followed only by an optional `:` and port digits, then `/` or the end, and a user name (`@`) is refused. |
 | `sha256` | yes | string | The SHA-256 of the file: exactly 64 lowercase hexadecimal characters. |
-| `size` | yes | integer | The exact file size in bytes, greater than zero. A download that is shorter or longer is refused. |
+| `size` | yes | integer | The exact file size in bytes, greater than zero. A download that is shorter or longer is refused, and the client never reads more than one byte past it. A size over 536870912 (512 MiB) is refused before downloading. |
 
 ### Target names
 

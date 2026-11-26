@@ -49,14 +49,17 @@ pub enum ReleaseError {
     DevKeyEmbedded,
 }
 
-/// Returns whether `tag` is exactly three dot-separated ASCII number groups.
+/// Returns whether `tag` is exactly three dot-separated ASCII number groups without leading zeros.
 #[must_use]
 pub fn valid_tag(tag: &str) -> bool {
     let parts: Vec<&str> = tag.split('.').collect();
     parts.len() == 3
-        && parts
-            .iter()
-            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        && parts.iter().all(|part| {
+            // No leading zeros, as in semver and the updater's `Version`.
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && (part.len() == 1 || !part.starts_with('0'))
+        })
 }
 
 /// Requires the latest attempt of every required job to have succeeded.

@@ -1,7 +1,9 @@
 //! `DuskTerm` updater module.
 
+mod apply;
 mod manifest;
 
+pub use apply::{ApplyPlan, MAX_DOWNLOAD, apply, apply_with, cleanup_old, download, plan_for};
 pub use ed25519_dalek::VerifyingKey;
 
 pub use manifest::{

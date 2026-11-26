@@ -64,7 +64,8 @@ pub enum UpdateError {
     PackageManaged,
 }
 
-/// A release version, exactly `X.Y.Z` with ASCII digits like the release tags (no `v`).
+/// A release version, exactly `X.Y.Z` with ASCII digits like the release tags (no `v`), each
+/// part without leading zeros.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version(pub u32, pub u32, pub u32);
 
@@ -74,7 +75,9 @@ impl FromStr for Version {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let invalid = || UpdateError::Manifest(format!("version {text:?} is not X.Y.Z"));
         let mut parts = text.split('.').map(|part| {
-            if !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()) {
+            let digits = !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+            // No leading zeros, as in semver: `01.2.0` is refused, `0.2.0` is fine.
+            if digits && (part.len() == 1 || !part.starts_with('0')) {
                 part.parse::<u32>().map_err(|_| invalid())
             } else {
                 Err(invalid())
@@ -128,13 +131,25 @@ struct RawArtifact {
     size: u64,
 }
 
+/// `http://` with a loopback host and nothing else in the authority: no userinfo, and after
+/// the host only an optional `:digits` port, then `/` or the end.
 fn loopback_http(url: &str) -> bool {
-    ["http://127.0.0.1", "http://localhost", "http://[::1]"]
-        .iter()
-        .any(|host| {
-            url.strip_prefix(host)
-                .is_some_and(|rest| rest.starts_with([':', '/']))
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+    let (authority, after) = rest.split_at(end);
+    if authority.contains('@') || !(after.is_empty() || after.starts_with('/')) {
+        return false;
+    }
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| {
+        authority.strip_prefix(host).is_some_and(|port| {
+            port.is_empty()
+                || port.strip_prefix(':').is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                })
         })
+    })
 }
 
 fn artifact(target: &str, raw: RawArtifact) -> Result<Artifact, UpdateError> {

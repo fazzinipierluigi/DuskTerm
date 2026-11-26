@@ -84,7 +84,9 @@ fn signed_but_invalid_manifest_is_a_manifest_error() {
         br#"{"version":"1.2.0","targets":{"x":{"url":"https://a.invalid/x","sha256":"ab","size":1}}}"#,
         br#"{"version":"1.2.0","targets":{"x":{"url":"ftp://a.invalid/x","sha256":"0000000000000000000000000000000000000000000000000000000000000000","size":1}}}"#,
         br#"{"version":"1.2.0","targets":{"x":{"url":"https://a.invalid/x","sha256":"0000000000000000000000000000000000000000000000000000000000000000","size":0}}}"#,
+        br#"{"version":"1.2.0","targets":{"x":{"url":"http://localhost:80@evil.example/x","sha256":"0000000000000000000000000000000000000000000000000000000000000000","size":1}}}"#,
         br#"{"version":"1.2.0"}"#,
+        br#"{"version":"01.2.0","targets":{"x":{"url":"https://a.invalid/x","sha256":"0000000000000000000000000000000000000000000000000000000000000000","size":1}}}"#,
     ] {
         let result = verify_manifest(bytes, &sign(&key, bytes), &key.verifying_key());
         assert!(
@@ -125,8 +127,57 @@ fn version_needs_three_parts() {
     assert!(version("1.10.0") > version("1.9.99"));
     assert!(version("2.0.0") > version("1.99.99"));
     assert_eq!(version("4.5.6").to_string(), "4.5.6");
-    // Leading zeros pass, as in the release tag check.
-    assert_eq!(version("01.2.0"), Version(1, 2, 0));
+    // Leading zeros are refused, as in semver and the release tag check.
+    for bad in ["01.2.0", "1.02.0", "1.2.00", "00.0.0"] {
+        assert!(bad.parse::<Version>().is_err(), "{bad:?}");
+    }
+    assert_eq!(version("10.20.30"), Version(10, 20, 30));
+}
+
+/// `http://` is accepted only when the host itself is a loopback name, never through userinfo,
+/// a look-alike host or a port that is not digits.
+#[test]
+fn http_url_needs_a_real_loopback_host() {
+    let key = test_key(7);
+    let manifest = |url: &str| {
+        format!(
+            r#"{{"version":"1.2.0","targets":{{"x":{{"url":"{url}","sha256":"{}","size":1}}}}}}"#,
+            "0".repeat(64)
+        )
+        .into_bytes()
+    };
+    for bad in [
+        "http://localhost:80@evil.example/x",
+        "http://localhost@evil.example/x",
+        "http://user@localhost/x",
+        "http://127.0.0.1.evil.example/x",
+        "http://localhost.evil.example/x",
+        "http://localhost:/x",
+        "http://localhost:80x/x",
+        "http://localhost:80?x",
+        "http://[::1]:80@evil.example/x",
+        "http://127.0.0.1:8080\\\\@evil.example/x",
+        "http://evil.example/x",
+    ] {
+        let bytes = manifest(bad);
+        let result = verify_manifest(&bytes, &sign(&key, &bytes), &key.verifying_key());
+        assert!(
+            matches!(result, Err(UpdateError::Manifest(_))),
+            "{bad}: {result:?}"
+        );
+    }
+    for good in [
+        "http://localhost/x",
+        "http://localhost",
+        "http://localhost:8080/x",
+        "http://127.0.0.1:1/duskterm",
+        "http://[::1]:443/x",
+        "https://user@example.invalid/x",
+    ] {
+        let bytes = manifest(good);
+        verify_manifest(&bytes, &sign(&key, &bytes), &key.verifying_key())
+            .unwrap_or_else(|error| panic!("{good}: {error}"));
+    }
 }
 
 #[test]

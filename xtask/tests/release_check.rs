@@ -96,8 +96,12 @@ fn rejects_prerelease() {
 }
 
 #[test]
-fn leading_zeros_follow_the_specified_regex() {
-    assert!(valid_tag("01.2.3"));
+fn leading_zeros_are_refused_as_in_semver() {
+    for tag in ["01.2.3", "1.02.3", "1.2.03", "00.0.0"] {
+        assert!(!valid_tag(tag), "{tag}");
+    }
+    assert!(valid_tag("0.0.0"));
+    assert!(valid_tag("10.0.100"));
 }
 
 #[test]

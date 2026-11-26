@@ -2170,10 +2170,13 @@ dependencies = [
 name = "dt-mod-updater"
 version = "0.0.0"
 dependencies = [
+ "dt-http",
  "ed25519-dalek",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
