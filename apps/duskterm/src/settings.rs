@@ -179,6 +179,11 @@ pub struct Settings {
     config_stale: bool,
     /// "Show defaults": the read-only defaults beside the editor, made when first shown.
     config_defaults: Option<Entity<TextArea>>,
+    /// System stats: the bar editor, made when the page first shows, and what the bar shows.
+    #[cfg(feature = "stats")]
+    stats_editor: Option<(Entity<crate::stats_editor::StatsEditor>, Subscription)>,
+    #[cfg(feature = "stats")]
+    stats_data: crate::stats_bar::BarData,
 }
 
 impl EventEmitter<SettingsEvent> for Settings {}
@@ -283,6 +288,10 @@ impl Settings {
             config_check: Ok(()),
             config_stale: true,
             config_defaults: None,
+            #[cfg(feature = "stats")]
+            stats_editor: None,
+            #[cfg(feature = "stats")]
+            stats_data: crate::stats_bar::BarData::default(),
         };
         // The first row that is not a heading, as when a page is chosen.
         settings.select_section(0);
@@ -361,6 +370,8 @@ impl Settings {
             self.select_section(index);
         }
         self.config_stale = true;
+        #[cfg(feature = "stats")]
+        self.sync_stats_editor(cx);
         self.dump(cx);
         cx.notify();
     }
@@ -751,12 +762,19 @@ impl Settings {
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let current = self.current();
         if current == Section::ConfigFile && self.config_stale {
             self.load_config_text(cx);
         }
+        #[cfg(feature = "stats")]
+        let stats_editor = (current == Section::Stats).then(|| self.stats_editor(window, cx));
+        #[cfg(not(feature = "stats"))]
+        let stats_editor: Option<gpui::Div> = {
+            let _ = window;
+            None
+        };
         let previewed = matches!(current, Section::Appearance | Section::ColorScheme);
         if previewed && self.preview.is_none() {
             self.preview = Some(preview::Preview::new());
@@ -806,6 +824,7 @@ impl Render for Settings {
                     .map(|status| div().mb_2().text_color(rgb(theme.ansi[1])).child(status)),
             )
             .children(preview.map(crate::settings_ui::content_box))
+            .children(stats_editor.map(crate::settings_ui::content_box))
             .child(crate::settings_ui::content_box(content));
         let body = div()
             .id("settings-body")

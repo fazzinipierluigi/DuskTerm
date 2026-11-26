@@ -1,32 +1,125 @@
 //! Samples of the local machine.
 
-use crate::{Snapshot, StatsError};
+use crate::{Needs, Snapshot, StatsError};
 
-/// Reads the local counters once. Linux reads `/proc` and `statvfs("/")`; Windows uses
-/// `GetSystemTimes`, `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW` on the system drive and
-/// `GetIfTable2`.
+/// Reads CPU, memory, disk and network once: [`local_sample`] with [`Needs::BASE`].
 ///
 /// # Errors
 /// An unreadable or malformed source, or [`StatsError::Unsupported`] on other platforms.
 pub fn local_snapshot() -> Result<Snapshot, StatsError> {
-    imp::snapshot()
+    imp::snapshot(Needs::BASE)
+}
+
+/// Reads the local counters `needs` names, and nothing else. Linux reads `/proc`, `/sys` and
+/// `statvfs("/")`. Windows uses `GetSystemTimes`, `GlobalMemoryStatusEx`,
+/// `GetDiskFreeSpaceExW` on the system drive, `GetIfTable2`, `K32GetPerformanceInfo` (swap as the
+/// page file's share of the commit charge, processes), `GetTickCount64` and
+/// `GetSystemPowerStatus`; it has no load average, per-core times, disk counters or temperature
+/// without a heavier API, so those stay "not available".
+///
+/// # Errors
+/// An unreadable or malformed CPU, memory or network source, or [`StatsError::Unsupported`] on
+/// other platforms. A missing sensor, battery or disk counter is `None`, not an error.
+pub fn local_sample(needs: Needs) -> Result<Snapshot, StatsError> {
+    imp::snapshot(needs)
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use crate::proc::parse_with_disk;
-    use crate::{Snapshot, StatsError};
+    use crate::proc::{Sources, build};
+    use crate::{Needs, Snapshot, StatsError};
 
     fn read(path: &'static str) -> Result<String, StatsError> {
         std::fs::read_to_string(path).map_err(|source| StatsError::Io { what: path, source })
     }
 
-    pub(super) fn snapshot() -> Result<Snapshot, StatsError> {
-        let stat = read("/proc/stat")?;
-        let first = stat.lines().next().unwrap_or_default();
-        let meminfo = read("/proc/meminfo")?;
-        let net_dev = read("/proc/net/dev")?;
-        parse_with_disk(first, &meminfo, &net_dev, root_disk()?)
+    pub(super) fn snapshot(needs: Needs) -> Result<Snapshot, StatsError> {
+        let stat = needs.cpu().then(|| read("/proc/stat")).transpose()?;
+        // The total line alone, unless the cores are shown.
+        let stat = stat.map(|text| {
+            if needs.cores() {
+                text
+            } else {
+                text.lines().next().unwrap_or_default().to_owned()
+            }
+        });
+        let meminfo = needs.mem().then(|| read("/proc/meminfo")).transpose()?;
+        let net_dev = needs.net().then(|| read("/proc/net/dev")).transpose()?;
+        let disk = needs.disk().then(root_disk).transpose()?;
+        // Optional sources: a missing file is "not available".
+        let optional = |on: bool, path: &'static str| on.then(|| read(path).ok()).flatten();
+        let loadavg = optional(needs.load(), "/proc/loadavg");
+        let uptime = optional(needs.uptime(), "/proc/uptime");
+        let diskstats = optional(needs.disk_io(), "/proc/diskstats");
+        let thermal = needs.thermal().then(thermal);
+        let battery = needs.battery().then(battery);
+        build(
+            &Sources {
+                stat: stat.as_deref(),
+                meminfo: meminfo.as_deref(),
+                net_dev: net_dev.as_deref(),
+                df: None,
+                loadavg: loadavg.as_deref(),
+                uptime: uptime.as_deref(),
+                diskstats: diskstats.as_deref(),
+                thermal: thermal.as_deref(),
+                battery: battery.as_deref(),
+            },
+            disk,
+        )
+    }
+
+    /// A small file under `/sys`, trimmed; `None` when unreadable.
+    fn sys(path: &std::path::Path) -> Option<String> {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|text| text.trim().to_owned())
+    }
+
+    /// `<type> <millidegrees>` lines from the thermal zones, else from the hwmon chips (their
+    /// `name` stands for the type), as the remote script prints them.
+    fn thermal() -> String {
+        let mut out = String::new();
+        for (dir, kind, temp) in [
+            ("/sys/class/thermal", "type", "temp"),
+            ("/sys/class/hwmon", "name", "temp1_input"),
+        ] {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            // Bounded: a machine has a few dozen sensors at most.
+            for entry in entries.flatten().take(64) {
+                let path = entry.path();
+                if let (Some(kind), Some(temp)) = (sys(&path.join(kind)), sys(&path.join(temp))) {
+                    out.push_str(&kind);
+                    out.push(' ');
+                    out.push_str(&temp);
+                    out.push('\n');
+                }
+            }
+            if !out.is_empty() {
+                break;
+            }
+        }
+        out
+    }
+
+    /// One capacity line per battery in `/sys/class/power_supply`.
+    fn battery() -> String {
+        let mut out = String::new();
+        let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
+            return out;
+        };
+        for entry in entries.flatten().take(16) {
+            let path = entry.path();
+            if sys(&path.join("type")).as_deref() == Some("Battery")
+                && let Some(capacity) = sys(&path.join("capacity"))
+            {
+                out.push_str(&capacity);
+                out.push('\n');
+            }
+        }
+        out
     }
 
     fn root_disk() -> Result<(u64, u64), StatsError> {
@@ -53,12 +146,16 @@ mod imp {
         FreeMibTable, GetIfTable2, IF_TYPE_SOFTWARE_LOOPBACK, MIB_IF_ROW2, MIB_IF_TABLE2,
     };
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
+    };
     use windows_sys::Win32::System::SystemInformation::{
-        GetSystemWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+        GetSystemWindowsDirectoryW, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
     };
     use windows_sys::Win32::System::Threading::GetSystemTimes;
 
-    use crate::{Snapshot, StatsError};
+    use crate::{Needs, Snapshot, StatsError};
 
     fn os_error(what: &'static str) -> StatsError {
         StatsError::Io {
@@ -71,30 +168,85 @@ mod imp {
         (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)
     }
 
-    pub(super) fn snapshot() -> Result<Snapshot, StatsError> {
-        let (cpu_busy, cpu_total) = cpu()?;
-        let (mem_total_kib, mem_available_kib) = memory()?;
-        let (disk_total_kib, disk_free_kib) = disk()?;
-        // A failing interface table costs the network field only.
-        let ((net_rx, net_tx), net_ok) = match network() {
-            Ok(counters) => (counters, true),
-            Err(error) => {
-                tracing::debug!(%error, "network counters unavailable");
-                ((0, 0), false)
+    pub(super) fn snapshot(needs: Needs) -> Result<Snapshot, StatsError> {
+        let mut snap = Snapshot::empty(Instant::now());
+        if needs.cpu() {
+            (snap.cpu_busy, snap.cpu_total) = cpu()?;
+        }
+        if needs.mem() {
+            (snap.mem_total_kib, snap.mem_available_kib) = memory()?;
+        }
+        if needs.disk() {
+            (snap.disk_total_kib, snap.disk_free_kib) = disk()?;
+        }
+        if needs.net() {
+            // A failing interface table costs the network field only.
+            match network() {
+                Ok((rx, tx)) => (snap.net_rx, snap.net_tx, snap.net_ok) = (rx, tx, true),
+                Err(error) => tracing::debug!(%error, "network counters unavailable"),
             }
-        };
-        Ok(Snapshot {
-            cpu_busy,
-            cpu_total,
-            mem_total_kib,
-            mem_available_kib,
-            disk_total_kib,
-            disk_free_kib,
-            net_rx,
-            net_tx,
-            net_ok,
-            at: Instant::now(),
-        })
+        }
+        if (needs.mem() || needs.load())
+            && let Some(info) = performance()
+        {
+            if needs.mem() {
+                snap.swap = page_file(&info);
+            }
+            if needs.load() {
+                snap.processes = Some(info.ProcessCount);
+            }
+        }
+        if needs.uptime() {
+            // SAFETY: no arguments, no preconditions.
+            snap.uptime_s = Some(unsafe { GetTickCount64() } / 1000);
+        }
+        if needs.battery() {
+            snap.battery_percent = battery();
+        }
+        Ok(snap)
+    }
+
+    fn performance() -> Option<PERFORMANCE_INFORMATION> {
+        // SAFETY: an all-zero PERFORMANCE_INFORMATION is a valid value of a plain C struct.
+        let mut info: PERFORMANCE_INFORMATION = unsafe { std::mem::zeroed() };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the struct is about 100 bytes"
+        )]
+        let len = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+        info.cb = len;
+        // SAFETY: `info` is valid and writable for `len` bytes, the size the call is given.
+        let ok = unsafe { K32GetPerformanceInfo(&raw mut info, len) };
+        (ok != 0).then_some(info)
+    }
+
+    /// The page file as swap: the commit limit beyond physical memory is its size, and the
+    /// commit charge beyond the memory in use is what it holds. An approximation, as Task
+    /// Manager's "Committed" is; `None` without a page file.
+    fn page_file(info: &PERFORMANCE_INFORMATION) -> Option<(u64, u64)> {
+        let page = info.PageSize as u64;
+        let pages = |n: usize| (n as u64).saturating_mul(page) / 1024;
+        let total = pages(info.CommitLimit).saturating_sub(pages(info.PhysicalTotal));
+        if total == 0 {
+            return None;
+        }
+        let in_use = pages(info.PhysicalTotal).saturating_sub(pages(info.PhysicalAvailable));
+        let used = pages(info.CommitTotal).saturating_sub(in_use).min(total);
+        Some((total, total - used))
+    }
+
+    /// `None` without a battery or when its charge is unknown.
+    fn battery() -> Option<f32> {
+        const NO_BATTERY: u8 = 128;
+        const UNKNOWN: u8 = 255;
+        let mut status = SYSTEM_POWER_STATUS::default();
+        // SAFETY: `status` is a valid, writable SYSTEM_POWER_STATUS owned by this frame.
+        let ok = unsafe { GetSystemPowerStatus(&raw mut status) };
+        (ok != 0
+            && status.BatteryFlag & NO_BATTERY == 0
+            && status.BatteryFlag != UNKNOWN
+            && status.BatteryLifePercent <= 100)
+            .then(|| f32::from(status.BatteryLifePercent))
     }
 
     /// Kernel time includes idle time.
@@ -219,9 +371,9 @@ mod imp {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 mod imp {
-    use crate::{Snapshot, StatsError};
+    use crate::{Needs, Snapshot, StatsError};
 
-    pub(super) fn snapshot() -> Result<Snapshot, StatsError> {
+    pub(super) fn snapshot(_: Needs) -> Result<Snapshot, StatsError> {
         Err(StatsError::Unsupported)
     }
 }

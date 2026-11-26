@@ -335,6 +335,12 @@ pub enum Picker {
     /// "Check for updates".
     #[cfg_attr(not(feature = "updater"), allow(dead_code))]
     UpdateCheck,
+    /// The stats bar editor under the page's rows: Enter gives it the keyboard.
+    #[cfg_attr(not(feature = "stats"), allow(dead_code))]
+    StatsBar,
+    /// The stats bar's items back to CPU, memory, disk and network.
+    #[cfg_attr(not(feature = "stats"), allow(dead_code))]
+    StatsReset,
 }
 
 /// One `form-line` of a page.
@@ -1463,30 +1469,24 @@ const STATS: &[Field] = &[
             },
         },
     },
-    toggle(
-        "CPU",
-        None,
-        |c| crate::stats_bar::shown(c, crate::stats_bar::Metric::Cpu),
-        |c, on| crate::stats_bar::set_shown(c, crate::stats_bar::Metric::Cpu, on),
-    ),
-    toggle(
-        "Memory",
-        None,
-        |c| crate::stats_bar::shown(c, crate::stats_bar::Metric::Ram),
-        |c, on| crate::stats_bar::set_shown(c, crate::stats_bar::Metric::Ram, on),
-    ),
-    toggle(
-        "Disk",
-        None,
-        |c| crate::stats_bar::shown(c, crate::stats_bar::Metric::Disk),
-        |c, on| crate::stats_bar::set_shown(c, crate::stats_bar::Metric::Disk, on),
-    ),
-    toggle(
-        "Network",
-        None,
-        |c| crate::stats_bar::shown(c, crate::stats_bar::Metric::Net),
-        |c, on| crate::stats_bar::set_shown(c, crate::stats_bar::Metric::Net, on),
-    ),
+    Field {
+        title: "Bar items",
+        description: Some(
+            "Drag metrics into the preview; click an item to change it. Keyboard: Tab, arrows to reorder, Enter to edit, Delete to remove",
+        ),
+        kind: Kind::Picker {
+            picker: Picker::StatsBar,
+            get: |_| dt_core::i18n::tr("Edit").to_owned(),
+        },
+    },
+    Field {
+        title: "Reset to default",
+        description: Some("CPU, memory, disk and network as numbers"),
+        kind: Kind::Picker {
+            picker: Picker::StatsReset,
+            get: |_| dt_core::i18n::tr("Reset").to_owned(),
+        },
+    },
 ];
 
 #[cfg(feature = "stats")]

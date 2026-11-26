@@ -22,7 +22,7 @@ fn snapshot(at: Instant) -> Snapshot {
         net_rx: 10_000,
         net_tx: 20_000,
         net_ok: true,
-        at,
+        ..Snapshot::empty(at)
     }
 }
 

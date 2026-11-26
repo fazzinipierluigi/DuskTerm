@@ -1,5 +1,6 @@
-//! System stats sampling: CPU, memory, root disk and network counters of the local machine
-//! or of a Linux server over SSH.
+//! System stats sampling: CPU (total and per core), load, memory, swap, root disk, disk IO,
+//! network, uptime, processes, temperature and battery of the local machine or of a Linux
+//! server over SSH. A sample reads only the sources its [`Needs`] name.
 //!
 //! The crate has no global state, starts no thread and allocates nothing until a snapshot is
 //! asked for. Rates need two snapshots: the caller keeps the previous one and calls [`rates`].
@@ -15,12 +16,14 @@ use dt_module_api::{
 };
 
 mod local;
+mod metric;
 mod proc;
 mod remote;
 
-pub use local::local_snapshot;
-pub use proc::parse_proc;
-pub use remote::{REMOTE_SCRIPT, RemoteReader, remote_command};
+pub use local::{local_sample, local_snapshot};
+pub use metric::{Metric, Needs, Unit, format_rate, format_value, value};
+pub use proc::{Sources, parse_proc, parse_sources};
+pub use remote::{REMOTE_SCRIPT, RemoteReader, remote_command, remote_command_with};
 
 pub const ID: &str = "stats";
 /// Shows or hides the bar; the app handles it.
@@ -63,8 +66,9 @@ impl ActiveModule for Active {
     }
 }
 
-/// Raw counters of one machine at one instant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Raw counters of one machine at one instant. A source that was not read, or that the machine
+/// lacks, is 0 or `None`.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     /// CPU time spent busy, in the platform's tick unit.
     pub cpu_busy: u64,
@@ -84,17 +88,109 @@ pub struct Snapshot {
     /// Whether the network counters could be read. When not, they are 0 and the rates from this
     /// snapshot are 0, while the other fields still count.
     pub net_ok: bool,
+    /// Busy and total time of each core, `cpu0` first; empty when not read.
+    pub cores: Vec<(u64, u64)>,
+    /// Swap total and free KiB; `None` when not read.
+    pub swap: Option<(u64, u64)>,
+    /// Load averages over 1, 5 and 15 minutes.
+    pub load: Option<[f32; 3]>,
+    pub processes: Option<u32>,
+    pub uptime_s: Option<u64>,
+    /// Bytes read and written since boot, every whole disk.
+    pub disk_io: Option<(u64, u64)>,
+    pub temperature_c: Option<f32>,
+    pub battery_percent: Option<f32>,
     pub at: Instant,
 }
 
-/// Values shown to the user, from two snapshots.
-#[derive(Debug, Clone, Copy, PartialEq)]
+impl Snapshot {
+    /// A snapshot with nothing read.
+    #[must_use]
+    pub const fn empty(at: Instant) -> Self {
+        Self {
+            cpu_busy: 0,
+            cpu_total: 0,
+            mem_total_kib: 0,
+            mem_available_kib: 0,
+            disk_total_kib: 0,
+            disk_free_kib: 0,
+            net_rx: 0,
+            net_tx: 0,
+            net_ok: false,
+            cores: Vec::new(),
+            swap: None,
+            load: None,
+            processes: None,
+            uptime_s: None,
+            disk_io: None,
+            temperature_c: None,
+            battery_percent: None,
+            at,
+        }
+    }
+}
+
+/// Cores the bar draws one by one; a machine with more shows the first ones, and its busiest
+/// core still counts.
+pub const MAX_CORES: usize = 64;
+
+/// Per-core busy percentages, kept inline so [`Stats`] stays `Copy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cores {
+    len: u8,
+    max: u8,
+    percent: [u8; MAX_CORES],
+}
+
+impl Default for Cores {
+    fn default() -> Self {
+        Self {
+            len: 0,
+            max: 0,
+            percent: [0; MAX_CORES],
+        }
+    }
+}
+
+impl Cores {
+    /// The percentages of the first [`MAX_CORES`] cores.
+    #[must_use]
+    pub fn percents(&self) -> &[u8] {
+        &self.percent[..usize::from(self.len)]
+    }
+
+    /// The busiest core, of all of them.
+    #[must_use]
+    pub const fn max(&self) -> u8 {
+        self.max
+    }
+
+    fn push(&mut self, pct: u8) {
+        self.max = self.max.max(pct);
+        if usize::from(self.len) < MAX_CORES {
+            self.percent[usize::from(self.len)] = pct;
+            self.len += 1;
+        }
+    }
+}
+
+/// Values shown to the user, from two snapshots. `None` is "not available".
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Stats {
     pub cpu_percent: f32,
     pub mem_used_percent: f32,
     pub disk_used_percent: f32,
     pub rx_per_s: u64,
     pub tx_per_s: u64,
+    pub cores: Cores,
+    pub swap_used_percent: Option<f32>,
+    pub load: Option<[f32; 3]>,
+    pub processes: Option<u32>,
+    pub uptime_s: Option<u64>,
+    pub disk_read_per_s: Option<u64>,
+    pub disk_write_per_s: Option<u64>,
+    pub temperature_c: Option<f32>,
+    pub battery_percent: Option<f32>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -125,12 +221,19 @@ pub enum StatsError {
 /// Linux's iowait can go backwards and make busy grow faster than total.
 #[must_use]
 pub fn rates(before: &Snapshot, after: &Snapshot) -> Stats {
-    let busy = after.cpu_busy.checked_sub(before.cpu_busy);
-    let total = after.cpu_total.checked_sub(before.cpu_total);
-    let cpu_percent = match (busy, total) {
-        (Some(busy), Some(total)) if total > 0 => percent(busy.min(total), total),
-        _ => 0.0,
-    };
+    let cpu_percent = busy_percent(
+        (before.cpu_busy, before.cpu_total),
+        (after.cpu_busy, after.cpu_total),
+    );
+    let mut cores = Cores::default();
+    for (b, a) in before.cores.iter().zip(&after.cores) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "0..=100"
+        )]
+        cores.push(busy_percent(*b, *a).round().clamp(0.0, 100.0) as u8);
+    }
     let net_ok = before.net_ok && after.net_ok;
     let secs = after.at.saturating_duration_since(before.at).as_secs_f64();
     let per_s = |b: u64, a: u64| -> u64 {
@@ -149,8 +252,21 @@ pub fn rates(before: &Snapshot, after: &Snapshot) -> Stats {
             _ => 0,
         }
     };
+    let io = before.disk_io.zip(after.disk_io);
     Stats {
         cpu_percent,
+        cores,
+        swap_used_percent: after
+            .swap
+            .filter(|(total, _)| *total > 0)
+            .map(|(total, free)| used_percent(total, free)),
+        load: after.load,
+        processes: after.processes,
+        uptime_s: after.uptime_s,
+        disk_read_per_s: io.map(|((r0, _), (r1, _))| per_s(r0, r1)),
+        disk_write_per_s: io.map(|((_, w0), (_, w1))| per_s(w0, w1)),
+        temperature_c: after.temperature_c,
+        battery_percent: after.battery_percent,
         mem_used_percent: used_percent(after.mem_total_kib, after.mem_available_kib),
         disk_used_percent: used_percent(after.disk_total_kib, after.disk_free_kib),
         rx_per_s: if net_ok {
@@ -163,6 +279,14 @@ pub fn rates(before: &Snapshot, after: &Snapshot) -> Stats {
         } else {
             0
         },
+    }
+}
+
+/// Busy share between two `(busy, total)` readings, busy capped at the total.
+fn busy_percent(before: (u64, u64), after: (u64, u64)) -> f32 {
+    match (after.0.checked_sub(before.0), after.1.checked_sub(before.1)) {
+        (Some(busy), Some(total)) if total > 0 => percent(busy.min(total), total),
+        _ => 0.0,
     }
 }
 

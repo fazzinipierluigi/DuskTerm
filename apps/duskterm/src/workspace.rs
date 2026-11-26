@@ -96,7 +96,7 @@ pub struct Workspace {
     pub(crate) config: Config,
     pub(crate) store: Option<ConfigStore>,
     status: Option<String>,
-    settings: Option<(Entity<Settings>, Subscription)>,
+    pub(crate) settings: Option<(Entity<Settings>, Subscription)>,
     /// Settings open as a tab, as Tabby. This is whether that tab is the selected one.
     pub(crate) settings_selected: bool,
     /// Kept alive to receive configuration and theme file events.

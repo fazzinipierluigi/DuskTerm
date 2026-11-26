@@ -20,7 +20,9 @@
 //! | `DUSKTERM_TEST_VERSION` | the version the updater reports, standing in for a newer binary after a restart |
 //! | `DUSKTERM_TEST_UPDATER_DUMP` | updater events: start, check results, notices, restart |
 //! | `DUSKTERM_TEST_PLUGINS_DUMP` | plugin installer events: fetches, confirmation cards, results |
-//! | `DUSKTERM_TEST_STATS` | the stats bar: side, source, state, hidden and text |
+//! | `DUSKTERM_TEST_STATS` | the stats bar: side, source, state, hidden, items, history and text |
+//! | `DUSKTERM_TEST_STATS_LAYOUT` | bounds of the stats bar's items, the editor preview's and its controls |
+//! | `DUSKTERM_TEST_STATS_EDITOR` | the stats bar editor: items, selection, keyboard place and mode |
 
 use std::ffi::OsString;
 

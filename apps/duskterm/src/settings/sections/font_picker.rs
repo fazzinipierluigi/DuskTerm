@@ -92,6 +92,12 @@ impl Settings {
             Picker::LogDir => self.log_dir_picker(window, cx),
             Picker::AgentPipePath => self.agent_pipe_picker(window, cx),
             Picker::UpdateCheck => cx.emit(SettingsEvent::CheckForUpdates),
+            #[cfg(feature = "stats")]
+            Picker::StatsBar => self.focus_stats_editor(window, cx),
+            #[cfg(feature = "stats")]
+            Picker::StatsReset => self.reset_stats_items(cx),
+            #[cfg(not(feature = "stats"))]
+            Picker::StatsBar | Picker::StatsReset => {}
             Picker::UpdateUrl => {
                 let options = vec![
                     SelectorOption {
@@ -372,6 +378,8 @@ impl Settings {
                         this.apply_module_picker(picker, id, query, cx);
                     }
                     Picker::UpdateCheck
+                    | Picker::StatsBar
+                    | Picker::StatsReset
                     | Picker::SyncToken
                     | Picker::SyncPassphrase
                     | Picker::SyncNow

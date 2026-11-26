@@ -1447,3 +1447,114 @@ msgstr "Non disponibile"
 
 msgid "Show stats bar"
 msgstr "Mostra la barra delle statistiche"
+
+msgid "CPU cores"
+msgstr "Core della CPU"
+
+msgid "Load"
+msgstr "Carico"
+
+msgid "Load (5 min)"
+msgstr "Carico (5 min)"
+
+msgid "Load (15 min)"
+msgstr "Carico (15 min)"
+
+msgid "Swap"
+msgstr "Swap"
+
+msgid "Disk read"
+msgstr "Lettura disco"
+
+msgid "Disk write"
+msgstr "Scrittura disco"
+
+msgid "Download speed"
+msgstr "Velocità di download"
+
+msgid "Upload speed"
+msgstr "Velocità di upload"
+
+msgid "Uptime"
+msgstr "Uptime"
+
+msgid "Processes"
+msgstr "Processi"
+
+msgid "Temperature"
+msgstr "Temperatura"
+
+msgid "Battery"
+msgstr "Batteria"
+
+msgid "Cores"
+msgstr "Core"
+
+msgid "Load 5"
+msgstr "Carico 5"
+
+msgid "Load 15"
+msgstr "Carico 15"
+
+msgid "Read"
+msgstr "Lettura"
+
+msgid "Write"
+msgstr "Scrittura"
+
+msgid "Procs"
+msgstr "Processi"
+
+msgid "Temp"
+msgstr "Temp"
+
+msgid "RAM"
+msgstr "RAM"
+
+msgid "Number"
+msgstr "Numero"
+
+msgid "Graph"
+msgstr "Grafico"
+
+msgid "Gauge"
+msgstr "Indicatore"
+
+msgid "Number and graph"
+msgstr "Numero e grafico"
+
+msgid "Label"
+msgstr "Etichetta"
+
+msgid "Preview"
+msgstr "Anteprima"
+
+msgid "Available metrics"
+msgstr "Metriche disponibili"
+
+msgid "Style"
+msgstr "Stile"
+
+msgid "Remove"
+msgstr "Rimuovi"
+
+msgid "Bar items"
+msgstr "Elementi della barra"
+
+msgid "Drag metrics into the preview; click an item to change it. Keyboard: Tab, arrows to reorder, Enter to edit, Delete to remove"
+msgstr "Trascina le metriche nell'anteprima; fai clic su un elemento per modificarlo. Tastiera: Tab, frecce per riordinare, Invio per modificare, Canc per rimuovere"
+
+msgid "Reset to default"
+msgstr "Ripristina i valori predefiniti"
+
+msgid "CPU, memory, disk and network as numbers"
+msgstr "CPU, memoria, disco e rete come numeri"
+
+msgid "Reset"
+msgstr "Ripristina"
+
+msgid "Left and Right: style · C: color · A: accent · L: label · Delete: remove · Escape: done"
+msgstr "Sinistra e Destra: stile · C: colore · A: accento · L: etichetta · Canc: rimuovi · Esc: fine"
+
+msgid "Arrows: move · Enter: edit · Delete: remove · Tab: next · Escape: done"
+msgstr "Frecce: sposta · Invio: modifica · Canc: rimuovi · Tab: successivo · Esc: fine"
