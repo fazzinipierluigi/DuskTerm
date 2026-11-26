@@ -5,7 +5,7 @@ use crate::palette::{PaletteItem, PaletteKind};
 use crate::ssh::known_hosts_path;
 use crate::workspace::Workspace;
 use dt_config::ProfileConfig;
-use dt_core::i18n::tr;
+use dt_core::i18n::{tr, tr_with};
 use dt_mod_ssh::{
     HostKey, HostKeyStatus, JumpHost, KnownHosts, SshAuth, SshConfig, SshError, SshTarget,
     probe_host_key_via,
@@ -158,7 +158,10 @@ impl Workspace {
         let mut chain: Option<JumpHost> = None;
         for hop in &state.resolved {
             let Some(target) = target_of(&hop.profile) else {
-                return Err(format!("{} is not an SSH profile", hop.profile.name));
+                return Err(tr_with(
+                    "{name} is not an SSH profile",
+                    &[("name", &hop.profile.name)],
+                ));
             };
             chain = Some(JumpHost {
                 config: SshConfig {

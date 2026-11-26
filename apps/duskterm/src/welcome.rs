@@ -36,10 +36,10 @@ impl Workspace {
                         div()
                             .text_size(px(15.0))
                             .text_color(rgb(theme.accent))
-                            .child("Hi, I'm Dusk"),
+                            .child(dt_core::i18n::tr("Hi, I'm Dusk")),
                     )
-                    .child("Ctrl+Shift+P opens commands.")
-                    .child("Ctrl+, opens settings.")
+                    .child(dt_core::i18n::tr("Ctrl+Shift+P opens commands."))
+                    .child(dt_core::i18n::tr("Ctrl+, opens settings."))
                     .child(div().text_color(rgb(theme.muted)).child(dt_core::i18n::tr(
                         "Import from Tabby: Settings, Application, Import from Tabby",
                     ))),

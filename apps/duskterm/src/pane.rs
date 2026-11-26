@@ -1674,16 +1674,20 @@ impl TerminalPane {
 
     fn banner(&self) -> Option<String> {
         if let Some(error) = &self.start_error {
-            return Some(format!(
-                "Could not start the shell: {error}. Press Enter to close."
+            return Some(tr_with(
+                "Could not start the shell: {error}. Press Enter to close.",
+                &[("error", error)],
             ));
         }
         if self.exit.is_some() && self.reconnectable {
-            return Some("Session closed. Press any key to reconnect.".to_owned());
+            return Some(tr("Session closed. Press any key to reconnect.").to_owned());
         }
         self.exit.map(|code| match code {
-            Some(code) => format!("Process exited with code {code}. Press Enter to close."),
-            None => "Process ended. Press Enter to close.".to_owned(),
+            Some(code) => tr_with(
+                "Process exited with code {code}. Press Enter to close.",
+                &[("code", &code.to_string())],
+            ),
+            None => tr("Process ended. Press Enter to close.").to_owned(),
         })
     }
 

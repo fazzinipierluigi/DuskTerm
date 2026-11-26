@@ -793,3 +793,204 @@ msgstr "Connessione scaduta"
 
 msgid "The SSH agent is not available: {detail}"
 msgstr "L'agente SSH non è disponibile: {detail}"
+
+msgid "Settings are not being saved because {reason}"
+msgstr "Le impostazioni non vengono salvate perché {reason}"
+
+msgid "Reading secrets..."
+msgstr "Lettura dei segreti..."
+
+msgid "{error}. The last valid settings stay active."
+msgstr "{error}. Restano attive le ultime impostazioni valide."
+
+msgid "Disconnect from the host?"
+msgstr "Disconnettersi dall'host?"
+
+msgid "Reconnecting to {target}..."
+msgstr "Riconnessione a {target}..."
+
+msgid "The host name could not be resolved"
+msgstr "Impossibile risolvere il nome dell'host"
+
+msgid "Hi, I'm Dusk"
+msgstr "Ciao, sono Dusk"
+
+msgid "Ctrl+Shift+P opens commands."
+msgstr "Ctrl+Maiusc+P apre i comandi."
+
+msgid "Ctrl+, opens settings."
+msgstr "Ctrl+, apre le impostazioni."
+
+msgid "The private key file cannot be read"
+msgstr "Impossibile leggere il file della chiave privata"
+
+msgid "Connection cancelled."
+msgstr "Connessione annullata."
+
+msgid "{name}: cannot write the file"
+msgstr "{name}: impossibile scrivere il file"
+
+msgid "{name}: cannot read the file"
+msgstr "{name}: impossibile leggere il file"
+
+msgid "The SFTP client failed"
+msgstr "Il client SFTP ha avuto un errore"
+
+msgid "No files match the filter \"{filter}\""
+msgstr "Nessun file corrisponde al filtro \"{filter}\""
+
+msgid "SFTP failed: {detail}"
+msgstr "SFTP fallito: {detail}"
+
+msgid "File error: {detail}"
+msgstr "Errore sul file: {detail}"
+
+msgid "{name} already exists"
+msgstr "{name} esiste già"
+
+msgid "{name} already exists on the server"
+msgstr "{name} esiste già sul server"
+
+msgid "The file name is not safe"
+msgstr "Il nome del file non è sicuro"
+
+msgid "The transfer was cancelled"
+msgstr "Il trasferimento è stato annullato"
+
+msgid "The server has no sudo"
+msgstr "Il server non ha sudo"
+
+msgid "The server has no sftp-server program"
+msgstr "Il server non ha il programma sftp-server"
+
+msgid "sudo refused the password"
+msgstr "sudo ha rifiutato la password"
+
+msgid "Done"
+msgstr "Fatto"
+
+msgid "Failed: {error}"
+msgstr "Fallito: {error}"
+
+msgid "Could not open an editor: {error}"
+msgstr "Impossibile aprire un editor: {error}"
+
+msgid "{state} (Enter cancels)"
+msgstr "{state} (Invio annulla)"
+
+msgid "Wrong vault passphrase, or the vault is damaged"
+msgstr "Passphrase del vault errata, o vault danneggiato"
+
+msgid "Unsupported Tabby vault version {version}"
+msgstr "Versione del vault di Tabby non supportata {version}"
+
+msgid "The Tabby vault is damaged: {detail}"
+msgstr "Il vault di Tabby è danneggiato: {detail}"
+
+msgid "The Tabby configuration cannot be read: {detail}"
+msgstr "Impossibile leggere la configurazione di Tabby: {detail}"
+
+msgid "Could not start the shell: {error}. Press Enter to close."
+msgstr "Impossibile avviare la shell: {error}. Premi Invio per chiudere."
+
+msgid "Session closed. Press any key to reconnect."
+msgstr "Sessione chiusa. Premi un tasto per riconnetterti."
+
+msgid "Process exited with code {code}. Press Enter to close."
+msgstr "Il processo è terminato con codice {code}. Premi Invio per chiudere."
+
+msgid "Process ended. Press Enter to close."
+msgstr "Processo terminato. Premi Invio per chiudere."
+
+msgid "{name} is not an SSH profile"
+msgstr "{name} non è un profilo SSH"
+
+msgid "The remote changed during the sync"
+msgstr "Il remoto è cambiato durante la sincronizzazione"
+
+msgid "Remote storage failed: {detail}"
+msgstr "Archivio remoto fallito: {detail}"
+
+msgid "Wrong sync passphrase, or the data was modified"
+msgstr "Passphrase di sincronizzazione errata, o dati modificati"
+
+msgid "The sync data is damaged: {detail}"
+msgstr "I dati di sincronizzazione sono danneggiati: {detail}"
+
+msgid "The remote was written by a newer version (schema {schema})"
+msgstr "Il remoto è stato scritto da una versione più recente (schema {schema})"
+
+msgid "The remote holds an older version than this device has seen"
+msgstr "Il remoto contiene una versione più vecchia di quella già vista da questo dispositivo"
+
+msgid "Sync file error: {detail}"
+msgstr "Errore sul file di sincronizzazione: {detail}"
+
+msgid "Could not save local sync state"
+msgstr "Impossibile salvare lo stato locale della sincronizzazione"
+
+msgid "The MCP audit log cannot be opened: {error}"
+msgstr "Impossibile aprire il registro di audit MCP: {error}"
+
+msgid "The AI audit log cannot be opened: {error}"
+msgstr "Impossibile aprire il registro di audit AI: {error}"
+
+msgid "Could not open the serial port: {detail}"
+msgstr "Impossibile aprire la porta seriale: {detail}"
+
+msgid "Could not start the serial thread: {detail}"
+msgstr "Impossibile avviare il thread seriale: {detail}"
+
+msgid "Invalid hex value: {detail}"
+msgstr "Valore esadecimale non valido: {detail}"
+
+msgid "Vault I/O failed: {detail}"
+msgstr "I/O del vault fallito: {detail}"
+
+msgid "A vault already exists at this path"
+msgstr "Esiste già un vault in questo percorso"
+
+msgid "Wrong passphrase, or the vault was modified"
+msgstr "Passphrase errata, o vault modificato"
+
+msgid "The vault file is damaged: {detail}"
+msgstr "Il file del vault è danneggiato: {detail}"
+
+msgid "The vault was written by a newer version (format {version})"
+msgstr "Il vault è stato scritto da una versione più recente (formato {version})"
+
+msgid "Cryptographic operation failed"
+msgstr "Operazione crittografica fallita"
+
+msgid "ZMODEM"
+msgstr "ZMODEM"
+
+msgid "Session started"
+msgstr "Sessione avviata"
+
+msgid "Choose the files to send"
+msgstr "Scegli i file da inviare"
+
+msgid "Offered"
+msgstr "Offerto"
+
+msgid "Rejected"
+msgstr "Rifiutato"
+
+msgid "Received"
+msgstr "Ricevuto"
+
+msgid "Failed"
+msgstr "Fallito"
+
+msgid "Cancelled"
+msgstr "Annullato"
+
+msgid "Sent"
+msgstr "Inviato"
+
+msgid "Receiving"
+msgstr "Ricezione"
+
+msgid "Sending"
+msgstr "Invio"

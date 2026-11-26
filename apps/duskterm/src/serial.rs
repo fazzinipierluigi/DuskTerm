@@ -2,7 +2,7 @@
 
 use crate::pane::{CancelCheck, Connector, PaneOptions};
 use dt_config::{SerialInputMode, SerialNewlines, SerialOutputMode, SerialProfile};
-use dt_core::i18n::tr;
+use dt_core::i18n::{tr, tr_with};
 use dt_core::profiles::Profile;
 use dt_mod_serial::{
     InputMode, LineEditor, NewlineConversion, OutputMode, SerialConfig, SerialSession,
@@ -85,7 +85,7 @@ pub(crate) fn connector(serial: &SerialProfile, editor: SharedEditor) -> Connect
             editor.hide_prompt();
         }
         let session = SerialSession::open_with_editor(&config, editor.clone(), tee)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error_text(&error))?;
         sink.output(&service_line(tr("Port opened")));
         let session = Arc::new(session) as Arc<dyn TerminalBackend>;
         if let Some(state) = &scripts {
@@ -123,6 +123,24 @@ pub(crate) fn options(profile: &Profile) -> Option<PaneOptions> {
         connection: crate::connection_bar::connection(profile),
         ..PaneOptions::default()
     })
+}
+
+/// A serial failure in the interface language. The port's own message stays as it is.
+pub(crate) fn error_text(error: &dt_mod_serial::SerialError) -> String {
+    use dt_mod_serial::SerialError;
+    match error {
+        SerialError::Open(detail) => tr_with(
+            "Could not open the serial port: {detail}",
+            &[("detail", detail)],
+        ),
+        SerialError::Thread(error) => tr_with(
+            "Could not start the serial thread: {detail}",
+            &[("detail", &error.to_string())],
+        ),
+        SerialError::InvalidHex(detail) => {
+            tr_with("Invalid hex value: {detail}", &[("detail", detail)])
+        }
+    }
 }
 
 #[cfg(test)]

@@ -5,10 +5,33 @@ use crate::pane::TerminalPane;
 use crate::sftp_format;
 use crate::sftp_panel::{SftpEvent, SftpPanel, SharedClient, connect};
 use crate::workspace::Workspace;
+use dt_core::i18n::{tr, tr_with};
 use dt_mod_sftp::Transfer;
 use gpui::{AppContext as _, Context, Entity, PathPromptOptions, Subscription, WeakEntity, Window};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// An SFTP failure in the interface language. Detail from the system or the server stays as it is.
+pub(crate) fn error_text(error: &dt_mod_sftp::SftpError) -> String {
+    use dt_mod_sftp::SftpError;
+    match error {
+        SftpError::Ssh(error) => crate::ssh::error_text(error),
+        SftpError::Protocol(detail) => tr_with("SFTP failed: {detail}", &[("detail", detail)]),
+        SftpError::Io(error) => tr_with("File error: {detail}", &[("detail", &error.to_string())]),
+        SftpError::Exists(path) => tr_with(
+            "{name} already exists",
+            &[("name", &path.display().to_string())],
+        ),
+        SftpError::RemoteExists(name) => {
+            tr_with("{name} already exists on the server", &[("name", name)])
+        }
+        SftpError::UnsafeName => tr("The file name is not safe").to_owned(),
+        SftpError::Cancelled => tr("The transfer was cancelled").to_owned(),
+        SftpError::NoSudo => tr("The server has no sudo").to_owned(),
+        SftpError::NoSftpServer => tr("The server has no sftp-server program").to_owned(),
+        SftpError::SudoRefused => tr("sudo refused the password").to_owned(),
+    }
+}
 
 /// The open SFTP panel and the pane it belongs to.
 pub(crate) struct OpenPanel {
@@ -28,8 +51,8 @@ impl TransferItem {
     /// Progress text for the transfers list.
     pub(crate) fn state(&self) -> String {
         match &self.outcome {
-            Some(Ok(())) => "Done".to_owned(),
-            Some(Err(error)) => format!("Failed: {error}"),
+            Some(Ok(())) => tr("Done").to_owned(),
+            Some(Err(error)) => tr_with("Failed: {error}", &[("error", error)]),
             None => {
                 let (done, total) = self.transfer.progress();
                 done.saturating_mul(100)
@@ -257,7 +280,7 @@ impl Workspace {
         };
         Self::run_on_client(
             client,
-            move |client| client.remove(&path).map_err(|e| e.to_string()),
+            move |client| client.remove(&path).map_err(|e| error_text(&e)),
             window,
             cx,
         );
@@ -282,7 +305,7 @@ impl Workspace {
         let path = sftp_format::join(&panel.read(cx).path, name);
         Self::run_on_client(
             client,
-            move |client| client.create_dir(&path).map_err(|e| e.to_string()),
+            move |client| client.create_dir(&path).map_err(|e| error_text(&e)),
             window,
             cx,
         );
@@ -301,7 +324,7 @@ impl Workspace {
                 .spawn(async move {
                     let client = client
                         .lock()
-                        .map_err(|_| "the SFTP client failed".to_owned())?;
+                        .map_err(|_| tr("The SFTP client failed").to_owned())?;
                     operation(&client)
                 })
                 .await;
@@ -367,7 +390,7 @@ impl Workspace {
                     } else {
                         client.download_as(&path, &target, transfer).map(|_| ())
                     }
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| error_text(&error))
                 });
             });
         })
@@ -423,7 +446,7 @@ impl Workspace {
                         } else {
                             client.upload_with(&local, &remote, transfer)
                         }
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| error_text(&error))
                     });
                 }
             });
@@ -453,7 +476,7 @@ impl Workspace {
                 .spawn(async move {
                     let client = client
                         .lock()
-                        .map_err(|_| "the SFTP client failed".to_owned())?;
+                        .map_err(|_| tr("The SFTP client failed").to_owned())?;
                     work(&client, &watched)
                 })
                 .await;
@@ -517,10 +540,10 @@ impl Workspace {
                     .spawn(async move {
                         let client = client
                             .lock()
-                            .map_err(|_| "the SFTP client failed".to_owned())?;
+                            .map_err(|_| tr("The SFTP client failed").to_owned())?;
                         client
                             .download_as(&path, &local, &Transfer::default())
-                            .map_err(|error| error.to_string())?;
+                            .map_err(|error| error_text(&error))?;
                         std::fs::read(&local).map_err(|error| error.to_string())
                     })
                     .await
@@ -596,10 +619,10 @@ impl Workspace {
                     .spawn(async move {
                         let client = client
                             .lock()
-                            .map_err(|_| "the SFTP client failed".to_owned())?;
+                            .map_err(|_| tr("The SFTP client failed").to_owned())?;
                         client
                             .replace(&copy_path, &remote, &Transfer::default())
-                            .map_err(|error| error.to_string())
+                            .map_err(|error| error_text(&error))
                     })
                     .await;
                 let alive = this.update(cx, |this, cx| {
@@ -647,7 +670,13 @@ impl Workspace {
                     ("xdg-open", vec![local.as_os_str()])
                 };
                 if let Err(error) = std::process::Command::new(program).args(args).spawn() {
-                    self.sftp_error(&format!("could not open an editor: {error}"), cx);
+                    self.sftp_error(
+                        &tr_with(
+                            "Could not open an editor: {error}",
+                            &[("error", &error.to_string())],
+                        ),
+                        cx,
+                    );
                 }
             }
         }
@@ -682,7 +711,7 @@ impl Workspace {
                     .await
             };
             let _ = this.update_in(cx, |this, window, cx| match checked {
-                Err(error) => this.sftp_error(&error.to_string(), cx),
+                Err(error) => this.sftp_error(&error_text(&error), cx),
                 Ok(dt_mod_sftp::SudoNeeds::Nothing) => {
                     Self::try_sudo(session, None, false, window, cx);
                 }
@@ -763,7 +792,7 @@ impl Workspace {
                 Err(dt_mod_sftp::SftpError::SudoRefused) if saved => {
                     this.ask_sudo_password(session, window, cx);
                 }
-                Err(error) => this.sftp_error(&error.to_string(), cx),
+                Err(error) => this.sftp_error(&error_text(&error), cx),
             });
         })
         .detach();
@@ -786,7 +815,7 @@ impl Workspace {
                 id: index.to_string(),
                 title: item.name.clone(),
                 detail: Some(if item.outcome.is_none() {
-                    format!("{} (Enter cancels)", item.state())
+                    tr_with("{state} (Enter cancels)", &[("state", &item.state())])
                 } else {
                     item.state()
                 }),

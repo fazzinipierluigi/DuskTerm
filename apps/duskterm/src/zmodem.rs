@@ -5,6 +5,7 @@
 //! instead of the terminal, until the session ends.
 
 use crate::backend::BackendSlot;
+use dt_core::i18n::{tr, tr_with};
 use dt_mod_zmodem::{Event, OutgoingFile, Receiver, Sender, cancel_sequence, detect_start};
 use dt_pty::PtySink;
 use futures::StreamExt;
@@ -127,6 +128,7 @@ fn status(badge: Badge, label: &str, text: &str, newline: bool) -> Vec<u8> {
         Badge::Failed => "30;41",
     };
     let end = if newline { "\r\n" } else { "" };
+    let (label, text) = (tr(label), tr(text));
     format!("\r\x1b[K\x1b[{colors}m {label} \x1b[0m {text}{end}").into_bytes()
 }
 
@@ -385,7 +387,7 @@ impl Shared {
                         writes.terminal.extend_from_slice(&status(
                             Badge::Failed,
                             "Failed",
-                            &format!("{}: cannot write the file", incoming.name),
+                            &tr_with("{name}: cannot write the file", &[("name", &incoming.name)]),
                             true,
                         ));
                         incoming.receiver.cancel();
@@ -635,7 +637,7 @@ impl Shared {
                         outgoing.progress = Progress::new(Some(file.size));
                         outgoing.progress.done = offset;
                     } else {
-                        let text = format!("{}: cannot read the file", file.name);
+                        let text = tr_with("{name}: cannot read the file", &[("name", &file.name)]);
                         writes.terminal.extend_from_slice(&status(
                             Badge::Failed,
                             "Failed",

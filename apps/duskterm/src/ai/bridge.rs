@@ -159,8 +159,12 @@ pub(crate) fn mcp_runner(
 ) -> Result<(McpRunner, impl Approver), String> {
     let env: Vec<(String, String)> = std::env::vars().collect();
     let redactor = Redactor::new(&[], &env);
-    let audit = AuditLog::open(audit, redactor.clone())
-        .map_err(|error| format!("the MCP audit log cannot be opened: {error}"))?;
+    let audit = AuditLog::open(audit, redactor.clone()).map_err(|error| {
+        dt_core::i18n::tr_with(
+            "The MCP audit log cannot be opened: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
     let runner = ToolRunner::new(
         ChannelHost {
             requests: requests.clone(),
@@ -202,8 +206,12 @@ pub(crate) fn start(
 ) -> Result<mpsc::Sender<Turn>, String> {
     let env: Vec<(String, String)> = std::env::vars().collect();
     let redactor = Redactor::new(&setup.secrets, &env);
-    let audit = AuditLog::open(&setup.audit, redactor.clone())
-        .map_err(|error| format!("the AI audit log cannot be opened: {error}"))?;
+    let audit = AuditLog::open(&setup.audit, redactor.clone()).map_err(|error| {
+        dt_core::i18n::tr_with(
+            "The AI audit log cannot be opened: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
     let (turns, incoming) = mpsc::channel::<Turn>();
     std::thread::Builder::new()
         .name("ai-agent".to_owned())

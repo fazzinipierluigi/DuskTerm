@@ -3,7 +3,7 @@
 
 use crate::icons;
 use crate::sftp_format;
-use dt_core::i18n::tr;
+use dt_core::i18n::{tr, tr_with};
 use dt_core::theme::Theme;
 use dt_mod_sftp::{RemoteEntry, SftpClient};
 use dt_render::FONT_FAMILY;
@@ -122,9 +122,9 @@ impl SftpPanel {
                 .spawn(async move {
                     client
                         .lock()
-                        .map_err(|_| "the SFTP client failed".to_owned())?
+                        .map_err(|_| tr("The SFTP client failed").to_owned())?
                         .list(&listed)
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| crate::sftp::error_text(&error))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -558,9 +558,10 @@ impl Render for SftpPanel {
             );
         } else if rows.is_empty() {
             let text = match &self.filter {
-                Some(filter) if !filter.is_empty() => {
-                    format!("No files match the filter \"{filter}\"")
-                }
+                Some(filter) if !filter.is_empty() => tr_with(
+                    "No files match the filter \"{filter}\"",
+                    &[("filter", filter)],
+                ),
                 _ => String::new(),
             };
             list = list.child(div().px_3().py_2().text_color(rgb(theme.muted)).child(text));
@@ -600,8 +601,8 @@ impl Render for SftpPanel {
 pub(crate) fn connect(session: &Arc<dt_mod_ssh::SshSession>) -> Result<SharedClient, String> {
     let stream = session
         .open_subsystem("sftp")
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| crate::ssh::error_text(&error))?;
     SftpClient::over(stream)
         .map(|client| Arc::new(Mutex::new(client)))
-        .map_err(|error| error.to_string())
+        .map_err(|error| crate::sftp::error_text(&error))
 }

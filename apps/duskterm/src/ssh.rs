@@ -275,8 +275,9 @@ fn connector(
             };
             let auth = match &method {
                 LoginMethod::KeyFile(file) => {
-                    let pem = std::fs::read_to_string(file)
-                        .map_err(|_| "the private key file cannot be read".to_owned())?;
+                    let pem = std::fs::read_to_string(file).map_err(|_| {
+                        dt_core::i18n::tr("The private key file cannot be read").to_owned()
+                    })?;
                     SshAuth::Key {
                         pem: Zeroizing::new(pem),
                         passphrase: None,
@@ -334,7 +335,7 @@ fn connector(
                     if matches!(error, SshError::AuthFailed) {
                         report(false);
                     }
-                    Err(error.to_string())
+                    Err(error_text(&error))
                 }
             }
         },
@@ -419,7 +420,9 @@ impl Workspace {
         self.ssh_queue.jump = None;
         self.ssh_probes.cancel();
         if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade()) {
-            pane.update(cx, |pane, _| pane.end_connection("Connection cancelled."));
+            pane.update(cx, |pane, _| {
+                pane.end_connection(dt_core::i18n::tr("Connection cancelled."));
+            });
         }
         self.next_ssh(window, cx);
     }

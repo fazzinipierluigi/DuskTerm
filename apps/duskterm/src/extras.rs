@@ -391,7 +391,7 @@ impl Workspace {
         let plan = match dt_mod_tabby_import::plan_import(&text, &self.config) {
             Ok(plan) => plan,
             Err(error) => {
-                self.extra_notice(&error.to_string(), window, cx);
+                self.extra_notice(&import_error_text(&error), window, cx);
                 return;
             }
         };
@@ -463,5 +463,29 @@ impl Workspace {
             window,
             cx,
         );
+    }
+}
+
+/// An import failure in the interface language. Detail from the file stays as it is.
+#[cfg(feature = "tabby-import")]
+fn import_error_text(error: &dt_mod_tabby_import::ImportError) -> String {
+    use dt_core::i18n::tr_with;
+    use dt_mod_tabby_import::ImportError;
+    match error {
+        ImportError::VaultDecrypt => {
+            tr("Wrong vault passphrase, or the vault is damaged").to_owned()
+        }
+        ImportError::VaultVersion(version) => tr_with(
+            "Unsupported Tabby vault version {version}",
+            &[("version", &version.to_string())],
+        ),
+        ImportError::VaultFormat(detail) => tr_with(
+            "The Tabby vault is damaged: {detail}",
+            &[("detail", detail)],
+        ),
+        ImportError::Config(detail) => tr_with(
+            "The Tabby configuration cannot be read: {detail}",
+            &[("detail", detail)],
+        ),
     }
 }

@@ -4,7 +4,7 @@
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
 use dt_config::Config;
-use dt_core::i18n::tr;
+use dt_core::i18n::{tr, tr_with};
 use dt_mod_sync_gist::gist::{API, GistBackend};
 use dt_mod_sync_gist::{
     KdfCost, Resolution, SECTIONS, SyncCrypto, SyncEngine, SyncError, SyncOutcome,
@@ -141,7 +141,11 @@ impl Workspace {
                 if self.sync.quiet {
                     tracing::warn!(%error, "automatic config sync failed");
                 } else {
-                    self.sync_notice(&format!("{}: {error}", tr("Sync failed")), window, cx);
+                    self.sync_notice(
+                        &format!("{}: {}", tr("Sync failed"), error_text(&error)),
+                        window,
+                        cx,
+                    );
                 }
                 self.sync.quiet = false;
                 return;
@@ -280,5 +284,35 @@ impl Workspace {
                 this.run_sync(BTreeMap::new(), window, cx);
             });
         }));
+    }
+}
+
+/// A sync failure in the interface language. Detail from the network or the system stays as it is.
+fn error_text(error: &SyncError) -> String {
+    use dt_mod_sync_gist::BackendError;
+    match error {
+        SyncError::Backend(BackendError::RevisionChanged) => {
+            tr("The remote changed during the sync").to_owned()
+        }
+        SyncError::Backend(BackendError::Transport(detail)) => {
+            tr_with("Remote storage failed: {detail}", &[("detail", detail)])
+        }
+        SyncError::Decrypt => tr("Wrong sync passphrase, or the data was modified").to_owned(),
+        SyncError::Corrupt(detail) => {
+            tr_with("The sync data is damaged: {detail}", &[("detail", detail)])
+        }
+        SyncError::NewerSchema(schema) => tr_with(
+            "The remote was written by a newer version (schema {schema})",
+            &[("schema", &schema.to_string())],
+        ),
+        SyncError::Rollback => {
+            tr("The remote holds an older version than this device has seen").to_owned()
+        }
+        SyncError::Crypto => tr("Cryptographic operation failed").to_owned(),
+        SyncError::Io(error) => tr_with(
+            "Sync file error: {detail}",
+            &[("detail", &error.to_string())],
+        ),
+        SyncError::State => tr("Could not save local sync state").to_owned(),
     }
 }

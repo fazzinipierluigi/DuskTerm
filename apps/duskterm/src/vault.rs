@@ -202,7 +202,7 @@ impl Workspace {
                     if this.overlay.is_none() {
                         let message = match error {
                             VaultError::Decrypt => tr("Incorrect passphrase").to_owned(),
-                            error => format!("Vault: {error}"),
+                            error => format!("{}: {}", tr("Vault"), error_text(&error)),
                         };
                         notice(this, &message, window, cx);
                     }
@@ -263,7 +263,12 @@ impl Workspace {
                     this.keep_unlocked(vault, cx);
                     this.refresh_vault_rows(cx);
                 }
-                Err(error) => notice(this, &format!("{}: {error}", tr("Vault")), window, cx),
+                Err(error) => notice(
+                    this,
+                    &format!("{}: {}", tr("Vault"), error_text(&error)),
+                    window,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -399,7 +404,12 @@ impl Workspace {
         };
         change(vault);
         if let Err(error) = vault.save() {
-            notice(self, &format!("{}: {error}", tr("Vault")), window, cx);
+            notice(
+                self,
+                &format!("{}: {}", tr("Vault"), error_text(&error)),
+                window,
+                cx,
+            );
         }
         self.refresh_vault_rows(cx);
     }
@@ -443,6 +453,27 @@ impl Workspace {
             action: Some(VaultAction::Secret(key.to_owned())),
         }));
         rows
+    }
+}
+
+/// A vault failure in the interface language. The system's own message stays as it is.
+fn error_text(error: &VaultError) -> String {
+    use dt_core::i18n::tr_with;
+    match error {
+        VaultError::Io(error) => tr_with(
+            "Vault I/O failed: {detail}",
+            &[("detail", &error.to_string())],
+        ),
+        VaultError::AlreadyExists => tr("A vault already exists at this path").to_owned(),
+        VaultError::Decrypt => tr("Wrong passphrase, or the vault was modified").to_owned(),
+        VaultError::Corrupt(detail) => {
+            tr_with("The vault file is damaged: {detail}", &[("detail", detail)])
+        }
+        VaultError::NewerVersion(version) => tr_with(
+            "The vault was written by a newer version (format {version})",
+            &[("version", &version.to_string())],
+        ),
+        VaultError::Crypto => tr("Cryptographic operation failed").to_owned(),
     }
 }
 

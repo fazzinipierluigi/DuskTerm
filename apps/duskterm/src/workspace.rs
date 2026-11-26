@@ -197,7 +197,10 @@ fn acquire_session_lock(dir: &Path) -> Option<File> {
 }
 
 fn protected_message(reason: &str) -> String {
-    format!("Settings are not being saved because {reason}")
+    dt_core::i18n::tr_with(
+        "Settings are not being saved because {reason}",
+        &[("reason", reason)],
+    )
 }
 
 /// The scheme the configuration selects for the desktop's appearance, as Tabby's
@@ -319,7 +322,7 @@ fn tab_state(tab: &Tab, cx: &gpui::App) -> Option<TabState> {
 /// A pane that waits for a profile's secret environment.
 fn waiting_options(options: &PaneOptions) -> PaneOptions {
     PaneOptions {
-        waiting: Some("Reading secrets...".to_owned()),
+        waiting: Some(tr("Reading secrets...").to_owned()),
         profile_id: options.profile_id.clone(),
         cwd: options.cwd.clone(),
         ..PaneOptions::default()
@@ -797,7 +800,10 @@ impl Workspace {
                 }
             }
             Err(error) => {
-                self.status = Some(format!("{error}. The last valid settings stay active."));
+                self.status = Some(dt_core::i18n::tr_with(
+                    "{error}. The last valid settings stay active.",
+                    &[("error", &error.to_string())],
+                ));
                 tracing::warn!(%error, "keeping the last valid configuration");
                 self.sync_settings(cx);
             }
@@ -1353,9 +1359,9 @@ impl Workspace {
     fn ask_close_connection(id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Disconnect from the host?",
+            tr("Disconnect from the host?"),
             None,
-            &["Do not close", "Disconnect"],
+            &[tr("Do not close"), tr("Disconnect")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -1434,7 +1440,10 @@ impl Workspace {
                 && let Some(ssh) = &profile.ssh
             {
                 let options = PaneOptions {
-                    waiting: Some(format!("Reconnecting to {}@{}...", ssh.user, ssh.host)),
+                    waiting: Some(dt_core::i18n::tr_with(
+                        "Reconnecting to {target}...",
+                        &[("target", &format!("{}@{}", ssh.user, ssh.host))],
+                    )),
                     title: Some(profile.name.clone()),
                     fixed_title: profile.disable_dynamic_title,
                     clear_on_connect: profile.clear_on_connect,

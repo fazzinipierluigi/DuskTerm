@@ -14,7 +14,7 @@ pub(crate) fn connector(telnet: &TelnetProfile) -> Connector {
     Arc::new(move |cols, rows, sink: Arc<dyn PtySink>, _: CancelCheck| {
         let (sink, scripts) = crate::login_tee::wrap(&telnet.login_scripts, sink);
         let session = TelnetSession::connect(&telnet.host, telnet.port, cols, rows, sink)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error_text(&error))?;
         let session = Arc::new(session) as Arc<dyn TerminalBackend>;
         if let Some(state) = &scripts {
             crate::login_tee::attach(state, &session);
@@ -37,4 +37,16 @@ pub(crate) fn options(profile: &Profile) -> Option<PaneOptions> {
         connection: crate::connection_bar::connection(profile),
         ..PaneOptions::default()
     })
+}
+
+/// A Telnet failure in the interface language. The system's own message stays as it is.
+pub(crate) fn error_text(error: &dt_mod_telnet::TelnetError) -> String {
+    use dt_mod_telnet::TelnetError;
+    match error {
+        TelnetError::Connect(error) => dt_core::i18n::tr_with(
+            "Connection failed: {error}",
+            &[("error", &error.to_string())],
+        ),
+        TelnetError::Resolve => dt_core::i18n::tr("The host name could not be resolved").to_owned(),
+    }
 }

@@ -35,7 +35,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Native Nerd Fonts (JetBrains Mono) | new | none | 1 | done |
 | Tabby's settings pages, in Tabby's order | built-in | `tabby-settings/src/components/settingsTab.component.pug` | 2 | done (rows DuskTerm cannot support yet are shown disabled) |
 | Font picker with Nerd Fonts downloads | new | none | 2 | done |
-| Interface languages (Italian from Tabby's catalog) | built-in | `locale/it-IT.po` | 2 | done (settings, profile editor, menus, palette, SFTP panel, notices) |
+| Interface languages (Italian from Tabby's catalog) | built-in | `locale/it-IT.po` | 2 | done (settings, profile editor, menus, palette, SFTP panel, notices; error detail from the system or server stays in its own language; command-line output stays English) |
 | Clickable links | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done |
 
 ## Modules

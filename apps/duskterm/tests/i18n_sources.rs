@@ -1,16 +1,24 @@
 #![allow(clippy::expect_used)]
 //! Every notice shown to the user goes through the catalog: a string literal handed straight
-//! to a notice call must sit inside `tr(` or `tr_with(`.
+//! to a notice call, or built into an `Err(..)` or `map_err(..)` that reaches the user, must sit
+//! inside `tr(` or `tr_with(`.
+//!
+//! It reads one call at a time. It cannot see a message assembled across statements (a `let`
+//! that is shown later), text from a library error, or a literal that a helper translates
+//! afterwards (the ZMODEM status line does that). Those are checked by hand.
 
 use std::path::{Path, PathBuf};
 
 // `extra_notice(` and `sync_notice(` end in `notice(`, so they are matched too.
-const CALLS: [&str; 5] = [
+const CALLS: [&str; 8] = [
     "notice(",
     "service_line(",
     "MessageBox::new(",
     "show_line(",
     "output(",
+    "end_connection(",
+    "Err(",
+    "map_err(",
 ];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -56,9 +64,17 @@ fn is_prose(literal: &str) -> bool {
     false
 }
 
+/// Text that is not shown to the user: errors handed back to the AI model as tool results, the
+/// MCP socket and the import command's own output.
+const ENGLISH_ON_PURPOSE: [&str; 3] = ["ai/serve.rs", "ai/mcp.rs", "import_keychain.rs"];
+const MODEL_FACING: [&str; 2] = ["the chat was closed", "the terminal did not answer in time"];
+
 fn offenders(path: &Path, source: &str) -> Vec<String> {
     let bytes = source.as_bytes();
     let mut found = Vec::new();
+    if ENGLISH_ON_PURPOSE.iter().any(|name| path.ends_with(name)) {
+        return found;
+    }
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'"' {
@@ -101,7 +117,9 @@ fn offenders(path: &Path, source: &str) -> Vec<String> {
                 }
                 b'"' => {
                     let end = literal_end(bytes, j);
-                    if translated_from.is_none() && is_prose(&source[j + 1..end]) {
+                    let text = &source[j + 1..end];
+                    if translated_from.is_none() && is_prose(text) && !MODEL_FACING.contains(&text)
+                    {
                         let line = source[..j].matches('\n').count() + 1;
                         found.push(format!("{}:{line}", path.display()));
                     }
