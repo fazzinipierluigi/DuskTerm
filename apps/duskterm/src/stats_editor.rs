@@ -65,19 +65,22 @@ impl Model {
         }
     }
 
-    /// Moves the selected item one place earlier or later, never past the ends.
-    pub(crate) fn step_selected(&mut self, delta: i32) {
+    /// Moves the selected item one place earlier or later, never past the ends. Returns
+    /// whether it moved.
+    pub(crate) fn step_selected(&mut self, delta: i32) -> bool {
         let Some(from) = self.selected else {
-            return;
+            return false;
         };
         let to = if delta < 0 {
             from.saturating_sub(1)
         } else {
             from + 1
         };
-        if to < self.items.len() {
-            self.move_item(from, to);
+        if to == from || to >= self.items.len() {
+            return false;
         }
+        self.move_item(from, to);
+        true
     }
 
     /// Adds `metric` at `at` (the end when past it), selected. A metric already shown moves
@@ -98,7 +101,8 @@ impl Model {
             return;
         }
         self.items.remove(index);
-        self.selected = None;
+        // The neighbour takes the selection, so the keyboard can go on.
+        self.selected = (!self.items.is_empty()).then(|| index.min(self.items.len() - 1));
     }
 
     pub(crate) fn set_style(&mut self, index: usize, style: Style) {
@@ -125,9 +129,14 @@ impl Model {
         self.set_style(index, Style::ALL[next]);
     }
 
-    pub(crate) fn set_color(&mut self, index: usize, color: ItemColor) {
-        if let Some(item) = self.items.get_mut(index) {
-            item.color = color;
+    /// Returns whether the color changed.
+    pub(crate) fn set_color(&mut self, index: usize, color: ItemColor) -> bool {
+        match self.items.get_mut(index) {
+            Some(item) if item.color != color => {
+                item.color = color;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -159,6 +168,145 @@ impl Model {
 enum Cursor {
     Item(usize),
     Palette(usize),
+}
+
+/// The editor's keyboard state: where it is, and whether the item is being edited.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Keys {
+    cursor: Option<Cursor>,
+    /// Enter on an item: arrows change its style instead of moving it.
+    editing: bool,
+}
+
+/// What a key did, for the view to act on.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct KeyOutcome {
+    /// The key was the editor's: it goes no further.
+    handled: bool,
+    /// The list changed: save it.
+    changed: bool,
+    /// The selection moved: the panel shows another item.
+    reselected: bool,
+    then: Then,
+}
+
+/// What the view does after a key, besides saving and showing the selection.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Then {
+    #[default]
+    Nothing,
+    /// Escape: the page takes the keyboard back.
+    Leave,
+    OpenPicker,
+    FocusLabel,
+    /// Escape during a drag: the drag ends and nothing is dropped.
+    CancelDrag,
+}
+
+/// One key in the editor, without a window, so the whole state machine is tested.
+fn handle_key(
+    model: &mut Model,
+    keys: &mut Keys,
+    key: &str,
+    shift: bool,
+    dragging: bool,
+) -> KeyOutcome {
+    let mut out = KeyOutcome {
+        handled: true,
+        ..KeyOutcome::default()
+    };
+    if dragging {
+        out.handled = key == "escape";
+        if out.handled {
+            out.then = Then::CancelDrag;
+        }
+        return out;
+    }
+    let follow = |model: &Model, keys: &mut Keys| {
+        keys.cursor = model.selected().map(Cursor::Item);
+        if keys.cursor.is_none() {
+            keys.editing = false;
+        }
+    };
+    match (key, keys.editing, keys.cursor) {
+        ("tab", _, _) => {
+            step_cursor(model, keys, shift);
+            out.reselected = true;
+        }
+        ("escape", true, _) => keys.editing = false,
+        ("escape", false, _) => {
+            *keys = Keys::default();
+            model.select(None);
+            out.reselected = true;
+            out.then = Then::Leave;
+        }
+        ("delete" | "backspace", _, Some(Cursor::Item(index))) => {
+            model.remove(index);
+            follow(model, keys);
+            out.changed = true;
+            out.reselected = true;
+        }
+        ("enter" | "space", false, Some(Cursor::Palette(index))) => {
+            if let Some(metric) = model.palette().get(index).copied() {
+                model.insert(metric, usize::MAX);
+                follow(model, keys);
+                out.changed = true;
+                out.reselected = true;
+            }
+        }
+        ("enter" | "space", editing, Some(Cursor::Item(_))) if model.selected().is_some() => {
+            keys.editing = !editing;
+        }
+        ("left" | "up" | "right" | "down", false, Some(Cursor::Item(_))) => {
+            let delta = if matches!(key, "left" | "up") { -1 } else { 1 };
+            out.changed = model.step_selected(delta);
+            follow(model, keys);
+        }
+        ("left" | "right" | "up" | "down", true, _) => {
+            if let Some(index) = model.selected() {
+                let delta = if matches!(key, "left" | "up") { -1 } else { 1 };
+                model.cycle_style(index, delta);
+                out.changed = true;
+            }
+        }
+        ("c", true, _) => out.then = Then::OpenPicker,
+        ("a", true, _) => {
+            out.changed = model
+                .selected()
+                .is_some_and(|index| model.set_color(index, ItemColor::Auto));
+        }
+        ("l", true, _) => out.then = Then::FocusLabel,
+        _ => out.handled = false,
+    }
+    out
+}
+
+/// Tab order: the items, then the palette.
+fn step_cursor(model: &mut Model, keys: &mut Keys, back: bool) {
+    let items = model.items().len();
+    let total = items + model.palette().len();
+    keys.editing = false;
+    if total == 0 {
+        return;
+    }
+    let at = match keys.cursor {
+        Some(Cursor::Item(i)) => i,
+        Some(Cursor::Palette(i)) => items + i,
+        None if back => 0,
+        None => total - 1,
+    };
+    let next = if back {
+        (at + total - 1) % total
+    } else {
+        (at + 1) % total
+    };
+    if next < items {
+        keys.cursor = Some(Cursor::Item(next));
+        model.select(Some(next));
+    } else {
+        keys.cursor = Some(Cursor::Palette(next - items));
+        model.select(None);
+    }
 }
 
 pub(crate) enum StatsEditorEvent {
@@ -210,9 +358,7 @@ pub(crate) struct StatsEditor {
     data: BarData,
     theme: Theme,
     focus: FocusHandle,
-    cursor: Option<Cursor>,
-    /// Enter on an item: arrows change its style instead of moving it.
-    editing: bool,
+    keys: Keys,
     label: Entity<TextField>,
     _label_events: Subscription,
     picker: Option<(Entity<ColorPicker>, Subscription)>,
@@ -237,8 +383,7 @@ impl StatsEditor {
             data,
             theme,
             focus: cx.focus_handle(),
-            cursor: None,
-            editing: false,
+            keys: Keys::default(),
             label,
             _label_events: label_events,
             picker: None,
@@ -297,7 +442,7 @@ impl StatsEditor {
             .unwrap_or_default();
         self.label.update(cx, |field, cx| field.set_text(&text, cx));
         if self.model.selected.is_none() {
-            self.editing = false;
+            self.keys.editing = false;
             self.picker = None;
         }
     }
@@ -305,7 +450,7 @@ impl StatsEditor {
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         self.model.select(Some(index));
-        self.cursor = Some(Cursor::Item(index));
+        self.keys.cursor = Some(Cursor::Item(index));
         self.picker = None;
         self.after_select(cx);
         self.dump();
@@ -316,22 +461,21 @@ impl StatsEditor {
         self.model.move_item(from, to);
         self.model
             .select(Some(to.min(self.model.items.len().saturating_sub(1))));
-        self.cursor = self.model.selected.map(Cursor::Item);
+        self.keys.cursor = self.model.selected.map(Cursor::Item);
         self.after_select(cx);
         self.changed(cx);
     }
 
     fn insert(&mut self, metric: Metric, at: usize, cx: &mut Context<Self>) {
         self.model.insert(metric, at);
-        self.cursor = self.model.selected.map(Cursor::Item);
+        self.keys.cursor = self.model.selected.map(Cursor::Item);
         self.after_select(cx);
         self.changed(cx);
     }
 
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
         self.model.remove(index);
-        self.cursor = (!self.model.items.is_empty())
-            .then(|| Cursor::Item(index.min(self.model.items.len() - 1)));
+        self.keys.cursor = self.model.selected.map(Cursor::Item);
         self.after_select(cx);
         self.changed(cx);
     }
@@ -344,8 +488,9 @@ impl StatsEditor {
     }
 
     fn set_color(&mut self, color: ItemColor, cx: &mut Context<Self>) {
-        if let Some(index) = self.model.selected {
-            self.model.set_color(index, color);
+        if let Some(index) = self.model.selected
+            && self.model.set_color(index, color)
+        {
             self.changed(cx);
         }
     }
@@ -402,36 +547,6 @@ impl StatsEditor {
         }
     }
 
-    /// Tab order: the items, then the palette.
-    fn step_cursor(&mut self, back: bool, cx: &mut Context<Self>) {
-        let items = self.model.items.len();
-        let total = items + self.model.palette().len();
-        if total == 0 {
-            return;
-        }
-        let at = match self.cursor {
-            Some(Cursor::Item(i)) => i,
-            Some(Cursor::Palette(i)) => items + i,
-            None if back => 0,
-            None => total - 1,
-        };
-        let next = if back {
-            (at + total - 1) % total
-        } else {
-            (at + 1) % total
-        };
-        self.editing = false;
-        self.picker = None;
-        if next < items {
-            self.cursor = Some(Cursor::Item(next));
-            self.model.select(Some(next));
-        } else {
-            self.cursor = Some(Cursor::Palette(next - items));
-            self.model.select(None);
-        }
-        self.after_select(cx);
-    }
-
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Keys of the label field and the color picker stay with them.
         if !self.focus.is_focused(window) {
@@ -439,48 +554,33 @@ impl StatsEditor {
         }
         let key = event.keystroke.key.as_str();
         let shift = event.keystroke.modifiers.shift;
-        let selected = self.model.selected;
-        match (key, self.editing, self.cursor) {
-            ("tab", _, _) => self.step_cursor(shift, cx),
-            ("escape", true, _) => self.editing = false,
-            ("escape", false, _) => {
-                self.cursor = None;
-                self.model.select(None);
-                self.after_select(cx);
-                cx.emit(StatsEditorEvent::Leave);
-            }
-            ("delete" | "backspace", _, Some(Cursor::Item(index))) => self.remove(index, cx),
-            ("enter" | "space", false, Some(Cursor::Palette(index))) => {
-                if let Some(metric) = self.model.palette().get(index).copied() {
-                    self.insert(metric, usize::MAX, cx);
-                }
-            }
-            ("enter" | "space", editing, Some(Cursor::Item(_))) => self.editing = !editing,
-            ("left" | "up", false, Some(Cursor::Item(_))) => {
-                self.model.step_selected(-1);
-                self.cursor = self.model.selected.map(Cursor::Item);
-                self.changed(cx);
-            }
-            ("right" | "down", false, Some(Cursor::Item(_))) => {
-                self.model.step_selected(1);
-                self.cursor = self.model.selected.map(Cursor::Item);
-                self.changed(cx);
-            }
-            ("left" | "right" | "up" | "down", true, _) => {
-                if let Some(index) = selected {
-                    let delta = if matches!(key, "left" | "up") { -1 } else { 1 };
-                    self.model.cycle_style(index, delta);
-                    self.changed(cx);
-                }
-            }
-            ("c", true, _) => return self.toggle_picker(window, cx),
-            ("a", true, _) => self.set_color(ItemColor::Auto, cx),
-            ("l", true, _) => {
-                window.focus(&self.label.read(cx).focus_handle());
-            }
-            _ => return,
+        let out = handle_key(
+            &mut self.model,
+            &mut self.keys,
+            key,
+            shift,
+            cx.has_active_drag(),
+        );
+        if !out.handled {
+            return;
         }
         cx.stop_propagation();
+        if out.then == Then::CancelDrag {
+            cx.stop_active_drag(window);
+        }
+        if out.reselected {
+            self.picker = None;
+            self.after_select(cx);
+        }
+        if out.changed {
+            self.changed(cx);
+        }
+        match out.then {
+            Then::Leave => cx.emit(StatsEditorEvent::Leave),
+            Then::FocusLabel => window.focus(&self.label.read(cx).focus_handle()),
+            Then::OpenPicker => return self.toggle_picker(window, cx),
+            Then::Nothing | Then::CancelDrag => {}
+        }
         self.dump();
         cx.notify();
     }
@@ -496,7 +596,7 @@ impl StatsEditor {
             .iter()
             .map(|item| format!("{}:{}", item.metric.key(), item.style.key()))
             .collect();
-        let cursor = match self.cursor {
+        let cursor = match self.keys.cursor {
             Some(Cursor::Item(i)) => format!("item {i}"),
             Some(Cursor::Palette(i)) => format!("palette {i}"),
             None => "none".to_owned(),
@@ -507,7 +607,7 @@ impl StatsEditor {
             self.model
                 .selected
                 .map_or_else(|| "none".to_owned(), |i| i.to_string()),
-            self.editing,
+            self.keys.editing,
             self.picker.is_some()
         );
         let _ = std::fs::write(path, text);
@@ -520,7 +620,7 @@ impl StatsEditor {
         let mut bar = bar_contents(strip(side, &theme), &data, side, &theme);
         for (index, item) in self.model.items.iter().enumerate() {
             let marked = self.model.selected == Some(index)
-                || (focused && self.cursor == Some(Cursor::Item(index)));
+                || (focused && self.keys.cursor == Some(Cursor::Item(index)));
             let title = SharedString::from(tr(metric_title(item.metric)).to_owned());
             bar = bar.child(
                 div()
@@ -569,6 +669,27 @@ impl StatsEditor {
                 this.move_to(dragged.index, usize::MAX, cx);
             }))
             .children(layout_probe(|| "preview:bar".to_owned()));
+        // The bar keeps its own size, wider or taller than the preview when it holds many
+        // items, and the preview scrolls so the whole result shows.
+        let bar = if side.vertical() {
+            div()
+                .id("stats-preview-scroll")
+                .flex()
+                .flex_col()
+                .flex_none()
+                .h_full()
+                .overflow_y_scroll()
+                .child(bar.h_auto().min_h_full())
+        } else {
+            div()
+                .id("stats-preview-scroll")
+                .flex()
+                .flex_row()
+                .flex_none()
+                .w_full()
+                .overflow_x_scroll()
+                .child(bar.w_auto().min_w_full())
+        };
         // A window in miniature: the bar on its side of a terminal.
         let content = div()
             .flex_1()
@@ -582,7 +703,9 @@ impl StatsEditor {
             .rounded(px(4.0))
             .border_1()
             .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.2))
-            .overflow_hidden();
+            .overflow_hidden()
+            // The part of the preview that shows, which does not scroll.
+            .children(layout_probe(|| "preview:view".to_owned()));
         let window = if side.vertical() {
             window.flex_row()
         } else {
@@ -603,7 +726,7 @@ impl StatsEditor {
             .enumerate()
             .map(|(index, metric)| {
                 let title = SharedString::from(tr(metric_title(metric)).to_owned());
-                let marked = focused && self.cursor == Some(Cursor::Palette(index));
+                let marked = focused && self.keys.cursor == Some(Cursor::Palette(index));
                 div()
                     .id(("stats-palette", index))
                     .relative()
@@ -706,7 +829,7 @@ impl StatsEditor {
     fn render_item_panel(&self, index: usize, cx: &mut Context<Self>) -> Option<Div> {
         let item = self.model.items.get(index)?;
         let theme = self.theme;
-        let hint = if self.editing {
+        let hint = if self.keys.editing {
             tr(
                 "Left and Right: style · C: color · A: accent · L: label · Delete: remove · Escape: done",
             )
@@ -890,5 +1013,61 @@ mod tests {
         // Out of range does nothing.
         m.set_style(99, Style::Gauge);
         assert_eq!(m.items().len(), 4);
+    }
+
+    fn press(m: &mut Model, keys: &mut Keys, key: &str) -> KeyOutcome {
+        handle_key(m, keys, key, false, false)
+    }
+
+    #[test]
+    fn delete_then_move_keeps_a_selection() {
+        let mut m = model();
+        let mut keys = Keys::default();
+        // Tab to the third item (Disk), delete it: Network, its neighbour, is selected.
+        for _ in 0..3 {
+            press(&mut m, &mut keys, "tab");
+        }
+        assert_eq!(keys.cursor, Some(Cursor::Item(2)));
+        let out = press(&mut m, &mut keys, "delete");
+        assert!(out.changed);
+        assert_eq!(m.selected(), Some(2));
+        assert_eq!(m.items()[2].metric, Metric::Net);
+        assert_eq!(keys.cursor, Some(Cursor::Item(2)));
+        // Left moves it, and only a real move counts as a change.
+        let out = press(&mut m, &mut keys, "left");
+        assert!(out.changed);
+        assert_eq!(m.items()[1].metric, Metric::Net);
+        assert_eq!(keys.cursor, Some(Cursor::Item(1)));
+        press(&mut m, &mut keys, "left");
+        let out = press(&mut m, &mut keys, "left");
+        assert!(!out.changed, "already first: nothing to save");
+        // Enter edits the selected item; its panel exists.
+        press(&mut m, &mut keys, "enter");
+        assert!(keys.editing && m.selected().is_some());
+        // Deleting the last item leaves nothing selected and nothing to edit.
+        let mut one = Model::new(vec![Item::new(Metric::Cpu)]);
+        let mut keys = Keys::default();
+        press(&mut one, &mut keys, "tab");
+        press(&mut one, &mut keys, "delete");
+        assert_eq!(one.selected(), None);
+        assert_eq!(keys.cursor, None);
+        let out = press(&mut one, &mut keys, "enter");
+        assert!(!keys.editing && !out.changed);
+    }
+
+    #[test]
+    fn escape_cancels_a_drag_without_dropping() {
+        let mut m = model();
+        let mut keys = Keys::default();
+        press(&mut m, &mut keys, "tab");
+        let before = (m.clone(), keys);
+        let out = handle_key(&mut m, &mut keys, "escape", false, true);
+        assert!(out.then == Then::CancelDrag && out.handled);
+        assert!(!out.changed);
+        assert_eq!((m.clone(), keys), before);
+        // Without a drag, Escape leaves the editor.
+        let out = press(&mut m, &mut keys, "escape");
+        assert_eq!(out.then, Then::Leave);
+        assert_eq!(keys.cursor, None);
     }
 }

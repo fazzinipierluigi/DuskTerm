@@ -246,8 +246,10 @@ pub fn value(stats: &Stats, metric: Metric) -> Option<f64> {
     let bytes = |rate: u64| rate as f64;
     match metric {
         Metric::Cpu => Some(f64::from(stats.cpu_percent)),
-        Metric::CpuPerCore => (!stats.cores.percents().is_empty())
-            .then(|| f64::from(stats.cores.percents().iter().copied().max().unwrap_or(0))),
+        // Over every core, also those past the ones the bar draws.
+        Metric::CpuPerCore => {
+            (!stats.cores.percents().is_empty()).then(|| f64::from(stats.cores.max()))
+        }
         Metric::Load1 => stats.load.map(|l| f64::from(l[0])),
         Metric::Load5 => stats.load.map(|l| f64::from(l[1])),
         Metric::Load15 => stats.load.map(|l| f64::from(l[2])),

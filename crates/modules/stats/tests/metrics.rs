@@ -208,3 +208,16 @@ fn local_sample_reads_only_what_is_asked() {
     let every = dt_mod_stats::local_sample(Needs::ALL).unwrap();
     assert!(every.mem_total_kib > 0 && every.cpu_total > 0 && !every.cores.is_empty());
 }
+
+#[test]
+fn busiest_core_counts_past_the_drawn_ones() {
+    let t0 = Instant::now();
+    let mut a = dt_mod_stats::Snapshot::empty(t0);
+    a.cores = vec![(0, 0); 70];
+    let mut b = dt_mod_stats::Snapshot::empty(t0 + Duration::from_secs(1));
+    b.cores = vec![(10, 100); 70];
+    b.cores[69] = (90, 100);
+    let stats = rates(&a, &b);
+    assert_eq!(stats.cores.percents().len(), dt_mod_stats::MAX_CORES);
+    assert_eq!(value(&stats, Metric::CpuPerCore), Some(90.0));
+}

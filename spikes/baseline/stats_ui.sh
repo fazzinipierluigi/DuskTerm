@@ -168,7 +168,10 @@ key Escape
 check keyboard_left_editor "$(efield cursor)" none
 sleep 3
 [ -d /out ] && import -window root /out/stats_editor.png
-# The same item in the preview and in the bar, pixel for pixel (a sparkline and a number).
+# Every item, in the preview and in the bar, pixel for pixel. The preview scrolls when the bar
+# is wider than it: items out of its view are compared after scrolling right.
+inside() { read -r _ vx vy vw vh <<<"$(box 'preview:view')"; read -r _ x y w h <<<"$(box "preview:$1")"
+  awk -v x="$x" -v w="$w" -v vx="$vx" -v vw="$vw" 'BEGIN{exit !(x >= vx && x + w <= vx + vw)}'; }
 same() {
   for _ in 1 2 3; do
     import -window "$W" $T/px.png
@@ -176,16 +179,35 @@ same() {
     b=$(box "preview:$1" | awk '{printf "%dx%d+%d+%d", $4, $5, $2+0.5, $3+0.5}')
     magick $T/px.png -crop "$a" +repage $T/a.png; magick $T/px.png -crop "$b" +repage $T/b.png
     # IMv7 prints "<count> (<fraction>)": the count is what matters.
-    d=$(compare -metric AE $T/a.png $T/b.png null: 2>&1 | awk '{print $1}')
-    [ "${a%%+*}" = "${b%%+*}" ] && [ "$d" = 0 ] && { echo 0; return; }
+    # A 25% fuzz absorbs glyph antialiasing that differs by up to a fifth of a shade on a few
+    # edge pixels of the same text (seen on the item after a text of fractional width); a
+    # different digit, color or graph differs by far more.
+    d=$(compare -metric AE -fuzz 25% $T/a.png $T/b.png null: 2>&1 | awk '{print $1}')
+    # Less than one whole pixel of difference in all, after the fuzz.
+    [ "${a%%+*}" = "${b%%+*}" ] && awk -v d="$d" 'BEGIN{exit !(d < 1)}' && { echo 0; return; }
     sleep 0.4
   done
+  [ -d /out ] && { cp $T/a.png /out/diff_bar_$1.png; cp $T/b.png /out/diff_preview_$1.png; }
   echo "size ${a%%+*} vs ${b%%+*}, $d px"
 }
-check preview_matches_bar_sparkline "$(same 2)" 0
-# The first item starts on a whole pixel in both; later text items may sit a fraction of a
-# pixel apart, which moves glyph antialiasing, not what is drawn.
-check preview_matches_bar_number "$(same 0)" 0
+grep -q '^preview:[0-9]* [0-9]* [0-9]* ' $T/layout.txt && ! grep -E '^preview:(bar|view|[0-9]+) ' $T/layout.txt | awk '{print $2, $3}' | grep -q '\.'
+check preview_on_whole_pixels "$?" 0
+DONE=""
+for pass in 1 2 3; do
+  for i in 0 1 2 3 4 5 6 7; do
+    case " $DONE " in *" $i "*) continue ;; esac
+    inside "$i" || continue
+    r=$(same "$i"); check "preview_matches_bar_item_$i" "$r" 0; DONE="$DONE $i"
+  done
+  # Scroll the preview to its right end for the items that were out of view.
+  # Over the bar, in the middle of the preview.
+  read -r x _ <<<"$(center 'preview:view')"; read -r _ y <<<"$(center 'preview:bar')"; xdotool mousemove --window "$W" $((x - 5)) "$y"; sleep 0.2
+  xdotool mousemove --window "$W" "$x" "$y"; sleep 0.3
+  before=$(box 'preview:bar' | awk '{print $2}')
+  for _ in $(seq 1 15); do xdotool click 7; sleep 0.05; done
+  for _ in $(seq 1 25); do [ "$(box 'preview:bar' | awk '{print $2}')" != "$before" ] && break; sleep 0.2; done; sleep 0.5
+done
+check every_item_compared "$(echo $DONE | wc -w)" 8
 grep -q '^items=net:number:auto,load1:number:auto,cpu:sparkline:#e5534b,ram:gauge:auto,disk:number:auto,uptime:number:auto,processes:number:auto,temperature:number:auto$' $T/stats.txt; check bar_has_new_list "$?" 0
 # Leave the settings: the bar with eight items over a terminal, idle.
 key Escape; sleep 1

@@ -34,8 +34,8 @@ pub(crate) const HISTORY: usize = 60;
 /// Thickness of a top or bottom bar, and width of a side bar.
 const BAR_HEIGHT: f32 = 22.0;
 const BAR_WIDTH: f32 = 104.0;
-/// A sparkline: one column per sample, at most [`HISTORY`] of them.
-const SPARK_WIDTH: f32 = 48.0;
+/// A sparkline: one whole-pixel column per sample, at most [`HISTORY`] of them.
+const SPARK_WIDTH: f32 = 60.0;
 const SPARK_HEIGHT: f32 = 14.0;
 const GAUGE_WIDTH: f32 = 40.0;
 const GAUGE_HEIGHT: f32 = 6.0;
@@ -437,7 +437,8 @@ impl Spark {
 }
 
 /// Scales the last [`HISTORY`] samples to `height`: `full` is the value that fills it, or the
-/// largest sample when the metric has no fixed scale. NaN and negative samples are 0.
+/// largest sample when the metric has no fixed scale. NaN and negative samples are 0; any
+/// other nonzero sample is at least one pixel.
 pub(crate) fn sparkline_heights(samples: &[f64], full: Option<f64>, height: f32) -> Spark {
     let samples = &samples[samples.len().saturating_sub(HISTORY)..];
     let clean = |v: f64| if v.is_finite() && v > 0.0 { v } else { 0.0 };
@@ -450,7 +451,12 @@ pub(crate) fn sparkline_heights(samples: &[f64], full: Option<f64>, height: f32)
         for (slot, sample) in spark.heights.iter_mut().zip(samples) {
             #[expect(clippy::cast_possible_truncation, reason = "a height in pixels")]
             let h = ((clean(*sample) / top).min(1.0) * f64::from(height)) as f32;
-            *slot = h;
+            // A nonzero sample is at least one pixel tall, so a quiet machine still shows.
+            *slot = if clean(*sample) > 0.0 {
+                h.max(1.0)
+            } else {
+                0.0
+            };
         }
     }
     spark
@@ -839,6 +845,8 @@ impl Workspace {
             Ok(snapshot) => {
                 if bar.push(snapshot) {
                     bar.dump();
+                    // Shared here, outside a frame, so the preview repaints with the bar.
+                    self.share_stats(cx);
                     cx.notify();
                 }
                 true
@@ -987,7 +995,24 @@ pub(crate) fn render_item(
     } else {
         element.flex_row().items_center().gap(px(4.0))
     };
-    element = element.child(text);
+    if side.vertical() && parts.number && item.metric == Metric::Net {
+        // A side bar is narrow: download and upload on their own lines.
+        let lines = stats.map_or_else(
+            || ["↓ …".to_owned(), "↑ …".to_owned()],
+            |s| {
+                [
+                    format!("↓ {}", rate(s.rx_per_s)),
+                    format!("↑ {}", rate(s.tx_per_s)),
+                ]
+            },
+        );
+        let label = item_label(item);
+        element = element
+            .children((!label.is_empty()).then(|| div().child(label)))
+            .children(lines.into_iter().map(|line| div().child(line)));
+    } else {
+        element = element.child(text);
+    }
     if parts.graph {
         element = element.child(sparkline(item.metric, &data.history, graph_color, theme));
     }
@@ -1017,21 +1042,20 @@ fn sparkline(metric: Metric, history: &VecDeque<Stats>, color: u32, theme: &Them
         move |bounds: Bounds<Pixels>, (), window, _| {
             window.paint_quad(fill(bounds, back));
             let heights = spark.heights();
-            #[expect(clippy::cast_precision_loss, reason = "60 columns")]
-            let column = f32::from(bounds.size.width) / HISTORY as f32;
+            // Whole-pixel columns from a whole-pixel origin: crisp, and the same wherever the
+            // item sits.
+            let left = f32::from(bounds.origin.x).round();
+            let bottom = (f32::from(bounds.origin.y) + f32::from(bounds.size.height)).round();
             let first = HISTORY - heights.len();
             for (i, height) in heights.iter().enumerate() {
                 if *height <= 0.0 {
                     continue;
                 }
+                let height = height.round().max(1.0);
                 #[expect(clippy::cast_precision_loss, reason = "at most 60 columns")]
-                let x = column * (first + i) as f32;
-                let origin = point(
-                    bounds.origin.x + px(x),
-                    bounds.origin.y + bounds.size.height - px(*height),
-                );
+                let x = left + (first + i) as f32;
                 window.paint_quad(fill(
-                    Bounds::new(origin, size(px(column), px(*height))),
+                    Bounds::new(point(px(x), px(bottom - height)), size(px(1.0), px(height))),
                     rgb(color),
                 ));
             }
@@ -1252,6 +1276,7 @@ mod remote {
                     let minimized = window.is_minimized();
                     if bar.push((**snapshot).clone()) && !minimized {
                         bar.dump();
+                        self.share_stats(cx);
                         cx.notify();
                     }
                     true
@@ -1545,6 +1570,9 @@ mod tests {
         // Without a full scale the largest sample fills the height.
         let spark = sparkline_heights(&[1.0, 2.0, 4.0], None, 10.0);
         assert_eq!(spark.heights(), &[2.5, 5.0, 10.0]);
+        // A small nonzero value still shows: one pixel at least; zero stays empty.
+        let spark = sparkline_heights(&[0.0, 2.0, 100.0], Some(100.0), 14.0);
+        assert_eq!(spark.heights(), &[0.0, 1.0, 14.0]);
         // All zero, NaN or negative: flat, never outside the bar.
         let spark = sparkline_heights(&[0.0, f64::NAN, -3.0], None, 10.0);
         assert!(spark.heights().iter().all(|h| (0.0..=10.0).contains(h)));
