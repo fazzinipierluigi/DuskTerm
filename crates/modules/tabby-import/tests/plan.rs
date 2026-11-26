@@ -500,6 +500,7 @@ fn known_hosts_become_sha256_fingerprints() {
         host.fingerprint,
         "SHA256:3BsffUIFkZiA3hz5w1WzNjS98Tl3hL9JAmcvhYeYt4Y"
     );
+    assert_eq!(host.algorithm.as_deref(), Some("ecdsa-sha2-nistp256"));
     assert!(
         plan.report
             .imported

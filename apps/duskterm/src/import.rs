@@ -200,20 +200,39 @@ fn execute(options: Options) -> anyhow::Result<()> {
 /// another key is left alone, so an import never replaces a key. Returns (added, conflicting).
 #[cfg(feature = "ssh")]
 pub(crate) fn trust_known_hosts(hosts: &[dt_mod_tabby_import::KnownHost]) -> (usize, usize) {
-    use dt_mod_ssh::{HostKeyStatus, KnownHosts};
-    let Ok(mut known) = KnownHosts::load(&crate::ssh::known_hosts_path()) else {
+    let Ok(mut known) = dt_mod_ssh::KnownHosts::load(&crate::ssh::known_hosts_path()) else {
         return (0, 0);
     };
+    merge_known_hosts(&mut known, hosts)
+}
+
+/// Adds Tabby's keys to `known`, each with its algorithm when Tabby gives one, so a host with
+/// keys of several algorithms keeps them all.
+#[cfg(feature = "ssh")]
+fn merge_known_hosts(
+    known: &mut dt_mod_ssh::KnownHosts,
+    hosts: &[dt_mod_tabby_import::KnownHost],
+) -> (usize, usize) {
+    use dt_mod_ssh::{HostKey, HostKeyStatus};
     let (mut added, mut conflicts) = (0, 0);
     for host in hosts {
-        match known.status(&host.host, host.port, &host.fingerprint) {
+        let key = host.algorithm.as_ref().map(|algorithm| HostKey {
+            algorithm: algorithm.clone(),
+            fingerprint: host.fingerprint.clone(),
+        });
+        let status = match &key {
+            Some(key) => known.status_of(&host.host, host.port, key),
+            None => known.status(&host.host, host.port, &host.fingerprint),
+        };
+        match status {
             HostKeyStatus::Known => {}
             HostKeyStatus::Changed => conflicts += 1,
             HostKeyStatus::Unknown => {
-                if known
-                    .trust(&host.host, host.port, &host.fingerprint)
-                    .is_ok()
-                {
+                let trusted = match &key {
+                    Some(key) => known.trust_key(&host.host, host.port, key),
+                    None => known.trust(&host.host, host.port, &host.fingerprint),
+                };
+                if trusted.is_ok() {
                     added += 1;
                 }
             }
@@ -307,4 +326,44 @@ fn store_secrets(
 pub fn run_cli(args: &[String]) -> Option<anyhow::Result<()>> {
     let (first, rest) = args.split_first()?;
     (first == "--import-tabby").then(|| parse(rest).and_then(execute))
+}
+
+#[cfg(all(test, feature = "ssh"))]
+mod tests {
+    use super::merge_known_hosts;
+    use dt_mod_ssh::{HostKey, HostKeyStatus, KnownHosts};
+    use dt_mod_tabby_import::KnownHost;
+
+    fn tabby(algorithm: &str, fingerprint: &str) -> KnownHost {
+        KnownHost {
+            host: "10.0.0.5".to_owned(),
+            port: 22,
+            fingerprint: fingerprint.to_owned(),
+            algorithm: Some(algorithm.to_owned()),
+        }
+    }
+
+    #[test]
+    fn keys_of_several_algorithms_are_all_imported() {
+        let mut known = KnownHosts::in_memory();
+        let hosts = [
+            tabby("ecdsa-sha2-nistp256", "SHA256:ecdsa"),
+            tabby("ssh-ed25519", "SHA256:ed"),
+        ];
+        assert_eq!(merge_known_hosts(&mut known, &hosts), (2, 0));
+        let ed25519 = HostKey {
+            algorithm: "ssh-ed25519".to_owned(),
+            fingerprint: "SHA256:ed".to_owned(),
+        };
+        assert_eq!(
+            known.status_of("10.0.0.5", 22, &ed25519),
+            HostKeyStatus::Known
+        );
+        // Importing again changes nothing, and another key of a known algorithm conflicts.
+        assert_eq!(merge_known_hosts(&mut known, &hosts), (0, 0));
+        assert_eq!(
+            merge_known_hosts(&mut known, &[tabby("ssh-ed25519", "SHA256:other")]),
+            (0, 1)
+        );
+    }
 }

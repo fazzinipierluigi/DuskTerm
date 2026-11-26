@@ -42,6 +42,9 @@ pub struct KnownHost {
     pub port: u16,
     /// `SHA256:` and the unpadded base64 digest, as OpenSSH prints it.
     pub fingerprint: String,
+    /// Tabby's `type`, the key's algorithm such as `ecdsa-sha2-nistp256`; Tabby keeps one key
+    /// per host, port and algorithm.
+    pub algorithm: Option<String>,
 }
 
 /// Tabby's `ssh.knownHosts`: its `digest` is the base64 SHA-256 of the key, with padding.
@@ -60,10 +63,15 @@ fn known_hosts(root: &Value, report: &mut Report) -> Vec<KnownHost> {
                 .and_then(Value::as_u64)
                 .and_then(|port| u16::try_from(port).ok())
                 .unwrap_or(22);
+            let algorithm = text(entry, "type")
+                .map(str::trim)
+                .filter(|algorithm| !algorithm.is_empty())
+                .map(str::to_owned);
             (!host.is_empty() && !digest.is_empty()).then(|| KnownHost {
                 host: host.to_owned(),
                 port,
                 fingerprint: format!("SHA256:{digest}"),
+                algorithm,
             })
         })
         .collect();

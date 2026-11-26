@@ -10,7 +10,7 @@ use dt_core::profiles::Profile;
 use dt_core::profiles::secret_key;
 use dt_mod_ssh::SshError;
 use dt_mod_ssh::{
-    HostKeyStatus, JumpHost, KnownHosts, SshAuth, SshConfig, SshSession, SshTarget,
+    HostKey, HostKeyStatus, JumpHost, KnownHosts, SshAuth, SshConfig, SshSession, SshTarget,
     probe_host_key_via,
 };
 use dt_pty::{PtySink, TerminalBackend};
@@ -30,8 +30,8 @@ pub(crate) struct SshQueue {
     waiting: VecDeque<SshRequest>,
     /// The pane the current connection goes to, if it is not a new tab.
     target: Option<WeakEntity<TerminalPane>>,
-    /// The current connection skips the saved password, because the server rejected it.
-    ask_password: bool,
+    /// What the server already refused for the current connection.
+    retry: Retry,
     /// The jump hosts of the current connection, while they are checked.
     pub(crate) jump: Option<crate::ssh_jump::JumpState>,
 }
@@ -39,7 +39,71 @@ pub(crate) struct SshQueue {
 struct SshRequest {
     profile: Profile,
     pane: Option<WeakEntity<TerminalPane>>,
-    ask_password: bool,
+    retry: Retry,
+    /// The jump hosts a retry goes through again, so their passwords are not asked twice.
+    jump: Option<crate::ssh_jump::JumpState>,
+}
+
+/// What the server refused on an earlier try of the same connection.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Retry {
+    #[default]
+    First,
+    /// The SSH agent's keys: the saved password comes next, as Tabby's Auto.
+    AgentRejected,
+    /// The saved password: the user types one.
+    PasswordRejected,
+}
+
+/// Where the credentials of one try come from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LoginPlan {
+    /// The SSH agent; under Auto (`fallback`) a rejection goes on to the saved password.
+    Agent { fallback: bool },
+    /// A key file or the server's own prompts: no password is asked first.
+    NoPassword,
+    /// The saved password, or a prompt when there is none.
+    Saved,
+    /// A password prompt.
+    Prompt,
+}
+
+/// Tabby's authentication methods. Auto tries the key file, then the running agent, then the
+/// saved password, then asks.
+fn login_plan(
+    auth: Option<dt_config::SshAuth>,
+    key_file: bool,
+    agent: bool,
+    retry: Retry,
+) -> LoginPlan {
+    use dt_config::SshAuth as Method;
+    let password = if retry == Retry::PasswordRejected {
+        LoginPlan::Prompt
+    } else {
+        LoginPlan::Saved
+    };
+    match auth {
+        Some(Method::Agent) => LoginPlan::Agent { fallback: false },
+        // Interactive asks the server's own prompts once connected.
+        Some(Method::PublicKey | Method::KeyboardInteractive) => LoginPlan::NoPassword,
+        None if key_file => LoginPlan::NoPassword,
+        None if agent && retry == Retry::First => LoginPlan::Agent { fallback: true },
+        Some(Method::Password) | None => password,
+    }
+}
+
+/// The palette id of a trust answer: the key's algorithm, then its fingerprint.
+pub(crate) fn trust_id(prefix: &str, key: &HostKey) -> String {
+    format!("{prefix}:{}:{}", key.algorithm, key.fingerprint)
+}
+
+/// The key of a trust answer, from the id after its prefix and colon.
+pub(crate) fn trusted_key(rest: &str) -> Option<HostKey> {
+    let (algorithm, fingerprint) = rest.split_once(':')?;
+    (!algorithm.is_empty() && !fingerprint.is_empty()).then(|| HostKey {
+        algorithm: algorithm.to_owned(),
+        fingerprint: fingerprint.to_owned(),
+    })
 }
 
 /// Where the password of a login comes from.
@@ -286,7 +350,8 @@ impl Workspace {
         self.ssh_queue.waiting.push_back(SshRequest {
             profile,
             pane,
-            ask_password: false,
+            retry: Retry::First,
+            jump: None,
         });
         if self.pending_ssh.is_none() {
             self.next_ssh(window, cx);
@@ -304,7 +369,8 @@ impl Workspace {
                 continue;
             }
             self.ssh_queue.target = request.pane;
-            self.ssh_queue.ask_password = request.ask_password;
+            self.ssh_queue.retry = request.retry;
+            self.ssh_queue.jump = request.jump;
             self.check_host_key(request.profile, window, cx);
             return;
         }
@@ -337,20 +403,26 @@ impl Workspace {
         if self.start_jump_chain(&id, window, cx) {
             return;
         }
-        let through = self.jump_host();
+        let through = match self.jump_host() {
+            Ok(through) => through,
+            Err(error) => return notice(self, format!("SSH: {error}"), window, cx),
+        };
+        let prefer = self.trusted_keys();
         let ticket = self.ssh_probes.start();
         cx.spawn_in(window, async move |this, cx| {
             let (host, port) = (ssh.host.clone(), ssh.port);
             let probed = cx
                 .background_executor()
-                .spawn(async move { probe_host_key_via(through.as_ref(), &host, port) })
+                .spawn(async move { probe_host_key_via(through.as_ref(), &prefer, &host, port) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if !this.ssh_probes.is_current(ticket) {
                     return;
                 }
                 match probed {
-                    Ok(fingerprint) => this.on_ssh_fingerprint(&fingerprint, window, cx),
+                    Ok(key) => this.on_ssh_fingerprint(&key, window, cx),
+                    // A jump host that refused the agent's keys or a saved password asks again.
+                    Err(SshError::AuthFailed) if this.retry_jump_login(window, cx) => {}
                     Err(error) => notice(this, format!("SSH: {error}"), window, cx),
                 }
             });
@@ -358,12 +430,17 @@ impl Workspace {
         .detach();
     }
 
-    fn on_ssh_fingerprint(
-        &mut self,
-        fingerprint: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The trusted keys, read so a probe asks for their algorithms first. Empty when host keys
+    /// are not checked or the store cannot be read; the check after the probe reports that.
+    pub(crate) fn trusted_keys(&self) -> KnownHosts {
+        if self.config.ssh.verify_host_keys {
+            KnownHosts::load(&known_hosts_path()).unwrap_or_default()
+        } else {
+            KnownHosts::in_memory()
+        }
+    }
+
+    fn on_ssh_fingerprint(&mut self, key: &HostKey, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ssh) = self
             .pending_ssh
             .as_ref()
@@ -379,13 +456,13 @@ impl Workspace {
             Ok(known) => known,
             Err(error) => return notice(self, format!("SSH: {error}"), window, cx),
         };
-        match known.status(&ssh.host, ssh.port, fingerprint) {
+        match known.status_of(&ssh.host, ssh.port, key) {
             HostKeyStatus::Known => self.ask_ssh_credentials(window, cx),
             HostKeyStatus::Changed => notice(
                 self,
                 format!(
-                    "The key of {} CHANGED. Connection refused: {fingerprint}",
-                    ssh.host
+                    "The key of {} CHANGED. Connection refused: {}",
+                    ssh.host, key.fingerprint
                 ),
                 window,
                 cx,
@@ -399,9 +476,9 @@ impl Workspace {
                         detail: None,
                     },
                     PaletteItem {
-                        id: format!("{TRUST}:{fingerprint}"),
+                        id: trust_id(TRUST, key),
                         title: format!("Trust {}:{}", ssh.host, ssh.port),
-                        detail: Some(fingerprint.to_owned()),
+                        detail: Some(format!("{} {}", key.algorithm, key.fingerprint)),
                     },
                 ];
                 self.open_overlay(PaletteKind::SshTrust, items, String::new(), window, cx);
@@ -410,15 +487,17 @@ impl Workspace {
     }
 
     pub(crate) fn on_ssh_trust(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(fingerprint) = id
+        if let Some(key) = id
             .strip_prefix(crate::ssh_jump::JUMP_TRUST)
             .and_then(|rest| rest.strip_prefix(':'))
+            .and_then(trusted_key)
         {
-            return self.on_jump_trust(fingerprint, window, cx);
+            return self.on_jump_trust(&key, window, cx);
         }
-        let Some(fingerprint) = id
+        let Some(key) = id
             .strip_prefix(TRUST)
             .and_then(|rest| rest.strip_prefix(':'))
+            .and_then(trusted_key)
         else {
             return self.cancel_ssh(window, cx);
         };
@@ -433,7 +512,7 @@ impl Workspace {
             .map_err(|error| error.to_string())
             .and_then(|mut known| {
                 known
-                    .trust(&ssh.host, ssh.port, fingerprint)
+                    .trust_key(&ssh.host, ssh.port, &key)
                     .map_err(|error| error.to_string())
             });
         match trusted {
@@ -443,49 +522,41 @@ impl Workspace {
     }
 
     fn ask_ssh_credentials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Tabby's Agent method, and Auto with a running agent and no key file: the agent first.
-        let agent = self
-            .pending_ssh
-            .as_ref()
-            .and_then(|p| p.ssh.as_ref())
-            .and_then(|s| match s.auth {
-                Some(dt_config::SshAuth::Agent) => Some(false),
-                None if s.private_keys.is_empty()
-                    && !self.ssh_queue.ask_password
-                    && dt_mod_ssh::agent_socket().is_some() =>
-                {
-                    Some(true)
-                }
-                _ => None,
-            });
-        if let Some(fallback) = agent {
-            self.open_ssh_pane(None, PasswordSource::Agent { fallback }, window, cx);
-            return;
-        }
-        // Tabby's authentication method: Key never asks a password, Password ignores keys.
-        let has_key = self
-            .pending_ssh
-            .as_ref()
-            .and_then(|p| p.ssh.as_ref())
-            .is_some_and(|s| match s.auth {
-                // Interactive asks the server's own prompts once connected.
-                Some(dt_config::SshAuth::PublicKey | dt_config::SshAuth::KeyboardInteractive) => {
-                    true
-                }
-                Some(dt_config::SshAuth::Password) => false,
-                _ => !s.private_keys.is_empty(),
-            });
-        if has_key {
-            self.open_ssh_pane(None, PasswordSource::Typed { remember: false }, window, cx);
-            return;
-        }
-        let Some(target) = self.pending_ssh.as_ref().and_then(pending_target) else {
+        let Some(ssh) = self.pending_ssh.as_ref().and_then(|p| p.ssh.as_ref()) else {
             return;
         };
-        if std::mem::take(&mut self.ssh_queue.ask_password) {
-            self.open_overlay(PaletteKind::Password, Vec::new(), String::new(), window, cx);
-            return;
-        }
+        let plan = login_plan(
+            ssh.auth,
+            !ssh.private_keys.is_empty(),
+            dt_mod_ssh::agent_socket().is_some(),
+            std::mem::take(&mut self.ssh_queue.retry),
+        );
+        let target = match plan {
+            LoginPlan::Agent { fallback } => {
+                return self.open_ssh_pane(None, PasswordSource::Agent { fallback }, window, cx);
+            }
+            LoginPlan::NoPassword => {
+                return self.open_ssh_pane(
+                    None,
+                    PasswordSource::Typed { remember: false },
+                    window,
+                    cx,
+                );
+            }
+            LoginPlan::Prompt => {
+                return self.open_overlay(
+                    PaletteKind::Password,
+                    Vec::new(),
+                    String::new(),
+                    window,
+                    cx,
+                );
+            }
+            LoginPlan::Saved => match self.pending_ssh.as_ref().and_then(pending_target) {
+                Some(target) => target,
+                None => return,
+            },
+        };
         // A saved password logs in without a prompt, as Tabby does.
         let ticket = self.ssh_probes.start();
         self.load_password(
@@ -729,6 +800,13 @@ impl Workspace {
         #[cfg(not(feature = "auto-sudo"))]
         let wrap: Option<SinkWrap> = None;
         let forwards = forwards_of(&profile);
+        let jump = match self.jump_host() {
+            Ok(jump) => jump,
+            Err(error) => {
+                self.ssh_queue.target = into;
+                return notice(self, format!("SSH: {error}"), window, cx);
+            }
+        };
         let connector = connector(
             target.clone(),
             forwards,
@@ -741,11 +819,12 @@ impl Workspace {
             self.config.ssh.verify_host_keys,
             profile.ssh.as_ref().is_some_and(|ssh| ssh.agent_forward),
             profile.ssh.as_ref().is_some_and(|ssh| ssh.x11),
-            self.jump_host(),
+            jump,
             self.ssh_prompter(window, cx),
         );
-        // The jump hosts' credentials now live only in this pane's connector.
-        self.ssh_queue.jump = None;
+        // The jump hosts' credentials now live only in this pane's connector, and in a retry
+        // after a refused guess.
+        let jump = self.ssh_queue.jump.take().filter(|_| watched);
         let pane = if let Some(pane) = into.and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, cx| pane.connect(connector, cx));
             Some(pane)
@@ -776,6 +855,7 @@ impl Workspace {
                 password.unwrap_or_default(),
                 source,
                 pane.downgrade(),
+                jump,
                 outcomes,
                 window,
                 cx,
@@ -793,6 +873,7 @@ impl Workspace {
         password: Zeroizing<String>,
         source: PasswordSource,
         pane: WeakEntity<TerminalPane>,
+        jump: Option<crate::ssh_jump::JumpState>,
         mut outcomes: futures::channel::mpsc::UnboundedReceiver<bool>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -809,11 +890,17 @@ impl Workspace {
                 }
                 (false, PasswordSource::Saved | PasswordSource::Agent { fallback: true }) => {
                     let _ = this.update_in(cx, |this, window, cx| {
-                        let line = if source == PasswordSource::Saved {
+                        let (line, retry) = if source == PasswordSource::Saved {
                             this.delete_password(&target, window, cx);
-                            "The saved password was rejected. Asking again..."
+                            (
+                                "The saved password was rejected. Asking again...",
+                                Retry::PasswordRejected,
+                            )
                         } else {
-                            "The SSH agent's keys were rejected. Asking for the password..."
+                            (
+                                "The SSH agent's keys were rejected. Trying the password...",
+                                Retry::AgentRejected,
+                            )
                         };
                         if let Some(pane) = pane.upgrade() {
                             pane.update(cx, |pane, _| pane.show_line(line));
@@ -821,7 +908,8 @@ impl Workspace {
                         this.ssh_queue.waiting.push_back(SshRequest {
                             profile,
                             pane: Some(pane),
-                            ask_password: true,
+                            retry,
+                            jump,
                         });
                         if this.pending_ssh.is_none() {
                             this.next_ssh(window, cx);
@@ -896,7 +984,67 @@ pub(crate) fn pending_target(profile: &Profile) -> Option<SshTarget> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProbeTracker, SshTarget, credential_url};
+    use super::{
+        HostKey, LoginPlan, ProbeTracker, Retry, SshTarget, credential_url, login_plan, trust_id,
+        trusted_key,
+    };
+    use dt_config::SshAuth as Method;
+
+    #[test]
+    fn auto_tries_the_agent_then_the_saved_password_then_asks() {
+        assert_eq!(
+            login_plan(None, false, true, Retry::First),
+            LoginPlan::Agent { fallback: true }
+        );
+        // The agent's keys were refused: the saved password is used, not a prompt.
+        assert_eq!(
+            login_plan(None, false, true, Retry::AgentRejected),
+            LoginPlan::Saved
+        );
+        assert_eq!(
+            login_plan(None, false, true, Retry::PasswordRejected),
+            LoginPlan::Prompt
+        );
+        assert_eq!(
+            login_plan(None, false, false, Retry::First),
+            LoginPlan::Saved
+        );
+        assert_eq!(
+            login_plan(None, true, true, Retry::First),
+            LoginPlan::NoPassword
+        );
+    }
+
+    #[test]
+    fn chosen_methods_are_kept() {
+        assert_eq!(
+            login_plan(Some(Method::Agent), true, false, Retry::First),
+            LoginPlan::Agent { fallback: false }
+        );
+        assert_eq!(
+            login_plan(Some(Method::Password), true, true, Retry::First),
+            LoginPlan::Saved
+        );
+        assert_eq!(
+            login_plan(Some(Method::Password), false, true, Retry::PasswordRejected),
+            LoginPlan::Prompt
+        );
+        assert_eq!(
+            login_plan(Some(Method::KeyboardInteractive), false, true, Retry::First),
+            LoginPlan::NoPassword
+        );
+    }
+
+    #[test]
+    fn trust_answers_carry_the_key_algorithm() {
+        let key = HostKey {
+            algorithm: "ecdsa-sha2-nistp256".to_owned(),
+            fingerprint: "SHA256:abc:def".to_owned(),
+        };
+        let id = trust_id("trust", &key);
+        assert_eq!(id.strip_prefix("trust:").and_then(trusted_key), Some(key));
+        assert_eq!(trusted_key("SHA256only"), None);
+    }
 
     #[test]
     fn credentials_are_kept_per_user_host_and_port() {

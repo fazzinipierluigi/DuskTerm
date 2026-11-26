@@ -10,8 +10,8 @@
 )]
 
 use dt_mod_ssh::{
-    HostKeyStatus, JumpHost, KnownHosts, LocalForward, PromptRequest, Prompter, SshAuth, SshConfig,
-    SshError, SshSession, SshTarget, X11Display, X11Target, probe_host_key_via,
+    HostKey, HostKeyStatus, JumpHost, KnownHosts, LocalForward, PromptRequest, Prompter, SshAuth,
+    SshConfig, SshError, SshSession, SshTarget, X11Display, X11Target, probe_host_key_via,
 };
 use dt_pty::PtySink;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
@@ -337,8 +337,14 @@ struct TestServer {
 }
 
 fn server() -> TestServer {
-    let host_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
-    let fingerprint = host_key
+    server_with(vec![
+        PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap(),
+    ])
+}
+
+/// A server with several host keys; `fingerprint` is the first one's.
+fn server_with(keys: Vec<PrivateKey>) -> TestServer {
+    let fingerprint = keys[0]
         .public_key()
         .fingerprint(HashAlg::Sha256)
         .to_string();
@@ -356,7 +362,7 @@ fn server() -> TestServer {
                 .unwrap();
             port_tx.send(listener.local_addr().unwrap().port()).unwrap();
             let config = Arc::new(russh::server::Config {
-                keys: vec![host_key],
+                keys,
                 auth_rejection_time: Duration::from_millis(1),
                 auth_rejection_time_initial: Some(Duration::ZERO),
                 ..Default::default()
@@ -577,8 +583,14 @@ fn target_key_is_probed_through_the_jump_host() {
         config: config(jump.port, password("pw")),
         known: trusted(&jump),
     };
-    let fingerprint = probe_host_key_via(Some(&hop), "127.0.0.1", target.port).unwrap();
-    assert_eq!(fingerprint, target.fingerprint);
+    let key = probe_host_key_via(
+        Some(&hop),
+        &KnownHosts::in_memory(),
+        "127.0.0.1",
+        target.port,
+    )
+    .unwrap();
+    assert_eq!(key.fingerprint, target.fingerprint);
     assert_eq!(target.shared.auth_attempts.load(Ordering::SeqCst), 0);
 }
 
@@ -850,8 +862,12 @@ fn unknown_host_key_is_rejected_before_auth() {
         Arc::new(Recorder::default()),
     );
     match result {
-        Err(SshError::UnknownHostKey { fingerprint }) => {
-            assert_eq!(fingerprint, server.fingerprint)
+        Err(SshError::UnknownHostKey {
+            fingerprint,
+            algorithm,
+        }) => {
+            assert_eq!(fingerprint, server.fingerprint);
+            assert_eq!(algorithm, "ssh-ed25519");
         }
         other => panic!("unexpected result: {:?}", other.err()),
     }
@@ -945,9 +961,50 @@ fn dropping_session_releases_sink() {
 #[test]
 fn probe_reads_host_key_without_credentials() {
     let server = server();
-    let fingerprint = dt_mod_ssh::probe_host_key("127.0.0.1", server.port).unwrap();
-    assert_eq!(fingerprint, server.fingerprint);
+    let key = dt_mod_ssh::probe_host_key("127.0.0.1", server.port).unwrap();
+    assert_eq!(key.fingerprint, server.fingerprint);
     assert_eq!(server.shared.auth_attempts.load(Ordering::SeqCst), 0);
+}
+
+/// A server with an Ed25519 and an ECDSA key, and only its ECDSA key trusted, as after an
+/// import of Tabby's known hosts: the client asks for the ECDSA key instead of reporting a
+/// changed key.
+#[test]
+fn the_trusted_key_algorithm_is_asked_for_first() {
+    let ecdsa = PrivateKey::random(
+        &mut rand::rng(),
+        Algorithm::Ecdsa {
+            curve: russh::keys::ssh_key::EcdsaCurve::NistP256,
+        },
+    )
+    .unwrap();
+    let ecdsa_fingerprint = ecdsa.public_key().fingerprint(HashAlg::Sha256).to_string();
+    let server = server_with(vec![
+        PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap(),
+        ecdsa,
+    ]);
+    let mut known = KnownHosts::in_memory();
+    let trusted = HostKey {
+        algorithm: "ecdsa-sha2-nistp256".to_owned(),
+        fingerprint: ecdsa_fingerprint.clone(),
+    };
+    known.trust_key("127.0.0.1", server.port, &trusted).unwrap();
+    let probed = probe_host_key_via(None, &known, "127.0.0.1", server.port).unwrap();
+    assert_eq!(probed, trusted);
+    let session = SshSession::connect(
+        config(server.port, password("pw")),
+        &known,
+        Arc::new(Recorder::default()),
+    );
+    assert!(session.is_ok(), "{:?}", session.err());
+    // Without a stored key the server's Ed25519 key comes first, and is unknown, not changed.
+    let unknown =
+        probe_host_key_via(None, &KnownHosts::in_memory(), "127.0.0.1", server.port).unwrap();
+    assert_eq!(unknown.algorithm, "ssh-ed25519");
+    assert_eq!(
+        known.status_of("127.0.0.1", server.port, &unknown),
+        HostKeyStatus::Unknown
+    );
 }
 
 #[test]

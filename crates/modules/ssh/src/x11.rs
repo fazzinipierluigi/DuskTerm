@@ -42,7 +42,7 @@ impl X11Display {
             target,
             screen,
             cookie,
-            fake_cookie: random_cookie(),
+            fake_cookie: random_cookie(getrandom::fill)?,
         })
     }
 
@@ -59,13 +59,17 @@ impl X11Display {
     }
 }
 
-/// 16 random bytes, from the operating system.
-fn random_cookie() -> [u8; 16] {
+/// 16 random bytes from `fill`, the operating system's generator. Without randomness the fake
+/// cookie would be predictable, so X11 forwarding is refused instead.
+fn random_cookie(fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>) -> Option<[u8; 16]> {
     let mut cookie = [0u8; 16];
-    // Without randomness the fake cookie would be predictable; zero bytes still never match a
-    // real cookie, and the relay checks the fake one exactly.
-    let _ = getrandom::fill(&mut cookie);
-    cookie
+    match fill(&mut cookie) {
+        Ok(()) => Some(cookie),
+        Err(error) => {
+            tracing::warn!(%error, "no randomness for the X11 cookie, X11 forwarding is off");
+            None
+        }
+    }
 }
 
 /// Reads `DISPLAY`: `:0`, `:0.1`, `unix:0`, `host:10.0` or a socket path. Returns the target,
@@ -220,6 +224,16 @@ mod tests {
         assert_eq!(cookie_for(&file, 1), Some(vec![1; 16]));
         assert_eq!(cookie_for(&file, 2), None);
         assert_eq!(cookie_for(&file[..5], 0), None);
+    }
+
+    #[test]
+    fn no_randomness_means_no_x11_forwarding() {
+        assert_eq!(random_cookie(|_| Err(getrandom::Error::UNSUPPORTED)), None);
+        let filled = random_cookie(|bytes| {
+            bytes.fill(5);
+            Ok(())
+        });
+        assert_eq!(filled, Some([5; 16]));
     }
 
     #[test]

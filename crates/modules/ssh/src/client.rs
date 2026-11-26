@@ -1,11 +1,12 @@
 //! SSH connection on its own thread with a single-threaded runtime.
 
-use crate::known_hosts::KnownHosts;
+use crate::known_hosts::{HostKey, HostKeyStatus, KnownHosts, key_family};
 use dt_pty::{PtySink, TerminalBackend};
 use russh::client::{self, Handle};
 use russh::keys::ssh_key::HashAlg;
 use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, decode_secret_key};
 use russh::{ChannelMsg, Disconnect};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
@@ -22,7 +23,11 @@ const TERM: &str = "xterm-256color";
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum SshError {
     #[error("the server key is not trusted yet: {fingerprint}")]
-    UnknownHostKey { fingerprint: String },
+    UnknownHostKey {
+        fingerprint: String,
+        /// The key's algorithm, so it is trusted beside the server's keys of other algorithms.
+        algorithm: String,
+    },
     #[error("the server key changed, expected {expected}, found {found}")]
     ChangedHostKey { expected: String, found: String },
     #[error("authentication failed")]
@@ -254,9 +259,13 @@ type SubsystemRequest = (ChannelKind, oneshot::Sender<Result<SshStream, SshError
 /// What the server key must be.
 #[derive(Clone, Debug)]
 enum Expected {
-    /// The stored fingerprint.
-    Pinned(String),
-    /// Nothing is stored: the key is refused and reported.
+    /// A key the store trusts for this server.
+    Pinned {
+        known: KnownHosts,
+        host: String,
+        port: u16,
+    },
+    /// Every key is refused and reported, to read it.
     Unknown,
     /// Host key verification is off.
     Any,
@@ -267,12 +276,44 @@ impl Expected {
         if known.accepts_any() {
             return Self::Any;
         }
-        known
-            .fingerprint(&target.host, target.port)
-            .map_or(Self::Unknown, |fingerprint| {
-                Self::Pinned(fingerprint.to_owned())
-            })
+        Self::Pinned {
+            known: known.clone(),
+            host: target.host.clone(),
+            port: target.port,
+        }
     }
+
+    /// The algorithms of the stored keys, asked for first so the server shows a trusted key.
+    fn algorithms(&self) -> Vec<String> {
+        match self {
+            Self::Pinned { known, host, port } => known
+                .algorithms(host, *port)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            Self::Unknown | Self::Any => Vec::new(),
+        }
+    }
+}
+
+/// russh's settings with the server key algorithms in `first` asked for before the others, as
+/// OpenSSH does for the keys in `known_hosts`. Without it a server with an Ed25519 key would
+/// show that one even when only its ECDSA key is trusted.
+fn client_settings(first: &[String]) -> client::Config {
+    use russh::keys::ssh_key::Algorithm;
+    let mut settings = client::Config::default();
+    let wanted = |algorithm: &Algorithm| {
+        first
+            .iter()
+            .any(|name| key_family(name) == key_family(algorithm.as_str()))
+    };
+    let (mut order, rest): (Vec<Algorithm>, Vec<Algorithm>) =
+        settings.preferred.key.iter().cloned().partition(wanted);
+    if !order.is_empty() {
+        order.extend(rest);
+        settings.preferred.key = std::borrow::Cow::Owned(order);
+    }
+    settings
 }
 
 struct Client {
@@ -409,19 +450,45 @@ impl client::Handler for Client {
         }
         .fingerprint(HashAlg::Sha256)
         .to_string();
+        let found = HostKey {
+            algorithm: key_algorithm(key),
+            fingerprint: found,
+        };
         let rejection = match &self.expected {
             Expected::Any => return Ok(true),
-            Expected::Pinned(expected) if *expected == found => return Ok(true),
-            Expected::Pinned(expected) => SshError::ChangedHostKey {
-                expected: expected.clone(),
-                found,
+            Expected::Pinned { known, host, port } => match known.status_of(host, *port, &found) {
+                HostKeyStatus::Known => return Ok(true),
+                HostKeyStatus::Changed => SshError::ChangedHostKey {
+                    expected: known
+                        .conflicting(host, *port, &found)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    found: found.fingerprint,
+                },
+                HostKeyStatus::Unknown => SshError::UnknownHostKey {
+                    fingerprint: found.fingerprint,
+                    algorithm: found.algorithm,
+                },
             },
-            Expected::Unknown => SshError::UnknownHostKey { fingerprint: found },
+            Expected::Unknown => SshError::UnknownHostKey {
+                fingerprint: found.fingerprint,
+                algorithm: found.algorithm,
+            },
         };
         if let Ok(mut slot) = self.rejection.lock() {
             *slot = Some(rejection);
         }
         Ok(false)
+    }
+}
+
+/// The algorithm name of a server key, such as `ssh-ed25519`; a certificate's is its key's.
+fn key_algorithm(key: &PublicKeyOrCertificate) -> String {
+    match key {
+        PublicKeyOrCertificate::PublicKey { key, .. } => key.algorithm().as_str().to_owned(),
+        PublicKeyOrCertificate::Certificate(certificate) => {
+            certificate.public_key().algorithm().as_str().to_owned()
+        }
     }
 }
 
@@ -551,14 +618,79 @@ async fn keyboard_interactive(
     Ok(false)
 }
 
+/// Counts the server questions waiting for the user, so the connection timeout stops while one
+/// is on screen: a one-time code typed after 15 seconds still logs in.
+#[derive(Clone, Default)]
+struct PromptClock(Arc<AtomicUsize>);
+
+/// Marks one question as waiting until dropped.
+struct Waiting(Arc<AtomicUsize>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl PromptClock {
+    fn hold(&self) -> Waiting {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Waiting(self.0.clone())
+    }
+
+    fn waiting(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+
+    /// Wraps the prompter of `config` and of its jump hosts so their questions hold the clock.
+    fn watch(&self, config: &mut SshConfig) {
+        if let Some(inner) = config.prompter.take() {
+            let clock = self.clone();
+            config.prompter = Some(Arc::new(move |request| {
+                let answers = inner(request);
+                let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                    return answers;
+                };
+                let (reply, waiting) = prompt_reply();
+                let held = clock.hold();
+                runtime.spawn(async move {
+                    let _held = held;
+                    if let Ok(answers) = answers.await {
+                        let _ = reply.send(answers);
+                    }
+                });
+                waiting
+            }));
+        }
+        if let Some(jump) = config.jump.as_mut() {
+            self.watch(&mut jump.config);
+        }
+    }
+
+    /// Resolves once `limit` has passed with no question waiting.
+    async fn deadline(&self, limit: Duration) {
+        let mut spent = Duration::ZERO;
+        let mut last = tokio::time::Instant::now();
+        while spent < limit {
+            tokio::time::sleep(CANCEL_POLL).await;
+            let now = tokio::time::Instant::now();
+            if !self.waiting() {
+                spent += now - last;
+            }
+            last = now;
+        }
+    }
+}
+
 /// Opens the transport to `config.target`: a TCP connection, or a `direct-tcpip` channel of the
 /// jump host. Errors from the host key check come back through `rejection`.
 async fn transport(
     config: &SshConfig,
     mut handler: Client,
     cancelled: &CancelCheck,
+    first: &[String],
 ) -> Result<Result<Handle<Client>, russh::Error>, SshError> {
-    let settings = Arc::new(client::Config::default());
+    let settings = Arc::new(client_settings(first));
     let Some(jump) = &config.jump else {
         let address = (config.target.host.as_str(), config.target.port);
         return Ok(client::connect(settings, address, handler).await);
@@ -598,6 +730,7 @@ fn authenticated<'a>(
                 );
             }
         }
+        let first = expected.algorithms();
         let handler = Client {
             expected,
             rejection: rejection.clone(),
@@ -606,7 +739,7 @@ fn authenticated<'a>(
             hop: None,
             x11: config.x11.clone(),
         };
-        let mut handle = match transport(config, handler, cancelled).await? {
+        let mut handle = match transport(config, handler, cancelled, &first).await? {
             Ok(handle) => handle,
             Err(error) => {
                 let rejected = rejection.lock().ok().and_then(|mut slot| slot.take());
@@ -827,9 +960,12 @@ pub async fn open_subsystem(
     name: &str,
 ) -> Result<(SshConnection, SshStream), SshError> {
     let expected = Expected::from_store(known, &config.target);
+    let mut config = config.clone();
+    let clock = PromptClock::default();
+    clock.watch(&mut config);
     let opened = async {
         let never: CancelCheck = Arc::new(|| false);
-        let handle = authenticated(config, expected, &never).await?;
+        let handle = authenticated(&config, expected, &never).await?;
         let connect = |error: russh::Error| SshError::Connect(error.to_string());
         let channel = handle.channel_open_session().await.map_err(connect)?;
         channel
@@ -838,29 +974,32 @@ pub async fn open_subsystem(
             .map_err(connect)?;
         Ok::<_, SshError>((SshConnection { _handle: handle }, channel.into_stream()))
     };
-    tokio::time::timeout(CONNECT_TIMEOUT, opened)
-        .await
-        .map_err(|_| SshError::Timeout)?
+    tokio::select! {
+        () = clock.deadline(CONNECT_TIMEOUT) => Err(SshError::Timeout),
+        opened = opened => opened,
+    }
 }
 
-/// Reads a server's key fingerprint. No credentials are sent. Blocks, so call it off the UI thread.
+/// Reads a server's key. No credentials are sent. Blocks, so call it off the UI thread.
 ///
 /// # Errors
 /// Returns [`SshError`] if the server cannot be reached.
-pub fn probe_host_key(host: &str, port: u16) -> Result<String, SshError> {
-    probe_host_key_via(None, host, port)
+pub fn probe_host_key(host: &str, port: u16) -> Result<HostKey, SshError> {
+    probe_host_key_via(None, &KnownHosts::in_memory(), host, port)
 }
 
 /// Like [`probe_host_key`], reaching the server through `jump` when given. The jump host logs
-/// in first, with its own trusted key; the target receives no credentials.
+/// in first, with its own trusted key; the target receives no credentials. The algorithms of
+/// the keys `known` keeps for the server are asked for first, as the connection does.
 ///
 /// # Errors
 /// Returns [`SshError`] if a server cannot be reached or the jump host refuses the login.
 pub fn probe_host_key_via(
     jump: Option<&JumpHost>,
+    known: &KnownHosts,
     host: &str,
     port: u16,
-) -> Result<String, SshError> {
+) -> Result<HostKey, SshError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -896,12 +1035,27 @@ pub fn probe_host_key_via(
                 })
             }),
         };
-        let outcome = tokio::time::timeout(CONNECT_TIMEOUT, transport(&probe, handler, &never))
-            .await
-            .map_err(|_| SshError::Timeout)??;
+        let first: Vec<String> = known
+            .algorithms(host, port)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let outcome =
+            tokio::time::timeout(CONNECT_TIMEOUT, transport(&probe, handler, &never, &first))
+                .await
+                .map_err(|_| SshError::Timeout)??;
         let rejected = rejection.lock().ok().and_then(|mut slot| slot.take());
         match (rejected, outcome) {
-            (Some(SshError::UnknownHostKey { fingerprint }), _) => Ok(fingerprint),
+            (
+                Some(SshError::UnknownHostKey {
+                    fingerprint,
+                    algorithm,
+                }),
+                _,
+            ) => Ok(HostKey {
+                algorithm,
+                fingerprint,
+            }),
             (_, Err(error)) => Err(SshError::Connect(error.to_string())),
             (_, Ok(_)) => Err(SshError::Connect("the server sent no host key".to_owned())),
         }
@@ -943,6 +1097,9 @@ impl SshSession {
         cancelled: CancelCheck,
     ) -> Result<Self, SshError> {
         let expected = Expected::from_store(known, &config.target);
+        let mut config = config;
+        let clock = PromptClock::default();
+        clock.watch(&mut config);
         let (commands, receiver) = unbounded_channel();
         let (subsystems, requests) = unbounded_channel();
         let forward_requests = subsystems.clone();
@@ -970,14 +1127,13 @@ impl SshSession {
                             tokio::time::sleep(CANCEL_POLL).await;
                         }
                     };
-                    let opened = tokio::time::timeout(CONNECT_TIMEOUT, async {
-                        tokio::select! {
-                            biased;
-                            () = watcher => Err(SshError::Cancelled),
-                            result = attempt => result,
-                        }
-                    })
-                    .await;
+                    // The time a server question waits for the user does not count.
+                    let opened = tokio::select! {
+                        biased;
+                        () = watcher => Ok(Err(SshError::Cancelled)),
+                        () = clock.deadline(CONNECT_TIMEOUT) => Err(SshError::Timeout),
+                        result = attempt => Ok(result),
+                    };
                     drop(config);
                     match opened {
                         Ok(Ok((handle, channel))) => {
@@ -1014,11 +1170,8 @@ impl SshSession {
                                 pump(handle, channel, &sink, receiver, requests, closed_rx).await;
                             }
                         }
-                        Ok(Err(error)) => {
+                        Ok(Err(error)) | Err(error) => {
                             let _ = ready.send(Err(error));
-                        }
-                        Err(_) => {
-                            let _ = ready.send(Err(SshError::Timeout));
                         }
                     }
                 });
@@ -1067,5 +1220,103 @@ impl SshSession {
         let (reply, answer) = oneshot::channel();
         self.subsystems.send((kind, reply)).map_err(|_| closed())?;
         answer.blocking_recv().map_err(|_| closed())?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn run<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn the_deadline_stops_while_a_question_waits() {
+        run(async {
+            let clock = PromptClock::default();
+            let held = clock.hold();
+            let limit = Duration::from_millis(100);
+            let waited = tokio::select! {
+                () = clock.deadline(limit) => false,
+                () = tokio::time::sleep(Duration::from_millis(400)) => true,
+            };
+            assert!(
+                waited,
+                "the deadline ran out while the question was on screen"
+            );
+            drop(held);
+            let started = std::time::Instant::now();
+            clock.deadline(limit).await;
+            assert!(started.elapsed() < Duration::from_secs(2));
+        });
+    }
+
+    #[test]
+    fn a_watched_prompter_holds_the_clock_until_answered() {
+        run(async {
+            let (send, answer) = oneshot::channel::<oneshot::Sender<_>>();
+            let send = Arc::new(Mutex::new(Some(send)));
+            let prompter: Prompter = Arc::new(move |_| {
+                let (reply, answers) = prompt_reply();
+                if let Some(send) = send.lock().unwrap().take() {
+                    let _ = send.send(reply);
+                }
+                answers
+            });
+            let mut config = SshConfig {
+                target: SshTarget {
+                    host: "host".to_owned(),
+                    port: 22,
+                    user: "user".to_owned(),
+                },
+                auth: SshAuth::Interactive,
+                cols: 80,
+                rows: 24,
+                forwards: Vec::new(),
+                agent_forward: None,
+                jump: None,
+                x11: None,
+                prompter: Some(prompter),
+            };
+            let clock = PromptClock::default();
+            clock.watch(&mut config);
+            let request = PromptRequest {
+                name: String::new(),
+                instructions: String::new(),
+                prompts: vec![("Code: ".to_owned(), true)],
+            };
+            let answers = (config.prompter.unwrap())(request);
+            assert!(clock.waiting());
+            let reply = answer.await.unwrap();
+            reply
+                .send(Some(vec![Zeroizing::new("42".to_owned())]))
+                .unwrap();
+            let answers = answers.await.unwrap().unwrap();
+            assert_eq!(answers[0].as_str(), "42");
+            tokio::task::yield_now().await;
+            assert!(!clock.waiting());
+        });
+    }
+
+    #[test]
+    fn trusted_key_algorithms_are_asked_first() {
+        let settings = client_settings(&["ecdsa-sha2-nistp256".to_owned()]);
+        assert_eq!(settings.preferred.key[0].as_str(), "ecdsa-sha2-nistp256");
+        assert_eq!(
+            settings.preferred.key.len(),
+            client::Config::default().preferred.key.len()
+        );
+        let rsa = client_settings(&["ssh-rsa".to_owned()]);
+        assert!(rsa.preferred.key[0].as_str().contains("rsa"));
+        assert_eq!(
+            client_settings(&[]).preferred.key[0].as_str(),
+            client::Config::default().preferred.key[0].as_str()
+        );
     }
 }

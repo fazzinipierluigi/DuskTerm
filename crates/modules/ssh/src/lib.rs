@@ -9,5 +9,5 @@ pub use client::{
     SshConnection, SshError, SshSession, SshStream, SshTarget, agent_socket, open_subsystem,
     probe_host_key, probe_host_key_via, prompt_reply,
 };
-pub use known_hosts::{HostKeyStatus, KnownHosts};
+pub use known_hosts::{HostKey, HostKeyStatus, KnownHosts, key_family};
 pub use x11::{X11Display, X11Target};

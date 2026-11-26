@@ -95,6 +95,8 @@ impl russh::server::Handler for Server {
         Ok(if user == "dusk" && authorized(key.public_key) {
             Auth::Accept
         } else {
+            // Not "auth-...": flows count the lines starting with "auth".
+            self.log("key-refused");
             Auth::reject()
         })
     }
