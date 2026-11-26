@@ -413,3 +413,24 @@ fn fixed_theme_text_is_readable_and_terminal_keeps_the_scheme() {
     assert_eq!(theme.ansi, scheme.ansi);
     assert_eq!(theme.cursor, scheme.cursor);
 }
+
+#[test]
+fn active_tab_stands_out_from_the_bar() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::{FOLLOW_SCHEME, builtin_ui_themes, ui_theme};
+    let scheme = find_scheme("Dusk").unwrap();
+    // A fixed theme's bar is its background: the active tab takes the surface.
+    for fixed in builtin_ui_themes() {
+        let theme = ui_theme(&fixed.name, &[], scheme, true);
+        assert_eq!(theme.active_tab(), fixed.panel, "{}", fixed.name);
+        assert_ne!(theme.active_tab(), theme.chrome, "{}", fixed.name);
+    }
+    // Following the scheme, Tabby's look: the active tab is the background over a darker bar.
+    let followed = ui_theme(
+        FOLLOW_SCHEME,
+        &[],
+        find_scheme("Tabby Default").unwrap(),
+        true,
+    );
+    assert_eq!(followed.active_tab(), followed.background);
+}

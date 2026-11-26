@@ -71,15 +71,13 @@ fn files_without_a_version_are_still_valid() {
 fn protected_newer_file_is_not_overwritten_by_the_editor() {
     let dir = dir();
     let path = dir.join("config.toml");
-    let newer = "version = 2\n[appearance]\nopacity = 0.5\n";
-    fs::write(&path, newer).unwrap();
+    let found = dt_config::CURRENT_VERSION + 1;
+    let newer = format!("version = {found}\n[appearance]\nopacity = 0.5\n");
+    fs::write(&path, &newer).unwrap();
     let (store, report) = dt_config::ConfigStore::open(&dir).unwrap();
-    assert_eq!(
-        report.config,
-        dt_config::LoadStatus::NewerVersion { found: 2 }
-    );
+    assert_eq!(report.config, dt_config::LoadStatus::NewerVersion { found });
     assert!(store.protected_reason().is_some());
-    assert!(save_text(&path, newer).is_err());
+    assert!(save_text(&path, &newer).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), newer);
 }
 

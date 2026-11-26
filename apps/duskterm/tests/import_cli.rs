@@ -109,7 +109,12 @@ fn preview_changes_nothing() {
 #[test]
 fn apply_writes_a_backup_first() {
     let dirs = dirs();
-    let original = "version = 1\n# my comment\n[terminal]\nfont_size = 15.0\n";
+    // The current schema, so opening the store does not migrate the file before the backup.
+    let original = format!(
+        "version = {}\n# my comment\n[terminal]\nfont_size = 15.0\n",
+        dt_config::CURRENT_VERSION
+    );
+    let original = original.as_str();
     fs::write(dirs.config.join("config.toml"), original).unwrap();
     let output = run(&dirs, &["--apply"], "");
     assert!(

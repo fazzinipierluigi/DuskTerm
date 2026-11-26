@@ -506,3 +506,42 @@ fn serial_stream_modes_use_tabby_values() {
         "defaults are not written: {text}"
     );
 }
+
+#[test]
+fn follow_scheme_saved_by_the_old_default_becomes_dusk_raccoon_once() {
+    // Version 1 wrote the old default, "Follow the color scheme", into every saved config.
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[appearance]\ntheme = \"Follow the color scheme\"\nopacity = 0.9\n",
+    )
+    .unwrap();
+    let (store, report) = ConfigStore::open(&path).unwrap();
+    assert_eq!(report.config, LoadStatus::Migrated { from: 1 });
+    assert_eq!(store.config().appearance.theme, "Dusk Raccoon");
+    let text = fs::read_to_string(path.join("config.toml")).unwrap();
+    assert!(text.contains("theme = \"Dusk Raccoon\""), "{text}");
+    assert!(text.contains("version = 2"), "{text}");
+    // Another theme saved by version 1 is kept.
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[appearance]\ntheme = \"Charcoal\"\n",
+    )
+    .unwrap();
+    let (store, _) = ConfigStore::open(&path).unwrap();
+    assert_eq!(store.config().appearance.theme, "Charcoal");
+}
+
+#[test]
+fn follow_scheme_chosen_again_stays() {
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        format!("version = {CURRENT_VERSION}\n[appearance]\ntheme = \"Follow the color scheme\"\n"),
+    )
+    .unwrap();
+    let (store, report) = ConfigStore::open(&path).unwrap();
+    assert_eq!(report.config, LoadStatus::Loaded);
+    assert_eq!(store.config().appearance.theme, "Follow the color scheme");
+}

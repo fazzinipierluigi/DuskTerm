@@ -706,7 +706,9 @@ impl Settings {
             .w(px(222.0))
             .px(px(10.0))
             .py(px(20.0))
-            .gap(px(2.0));
+            .gap(px(2.0))
+            // The UI theme's surface, as the brief maps it: sidebar and cards.
+            .bg(crate::chrome::surface(theme.panel, &theme));
         let mut separated = false;
         for (index, section) in SECTIONS.iter().enumerate() {
             if !self.shown(*section) {
@@ -823,9 +825,9 @@ impl Render for Settings {
                     .clone()
                     .map(|status| div().mb_2().text_color(rgb(theme.error)).child(status)),
             )
-            .children(preview.map(crate::settings_ui::content_box))
-            .children(stats_editor.map(crate::settings_ui::content_box))
-            .child(crate::settings_ui::content_box(content));
+            .children(preview.map(|preview| crate::settings_ui::content_box(preview, theme)))
+            .children(stats_editor.map(|editor| crate::settings_ui::content_box(editor, theme)))
+            .child(crate::settings_ui::content_box(content, theme));
         let body = div()
             .id("settings-body")
             .flex()

@@ -16,6 +16,8 @@ use gpui::{
 
 /// Tabby's `.content-box`.
 pub(crate) const CONTENT_WIDTH: f32 = 600.0;
+/// Inner padding of a settings card.
+const CARD_PADDING: f32 = 8.0;
 pub(crate) const NOT_SUPPORTED: &str = "Not supported yet";
 
 fn faded(color: u32, opacity: f32) -> Hsla {
@@ -364,11 +366,18 @@ pub(crate) fn nav_tabs(tabs: Vec<Stateful<Div>>) -> Div {
 /// The width is definite: with `w_full` and a maximum, the page was measured at the full width,
 /// so descriptions that wrap at 600 px were not counted and the last rows fell below the scroll
 /// range.
-pub(crate) fn content_box(content: impl IntoElement) -> Div {
+///
+/// The box is a card on the UI theme's surface, as the brief maps it; the padding sits outside
+/// the 600 px of content.
+pub(crate) fn content_box(content: impl IntoElement, theme: Theme) -> Div {
     div()
         .flex_none()
-        .w(px(CONTENT_WIDTH))
+        .w(px(CONTENT_WIDTH + 2.0 * CARD_PADDING))
         .max_w_full()
+        .mb_3()
+        .p(px(CARD_PADDING))
+        .rounded(px(6.0))
+        .bg(crate::chrome::surface(theme.panel, &theme))
         .child(content)
 }
 

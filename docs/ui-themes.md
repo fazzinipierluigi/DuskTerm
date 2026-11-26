@@ -11,8 +11,13 @@ The dropdown lists, in this order:
 3. Your custom themes, one per file, sorted by name.
 
 A configuration saved with the earlier provisional names keeps working: `"Dusk"` loads as
-**Dusk Raccoon** and `"Dusk Light"` as **Light Raccoon**. A configuration that saved
-**Follow the color scheme** keeps it.
+**Dusk Raccoon** and `"Dusk Light"` as **Light Raccoon**. Earlier builds saved their default,
+**Follow the color scheme**, in every configuration: on the first start of this build (schema
+version 1 to 2) that value becomes **Dusk Raccoon** once, and the old file is kept as
+`config.toml.v1.bak`. Choosing **Follow the color scheme** again afterwards is kept.
+
+Under a built-in theme the tab bar has the theme's background and the active tab its surface.
+The settings sidebar and settings cards use the surface under every theme.
 
 ## Built-in themes
 

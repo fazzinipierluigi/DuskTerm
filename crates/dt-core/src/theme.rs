@@ -153,6 +153,17 @@ impl Theme {
         self
     }
 
+    /// Background of the active tab. Tabby draws it in the window background over a darker bar;
+    /// when the bar is the background itself, as under the owner's themes, the surface marks it.
+    #[must_use]
+    pub const fn active_tab(&self) -> u32 {
+        if self.chrome == self.background {
+            self.panel
+        } else {
+            self.background
+        }
+    }
+
     /// Resolves an xterm 256-color index.
     #[must_use]
     pub const fn indexed(&self, index: u8) -> u32 {

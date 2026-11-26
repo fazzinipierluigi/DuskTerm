@@ -196,7 +196,7 @@ impl Workspace {
             };
             if selected {
                 item = item
-                    .bg(crate::chrome::surface(theme.background, &theme))
+                    .bg(crate::chrome::surface(theme.active_tab(), &theme))
                     .child(
                         // Tabby's current-tab indicator: 2 px on the top edge.
                         div()
@@ -448,7 +448,7 @@ impl Workspace {
         };
         if selected {
             item = item
-                .bg(crate::chrome::surface(theme.background, &theme))
+                .bg(crate::chrome::surface(theme.active_tab(), &theme))
                 .child(
                     div()
                         .absolute()
