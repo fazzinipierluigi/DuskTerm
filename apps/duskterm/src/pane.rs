@@ -302,6 +302,12 @@ pub struct TerminalPane {
     live: Arc<AtomicBool>,
 }
 
+/// Stops the current connection's way into the pane and opens one for the next connection.
+fn next_connection(live: &mut Arc<AtomicBool>) {
+    live.store(false, Ordering::Release);
+    *live = Arc::new(AtomicBool::new(true));
+}
+
 /// One connection's way into the pane. Once the app stops that connection (disconnect or
 /// reconnect), its late output and end no longer reach the pane, which may already show the
 /// next connection.
@@ -446,13 +452,13 @@ fn start_remote(
             let bridge = sink.clone();
             move || match connector(INITIAL_COLS, INITIAL_ROWS, bridge.clone(), cancelled) {
                 Ok(remote) => {
+                    // Checked under the slot's lock, so a disconnect racing this attach never
+                    // leaves an unseen session attached.
                     if let Some(backend) = slot.upgrade()
-                        && attach_live.load(Ordering::Acquire)
+                        && backend.attach_if_live(remote, &attach_live)
+                        && clear_on_connect
                     {
-                        backend.attach(remote);
-                        if clear_on_connect {
-                            bridge.output(b"\x1b[H\x1b[2J");
-                        }
+                        bridge.output(b"\x1b[H\x1b[2J");
                     }
                 }
                 Err(message) => {
@@ -724,9 +730,7 @@ impl TerminalPane {
         {
             self.serial.begin_connect(self.backend.attaches());
         }
-        // The previous connection, if any, no longer writes into the pane.
-        self.live.store(false, Ordering::Release);
-        self.live = Arc::new(AtomicBool::new(true));
+        next_connection(&mut self.live);
         self.by_hand = false;
         self.connect_attaches = self.backend.attaches();
         self.bridge.reset_exit();
@@ -745,7 +749,8 @@ impl TerminalPane {
     }
 
     /// Closes the session by hand, as Tabby's `disconnect()`: no automatic reconnect follows
-    /// (`isDisconnectedByHand`), and the pane shows the session closed at once, since a session
+    /// (`isDisconnectedByHand`), a pending one is dropped and the serial backoff is reset, so
+    /// the next automatic wait starts from the shortest one, and the pane shows the session closed at once, since a session
     /// the app stopped reports no end.
     pub(crate) fn disconnect(&mut self, cx: &mut Context<Self>) {
         #[cfg(feature = "serial")]
@@ -851,13 +856,6 @@ impl TerminalPane {
                 cx.emit(PaneEvent::RetryDue);
             });
         }));
-    }
-
-    /// Drops a pending automatic reconnect, as a manual reconnect replaces it; the next wait
-    /// starts from the shortest one.
-    #[cfg(feature = "serial")]
-    pub(crate) fn reset_retry(&mut self) {
-        self.serial.reset();
     }
 
     /// Stops automatic reconnects until the next [`Self::connect`], as Tabby's
@@ -1861,6 +1859,22 @@ mod tests {
         assert_eq!(state.next_wait(1), Some(Duration::from_secs(1)));
     }
 
+    /// Every manual reconnect goes through `disconnect` (`Workspace::restart_connection`),
+    /// whose suspend resets the backoff: the next automatic wait starts from 1 s again.
+    #[test]
+    fn a_manual_reconnect_restarts_the_backoff() {
+        let mut state = SerialState::default();
+        state.begin_connect(0);
+        assert_eq!(state.next_wait(0), Some(Duration::from_secs(1)));
+        assert_eq!(state.next_wait(0), Some(Duration::from_secs(2)));
+        assert_eq!(state.next_wait(0), Some(Duration::from_secs(4)));
+        state.suspend();
+        assert_eq!(state.backoff.next_delay(), Duration::from_secs(1));
+        state.suspend();
+        state.begin_connect(0);
+        assert_eq!(state.next_wait(0), Some(Duration::from_secs(1)));
+    }
+
     #[test]
     fn an_opened_session_restarts_the_backoff() {
         let mut state = SerialState::default();
@@ -1869,5 +1883,56 @@ mod tests {
         assert_eq!(state.next_wait(0), Some(Duration::from_secs(2)));
         // The next attempt opened the port (one more attach), then the port went away.
         assert_eq!(state.next_wait(1), Some(Duration::from_secs(1)));
+    }
+}
+
+#[cfg(test)]
+mod sink_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::{ConnectionSink, next_connection};
+    use dt_pty::PtySink;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Recorder {
+        output: Mutex<Vec<u8>>,
+        exited: AtomicBool,
+    }
+
+    impl PtySink for Recorder {
+        fn output(&self, bytes: &[u8]) {
+            self.output.lock().unwrap().extend_from_slice(bytes);
+        }
+
+        fn exited(&self, _: Option<i32>) {
+            self.exited.store(true, Ordering::Release);
+        }
+    }
+
+    /// After a reconnect, the replaced session's late output and end never reach the pane,
+    /// which already shows the next session; the new one's do.
+    #[test]
+    fn a_replaced_session_end_does_not_reach_the_next_one() {
+        let pane = Arc::new(Recorder::default());
+        let mut live = Arc::new(AtomicBool::new(true));
+        let old = ConnectionSink {
+            inner: pane.clone(),
+            live: live.clone(),
+        };
+        next_connection(&mut live);
+        let new = ConnectionSink {
+            inner: pane.clone(),
+            live: live.clone(),
+        };
+        old.output(b"old");
+        old.exited(None);
+        assert!(pane.output.lock().unwrap().is_empty());
+        assert!(!pane.exited.load(Ordering::Acquire));
+        new.output(b"new");
+        assert_eq!(pane.output.lock().unwrap().as_slice(), b"new");
+        new.exited(Some(0));
+        assert!(pane.exited.load(Ordering::Acquire));
     }
 }

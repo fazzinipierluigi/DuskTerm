@@ -1041,12 +1041,7 @@ impl Workspace {
             PaneEvent::CloseRequested => self.close_pane(tab_id, pane_id, window, cx),
             PaneEvent::CwdChanged => self.schedule_save(cx),
             PaneEvent::Exited => self.on_session_end(pane, tab_id, pane_id, window, cx),
-            PaneEvent::ReconnectRequested => {
-                // A manual reconnect replaces a pending automatic one.
-                #[cfg(feature = "serial")]
-                pane.update(cx, |pane, _| pane.reset_retry());
-                self.reconnect(pane, window, cx);
-            }
+            PaneEvent::ReconnectRequested => self.restart_connection(pane, window, cx),
             #[cfg(feature = "serial")]
             PaneEvent::RetryDue => self.reconnect(pane, window, cx),
             PaneEvent::Bar(button) => self.on_bar_button(pane, *button, window, cx),
@@ -1151,8 +1146,10 @@ impl Workspace {
         }
     }
 
-    /// Tabby's `reconnect()`: the session is stopped if it still runs, then the pane connects
-    /// again through its usual reconnect path.
+    /// Tabby's `reconnect()`, the one path of every manual reconnect (key press, toolbar, tab
+    /// menu, hotkeys): the session is stopped if it still runs, a pending automatic reconnect
+    /// is dropped and the serial backoff reset (`TerminalPane::disconnect`), then the pane
+    /// connects again through its usual reconnect path.
     pub(crate) fn restart_connection(
         &mut self,
         pane: &Entity<TerminalPane>,

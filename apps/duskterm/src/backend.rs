@@ -1,6 +1,7 @@
 //! Connects a pane to a byte stream that may become available after the pane opens.
 
 use dt_pty::TerminalBackend;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAX_PENDING: usize = 64 * 1024;
@@ -26,6 +27,10 @@ impl BackendSlot {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        Self::attach_locked(&mut state, backend);
+    }
+
+    fn attach_locked(state: &mut SlotState, backend: Arc<dyn TerminalBackend>) {
         if let Some((cols, rows)) = state.size {
             backend.resize(cols, rows);
         }
@@ -35,6 +40,20 @@ impl BackendSlot {
         }
         state.backend = Some(backend);
         state.attaches += 1;
+    }
+
+    /// Attaches the backend only while `live` holds, checked under the slot's lock. A
+    /// disconnect clears `live` before [`Self::detach`], so either the attach is refused (the
+    /// backend is dropped and its connection closes) or the detach that follows removes it.
+    pub fn attach_if_live(&self, backend: Arc<dyn TerminalBackend>, live: &AtomicBool) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        if !live.load(Ordering::Acquire) {
+            return false;
+        }
+        Self::attach_locked(&mut state, backend);
+        true
     }
 
     /// Takes the backend out, so the caller drops it and its connection closes. Input typed
@@ -81,6 +100,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[derive(Default)]
     struct Fake {
@@ -96,6 +116,28 @@ mod tests {
         fn resize(&self, cols: u16, rows: u16) {
             self.sizes.lock().unwrap().push((cols, rows));
         }
+    }
+
+    /// A connection stopped while it was opening must not attach: the pane already shows it
+    /// closed, and an attached backend would stay open unseen.
+    #[test]
+    fn a_stopped_connection_does_not_attach() {
+        let slot = BackendSlot::default();
+        let live = AtomicBool::new(false);
+        let fake = Arc::new(Fake::default());
+        assert!(!slot.attach_if_live(fake.clone(), &live));
+        assert_eq!(slot.attaches(), 0);
+        slot.write(b"x".to_vec());
+        assert!(fake.written.lock().unwrap().is_empty());
+        // Dropped by the slot: only the test holds it.
+        assert_eq!(Arc::strong_count(&fake), 1);
+        live.store(true, Ordering::Release);
+        assert!(slot.attach_if_live(fake.clone(), &live));
+        assert_eq!(slot.attaches(), 1);
+        // A disconnect stops the flag, then detaches: nothing stays attached.
+        live.store(false, Ordering::Release);
+        assert!(slot.detach().is_some());
+        assert_eq!(Arc::strong_count(&fake), 1);
     }
 
     #[test]
