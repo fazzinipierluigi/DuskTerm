@@ -1,6 +1,6 @@
 # Tabby parity checklist
 
-Status updated on 2026-11-25, evening: Phase 7 closed (optimization round in `docs/benchmarks/optimization-2026-11-25.md`).
+Status updated on 2026-11-26, night: pre-benchmark plan closed (optimization round in `docs/benchmarks/optimization-2026-11-26.md`).
 
 Reference: Tabby commit `467ce8ebfa467fb88cf6d154c9a5891e3d3647f0` (2026-10-06, MIT).
 Paths are relative to `reference/tabby`.
@@ -25,12 +25,12 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Command palette | built-in | `tabby-core/src/components/appRoot.component.ts:13` | 2 | done |
 | Custom shell profiles | built-in | `tabby-local/src/api.ts:66` | 2 | done (profile editor and profiles page) |
 | Multi-chord hotkeys | built-in | `tabby-core/src/services/hotkeys.service.ts:266` | 2 | done |
-| UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | in-progress (Theme dropdown on the Window page: "Follow the color scheme", the owner's eight built-in themes with Dusk Raccoon as the default, and custom theme files; see `docs/ui-themes.md`) |
+| UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | done (Theme dropdown on the Window page: "Follow the color scheme", the owner's eight built-in themes with Dusk Raccoon as the default, and custom theme files; see `docs/ui-themes.md`) |
 | Custom CSS (`appearance.css`) | built-in | `tabby-core/src/services/themes.service.ts:226` | 2 | won't-do (GPUI has no CSS; UI themes cover the colors; not shown in settings) |
 | Community color schemes | built-in | `tabby-community-color-schemes/src/colorSchemes.ts:2` | 2 | done |
 | Fonts and ligatures | built-in | `tabby-terminal/src/components/appearanceSettingsTab.component.pug:24` | 1 | done |
 | Opacity and blur | built-in | `app/lib/window.ts:117` | 2 | done (blur depends on the compositor) |
-| Raw config editor | built-in | `tabby-settings/src/components/settingsTab.component.pug:151` | 2 | in-progress (shows the file and its syntax state; editing happens in the system editor) |
+| Raw config editor | built-in | `tabby-settings/src/components/settingsTab.component.pug:151` | 2 | done (Config file page: edit in the app, "Save and apply" shown only while the text is valid, else "Invalid syntax" with the first error line) |
 | Portable mode | built-in | `app/lib/portable.ts:7` | 8 | todo |
 | Native Nerd Fonts (JetBrains Mono) | new | none | 1 | done |
 | Tabby's settings pages, in Tabby's order | built-in | `tabby-settings/src/components/settingsTab.component.pug` | 2 | done (rows DuskTerm cannot support yet are shown disabled) |
@@ -49,7 +49,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | SSH X11 forwarding | built-in | `tabby-electron/src/sshImporters.ts:24` | 4 | done |
 | SSH agent authentication | built-in | `tabby-ssh` auth "agent" | 4 | done |
 | SSH agent forwarding | built-in | `tabby-electron/src/sshImporters.ts:30` | 4 | done |
-| Pageant | built-in | `tabby-ssh/src/components/sshSettingsTab.component.pug:39` | 4 | todo |
+| Pageant | built-in | `tabby-ssh/src/components/sshSettingsTab.component.pug:39` | 4 | done (Tabby's agent type: Auto, Pageant or a named pipe, on Windows) |
 | Keyboard-interactive auth | built-in | `tabby-ssh/src/components/keyboardInteractiveAuthPanel.component.ts:16` | 4 | done |
 | Known hosts | built-in | `tabby-ssh/src/components/hostKeyPromptModal.component.pug:13` | 4 | done |
 | Login scripts | built-in | `tabby-terminal/src/middleware/loginScriptProcessing.ts:5` | 4 | done (SSH, Telnet and serial) |
@@ -79,4 +79,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | done (Gist transport, settings page, automatic and periodic sync with backoff, conflict dialog with a line diff, snapshot restore page) |
 | `tabby-import` | new | Vault format in `docs/RISKS.md` | 5 | done (in-app preview and import; CLI for Tabby vault and keychain passwords) |
 | `updater` | new | none | 8 | done (feed disabled until the public repository) |
+| `stats` system stats bar | new | `docs/BACKLOG.md` | 8 | done (local and SSH sources, any side, customizable items; idle cost in `docs/benchmarks/optimization-2026-11-26.md`) |
+| `tmux` sessions and control mode | new | `docs/BACKLOG.md` | 8 | done (local and over SSH; control mode with windows as tabs and panes as splits) |
+| `harness` AI coding harnesses | new | `docs/BACKLOG.md` | 8 | done (detect, install, launch, MCP connect, events, stats items, launch acceleration; see `docs/harnesses.md`) |
 | WASM plugin host | new | Tabby uses JavaScript plugins | 7 | done (see plugins/README.md) |
