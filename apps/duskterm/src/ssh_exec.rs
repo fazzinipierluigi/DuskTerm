@@ -29,7 +29,7 @@ pub(crate) async fn close(mut stream: SshStream) {
 }
 
 /// Why [`output`] has no output.
-#[cfg_attr(not(feature = "tmux"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "tmux", feature = "docker")), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) enum ExecError {
     /// The channel could not open, or the runtime or thread could not start.
@@ -41,7 +41,7 @@ pub(crate) enum ExecError {
 /// Runs `command` on a new exec channel of `session` and returns its output once the command
 /// ends, at most `limit` bytes, or [`ExecError::TimedOut`] after `timeout`. Runs on a thread of
 /// its own: await the result from the UI.
-#[cfg_attr(not(feature = "tmux"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "tmux", feature = "docker")), allow(dead_code))]
 pub(crate) fn output(
     session: Arc<SshSession>,
     command: String,

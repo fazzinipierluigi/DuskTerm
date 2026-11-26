@@ -7,6 +7,8 @@
 #[cfg(feature = "ai")]
 mod ai;
 mod app;
+#[cfg(feature = "docker")]
+mod containers;
 mod extras;
 
 /// Opens a URL in the system's browser or file manager. Real-key flows have no browser, so the
@@ -67,7 +69,10 @@ mod sftp_format;
 mod sftp_panel;
 #[cfg(feature = "ssh")]
 mod ssh;
-#[cfg(all(feature = "ssh", any(feature = "stats", feature = "tmux")))]
+#[cfg(all(
+    feature = "ssh",
+    any(feature = "stats", feature = "tmux", feature = "docker")
+))]
 mod ssh_exec;
 #[cfg(feature = "ssh")]
 mod ssh_jump;

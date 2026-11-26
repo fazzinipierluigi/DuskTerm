@@ -129,26 +129,6 @@ fn detail(place: &str, session: &Session) -> String {
 }
 
 impl Workspace {
-    /// The SSH profile of the focused tab, while its connection is open.
-    #[cfg(feature = "ssh")]
-    fn focused_host(
-        &self,
-        cx: &gpui::App,
-    ) -> Option<(
-        dt_core::profiles::Profile,
-        std::sync::Arc<dt_mod_ssh::SshSession>,
-    )> {
-        let pane = self.active_pane()?;
-        let pane = pane.read(cx);
-        let session = pane.ssh_session()?;
-        let id = pane.profile_id()?;
-        let profile = self
-            .profiles()
-            .into_iter()
-            .find(|profile| profile.id == id && profile.ssh.is_some())?;
-        Some((profile, session))
-    }
-
     /// "tmux: Attach session": lists here and on the focused SSH tab's host, both off the UI
     /// thread, then offers every session found.
     pub(crate) fn list_tmux(&mut self, window: &mut Window, cx: &mut Context<Self>) {

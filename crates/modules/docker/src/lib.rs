@@ -1,25 +1,33 @@
-//! `DuskTerm` docker module: opens a shell in a running container, as the community plugin
-//! `tabby-docker`. The app runs `docker ps` off the UI thread and opens the tab.
+//! `DuskTerm` containers module: opens a shell in a running container or a console on a virtual
+//! machine, as the community plugin `tabby-docker` does for Docker. [`runtimes`] covers Docker,
+//! Podman, Incus, LXD, libvirt and Proxmox through their CLIs; the app lists them off the UI
+//! thread, here and on the focused SSH tab's host, and opens the tab. The module id stays
+//! `docker` so existing configs keep it on.
+
+pub mod runtimes;
 
 use dt_module_api::{
     Activation, ActiveModule, CommandDecl, CommandOutcome, Module, ModuleContext, ModuleManifest,
 };
 
-/// Lists running containers to open one.
+/// The module id, kept from the Docker-only module for config compatibility.
+pub const ID: &str = "docker";
+
+/// Lists running containers and virtual machines to open one.
 pub const OPEN: &str = "docker.open";
 
 /// `docker ps` arguments whose output [`parse_ps`] reads.
 pub const PS_ARGS: [&str; 3] = ["ps", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}"];
 
 static MANIFEST: ModuleManifest = ModuleManifest {
-    id: "docker",
-    name: "Docker",
-    description: "Open a shell in a running Docker container",
+    id: ID,
+    name: "Containers",
+    description: "Open a shell in a running container or virtual machine",
     depends_on: &[],
     activation: &[Activation::OnCommand(OPEN)],
     commands: &[CommandDecl {
         id: OPEN,
-        title: "Docker: Open a container",
+        title: "Containers: Open",
     }],
     default_enabled: false,
     estimated_kib: 8,

@@ -390,6 +390,21 @@ fn connector(
 }
 
 impl Workspace {
+    /// The SSH profile of the focused tab, while its connection is open: the host that tmux and
+    /// container lists also look at.
+    #[cfg(any(feature = "tmux", feature = "docker"))]
+    pub(crate) fn focused_host(&self, cx: &gpui::App) -> Option<(Profile, Arc<SshSession>)> {
+        let pane = self.active_pane()?;
+        let pane = pane.read(cx);
+        let session = pane.ssh_session()?;
+        let id = pane.profile_id()?;
+        let profile = self
+            .profiles()
+            .into_iter()
+            .find(|profile| profile.id == id && profile.ssh.is_some())?;
+        Some((profile, session))
+    }
+
     /// Opens an SSH profile in a new tab once earlier connections are settled.
     pub(crate) fn begin_ssh(
         &mut self,

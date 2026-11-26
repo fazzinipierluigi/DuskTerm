@@ -153,6 +153,9 @@ pub struct Workspace {
     /// The open tmux list attaches in control mode.
     #[cfg(feature = "tmux")]
     pub(crate) tmux_control_pick: bool,
+    /// The SSH profile whose host the open containers list shows; `None` is this machine only.
+    #[cfg(feature = "docker")]
+    pub(crate) container_host: Option<String>,
     /// tmux control clients, each with its windows as tabs.
     #[cfg(feature = "tmux")]
     pub(crate) tmux_clients: Vec<crate::tmux_control::TmuxClient>,
@@ -472,6 +475,8 @@ impl Workspace {
             tmux_host: None,
             #[cfg(feature = "tmux")]
             tmux_control_pick: false,
+            #[cfg(feature = "docker")]
+            container_host: None,
             #[cfg(feature = "tmux")]
             tmux_clients: Vec::new(),
             #[cfg(feature = "tmux")]
@@ -2280,7 +2285,7 @@ impl Workspace {
             }
             #[cfg(feature = "docker")]
             (PaletteEvent::Chosen(id), PaletteKind::DockerPick) => {
-                self.open_container(id, window, cx);
+                self.open_guest(id, window, cx);
             }
             #[cfg(feature = "sync")]
             (PaletteEvent::Chosen(id), PaletteKind::SyncRestore) => {

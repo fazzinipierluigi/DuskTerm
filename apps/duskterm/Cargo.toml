@@ -28,7 +28,9 @@ sync = ["dep:dt-mod-sync-gist"]
 linkifier = ["dep:dt-mod-linkifier"]
 search-web = ["dep:dt-mod-search-web"]
 save-output = ["dep:dt-mod-save-output"]
-docker = ["dep:dt-mod-docker"]
+# Containers and virtual machines; the ones of an SSH host need `ssh` too, and read its exec
+# channel with tokio.
+docker = ["dep:dt-mod-docker", "dep:tokio"]
 title-control = ["dep:dt-mod-title-control"]
 background = ["dep:dt-mod-background"]
 # Self-update from a signed feed; the module is off until the public feed exists.

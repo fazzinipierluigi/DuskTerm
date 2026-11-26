@@ -1618,3 +1618,27 @@ msgstr "tmux non è installato su {host}"
 
 msgid "Could not list the tmux sessions of {host}"
 msgstr "Impossibile elencare le sessioni tmux di {host}"
+
+msgid "Containers"
+msgstr "Container"
+
+msgid "Containers: Open"
+msgstr "Container: Apri"
+
+msgid "Open a shell in a running container or virtual machine"
+msgstr "Apri una shell in un container o una macchina virtuale in esecuzione"
+
+msgid "No container runtime found"
+msgstr "Nessun runtime di container trovato"
+
+msgid "Could not list the containers of {host}"
+msgstr "Impossibile elencare i container di {host}"
+
+msgid "{runtime} is not installed"
+msgstr "{runtime} non è installato"
+
+msgid "the command failed"
+msgstr "il comando non è riuscito"
+
+msgid "The command timed out"
+msgstr "Il comando non ha risposto in tempo"

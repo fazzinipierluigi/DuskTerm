@@ -174,8 +174,18 @@ impl russh::server::Handler for Server {
         tokio::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let mut stream = channel.into_stream();
-            // tmux, as the user's login shell would run it: on a terminal when one was asked.
-            if command.starts_with("tmux ") || command.contains("@@dt-no-tmux@@") {
+            // tmux and the container CLIs, as the user's login shell would run them: on a
+            // terminal when one was asked.
+            let runtime = [
+                "docker ", "podman ", "incus ", "lxc ", "virsh ", "pct ", "qm ",
+            ]
+            .iter()
+            .any(|cli| command.starts_with(cli));
+            if command.starts_with("tmux ")
+                || command.contains("@@dt-no-tmux@@")
+                || runtime
+                || command.contains("@@dt-rt ")
+            {
                 log.log(&format!(
                     "exec{}:{command}",
                     if terminal { "-pty" } else { "" }

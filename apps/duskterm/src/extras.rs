@@ -4,7 +4,6 @@
 #[cfg(any(
     feature = "search-web",
     feature = "save-output",
-    feature = "docker",
     feature = "workspaces"
 ))]
 use crate::palette::{PaletteItem, PaletteKind};
@@ -12,7 +11,6 @@ use crate::workspace::Workspace;
 #[cfg(any(
     feature = "search-web",
     feature = "save-output",
-    feature = "docker",
     feature = "workspaces"
 ))]
 use dt_core::i18n::{tr, tr_with};
@@ -86,7 +84,7 @@ impl Workspace {
             }
             #[cfg(feature = "docker")]
             dt_mod_docker::OPEN => {
-                Self::list_containers(window, cx);
+                self.list_guests(window, cx);
                 true
             }
             #[cfg(feature = "save-output")]
@@ -114,7 +112,6 @@ impl Workspace {
     #[cfg(any(
         feature = "search-web",
         feature = "save-output",
-        feature = "docker",
         feature = "workspaces"
     ))]
     fn extra_notice(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -269,67 +266,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.extra_notice(&log_stopped(path, Some(error)), window, cx);
-    }
-
-    /// Runs `docker ps` off the UI thread, then offers the running containers.
-    #[cfg(feature = "docker")]
-    fn list_containers(window: &mut Window, cx: &mut Context<Self>) {
-        let job = cx.background_executor().spawn(async move {
-            std::process::Command::new("docker")
-                .args(dt_mod_docker::PS_ARGS)
-                .stdin(std::process::Stdio::null())
-                .output()
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = job.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let containers = match result {
-                    Ok(output) if output.status.success() => {
-                        dt_mod_docker::parse_ps(&String::from_utf8_lossy(&output.stdout))
-                    }
-                    Ok(output) => {
-                        let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-                        this.extra_notice(&format!("{}: {reason}", tr("Docker error")), window, cx);
-                        return;
-                    }
-                    Err(error) => {
-                        this.extra_notice(
-                            &format!("{}: {error}", tr("Docker is not available")),
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                };
-                if containers.is_empty() {
-                    this.extra_notice(tr("No running containers."), window, cx);
-                    return;
-                }
-                let items = containers
-                    .into_iter()
-                    .map(|container| PaletteItem {
-                        id: container.id,
-                        title: container.name,
-                        detail: Some(container.image),
-                    })
-                    .collect();
-                this.open_overlay(PaletteKind::DockerPick, items, String::new(), window, cx);
-            });
-        })
-        .detach();
-    }
-
-    /// Opens a tab with a shell in the container.
-    #[cfg(feature = "docker")]
-    pub(crate) fn open_container(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let options = crate::pane::PaneOptions {
-            command: Some(dt_pty::CommandSpec::new(
-                "docker",
-                dt_mod_docker::exec_args(id),
-            )),
-            ..crate::pane::PaneOptions::default()
-        };
-        self.open_tab(options, window, cx);
     }
 
     /// Title rules from `[module_settings.title-control]` while the module is on.

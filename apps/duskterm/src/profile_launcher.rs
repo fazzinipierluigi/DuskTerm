@@ -27,7 +27,7 @@ fn dump(selector: &Selector) {
 }
 
 /// Adds rows to the open `selector` and writes the test dump again.
-#[cfg_attr(not(feature = "tmux"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "tmux", feature = "docker")), allow(dead_code))]
 pub(crate) fn add_options(
     selector: &Entity<Selector>,
     options: Vec<dt_core::selector::SelectorOption>,
@@ -55,6 +55,8 @@ impl Workspace {
         );
         #[cfg(feature = "tmux")]
         self.add_tmux_profiles(window, cx);
+        #[cfg(feature = "docker")]
+        self.add_container_profiles(window, cx);
     }
 
     pub(crate) fn open_selector(
@@ -113,6 +115,11 @@ impl Workspace {
         #[cfg(feature = "tmux")]
         if id.starts_with(crate::tmux::SELECTOR) {
             self.attach_tmux(id, window, cx);
+            return;
+        }
+        #[cfg(feature = "docker")]
+        if id.starts_with(crate::containers::SELECTOR) {
+            self.open_guest(id, window, cx);
             return;
         }
         match id {
