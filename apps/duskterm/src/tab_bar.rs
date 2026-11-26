@@ -353,19 +353,40 @@ impl Workspace {
                     .flex_basis(px(inset))
                     .w(px(inset))
             };
-            bar = bar
-                .flex_row()
-                .h(px(bar_height))
-                .w_full()
-                .child(edge("tab-bar-start"))
-                .child(tabs)
-                .child(new_tab)
-                .child(profiles)
-                .children(transfers)
-                .child(drag)
-                .child(settings)
-                .children(controls)
-                .child(edge("tab-bar-end"));
+            // The window controls sit flush in their corner and the insets only frame the tabs
+            // and the gear (`chrome::bar_slots`).
+            let side = controls.is_some().then(chrome::controls_side);
+            let mut content = Some(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(tabs)
+                    .child(new_tab)
+                    .child(profiles)
+                    .children(transfers)
+                    .child(drag)
+                    .child(settings),
+            );
+            let mut controls = controls;
+            let mut starts = true;
+            bar = bar.flex_row().h(px(bar_height)).w_full();
+            for slot in chrome::bar_slots(side) {
+                bar = match slot {
+                    chrome::Slot::Controls => bar.children(controls.take()),
+                    chrome::Slot::Content => bar.children(content.take()),
+                    chrome::Slot::Inset => {
+                        let id = if std::mem::take(&mut starts) {
+                            "tab-bar-start"
+                        } else {
+                            "tab-bar-end"
+                        };
+                        bar.child(edge(id))
+                    }
+                };
+            }
         }
         bar
     }

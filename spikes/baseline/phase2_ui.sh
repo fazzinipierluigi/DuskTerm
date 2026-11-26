@@ -184,6 +184,15 @@ APP=$!; window
 # Leave room on screen for the move and resize flows.
 xdotool windowsize "$W" 900 600; xdotool windowmove "$W" 50 50; sleep 0.6; geometry
 check chrome_drawn_by_app "$(xprop -id "$W" _MOTIF_WM_HINTS | grep -c '0x2, 0x0, 0x0')" 1
+# Window controls are flush in the right corner: the close button's hover color reaches the last
+# pixel column and nothing but the controls lies right of x = width - 120 (3 buttons of 40 px).
+px_at() { import -window root png:- | convert png:- -crop 1x1+$(($1))+$(($2)) txt:- | sed -n 's/.*(\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1,\2,\3/p' | head -1; }
+xdotool mousemove $((X + 300)) $((Y + 300)); sleep 0.5
+EDGE_IDLE=$(px_at $((X + WIDTH - 1)) $((Y + 19)))
+xdotool mousemove $((X + WIDTH - 20)) $((Y + 19)); sleep 0.6
+EDGE_HOVER=$(px_at $((X + WIDTH - 1)) $((Y + 19)))
+[ -d /out ] && import -window root /out/controls.png
+check close_hover_reaches_last_column "$([ -n "$EDGE_IDLE" ] && [ "$EDGE_IDLE" != "$EDGE_HOVER" ] && echo yes || echo "no:$EDGE_IDLE/$EDGE_HOVER")" yes
 click_at $((X + 200 + 20)) $((Y + 19))
 check plus_button_opens_tab "$(shells)" 2
 click_at $((X + WIDTH - 150)) $((Y + 19))

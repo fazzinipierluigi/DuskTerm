@@ -103,6 +103,111 @@ pub fn resize_handles(window: &Window) -> Vec<AnyElement> {
         .collect()
 }
 
+/// The platform whose window-control conventions apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, clippy::enum_variant_names)] // each build constructs only its own variant
+pub(crate) enum Os {
+    Windows,
+    Linux,
+    MacOs,
+}
+
+impl Os {
+    pub(crate) const fn current() -> Self {
+        if cfg!(target_os = "windows") {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// The window corner holding the controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    Left,
+    Right,
+}
+
+/// Button order, from the window's outer edge inwards on the left, and left to right on the right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // the order is read by the macOS traffic lights and by tests
+pub(crate) enum Order {
+    MinMaxClose,
+    CloseMinZoom,
+}
+
+/// Look of the buttons: Tabby's flat icons, or macOS round traffic lights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Style {
+    Flat,
+    TrafficLights,
+}
+
+/// Where the window controls go, in which order and style: the right corner with flat buttons
+/// on Windows and Linux, the left corner with traffic lights on macOS.
+pub(crate) const fn controls_layout(os: Os) -> (Side, Order, Style) {
+    match os {
+        Os::Windows | Os::Linux => (Side::Right, Order::MinMaxClose, Style::Flat),
+        Os::MacOs => (Side::Left, Order::CloseMinZoom, Style::TrafficLights),
+    }
+}
+
+/// One part of a horizontal bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slot {
+    /// The window controls, flush to their corner.
+    Controls,
+    /// Padding that lines the content up with the terminal text.
+    Inset,
+    /// Tabs, buttons and the drag area.
+    Content,
+}
+
+/// The bar's parts from left to right. The inset sits between the controls and the content, and
+/// at the bar's other end, so the controls always touch the window corner.
+pub(crate) fn bar_slots(controls: Option<Side>) -> Vec<Slot> {
+    match controls {
+        Some(Side::Left) => vec![Slot::Controls, Slot::Inset, Slot::Content, Slot::Inset],
+        Some(Side::Right) => vec![Slot::Inset, Slot::Content, Slot::Inset, Slot::Controls],
+        None => vec![Slot::Inset, Slot::Content, Slot::Inset],
+    }
+}
+
+/// The horizontal span of each slot in a bar of `width`: the content takes what the controls
+/// and the insets leave. A model of the flex layout, for tests.
+#[cfg(test)]
+pub(crate) fn slot_spans(
+    slots: &[Slot],
+    width: f32,
+    controls: f32,
+    inset: f32,
+) -> Vec<(Slot, f32, f32)> {
+    let fixed: f32 = slots
+        .iter()
+        .map(|slot| match slot {
+            Slot::Controls => controls,
+            Slot::Inset => inset,
+            Slot::Content => 0.0,
+        })
+        .sum();
+    let mut at = 0.0;
+    slots
+        .iter()
+        .map(|&slot| {
+            let size = match slot {
+                Slot::Controls => controls,
+                Slot::Inset => inset,
+                Slot::Content => width - fixed,
+            };
+            at += size;
+            (slot, at - size, at)
+        })
+        .collect()
+}
+
 /// A press on the drag area that may still become a window move.
 static MOVE_PENDING: AtomicBool = AtomicBool::new(false);
 
@@ -163,15 +268,25 @@ fn control(
         .into_any_element()
 }
 
-/// Minimize, maximize or restore, and close, as far as the platform offers them.
 /// A background color with the window's opacity, as Tabby's window opacity.
 #[must_use]
 pub fn surface(color: u32, theme: &Theme) -> gpui::Hsla {
     gpui::Hsla::from(gpui::rgb(color)).opacity(f32::from(theme.alpha) / 255.0)
 }
 
+/// The corner the controls occupy on this platform.
+pub(crate) fn controls_side() -> Side {
+    controls_layout(Os::current()).0
+}
+
+/// Minimize, maximize or restore, and close, as far as the platform offers them, in the order
+/// and style of the platform.
 pub fn window_controls(window: &Window, theme: Theme) -> AnyElement {
     let offered = window.window_controls();
+    let (_, order, style) = controls_layout(Os::current());
+    if style == Style::TrafficLights {
+        return traffic_lights(offered, order, window.is_maximized());
+    }
     let maximize_icon = if window.is_maximized() {
         icons::RESTORE
     } else {
@@ -181,7 +296,6 @@ pub fn window_controls(window: &Window, theme: Theme) -> AnyElement {
         .flex()
         .flex_none()
         .h_full()
-        .pl(px(10.0))
         .children(offered.minimize.then(|| {
             control("window-minimize", icons::MINIMIZE, theme, |window| {
                 window.minimize_window();
@@ -201,9 +315,90 @@ pub fn window_controls(window: &Window, theme: Theme) -> AnyElement {
         .into_any_element()
 }
 
+/// macOS traffic lights are compiled for macOS only: other platforms never choose that style.
+#[cfg(not(target_os = "macos"))]
+fn traffic_lights(_offered: gpui::WindowControls, _order: Order, _maximized: bool) -> AnyElement {
+    div().into_any_element()
+}
+
+/// Round 12 px close, minimize and zoom buttons, 8 px apart, in macOS colors. Their glyph shows
+/// while the pointer is over the group, as in macOS. A control the window does not offer is grey.
+#[cfg(target_os = "macos")]
+fn traffic_lights(offered: gpui::WindowControls, order: Order, _maximized: bool) -> AnyElement {
+    const SIZE: f32 = 12.0;
+    let light =
+        |id: &'static str, color: u32, glyph: &'static str, on: bool, action: fn(&mut Window)| {
+            div()
+                .id(id)
+                .group("traffic-lights")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(SIZE))
+                .rounded_full()
+                .bg(rgb(if on { color } else { 0x4d4d4d }))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, _| {
+                    if on {
+                        action(window);
+                    }
+                })
+                .child(
+                    div()
+                        .text_size(px(9.0))
+                        .text_color(rgb(0x4c0000))
+                        .opacity(0.0)
+                        .group_hover("traffic-lights", |style| style.opacity(1.0))
+                        .child(glyph),
+                )
+        };
+    let close = light(
+        "window-close",
+        0xff5f57,
+        "\u{d7}",
+        true,
+        Window::remove_window,
+    );
+    let minimize = light(
+        "window-minimize",
+        0xfebc2e,
+        "\u{2212}",
+        offered.minimize,
+        |window| window.minimize_window(),
+    );
+    let zoom = light(
+        "window-maximize",
+        0x28c840,
+        "+",
+        offered.maximize,
+        |window| window.zoom_window(),
+    );
+    let lights = match order {
+        Order::CloseMinZoom => vec![close, minimize, zoom],
+        Order::MinMaxClose => vec![minimize, zoom, close],
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h_full()
+        .pl(px(13.0))
+        .gap(px(8.0))
+        .children(lights)
+        .into_any_element()
+}
+
 /// Title bar shown above side tabs, as Tabby's: title, drag area and window controls.
 pub fn title_bar(window: &Window, theme: Theme) -> AnyElement {
-    div()
+    let title = drag_area("title-drag")
+        .flex()
+        .items_center()
+        .pl(px(15.0))
+        .child("DuskTerm");
+    let controls = window_controls(window, theme);
+    let bar = div()
         .flex()
         .flex_row()
         .flex_none()
@@ -211,16 +406,12 @@ pub fn title_bar(window: &Window, theme: Theme) -> AnyElement {
         .h(px(TITLE_BAR_HEIGHT))
         .bg(rgb(theme.chrome))
         .text_color(rgb(theme.foreground))
-        .text_size(px(13.0))
-        .child(
-            drag_area("title-drag")
-                .flex()
-                .items_center()
-                .pl(px(15.0))
-                .child("DuskTerm"),
-        )
-        .child(window_controls(window, theme))
-        .into_any_element()
+        .text_size(px(13.0));
+    match controls_side() {
+        Side::Left => bar.child(controls).child(title),
+        Side::Right => bar.child(title).child(controls),
+    }
+    .into_any_element()
 }
 
 #[cfg(test)]
@@ -253,5 +444,58 @@ mod tests {
                 ResizeEdge::BottomRight
             ]
         );
+    }
+
+    #[test]
+    fn windows_controls_right_flat() {
+        assert_eq!(
+            controls_layout(Os::Windows),
+            (Side::Right, Order::MinMaxClose, Style::Flat)
+        );
+    }
+
+    #[test]
+    fn linux_controls_right_flat() {
+        assert_eq!(
+            controls_layout(Os::Linux),
+            (Side::Right, Order::MinMaxClose, Style::Flat)
+        );
+    }
+
+    #[test]
+    fn macos_controls_left_traffic_lights() {
+        assert_eq!(
+            controls_layout(Os::MacOs),
+            (Side::Left, Order::CloseMinZoom, Style::TrafficLights)
+        );
+    }
+
+    fn span_of(spans: &[(Slot, f32, f32)], slot: Slot) -> (f32, f32) {
+        spans
+            .iter()
+            .find(|(s, ..)| *s == slot)
+            .map_or_default(|&(_, start, end)| (start, end))
+    }
+
+    #[test]
+    fn inset_skips_controls() {
+        let (width, controls, inset) = (900.0, 120.0, 15.0);
+        // Right corner: the close button ends at the window edge, the content keeps the inset.
+        let right = slot_spans(&bar_slots(Some(Side::Right)), width, controls, inset);
+        assert_eq!(span_of(&right, Slot::Controls), (width - controls, width));
+        assert_eq!(
+            span_of(&right, Slot::Content),
+            (inset, width - controls - inset)
+        );
+        // Left corner: the controls start at the edge, the tabs start after them and the inset.
+        let left = slot_spans(&bar_slots(Some(Side::Left)), width, controls, inset);
+        assert_eq!(span_of(&left, Slot::Controls), (0.0, controls));
+        assert_eq!(
+            span_of(&left, Slot::Content),
+            (controls + inset, width - inset)
+        );
+        // Without drawn controls only the two insets remain.
+        let none = slot_spans(&bar_slots(None), width, controls, inset);
+        assert_eq!(span_of(&none, Slot::Content), (inset, width - inset));
     }
 }
