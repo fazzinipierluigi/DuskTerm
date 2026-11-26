@@ -175,6 +175,21 @@ cp "$CONFIG" $T/good.toml; echo 'version = = 1' >> "$CONFIG"; sleep 2; key Down
 check config_editor_rejects_invalid_syntax "$(wait_for invalid config_check)" invalid
 cp $T/good.toml "$CONFIG"
 check config_editor_follows_the_file "$(wait_for ok config_check)" ok
+# A long file: moving down inside the view never scrolls; past its last line, the view scrolls
+# only enough to show the cursor at the bottom. config_view is first,last visible line,cursor.
+{ echo 'version = 1'; for i in $(seq 1 150); do echo "# line $i"; done; } > "$CONFIG"; sleep 2
+view() { sed -n 's/^config_view=//p' $T/dump.txt; }
+view_first() { view | cut -d, -f1; }
+view_cursor() { view | cut -d, -f3; }
+key Return; key ctrl+Home; key Right; key Left
+check config_editor_long_file_top "$(wait_for 0 view_cursor),$(view_first)" "0,0"
+for _ in 1 2 3 4 5; do key Down; done; key Right; key Left
+check config_editor_down_keeps_view "$(view_cursor),$(view_first)" "5,0"
+for _ in $(seq 1 35); do xdotool key --clearmodifiers Down; sleep 0.05; done; sleep 0.5; key Right; key Left
+V=$(view); IFS=, read -r FIRST LAST CURSOR <<< "$V"
+check config_editor_scrolls_to_bottom "$([ "$CURSOR" = 40 ] && [ "$LAST" = 40 ] && [ "$FIRST" -gt 0 ] && echo yes || echo "no:$V")" yes
+cp $T/good.toml "$CONFIG"
+check config_editor_back_to_good "$(wait_for ok config_check)" ok
 # Tabby's editor: Enter focuses it, the typed text replaces the file's, Ctrl+S is "Save and
 # apply"; the window then uses the new opacity.
 config_button() { sed -n 's/^config_button=//p' $T/dump.txt; }

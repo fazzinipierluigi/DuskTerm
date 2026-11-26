@@ -2,7 +2,7 @@
 
 use super::super::{Settings, SettingsEvent};
 use crate::settings_ui::{nav_tab, nav_tabs};
-use crate::text_area::TextArea;
+use crate::text_area::{TextArea, normalize_newlines, refreshed_text, with_line_ending};
 use dt_core::i18n::tr;
 use gpui::{
     AppContext, Context, Div, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
@@ -142,13 +142,15 @@ impl Settings {
     /// editor's text only while that text is still what was last read.
     pub(in crate::settings) fn load_config_text(&mut self, cx: &mut Context<Self>) {
         self.config_stale = false;
-        let text = std::fs::read_to_string(&self.path).unwrap_or_default();
-        let edited = self.config_editor.read(cx).text() != self.config_loaded;
-        if !edited && text != self.config_loaded {
+        let file = std::fs::read_to_string(&self.path).unwrap_or_default();
+        let editor = self.config_editor.read(cx).text();
+        if let Some(text) = refreshed_text(&editor, &self.config_loaded, &file) {
             self.config_editor
                 .update(cx, |editor, cx| editor.set_text(&text, cx));
         }
-        self.config_loaded = text;
+        // A file with Windows line endings is saved back with them.
+        self.config_crlf = file.contains("\r\n");
+        self.config_loaded = normalize_newlines(&file);
         self.config_check = dt_config::check_config_text(&self.config_editor.read(cx).text());
         self.dump(cx);
     }
@@ -158,7 +160,10 @@ impl Settings {
         let text = self.config_editor.read(cx).text();
         self.config_check = dt_config::check_config_text(&text);
         if self.config_check.is_ok() {
-            cx.emit(SettingsEvent::SaveConfigText(text));
+            cx.emit(SettingsEvent::SaveConfigText(with_line_ending(
+                &text,
+                self.config_crlf,
+            )));
         }
         self.dump(cx);
         cx.notify();

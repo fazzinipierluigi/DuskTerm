@@ -64,3 +64,30 @@ fn files_without_a_version_are_still_valid() {
     assert_eq!(validate_text("").unwrap(), Config::default());
     assert!(validate_text("version = \"1\"\n").is_err());
 }
+
+/// A file the store protects because a newer version wrote it shows in the editor as it is, and
+/// the editor cannot save that text over it: the same rule as the store's own saves.
+#[test]
+fn protected_newer_file_is_not_overwritten_by_the_editor() {
+    let dir = dir();
+    let path = dir.join("config.toml");
+    let newer = "version = 2\n[appearance]\nopacity = 0.5\n";
+    fs::write(&path, newer).unwrap();
+    let (store, report) = dt_config::ConfigStore::open(&dir).unwrap();
+    assert_eq!(
+        report.config,
+        dt_config::LoadStatus::NewerVersion { found: 2 }
+    );
+    assert!(store.protected_reason().is_some());
+    assert!(save_text(&path, newer).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+}
+
+/// Text is written as given, so a file with Windows line endings keeps them.
+#[test]
+fn line_endings_are_written_as_given() {
+    let path = dir().join("config.toml");
+    let text = "version = 1\r\n[appearance]\r\nopacity = 0.5\r\n";
+    save_text(&path, text).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}

@@ -120,6 +120,8 @@ pub struct Settings {
     config_editor: Entity<TextArea>,
     _config_editor_events: Subscription,
     config_loaded: String,
+    /// The file used Windows line endings when last read.
+    config_crlf: bool,
     config_check: Result<(), String>,
     /// The file is read again on the next frame: the page opened or the file changed.
     config_stale: bool,
@@ -178,6 +180,7 @@ impl Settings {
                     this.dump(cx);
                     cx.notify();
                 }
+                TextAreaEvent::Moved => this.dump(cx),
             },
         );
         let mut settings = Self {
@@ -221,6 +224,7 @@ impl Settings {
             config_editor,
             _config_editor_events: config_editor_events,
             config_loaded: String::new(),
+            config_crlf: false,
             config_check: Ok(()),
             config_stale: true,
             config_defaults: None,
@@ -598,6 +602,12 @@ impl Settings {
                 }
             ));
             lines.push(format!("opacity={}", self.config.appearance.opacity));
+            let editor = self.config_editor.read(cx);
+            let (first, last) = editor.visible();
+            lines.push(format!(
+                "config_view={first},{last},{}",
+                editor.cursor_line()
+            ));
         }
         if let Some((editor, _)) = &self.editor {
             lines.push(format!("editor_focus={}", editor.read(cx).focused_label()));

@@ -18,6 +18,8 @@ use std::rc::Rc;
 
 pub(crate) enum TextAreaEvent {
     Changed,
+    /// The cursor moved without an edit.
+    Moved,
 }
 
 const LINE_HEIGHT: f32 = 18.0;
@@ -44,9 +46,56 @@ pub(crate) struct Buffer {
     goal: Option<usize>,
 }
 
+/// The text with every line break as `\n`, as the editor holds it.
+pub(crate) fn normalize_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Editor text with the line breaks of the file it came from: `\r\n` when that file used them.
+pub(crate) fn with_line_ending(text: &str, crlf: bool) -> String {
+    if crlf {
+        text.replace('\n', "\r\n")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// The text a file read should put in the editor, or `None` to keep the editor as it is: edits
+/// not saved yet stay, and a file that did not change is not set again. `loaded` is the last
+/// file text read, normalized; line endings never count as an edit.
+pub(crate) fn refreshed_text(editor: &str, loaded: &str, file: &str) -> Option<String> {
+    let file = normalize_newlines(file);
+    (editor == loaded && file != loaded).then_some(file)
+}
+
+/// How to scroll so the cursor line shows: up to it when it is above the first fully visible
+/// line, down to it when it is below the last, else not at all.
+fn scroll_for(first: usize, last: usize, line: usize) -> Option<ScrollStrategy> {
+    if line < first {
+        Some(ScrollStrategy::Top)
+    } else if line > last {
+        Some(ScrollStrategy::Bottom)
+    } else {
+        None
+    }
+}
+
+/// The first and the last fully visible line, from the scroll offset and the view height.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "non-negative line counts"
+)]
+fn visible_lines(offset: f32, height: f32) -> (usize, usize) {
+    let top = (-offset).max(0.0);
+    let first = (top / LINE_HEIGHT).ceil() as usize;
+    let last = ((top + height) / LINE_HEIGHT).floor() as usize;
+    (first, last.saturating_sub(1).max(first))
+}
+
 fn split_lines(text: &str) -> Vec<String> {
-    text.replace("\r\n", "\n")
-        .split(['\n', '\r'])
+    normalize_newlines(text)
+        .split('\n')
         .map(str::to_owned)
         .collect()
 }
@@ -325,6 +374,29 @@ impl TextArea {
         self.focus.clone()
     }
 
+    /// The first and the last fully visible line, as last painted.
+    pub(crate) fn visible(&self) -> (usize, usize) {
+        let state = self.scroll.0.borrow();
+        let handle = &state.base_handle;
+        visible_lines(
+            f32::from(handle.offset().y),
+            f32::from(handle.bounds().size.height),
+        )
+    }
+
+    pub(crate) fn cursor_line(&self) -> usize {
+        self.buffer.cursor.line
+    }
+
+    /// Scrolls only when the cursor left the view, by as little as shows it.
+    fn reveal_cursor(&self) {
+        let (first, last) = self.visible();
+        let line = self.buffer.cursor.line;
+        if let Some(strategy) = scroll_for(first, last, line) {
+            self.scroll.scroll_to_item_strict(line, strategy);
+        }
+    }
+
     fn edit(&mut self, edit: impl FnOnce(&mut Buffer), cx: &mut Context<Self>) {
         if self.read_only {
             return;
@@ -411,8 +483,8 @@ impl TextArea {
                 self.edit(|buffer| buffer.insert(&text), cx);
             }
         }
-        self.scroll
-            .scroll_to_item(self.buffer.cursor.line, ScrollStrategy::Top);
+        self.reveal_cursor();
+        cx.emit(TextAreaEvent::Moved);
         cx.stop_propagation();
         cx.notify();
     }
@@ -583,7 +655,12 @@ impl Render for TextArea {
 
 #[cfg(test)]
 mod tests {
-    use super::{Buffer, Pos};
+    #![allow(clippy::unwrap_used)]
+
+    use super::{
+        Buffer, Pos, ScrollStrategy, normalize_newlines, refreshed_text, scroll_for, visible_lines,
+        with_line_ending,
+    };
 
     #[test]
     fn enter_splits_line() {
@@ -640,6 +717,42 @@ mod tests {
         buffer.move_to(down, false);
         assert_eq!(buffer.cursor, Pos { line: 2, col: 5 });
         assert_eq!(buffer.vertical(-30), Pos { line: 0, col: 0 });
+    }
+
+    #[test]
+    fn scrolls_only_when_the_cursor_leaves_the_view() {
+        assert_eq!(scroll_for(10, 35, 10), None);
+        assert_eq!(scroll_for(10, 35, 20), None);
+        assert_eq!(scroll_for(10, 35, 35), None);
+        assert!(matches!(scroll_for(10, 35, 9), Some(ScrollStrategy::Top)));
+        assert!(matches!(
+            scroll_for(10, 35, 36),
+            Some(ScrollStrategy::Bottom)
+        ));
+        // 460 px of 18 px lines: 25 whole lines; a half-scrolled first line is not visible.
+        assert_eq!(visible_lines(0.0, 460.0), (0, 24));
+        assert_eq!(visible_lines(-9.0, 460.0), (1, 25));
+        assert_eq!(visible_lines(-180.0, 460.0), (10, 34));
+    }
+
+    #[test]
+    fn crlf_files_compare_by_their_text() {
+        let file = "version = 1\r\n# mine\r\n";
+        assert_eq!(normalize_newlines(file), "version = 1\n# mine\n");
+        // Read once, the same file again is no change, and no edit either.
+        let loaded = refreshed_text("", "", file).unwrap();
+        assert_eq!(refreshed_text(&loaded, &loaded, file), None);
+        // Changed outside while the editor holds the file: the editor follows.
+        let outside = "version = 1\r\n# theirs\r\n";
+        assert_eq!(
+            refreshed_text(&loaded, &loaded, outside).as_deref(),
+            Some("version = 1\n# theirs\n")
+        );
+        // Edited in the editor: the edits stay.
+        assert_eq!(refreshed_text("version = 2\n", &loaded, outside), None);
+        // Saved back with the file's own line endings.
+        assert_eq!(with_line_ending(&loaded, true), file);
+        assert_eq!(with_line_ending(&loaded, false), loaded);
     }
 
     #[test]
