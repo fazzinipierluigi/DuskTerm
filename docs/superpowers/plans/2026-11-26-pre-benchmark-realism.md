@@ -616,9 +616,9 @@ Owner screenshots `Rendering_zsh_Tabby.png` / `Rendering_zsh_DuskTerm.png`: powe
 - Create: `docs/benchmarks/optimization-2026-11-26.md`
 - Modify: `docs/PARITY.md`, `docs/AUTONOMOUS-DECISIONS.md`
 
-- [ ] **Step 1: Measure** on a release build in headless `mutter`/Xvfb (not the owner's desktop), with load noted: idle anonymous memory and `Private_Clean` (default build, then every new module on one by one), per-tab memory over 20 tabs, cold start to first prompt, binary size, idle CPU over 60 s with the stats bar visible and hidden, `cargo deny check`.
-- [ ] **Step 2: Compare** to the budgets (≤ 35 MB anonymous, ≤ 6 MB per tab, ≤ 150 ms, ≤ 60 MB, ~0% CPU, disabled module ~0). Look with hotpath for any bottleneck with a large gain; fix the cheap ones in their own commits after `verify: ok`.
-- [ ] **Step 3: Write** the report with every number and the machine load; update PARITY rows and the decisions ledger; commit `docs: optimization round for the pre-benchmark work`.
+- [x] **Step 1: Measure** on a release build in headless `mutter`/Xvfb (not the owner's desktop), with load noted: idle anonymous memory and `Private_Clean` (default build, then every new module on one by one), per-tab memory over 20 tabs, cold start to first prompt, binary size, idle CPU over 60 s with the stats bar visible and hidden, `cargo deny check`.
+- [x] **Step 2: Compare** to the budgets (≤ 35 MB anonymous, ≤ 6 MB per tab, ≤ 150 ms, ≤ 60 MB, ~0% CPU, disabled module ~0). Look with hotpath for any bottleneck with a large gain; fix the cheap ones in their own commits after `verify: ok`.
+- [x] **Step 3: Write** the report with every number and the machine load; update PARITY rows and the decisions ledger; commit `docs: optimization round for the pre-benchmark work`.
 
 ### Task 23: Rebuild the Windows kits
 
