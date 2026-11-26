@@ -47,7 +47,7 @@ unset DUSKTERM_NO_SHELL_INTEGRATION
 DUSKTERM_LOG=info duskterm >$T/app2.log 2>&1 & APP=$!; window; sleep 1.5
 xdotool type --delay 20 'echo an error happened'; key Return
 # The hook runs when the shell reports the command done, which can take a while under load.
-for _ in $(seq 1 50); do grep -q 'output hook' $T/app2.log && break; sleep 0.2; done
+for _ in $(seq 1 150); do grep -q 'output hook' $T/app2.log && break; sleep 0.2; done
 check output_hook_gets_finished_commands "$(grep -c 'output hook' $T/app2.log)" 1
 [ -d /out ] && import -window root /out/wasm-output-hook.png
 kill "$APP" 2>/dev/null; sleep 0.5

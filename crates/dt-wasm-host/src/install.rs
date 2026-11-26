@@ -224,6 +224,10 @@ impl Drop for Staging {
 /// Removes a directory tree, clearing read-only flags (git writes packs read-only) if needed.
 /// Returns whether the path is gone.
 fn remove_tree(path: &Path) -> bool {
+    #[cfg(test)]
+    if tests::FAIL_REMOVE.with(std::cell::Cell::get) {
+        return false;
+    }
     if std::fs::remove_dir_all(path).is_ok() || std::fs::symlink_metadata(path).is_err() {
         return true;
     }
@@ -309,6 +313,8 @@ pub fn recover_interrupted(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
+    // The newest previous version of each id, by the time in its name.
+    let mut newest: BTreeMap<String, ((u64, u64, u64), PathBuf)> = BTreeMap::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(rest) = name.strip_prefix(OLD_PREFIX) else {
@@ -321,19 +327,57 @@ pub fn recover_interrupted(root: &Path) {
         let Ok(manifest) = crate::read_manifest(&path) else {
             continue;
         };
-        let target = root.join(&manifest.id);
-        if std::fs::symlink_metadata(&target).is_ok() {
+        if std::fs::symlink_metadata(root.join(&manifest.id)).is_ok() {
             continue;
         }
-        match rename_new(&path, &target) {
+        let key = name_time(rest);
+        if newest.get(&manifest.id).is_none_or(|(best, _)| key > *best) {
+            newest.insert(manifest.id, (key, path));
+        }
+    }
+    for (id, (_, path)) in newest {
+        match rename_new(&path, &root.join(&id)) {
             Ok(()) => {
-                tracing::warn!(plugin = %manifest.id, "put back the version an interrupted update left aside");
+                tracing::warn!(plugin = %id, "put back the version an interrupted update left aside");
             }
             Err(error) => {
-                tracing::warn!(plugin = %manifest.id, %error, "an interrupted update cannot be put back");
+                tracing::warn!(plugin = %id, %error, "an interrupted update cannot be put back");
             }
         }
     }
+}
+
+/// The `(secs, nanos, count)` of a leftover name's `<pid>-<secs>-<nanos>-<count>`; zero for a
+/// part that does not parse.
+fn name_time(rest: &str) -> (u64, u64, u64) {
+    let mut parts = rest
+        .split('-')
+        .skip(1)
+        .map(|part| u64::from_str_radix(part, 16).unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+/// Moves `path` to `<root>/.trash-<random>` and deletes it there. The rename, which usually
+/// succeeds when a deletion does not (a virus scanner holding a file), makes sure the directory
+/// is never taken for an interrupted update. Returns whether it is gone or at least trashed.
+fn discard(root: &Path, path: &Path) -> bool {
+    let trash = root.join(format!("{TRASH_PREFIX}{}", unique()));
+    set_live(&trash, true);
+    let gone = match rename_new(path, &trash) {
+        Ok(()) => {
+            if !remove_tree(&trash) {
+                tracing::warn!(path = %trash.display(), "a removed plugin version stays until the next install");
+            }
+            true
+        }
+        Err(_) => remove_tree(path),
+    };
+    set_live(&trash, false);
+    gone
 }
 
 /// Removes installer leftovers of `root` made more than [`STALE_AFTER`] before `now`: staging
@@ -581,7 +625,7 @@ pub fn commit_update(mut candidate: Candidate, root: &Path) -> Result<(), Instal
     match &result {
         Ok(()) => {
             candidate.release();
-            if !remove_tree(&old) {
+            if !discard(root, &old) {
                 tracing::warn!(plugin = %id, "the previous version stays until the next install");
             }
             tracing::info!(plugin = %id, version = %candidate.manifest.version, "plugin updated");
@@ -636,6 +680,8 @@ pub fn uninstall(
     }
     set_live(&trash, false);
     moved.map_err(|error| io(&error))?;
+    // A previous version an update could not delete must not come back as an interrupted one.
+    discard_previous(root, id);
     tracing::info!(plugin = %id, "plugin uninstalled");
     let data = data_dir.join(id);
     if remove_data && std::fs::symlink_metadata(&data).is_ok() {
@@ -646,6 +692,22 @@ pub fn uninstall(
         }
     }
     Ok(())
+}
+
+/// Discards every `.old-*` of `root` that holds the plugin `id`.
+fn discard_previous(root: &Path, id: &str) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let previous = entry.file_name().to_string_lossy().starts_with(OLD_PREFIX)
+            && !is_live(&path)
+            && crate::read_manifest(&path).is_ok_and(|manifest| manifest.id == id);
+        if previous && !discard(root, &path) {
+            tracing::warn!(plugin = %id, "a previous version of the removed plugin stays");
+        }
+    }
 }
 
 /// Drops the user's config entries of the plugin `id`: `[modules] "plugin:<id>"` and
@@ -972,6 +1034,90 @@ mod ssh {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Makes every `remove_tree` on this thread fail, as a virus scanner holding a file.
+        pub(super) static FAIL_REMOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn manifest_text(version: &str) -> String {
+        format!("id = \"hello\"\nname = \"Hello\"\nversion = \"{version}\"\n")
+    }
+
+    fn fresh(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("dt-install-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn names(root: &Path, prefix: &str) -> usize {
+        std::fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
+            .count()
+    }
+
+    /// An update whose old copy cannot be deleted leaves it as trash, never as a previous
+    /// version, so an uninstall afterwards is final.
+    #[test]
+    fn undeletable_old_version_never_comes_back() {
+        let root = fresh("undeletable");
+        std::fs::create_dir(root.join("hello")).unwrap();
+        std::fs::write(root.join("hello/plugin.toml"), manifest_text("0.1.0")).unwrap();
+        let staged = root.join(".staging-zz-update");
+        std::fs::create_dir(&staged).unwrap();
+        std::fs::write(staged.join("plugin.toml"), manifest_text("0.2.0")).unwrap();
+        let candidate = Candidate {
+            manifest: parse_manifest(&manifest_text("0.2.0")).unwrap(),
+            state: InstallState {
+                url: String::new(),
+                reference: String::new(),
+                commit: String::new(),
+                installed_at: 0,
+            },
+            staged,
+        };
+        FAIL_REMOVE.with(|fail| fail.set(true));
+        commit_update(candidate, &root).unwrap();
+        FAIL_REMOVE.with(|fail| fail.set(false));
+        assert_eq!(names(&root, OLD_PREFIX), 0);
+        assert_eq!(names(&root, TRASH_PREFIX), 1);
+        assert_eq!(
+            crate::read_manifest(&root.join("hello")).unwrap().version,
+            "0.2.0"
+        );
+        // An old copy left by an older build is discarded by the uninstall too.
+        let older = root.join(".old-zz-1-0-0");
+        std::fs::create_dir(&older).unwrap();
+        std::fs::write(older.join("plugin.toml"), manifest_text("0.0.1")).unwrap();
+        uninstall(&root, &root.join("data"), "hello", false).unwrap();
+        recover_interrupted(&root);
+        assert_eq!(crate::installed(&root), Vec::<PathBuf>::new());
+        assert_eq!(names(&root, OLD_PREFIX), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_newest_previous_version_is_put_back() {
+        let root = fresh("newest");
+        for (name, version) in [
+            (".old-zz-5-0-0", "0.2.0"),
+            (".old-zz-1-0-0", "0.1.0"),
+            (".old-zz-5-1-0", "0.3.0"),
+        ] {
+            std::fs::create_dir(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join("plugin.toml"), manifest_text(version)).unwrap();
+        }
+        recover_interrupted(&root);
+        assert_eq!(
+            crate::read_manifest(&root.join("hello")).unwrap().version,
+            "0.3.0"
+        );
+        assert_eq!(names(&root, OLD_PREFIX), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn git_is_looked_up_on_the_given_path_only() {

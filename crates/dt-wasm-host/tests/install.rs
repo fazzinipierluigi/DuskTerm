@@ -761,3 +761,34 @@ fn uninstall_whose_data_stays_still_removes_the_plugin() {
     ));
     assert_eq!(entries(&plugins), Vec::<PathBuf>::new());
 }
+
+/// A plugin's data lives outside its install directory, which an update replaces: the update
+/// never touches `<data dir>/plugin-data/<id>/`.
+#[test]
+fn update_keeps_plugin_data() {
+    let fixture = fixture_or_skip!();
+    let base = root("update-data");
+    let (plugins, data) = (base.join("plugins"), base.join("plugin-data"));
+    std::fs::create_dir_all(&plugins).unwrap();
+    install(
+        &plugins,
+        &fixture.url("hello"),
+        &RefSpec::Named("0.1.0".into()),
+    )
+    .unwrap();
+    std::fs::create_dir_all(data.join("hello/sub")).unwrap();
+    std::fs::write(data.join("hello/settings.toml"), "kept = true\n").unwrap();
+    std::fs::write(data.join("hello/sub/store.bin"), [1, 2, 3]).unwrap();
+    let host = PluginHost::new().unwrap();
+    let candidate = prepare_update(&host, &Client::new(), &plugins, "hello").unwrap();
+    commit_update(candidate, &plugins).unwrap();
+    assert_eq!(installed_version(&plugins), "0.2.0");
+    assert_eq!(
+        std::fs::read_to_string(data.join("hello/settings.toml")).unwrap(),
+        "kept = true\n"
+    );
+    assert_eq!(
+        std::fs::read(data.join("hello/sub/store.bin")).unwrap(),
+        [1, 2, 3]
+    );
+}

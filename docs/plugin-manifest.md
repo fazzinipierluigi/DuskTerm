@@ -132,6 +132,19 @@ Directories whose names start with `.` are never listed as plugins. A plugin who
 does not read is still listed, with the reason, so it can be uninstalled; requested permissions
 that are not granted are named on its row.
 
+## Plugin data
+
+The install directory `<data dir>/plugins/<id>/` holds exactly `plugin.toml`, the `entry`
+component and `install.toml`. It belongs to the installer: every update replaces it as a whole
+and uninstall removes it, so nothing a plugin writes there would survive. Plugins never write
+to it.
+
+Any data a plugin keeps (its settings, caches, storage) lives only in
+`<data dir>/plugin-data/<id>/` (on Linux `~/.local/share/duskterm/plugin-data/<id>/`). Updates
+never touch that directory. Uninstall removes it only after a second, separate confirmation;
+by default it stays for a later install. This rule is permanent: the storage API of the public
+module API will point only to `plugin-data/<id>/`.
+
 ## Update and uninstall
 
 - Update fetches the URL in `install.toml` again: the same branch when a branch was installed,
@@ -139,14 +152,15 @@ that are not granted are named on its row.
   shows the new version, the permissions that went away, and one unchecked box per new
   permission. Grants of permissions the new version still asks for are kept. On confirm the
   installed directory is renamed to `<plugins dir>/.old-<random>/`, the staged one into place,
-  then the old one is removed; if the second rename fails the old directory is renamed back. A
+  then the old one is moved to `.trash-<random>/` and removed; if the second rename fails the old directory is renamed back. A
   plugin copied by hand (no `install.toml`) has no Update.
 - Uninstall moves `<plugins dir>/<id>/` aside to `<plugins dir>/.trash-<random>/`, removes it, and removes `[modules] "plugin:<id>"`
   and `[module_settings."plugin:<id>"]` from the config. A plugin's own data,
   `<data dir>/plugin-data/<id>/`, is removed only after a second confirmation.
 - An update interrupted between its two renames (a crash, a power cut) leaves the previous
-  version in `.old-*` and no `<id>/`: it is renamed back when the plugins are next listed, and
-  before every install or update.
+  version in `.old-*` and no `<id>/`: the newest one is renamed back when the plugins are next
+  listed, and before every install or update. Uninstall discards any `.old-*` of the plugin, so
+  an uninstalled plugin never comes back.
 - Other `.staging-*`, `.old-*` and `.trash-*` entries left by a crash are removed by the next
   install or update once they are an hour old, by the creation time in their name; one still in
   use is never touched. If the data cannot be removed, the plugin is still uninstalled and its

@@ -38,6 +38,11 @@ DuskTerm, il tutto andrà anche documentato con esempi".
   field introduced by the pre-benchmark plan, so installed plugins keep working.
 - A guide, a template repository, and example modules (a status-bar widget, a command, an output
   hook), each installable with the git installer.
+- Storage (owner, 2026-11-26: an update must never delete what a module wrote): the storage API
+  points only to `<data dir>/plugin-data/<id>/`, which updates never touch and uninstall removes
+  only after its second confirmation. The install directory `<data dir>/plugins/<id>/` stays
+  read-only to plugins: it holds only `plugin.toml`, the component and `install.toml`, and is
+  replaced on every update (`docs/plugin-manifest.md`, "Plugin data").
 
 ## Existing features still to wire into the UI
 
