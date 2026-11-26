@@ -252,6 +252,8 @@ pub(crate) struct SyncState {
     pub(crate) auto: Option<gpui::Task<()>>,
     /// Seconds before the next periodic run after a failure; 0 after a success.
     pub(crate) backoff: u64,
+    /// The conflict diff or the restore confirmation on screen.
+    pub(crate) dialog: Option<(Entity<crate::message_box::MessageBox>, gpui::Subscription)>,
 }
 
 /// Applies the terminal font and returns the theme for the desktop's current appearance.
@@ -999,8 +1001,11 @@ impl Workspace {
                     cx,
                 );
             }
+            #[cfg(feature = "sync")]
+            SettingsEvent::SyncRestore => self.open_sync_restore(window, cx),
             #[cfg(not(feature = "sync"))]
             SettingsEvent::SyncNow
+            | SettingsEvent::SyncRestore
             | SettingsEvent::SetSyncToken
             | SettingsEvent::SetSyncPassphrase => {}
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
@@ -1098,8 +1103,18 @@ impl Workspace {
                 .map(|open| open.panel.read(cx).focus_handle());
             #[cfg(not(feature = "sftp"))]
             let sftp: Option<gpui::FocusHandle> = None;
+            #[cfg(feature = "sync")]
+            let dialog = self
+                .sync
+                .dialog
+                .as_ref()
+                .map(|(dialog, _)| dialog.read(cx).focus_handle());
+            #[cfg(not(feature = "sync"))]
+            let dialog: Option<gpui::FocusHandle> = None;
             if let Some((palette, _)) = &self.overlay {
                 window.focus(&palette.read(cx).focus_handle());
+            } else if let Some(dialog) = dialog {
+                window.focus(&dialog);
             } else if let Some(settings) = settings {
                 window.focus(&settings.read(cx).focus_handle(cx));
             } else if let Some(sftp) = sftp {
@@ -2068,8 +2083,8 @@ impl Workspace {
                 self.open_container(id, window, cx);
             }
             #[cfg(feature = "sync")]
-            (PaletteEvent::Chosen(id), PaletteKind::SyncConflict) => {
-                self.on_sync_conflict(id, window, cx);
+            (PaletteEvent::Chosen(id), PaletteKind::SyncRestore) => {
+                self.ask_sync_restore(id, window, cx);
             }
             #[cfg(feature = "ai")]
             (PaletteEvent::Text(text), PaletteKind::AiKey) => {
@@ -2159,6 +2174,10 @@ impl Workspace {
             || self.selector.is_some()
             || (self.settings.is_some() && self.settings_selected)
         {
+            return;
+        }
+        #[cfg(feature = "sync")]
+        if self.sync.dialog.is_some() {
             return;
         }
         let Some(pane) = self.active_pane() else {
@@ -2484,6 +2503,10 @@ impl Render for Workspace {
             }
         };
         let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
+        #[cfg(feature = "sync")]
+        let dialog = self.sync.dialog.as_ref().map(|(dialog, _)| dialog.clone());
+        #[cfg(not(feature = "sync"))]
+        let dialog: Option<gpui::AnyElement> = None;
         let selector = self.selector_view();
         let root = div()
             .relative()
@@ -2524,6 +2547,7 @@ impl Render for Workspace {
         };
         let welcome = self.welcome.then(|| self.render_welcome(cx));
         root.children(welcome)
+            .children(dialog)
             .children(overlay)
             .children(selector)
             .children(self.render_tab_menu(cx))

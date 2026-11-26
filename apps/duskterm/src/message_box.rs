@@ -12,8 +12,20 @@ use gpui::{
 /// The index of the chosen button.
 pub(crate) struct MessageBoxEvent(pub usize);
 
+/// How a detail line is colored, as a diff: unchanged, only here, only on the other side.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(not(feature = "sync"), allow(dead_code))]
+pub(crate) enum Tone {
+    Plain,
+    Heading,
+    Removed,
+    Added,
+}
+
 pub(crate) struct MessageBox {
     message: SharedString,
+    /// Monospaced detail below the message, such as a diff. Empty for a plain question.
+    lines: Vec<(SharedString, Tone)>,
     buttons: Vec<SharedString>,
     selected: usize,
     cancel: usize,
@@ -37,6 +49,7 @@ impl MessageBox {
         window.focus(&focus);
         Self {
             message: SharedString::from(tr(&message.into()).to_owned()),
+            lines: Vec::new(),
             buttons: buttons
                 .iter()
                 .map(|label| SharedString::from(tr(label).to_owned()))
@@ -46,6 +59,18 @@ impl MessageBox {
             theme,
             focus,
         }
+    }
+
+    /// Adds detail lines, already translated where they need it.
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    pub(crate) fn with_lines(mut self, lines: Vec<(SharedString, Tone)>) -> Self {
+        self.lines = lines;
+        self
+    }
+
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -91,6 +116,36 @@ impl Render for MessageBox {
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(MessageBoxEvent(index)))),
             );
         }
+        let detail = (!self.lines.is_empty()).then(|| {
+            let muted = gpui::Hsla::from(rgb(theme.foreground)).opacity(0.25);
+            let mut list = div()
+                .id("message-lines")
+                .flex()
+                .flex_col()
+                .max_h(px(360.0))
+                .overflow_y_scroll()
+                .p_2()
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(muted)
+                .bg(rgb(theme.background))
+                .text_size(px(12.0));
+            for (text, tone) in &self.lines {
+                let line = div().whitespace_nowrap().child(text.clone());
+                list = list.child(match tone {
+                    Tone::Plain => line.text_color(rgb(theme.muted)),
+                    Tone::Heading => line.text_color(rgb(theme.accent)).pt_1(),
+                    Tone::Removed => line
+                        .text_color(rgb(theme.ansi[9]))
+                        .bg(gpui::Hsla::from(rgb(theme.ansi[1])).opacity(0.15)),
+                    Tone::Added => line
+                        .text_color(rgb(theme.ansi[10]))
+                        .bg(gpui::Hsla::from(rgb(theme.ansi[2])).opacity(0.15)),
+                });
+            }
+            list
+        });
+        let width = if self.lines.is_empty() { 420.0 } else { 640.0 };
         div()
             .absolute()
             .inset_0()
@@ -104,7 +159,8 @@ impl Render for MessageBox {
                 div()
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::on_key))
-                    .w(px(420.0))
+                    .w(px(width))
+                    .max_w_full()
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -115,6 +171,7 @@ impl Render for MessageBox {
                     .text_size(px(14.0))
                     .text_color(rgb(theme.foreground))
                     .child(self.message.clone())
+                    .children(detail)
                     .child(buttons),
             )
     }

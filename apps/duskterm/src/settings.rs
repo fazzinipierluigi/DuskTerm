@@ -37,6 +37,9 @@ pub enum SettingsEvent {
     /// Config sync: run now, and ask for the token or the passphrase.
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SyncNow,
+    /// Config sync: list the snapshots taken before each download, to restore one.
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncRestore,
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SetSyncToken,
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]

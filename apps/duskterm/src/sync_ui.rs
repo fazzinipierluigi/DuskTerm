@@ -1,15 +1,18 @@
 //! Config sync through a private GitHub Gist: the settings it reads, and running the engine
 //! off the UI thread. The token and the passphrase live in the vault or the keychain.
 
+use crate::message_box::{MessageBox, MessageBoxEvent, Tone};
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
 use dt_config::Config;
 use dt_core::i18n::{tr, tr_with};
+use dt_mod_sync_gist::diff::{DiffLine, line_diff};
 use dt_mod_sync_gist::gist::{API, GistBackend};
 use dt_mod_sync_gist::{
-    KdfCost, Resolution, SECTIONS, SyncCrypto, SyncEngine, SyncError, SyncOutcome,
+    Conflict, KdfCost, Resolution, SyncCrypto, SyncEngine, SyncError, SyncOutcome,
+    describe_snapshot, read_snapshot, snapshots_in,
 };
-use gpui::{Context, Window};
+use gpui::{AppContext as _, Context, SharedString, Window};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
@@ -67,6 +70,56 @@ fn device_name() -> String {
         .unwrap_or_else(|_| "device".to_owned())
 }
 
+/// Where the engine keeps its state and snapshots.
+fn sync_dir() -> std::path::PathBuf {
+    dt_config::config_dir().join("sync")
+}
+
+/// What to do with the button chosen in a sync dialog.
+type DialogDone = Box<dyn FnOnce(&mut Workspace, usize, &mut Window, &mut Context<Workspace>)>;
+
+/// The conflict dialog's lines: a legend, then each section's diff. "-" marks this device's
+/// lines, "+" the remote ones.
+fn conflict_lines(conflicts: &[Conflict]) -> Vec<(SharedString, Tone)> {
+    let mut lines = vec![
+        (format!("- {}", tr("Local")).into(), Tone::Removed),
+        (format!("+ {}", tr("Remote")).into(), Tone::Added),
+    ];
+    for conflict in conflicts {
+        lines.push((format!("[{}]", conflict.section).into(), Tone::Heading));
+        let diff = line_diff(&conflict.local, &conflict.remote);
+        // Unchanged lines far from any change fold into one "..." line.
+        let mut near = vec![false; diff.len()];
+        for (index, line) in diff.iter().enumerate() {
+            if !matches!(line, DiffLine::Same(_)) {
+                let end = (index + CONTEXT + 1).min(diff.len());
+                near[index.saturating_sub(CONTEXT)..end].fill(true);
+            }
+        }
+        let mut folded = false;
+        for (line, near) in diff.into_iter().zip(near) {
+            let (text, tone) = match line {
+                DiffLine::Same(_) if !near => {
+                    if !folded {
+                        lines.push(("  ...".into(), Tone::Plain));
+                    }
+                    folded = true;
+                    continue;
+                }
+                DiffLine::Same(text) => (format!("  {text}"), Tone::Plain),
+                DiffLine::Local(text) => (format!("- {text}"), Tone::Removed),
+                DiffLine::Remote(text) => (format!("+ {text}"), Tone::Added),
+            };
+            folded = false;
+            lines.push((text.into(), tone));
+        }
+    }
+    lines
+}
+
+/// Unchanged lines shown around each change in the conflict dialog.
+const CONTEXT: usize = 2;
+
 /// What a background sync hands back to the UI thread.
 type SyncResult = Result<(SyncOutcome, Config, String, SyncEngine<GistBackend>), SyncError>;
 
@@ -114,9 +167,11 @@ impl Workspace {
         let mut config = self.config.clone();
         let gist = gist_id(&config);
         let excluded = excluded(&config);
-        let dir = dt_config::config_dir().join("sync");
+        let dir = sync_dir();
+        // Real-key flows point the transport at a local fake Gist server.
+        let api = std::env::var("DUSKTERM_TEST_GIST_API").unwrap_or_else(|_| API.to_owned());
         let job = cx.background_executor().spawn(async move {
-            let backend = GistBackend::new(API, &token, &gist);
+            let backend = GistBackend::new(&api, &token, &gist);
             let crypto = SyncCrypto::new(&passphrase, KdfCost::DEFAULT);
             let mut engine = SyncEngine::new(backend, crypto, dir, &device_name(), excluded);
             let outcome = engine.sync(&mut config, &resolutions)?;
@@ -154,8 +209,8 @@ impl Workspace {
         self.sync.backoff = 0;
         self.schedule_periodic_sync(PERIOD_SECS, window, cx);
         let message = match &outcome {
-            SyncOutcome::Conflicts(sections) => {
-                self.ask_sync_conflict(sections, window, cx);
+            SyncOutcome::Conflicts(_) => {
+                self.ask_sync_conflict(engine.conflict_texts(), window, cx);
                 return;
             }
             SyncOutcome::UpToDate => tr("Settings are up to date.").to_owned(),
@@ -190,50 +245,168 @@ impl Workspace {
         self.sync.quiet = false;
     }
 
+    /// Tabby-style message box with both sides of every conflicting section, changed lines
+    /// colored. The texts are the bundle's, so module settings and device state never show.
     fn ask_sync_conflict(
         &mut self,
-        sections: &[String],
+        conflicts: &[Conflict],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let detail = sections.join(", ");
-        let items = vec![
-            PaletteItem {
-                id: String::new(),
-                title: tr("Decide later").to_owned(),
-                detail: Some(format!("{}: {detail}", tr("Changed on both sides"))),
-            },
-            PaletteItem {
-                id: "local".to_owned(),
-                title: tr("Keep this device's settings").to_owned(),
-                detail: None,
-            },
-            PaletteItem {
-                id: "remote".to_owned(),
-                title: tr("Keep the synced settings").to_owned(),
-                detail: None,
-            },
-        ];
-        self.open_overlay(PaletteKind::SyncConflict, items, String::new(), window, cx);
+        let lines = conflict_lines(conflicts);
+        if let Ok(path) = std::env::var("DUSKTERM_TEST_SYNC_DUMP") {
+            let text: Vec<&str> = lines.iter().map(|(line, _)| line.as_ref()).collect();
+            let text = text.join("\n");
+            let _ = std::fs::write(path, text);
+        }
+        let sections: Vec<String> = conflicts.iter().map(|c| c.section.clone()).collect();
+        self.show_sync_dialog(
+            "Settings changed on both sides",
+            &["Keep local", "Use remote", "Cancel"],
+            lines,
+            Box::new(move |this, choice, window, cx| {
+                let side = match choice {
+                    0 => Resolution::KeepLocal,
+                    1 => Resolution::KeepRemote,
+                    _ => return,
+                };
+                let resolutions = sections.iter().map(|name| (name.clone(), side)).collect();
+                this.sync.quiet = false;
+                this.run_sync(resolutions, window, cx);
+            }),
+            window,
+            cx,
+        );
     }
 
-    /// The answer to a conflict: one side for every section, then sync again.
-    pub(crate) fn on_sync_conflict(
+    fn show_sync_dialog(
+        &mut self,
+        message: &str,
+        buttons: &[&str],
+        lines: Vec<(SharedString, Tone)>,
+        done: DialogDone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let theme = self.theme;
+        // The last button cancels and starts highlighted, as Tabby's warnings.
+        let cancel = buttons.len().saturating_sub(1);
+        let dialog = cx.new(|cx| {
+            MessageBox::new(
+                message.to_owned(),
+                buttons,
+                cancel,
+                cancel,
+                theme,
+                window,
+                cx,
+            )
+            .with_lines(lines)
+        });
+        let mut done = Some(done);
+        let subscription = cx.subscribe_in(&dialog, window, move |this, _, event, window, cx| {
+            let MessageBoxEvent(choice) = *event;
+            this.sync.dialog = None;
+            this.after_change(window, cx);
+            if let Some(done) = done.take() {
+                done(this, choice, window, cx);
+            }
+            cx.notify();
+        });
+        self.sync.dialog = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    /// The Config sync page's "Restore a snapshot": the snapshots, newest first.
+    pub(crate) fn open_sync_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let snapshots = match snapshots_in(&sync_dir()) {
+            Ok(snapshots) => snapshots,
+            Err(error) => {
+                self.sync_notice(&error_text(&error), window, cx);
+                return;
+            }
+        };
+        if snapshots.is_empty() {
+            self.sync_notice(
+                tr("No snapshots yet: one is saved before every download."),
+                window,
+                cx,
+            );
+            return;
+        }
+        let items = snapshots
+            .iter()
+            .rev()
+            .map(|path| {
+                let seconds = describe_snapshot(path)
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|elapsed| elapsed.as_secs());
+                PaletteItem {
+                    id: path.to_string_lossy().into_owned(),
+                    title: tr_with(
+                        "Modified on {date}",
+                        &[("date", &crate::sftp_format::date(seconds))],
+                    ),
+                    detail: None,
+                }
+            })
+            .collect();
+        self.open_overlay(PaletteKind::SyncRestore, items, String::new(), window, cx);
+    }
+
+    /// Asks before replacing the settings with the chosen snapshot.
+    pub(crate) fn ask_sync_restore(
         &mut self,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let side = match id {
-            "local" => Resolution::KeepLocal,
-            "remote" => Resolution::KeepRemote,
-            _ => return,
+        let path = std::path::PathBuf::from(id);
+        self.show_sync_dialog(
+            "Replace the current settings with this snapshot?",
+            &["Restore", "Cancel"],
+            Vec::new(),
+            Box::new(move |this, choice, window, cx| {
+                if choice == 0 {
+                    this.restore_sync_snapshot(&path, window, cx);
+                }
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn restore_sync_snapshot(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut restored = match read_snapshot(path) {
+            Ok(config) => config,
+            Err(error) => {
+                self.sync_notice(
+                    &format!("{}: {}", tr("Restore failed"), error_text(&error)),
+                    window,
+                    cx,
+                );
+                return;
+            }
         };
-        let resolutions = SECTIONS
-            .iter()
-            .map(|name| ((*name).to_owned(), side))
-            .collect();
-        self.run_sync(resolutions, window, cx);
+        // The sync settings of today stay, so an older snapshot does not lose the Gist.
+        match self.config.module_settings.get("sync") {
+            Some(sync) => {
+                restored
+                    .module_settings
+                    .insert("sync".to_owned(), sync.clone());
+            }
+            None => {
+                restored.module_settings.remove("sync");
+            }
+        }
+        restored.sanitize();
+        self.commit_config(restored, cx);
+        self.sync_notice(tr("Snapshot restored."), window, cx);
     }
 
     fn sync_notice(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -314,5 +487,34 @@ fn error_text(error: &SyncError) -> String {
             &[("detail", &error.to_string())],
         ),
         SyncError::State => tr("Could not save local sync state").to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflict_lines_color_the_changed_key() {
+        let conflicts = [Conflict {
+            section: "settings".to_owned(),
+            local: "[general]\na = 1\nb = 2\nc = 3\n[terminal]\nfont_size = 14.0\n".to_owned(),
+            remote: "[general]\na = 1\nb = 2\nc = 3\n[terminal]\nfont_size = 16.0\n".to_owned(),
+        }];
+        let lines: Vec<(String, Tone)> = conflict_lines(&conflicts)
+            .into_iter()
+            .map(|(text, tone)| (text.to_string(), tone))
+            .collect();
+        assert_eq!(
+            lines[2..],
+            [
+                ("[settings]".to_owned(), Tone::Heading),
+                ("  ...".to_owned(), Tone::Plain),
+                ("  c = 3".to_owned(), Tone::Plain),
+                ("  [terminal]".to_owned(), Tone::Plain),
+                ("- font_size = 14.0".to_owned(), Tone::Removed),
+                ("+ font_size = 16.0".to_owned(), Tone::Added),
+            ]
+        );
     }
 }

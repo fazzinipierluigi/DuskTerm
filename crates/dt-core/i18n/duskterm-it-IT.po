@@ -391,17 +391,32 @@ msgstr "Impostazioni caricate."
 msgid "Settings downloaded and applied."
 msgstr "Impostazioni scaricate e applicate."
 
-msgid "Decide later"
-msgstr "Decidi dopo"
+msgid "Keep local"
+msgstr "Mantieni locali"
 
-msgid "Changed on both sides"
-msgstr "Modificate su entrambi i lati"
+msgid "Use remote"
+msgstr "Usa remote"
 
-msgid "Keep this device's settings"
-msgstr "Mantieni le impostazioni di questo dispositivo"
+msgid "Restore a snapshot"
+msgstr "Ripristina un'istantanea"
 
-msgid "Keep the synced settings"
-msgstr "Mantieni le impostazioni sincronizzate"
+msgid "The settings are saved before every download, newest first"
+msgstr "Le impostazioni vengono salvate prima di ogni download, dalla più recente"
+
+msgid "Restore"
+msgstr "Ripristina"
+
+msgid "No snapshots yet: one is saved before every download."
+msgstr "Ancora nessuna istantanea: ne viene salvata una prima di ogni download."
+
+msgid "Replace the current settings with this snapshot?"
+msgstr "Vuoi sostituire le impostazioni attuali con questa istantanea?"
+
+msgid "Restore failed"
+msgstr "Ripristino non riuscito"
+
+msgid "Snapshot restored."
+msgstr "Istantanea ripristinata."
 
 msgid "Select text in the terminal first."
 msgstr "Seleziona prima del testo nel terminale."

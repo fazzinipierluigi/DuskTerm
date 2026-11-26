@@ -4,11 +4,13 @@
 
 mod bundle;
 mod crypto;
+pub mod diff;
 mod engine;
 pub mod gist;
 
 pub use bundle::{SECTIONS, Sections};
 pub use crypto::{KdfCost, SyncCrypto};
 pub use engine::{
-    BackendError, Remote, Resolution, SyncBackend, SyncEngine, SyncError, SyncOutcome,
+    BackendError, Conflict, Remote, Resolution, SyncBackend, SyncEngine, SyncError, SyncOutcome,
+    describe_snapshot, read_snapshot, snapshots_in,
 };

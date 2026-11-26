@@ -15,6 +15,7 @@ use std::time::Duration;
 impl Settings {
     /// Opens a picker row's list. The font list needs the Nerd Fonts catalog, read off the UI
     /// thread.
+    #[allow(clippy::too_many_lines, reason = "one flat table of pickers")]
     pub(in crate::settings) fn open_picker(
         &mut self,
         picker: Picker,
@@ -60,8 +61,14 @@ impl Settings {
             Picker::SyncPassphrase => cx.emit(SettingsEvent::SetSyncPassphrase),
             #[cfg(feature = "sync")]
             Picker::SyncNow => cx.emit(SettingsEvent::SyncNow),
+            #[cfg(feature = "sync")]
+            Picker::SyncRestore => cx.emit(SettingsEvent::SyncRestore),
             #[cfg(not(feature = "sync"))]
-            Picker::SyncGist | Picker::SyncToken | Picker::SyncPassphrase | Picker::SyncNow => {}
+            Picker::SyncGist
+            | Picker::SyncToken
+            | Picker::SyncPassphrase
+            | Picker::SyncNow
+            | Picker::SyncRestore => {}
             Picker::TabbyImport => cx.emit(SettingsEvent::ImportTabby),
             Picker::WordSeparators => {
                 let options = vec![
@@ -340,6 +347,7 @@ impl Settings {
                     Picker::SyncToken
                     | Picker::SyncPassphrase
                     | Picker::SyncNow
+                    | Picker::SyncRestore
                     | Picker::TabbyImport => {}
                     Picker::FallbackFont => {
                         this.config.terminal.fallback_font = (!id.is_empty()).then(|| id.clone());

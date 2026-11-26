@@ -90,6 +90,16 @@ pub enum SyncOutcome {
     Conflicts(Vec<String>),
 }
 
+/// Both sides of a conflicting section, as the bundle holds them: module settings and device
+/// state are never part of it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Conflict {
+    pub section: String,
+    /// Empty when the section is missing on this side.
+    pub local: String,
+    pub remote: String,
+}
+
 #[derive(Deserialize, Serialize)]
 struct BaseState {
     revision: String,
@@ -107,6 +117,8 @@ pub struct SyncEngine<B> {
     excluded: BTreeSet<String>,
     /// The new base, recorded only by [`SyncEngine::commit`].
     pending: Option<BaseState>,
+    /// The sections the last sync reported as conflicts.
+    conflicts: Vec<Conflict>,
 }
 
 fn differs(a: Option<&String>, b: Option<&String>) -> bool {
@@ -130,6 +142,7 @@ impl<B: SyncBackend> SyncEngine<B> {
             device: device.to_owned(),
             excluded,
             pending: None,
+            conflicts: Vec::new(),
         }
     }
 
@@ -205,16 +218,7 @@ impl<B: SyncBackend> SyncEngine<B> {
     /// # Errors
     /// Returns an error if the folder cannot be read.
     pub fn snapshots(&self) -> Result<Vec<PathBuf>, SyncError> {
-        let dir = self.dir.join(SNAPSHOT_DIR);
-        if !dir.exists() {
-            return Ok(Vec::new());
-        }
-        let mut files: Vec<PathBuf> = fs::read_dir(dir)?
-            .flatten()
-            .map(|entry| entry.path())
-            .collect();
-        files.sort();
-        Ok(files)
+        snapshots_in(&self.dir)
     }
 
     /// Reads a snapshot back as a configuration.
@@ -222,8 +226,13 @@ impl<B: SyncBackend> SyncEngine<B> {
     /// # Errors
     /// Returns an error if the snapshot cannot be read.
     pub fn restore(&self, snapshot: &Path) -> Result<Config, SyncError> {
-        let text = fs::read_to_string(snapshot)?;
-        toml::from_str(&text).map_err(|_| SyncError::Corrupt("snapshot"))
+        read_snapshot(snapshot)
+    }
+
+    /// Both sides of each section the last sync reported as a conflict, empty otherwise.
+    #[must_use]
+    pub fn conflict_texts(&self) -> &[Conflict] {
+        &self.conflicts
     }
 
     /// Records the finished sync. Call it only after the returned configuration is saved, so a
@@ -254,6 +263,7 @@ impl<B: SyncBackend> SyncEngine<B> {
         resolutions: &BTreeMap<String, Resolution>,
     ) -> Result<SyncOutcome, SyncError> {
         self.pending = None;
+        self.conflicts.clear();
         let local = extract(config)?;
         let Some(remote) = self.backend.fetch()? else {
             let shared: Sections = local
@@ -313,6 +323,16 @@ impl<B: SyncBackend> SyncEngine<B> {
             }
         }
         if !conflicts.is_empty() {
+            let side =
+                |sections: &Sections, name: &str| sections.get(name).cloned().unwrap_or_default();
+            self.conflicts = conflicts
+                .iter()
+                .map(|name| Conflict {
+                    section: name.clone(),
+                    local: side(&local, name),
+                    remote: side(&theirs, name),
+                })
+                .collect();
             return Ok(SyncOutcome::Conflicts(conflicts));
         }
         // Everything is validated on a copy before either side changes.
@@ -344,6 +364,48 @@ impl<B: SyncBackend> SyncEngine<B> {
             (false, false) => SyncOutcome::Merged { pulled, pushed },
         })
     }
+}
+
+/// The snapshots an engine keeping its state in `dir` has taken, oldest first. The same as
+/// [`SyncEngine::snapshots`], without a transport or a passphrase.
+///
+/// # Errors
+/// Returns an error if the folder cannot be read.
+pub fn snapshots_in(dir: &Path) -> Result<Vec<PathBuf>, SyncError> {
+    let dir = dir.join(SNAPSHOT_DIR);
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| describe_snapshot(path).is_some())
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+/// Reads a snapshot back as a configuration. The same as [`SyncEngine::restore`].
+///
+/// # Errors
+/// Returns an error if the snapshot cannot be read.
+pub fn read_snapshot(snapshot: &Path) -> Result<Config, SyncError> {
+    let text = fs::read_to_string(snapshot)?;
+    toml::from_str(&text).map_err(|_| SyncError::Corrupt("snapshot"))
+}
+
+/// When a snapshot was taken, from its file name. `None` for a file that is not a snapshot.
+#[must_use]
+pub fn describe_snapshot(path: &Path) -> Option<std::time::SystemTime> {
+    let name = path.file_name()?.to_str()?.strip_suffix(".toml")?;
+    let (stamp, serial) = name.split_once('-')?;
+    if stamp.len() != 32 || serial.len() != 6 || !serial.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let nanos: u128 = stamp.parse().ok()?;
+    let secs = u64::try_from(nanos / 1_000_000_000).ok()?;
+    let rest = u32::try_from(nanos % 1_000_000_000).ok()?;
+    std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, rest))
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), SyncError> {

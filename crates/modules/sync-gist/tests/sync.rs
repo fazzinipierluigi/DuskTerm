@@ -2,9 +2,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
 use dt_config::{Config, ProfileConfig};
+use dt_mod_sync_gist::diff::{DiffLine, line_diff};
 use dt_mod_sync_gist::{
     BackendError, KdfCost, Remote, Resolution, SyncBackend, SyncCrypto, SyncEngine, SyncError,
-    SyncOutcome,
+    SyncOutcome, describe_snapshot,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -419,4 +420,117 @@ fn opens_the_v1_fixture() {
     let sealed = include_bytes!("fixtures/v1.sync");
     let crypto = SyncCrypto::new("fixture passphrase", CHEAP);
     assert_eq!(crypto.open(sealed).unwrap().as_slice(), b"{\"schema\":1}");
+}
+
+#[test]
+fn diff_marks_changed_lines() {
+    assert_eq!(
+        line_diff("a\nb\nc", "a\nx\nc"),
+        [
+            DiffLine::Same("a".to_owned()),
+            DiffLine::Local("b".to_owned()),
+            DiffLine::Remote("x".to_owned()),
+            DiffLine::Same("c".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn identical_texts_are_all_same() {
+    let text = "one\ntwo\nthree";
+    let diff = line_diff(text, text);
+    assert_eq!(diff.len(), 3);
+    assert!(diff.iter().all(|line| matches!(line, DiffLine::Same(_))));
+}
+
+#[test]
+fn diff_handles_insertions_and_empty_sides() {
+    assert_eq!(
+        line_diff("a\nc", "a\nb\nc"),
+        [
+            DiffLine::Same("a".to_owned()),
+            DiffLine::Remote("b".to_owned()),
+            DiffLine::Same("c".to_owned()),
+        ]
+    );
+    assert_eq!(line_diff("", "x"), [DiffLine::Remote("x".to_owned())]);
+    assert_eq!(line_diff("x", ""), [DiffLine::Local("x".to_owned())]);
+}
+
+#[test]
+fn huge_diff_falls_back_to_whole_sides() {
+    let side = |prefix: char| -> String {
+        let lines: Vec<String> = (0..5000).map(|n| format!("{prefix}{n}")).collect();
+        lines.join("\n")
+    };
+    let (local, remote) = (side('l'), side('r'));
+    let diff = line_diff(&local, &remote);
+    assert_eq!(diff.len(), 10_000);
+    assert!(diff[..5000].iter().all(|l| matches!(l, DiffLine::Local(_))));
+    assert!(
+        diff[5000..]
+            .iter()
+            .all(|l| matches!(l, DiffLine::Remote(_)))
+    );
+}
+
+#[test]
+fn conflict_texts_show_both_sides_without_module_settings() {
+    let (_, mut a, mut config_a, mut b, mut config_b) = paired();
+    config_a.terminal.font_size = 20.0;
+    a.full(&mut config_a, &none()).unwrap();
+    config_b.terminal.font_size = 11.0;
+    let table: toml::Table = "api_key = \"do-not-show\"".parse().unwrap();
+    config_b.module_settings.insert("ai".to_owned(), table);
+    assert!(matches!(
+        b.full(&mut config_b, &none()).unwrap(),
+        SyncOutcome::Conflicts(_)
+    ));
+    let texts = b.conflict_texts();
+    assert_eq!(texts.len(), 1);
+    assert_eq!(texts[0].section, "settings");
+    assert!(texts[0].local.contains("font_size = 11"));
+    assert!(texts[0].remote.contains("font_size = 20"));
+    assert!(!texts[0].local.contains("do-not-show"));
+    let changed: Vec<_> = line_diff(&texts[0].local, &texts[0].remote)
+        .into_iter()
+        .filter(|line| !matches!(line, DiffLine::Same(_)))
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            DiffLine::Local("font_size = 11.0".to_owned()),
+            DiffLine::Remote("font_size = 20.0".to_owned()),
+        ]
+    );
+    b.full(
+        &mut config_b,
+        &BTreeMap::from([("settings".to_owned(), Resolution::KeepRemote)]),
+    )
+    .unwrap();
+    assert!(b.conflict_texts().is_empty());
+}
+
+#[test]
+fn restore_replaces_config() {
+    let (_, mut a, mut config_a, mut b, mut config_b) = paired();
+    let oldest = config_b.clone();
+    config_a.terminal.font_size = 20.0;
+    a.full(&mut config_a, &none()).unwrap();
+    b.full(&mut config_b, &none()).unwrap();
+    config_a.terminal.font_size = 24.0;
+    a.full(&mut config_a, &none()).unwrap();
+    b.full(&mut config_b, &none()).unwrap();
+    let snapshots = b.snapshots().unwrap();
+    assert_eq!(snapshots.len(), 2);
+    let restored = b.restore(&snapshots[0]).unwrap();
+    assert_eq!(restored, oldest);
+    assert_ne!(restored, config_b);
+    let (first, second) = (
+        describe_snapshot(&snapshots[0]).unwrap(),
+        describe_snapshot(&snapshots[1]).unwrap(),
+    );
+    assert!(first <= second);
+    assert!(first > std::time::UNIX_EPOCH);
+    assert!(describe_snapshot(std::path::Path::new("not-a-snapshot.toml")).is_none());
 }

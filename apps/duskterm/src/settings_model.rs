@@ -255,6 +255,8 @@ pub enum Picker {
     SyncPassphrase,
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SyncNow,
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    SyncRestore,
     #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
     TabbyImport,
     WordSeparators,
@@ -757,6 +759,14 @@ const CONFIG_SYNC: &[Field] = &[
         kind: Kind::Picker {
             picker: Picker::SyncNow,
             get: |_| "Sync".to_owned(),
+        },
+    },
+    Field {
+        title: "Restore a snapshot",
+        description: Some("The settings are saved before every download, newest first"),
+        kind: Kind::Picker {
+            picker: Picker::SyncRestore,
+            get: |_| "Restore".to_owned(),
         },
     },
     toggle(

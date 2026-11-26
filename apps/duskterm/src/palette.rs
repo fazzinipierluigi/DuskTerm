@@ -49,13 +49,13 @@ pub enum PaletteKind {
     /// The AI provider's API key, from the AI settings page.
     #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     AiKey,
-    /// Config sync: the GitHub token, the passphrase, and the answer to a conflict.
+    /// Config sync: the GitHub token, the passphrase, and the snapshot to restore.
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SyncToken,
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SyncPassphrase,
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
-    SyncConflict,
+    SyncRestore,
     /// Running Docker containers to open.
     #[cfg_attr(not(feature = "docker"), allow(dead_code))]
     DockerPick,
@@ -282,7 +282,7 @@ impl Palette {
             PaletteKind::AiKey => "API key",
             PaletteKind::SyncToken => "GitHub token with the gist scope",
             PaletteKind::SyncPassphrase => "Sync passphrase, the same on every device",
-            PaletteKind::SyncConflict => "Settings changed on both sides",
+            PaletteKind::SyncRestore => "Restore a snapshot",
             PaletteKind::DockerPick => "Choose a container",
             PaletteKind::WorkspaceName => "Workspace name",
             PaletteKind::WorkspaceOpen => "Open a workspace",

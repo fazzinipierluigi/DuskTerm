@@ -76,7 +76,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `search-web` | plugin | README, `tabby-search-in-browser` | 7 | done |
 | `mcp-server` | plugin | README, `tabby-mcp-server` | 7 | done (stdio bridge, see docs/mcp-server.md) |
 | `ai` | new | Inspired by iTerm2 AI Chat, no code reuse | 6 | done (Anthropic, OpenAI-compatible and Gemini providers, chat, approval, audit; not yet tested against a real provider) |
-| `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | in-progress (Gist transport, settings page, automatic and periodic sync with backoff, conflicts per side; no diff dialog or restore UI) |
+| `sync-gist` | new | Related plugin: `terminus-sync-config` | 5 | done (Gist transport, settings page, automatic and periodic sync with backoff, conflict dialog with a line diff, snapshot restore page) |
 | `tabby-import` | new | Vault format in `docs/RISKS.md` | 5 | done (in-app preview and import; CLI for Tabby vault and keychain passwords) |
 | `updater` | new | none | 8 | todo |
 | WASM plugin host | new | Tabby uses JavaScript plugins | 7 | done (see plugins/README.md) |
