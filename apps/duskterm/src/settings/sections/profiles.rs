@@ -11,7 +11,7 @@ use crate::selector::{Selector, SelectorEvent};
 use crate::settings_model::PROFILES_ADVANCED;
 use crate::settings_ui::{MenuEntry, any, nav_tab, nav_tabs, select_button, select_menu};
 use dt_config::{ProfileConfig, ProfileGroup};
-use dt_core::i18n::tr;
+use dt_core::i18n::{tr, tr_with};
 use dt_core::profile_form::{self, FieldId, ProfileForm, ProfileKind};
 use dt_core::profile_selector::{
     TypeColor, base_profile_options, describe, type_color, type_label,
@@ -402,7 +402,7 @@ impl Settings {
         let Some(profile) = self.config.profiles.iter().find(|p| p.id == id) else {
             return;
         };
-        let message = format!("Delete \"{}\"?", profile.name);
+        let message = tr_with("Delete \"{name}\"?", &[("name", &profile.name)]);
         self.ask(
             PendingAsk::Profile(id.to_owned()),
             message,
@@ -414,7 +414,7 @@ impl Settings {
     }
 
     fn delete_group_asked(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let message = format!("Delete \"{}\"?", self.group_name(key));
+        let message = tr_with("Delete \"{name}\"?", &[("name", &self.group_name(key))]);
         self.ask(
             PendingAsk::Group(key.to_owned()),
             message,

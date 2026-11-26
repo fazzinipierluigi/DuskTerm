@@ -1039,3 +1039,6 @@ msgstr "Segreto {key}"
 
 msgid "Let the MCP client read pane {pane}"
 msgstr "Consenti al client MCP di leggere il pannello {pane}"
+
+msgid "{minutes} min"
+msgstr "{minutes} min"

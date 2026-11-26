@@ -78,7 +78,7 @@ pub(crate) fn remember_label(index: usize) -> String {
         0 => return tr("Do not remember").to_owned(),
         1440.. => plural(minutes / 1440, ("day", "days")),
         60.. => plural(minutes / 60, ("hour", "hours")),
-        _ => format!("{minutes} min"),
+        _ => tr_with("{minutes} min", &[("minutes", &minutes.to_string())]),
     };
     tr_with(
         "Remember for {time} while DuskTerm is open",

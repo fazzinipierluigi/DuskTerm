@@ -153,3 +153,20 @@ fn notices_go_through_the_catalog() {
         bad.join("\n")
     );
 }
+
+/// The delete confirmations are built from Tabby's key, so the Italian text is Tabby's.
+#[test]
+fn delete_confirmation_uses_tabbys_key() {
+    let source = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/settings/sections/profiles.rs"),
+    )
+    .expect("read profiles.rs");
+    assert_eq!(
+        source.matches("tr_with(\"Delete \\\"{name}\\\"?\"").count(),
+        2
+    );
+    dt_core::i18n::set_language(dt_core::i18n::Language::Italian);
+    let text = dt_core::i18n::tr_with("Delete \"{name}\"?", &[("name", "lab")]);
+    dt_core::i18n::set_language(dt_core::i18n::Language::English);
+    assert_eq!(text, "Vuoi eliminare \"lab\"?");
+}
