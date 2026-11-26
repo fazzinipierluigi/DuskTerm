@@ -147,6 +147,8 @@ pub struct Workspace {
     pub(crate) tabby_passwords: Option<crate::extras::TabbyPasswords>,
     /// The tab whose color the palette is choosing.
     pub(crate) color_tab: Option<TabId>,
+    /// The custom tab color picker, while open, for `color_tab`.
+    pub(crate) color_picker: Option<(Entity<crate::color_picker::ColorPicker>, Subscription)>,
     /// Compiled highlight rules shared by every pane, while the module is on.
     highlighter: Option<dt_render::Highlighter>,
     /// The AI chat panel, while open.
@@ -430,6 +432,7 @@ impl Workspace {
             module_picks: Vec::new(),
             highlighter: None,
             color_tab: None,
+            color_picker: None,
             #[cfg(feature = "tabby-import")]
             tabby_plan: None,
             #[cfg(feature = "tabby-import")]
@@ -1116,8 +1119,17 @@ impl Workspace {
                 .map(|(dialog, _)| dialog.read(cx).focus_handle());
             #[cfg(not(feature = "sync"))]
             let dialog: Option<gpui::FocusHandle> = None;
+            let picker = self
+                .color_picker
+                .as_ref()
+                .map(|(picker, _)| picker.read(cx));
             if let Some((palette, _)) = &self.overlay {
                 window.focus(&palette.read(cx).focus_handle());
+            } else if let Some(picker) = picker {
+                // The square or its hex field keeps the keyboard.
+                if !picker.has_focus(window, cx) {
+                    window.focus(&picker.focus_handle());
+                }
             } else if let Some(dialog) = dialog {
                 window.focus(&dialog);
             } else if let Some(settings) = settings {
@@ -2054,6 +2066,11 @@ impl Workspace {
                 let value = zeroize::Zeroizing::new(text.clone());
                 self.store_secret(crate::sync_ui::PASSPHRASE_KEY.to_owned(), value, window, cx);
             }
+            (PaletteEvent::Chosen(id), PaletteKind::TabColor)
+                if id == crate::tab_menu::CUSTOM_COLOR =>
+            {
+                self.open_color_picker(window, cx);
+            }
             (PaletteEvent::Chosen(id), PaletteKind::TabColor) => {
                 if let Some(tab) = self.color_tab.take().and_then(|tab| self.tabs.get_mut(tab)) {
                     tab.color = (!id.is_empty()).then(|| id.clone());
@@ -2196,6 +2213,7 @@ impl Workspace {
             return;
         }
         if self.overlay.is_some()
+            || self.color_picker.is_some()
             || self.selector.is_some()
             || (self.settings.is_some() && self.settings_selected)
         {
@@ -2573,6 +2591,7 @@ impl Render for Workspace {
         let welcome = self.welcome.then(|| self.render_welcome(cx));
         root.children(welcome)
             .children(dialog)
+            .children(self.render_color_picker())
             .children(overlay)
             .children(selector)
             .children(self.render_tab_menu(cx))

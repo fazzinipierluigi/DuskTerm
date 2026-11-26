@@ -22,6 +22,7 @@ pub(crate) fn open_external(url: &str, cx: &gpui::App) {
 mod backend;
 pub mod bridge;
 mod chrome;
+mod color_picker;
 mod connection_bar;
 mod file_watch;
 mod fonts;

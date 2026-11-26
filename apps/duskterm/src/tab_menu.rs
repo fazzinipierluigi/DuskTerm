@@ -2,13 +2,14 @@
 //! other close actions, then Rename and Duplicate, then Disconnect and Reconnect on connection
 //! tabs (Tabby's `ReconnectContextMenu`).
 
+use crate::color_picker::{ColorPicker, ColorPickerEvent, format_hex, parse_hex};
 use crate::settings_ui::{MenuEntry, select_menu};
 use crate::workspace::Workspace;
 use dt_core::i18n::tr;
 use dt_ui::tabs::TabId;
 use gpui::{
-    Context, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Window, anchored, deferred,
-    div, prelude::*, px,
+    Context, KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, Point, SharedString, Window,
+    anchored, deferred, div, prelude::*, px,
 };
 
 /// One action of the menu.
@@ -37,6 +38,35 @@ pub(crate) const TAB_COLORS: [(&str, Option<&str>); 7] = [
     ("Red", Some("#d9534f")),
     ("Yellow", Some("#ffd500")),
 ];
+
+/// The id of the last tab color entry, which opens the color picker.
+pub(crate) const CUSTOM_COLOR: &str = "custom";
+
+/// The tab color list: Tabby's presets, then "Custom…". The tab's color is checked, on the
+/// custom entry when it is none of the presets.
+pub(crate) fn color_items(current: Option<&str>) -> Vec<crate::palette::PaletteItem> {
+    let check = |on: bool| on.then(|| "\u{2713}".to_owned());
+    let preset = TAB_COLORS.iter().any(|(_, value)| {
+        value.is_some_and(|value| current.is_some_and(|c| c.eq_ignore_ascii_case(value)))
+    });
+    TAB_COLORS
+        .iter()
+        .map(|(name, value)| crate::palette::PaletteItem {
+            id: value.unwrap_or_default().to_owned(),
+            title: tr(name).to_owned(),
+            detail: check(match (current, value) {
+                (None, None) => true,
+                (Some(current), Some(value)) => current.eq_ignore_ascii_case(value),
+                _ => false,
+            }),
+        })
+        .chain(std::iter::once(crate::palette::PaletteItem {
+            id: CUSTOM_COLOR.to_owned(),
+            title: tr("Custom…").to_owned(),
+            detail: check(current.is_some() && !preset),
+        }))
+        .collect()
+}
 
 /// The menu's lines: `None` is Tabby's separator between groups.
 pub(crate) const ITEMS: [Option<(TabMenuAction, &str)>; 8] = [
@@ -206,14 +236,7 @@ impl Workspace {
             TabMenuAction::StartLogging | TabMenuAction::StopLogging => {}
             TabMenuAction::Color => {
                 let current = self.tabs.get(menu.tab).and_then(|tab| tab.color.clone());
-                let items = TAB_COLORS
-                    .iter()
-                    .map(|(name, value)| crate::palette::PaletteItem {
-                        id: value.unwrap_or_default().to_owned(),
-                        title: tr(name).to_owned(),
-                        detail: (current.as_deref() == *value).then(|| "\u{2713}".to_owned()),
-                    })
-                    .collect();
+                let items = color_items(current.as_deref());
                 self.color_tab = Some(menu.tab);
                 self.open_overlay(
                     crate::palette::PaletteKind::TabColor,
@@ -242,6 +265,67 @@ impl Workspace {
             }
         }
         cx.notify();
+    }
+
+    /// Opens the custom color picker for `color_tab`, on its color or on the accent color.
+    pub(crate) fn open_color_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.color_tab else {
+            return;
+        };
+        let initial = self
+            .tabs
+            .get(tab)
+            .and_then(|tab| tab.color.as_deref())
+            .and_then(parse_hex)
+            .unwrap_or(self.theme.accent);
+        let theme = self.theme;
+        let picker = cx.new(|cx| ColorPicker::new(initial, theme, window, cx));
+        let subscription = cx.subscribe_in(&picker, window, |this, _, event, window, cx| {
+            let tab = this.color_tab.take();
+            this.color_picker = None;
+            if let ColorPickerEvent::Picked(color) = event
+                && let Some(tab) = tab.and_then(|tab| this.tabs.get_mut(tab))
+            {
+                tab.color = Some(format_hex(*color));
+            }
+            this.after_change(window, cx);
+            cx.notify();
+        });
+        window.focus(&picker.read(cx).focus_handle());
+        self.color_picker = Some((picker, subscription));
+        cx.notify();
+    }
+
+    /// The open color picker in the middle of the window, above the tabs and below questions.
+    pub(crate) fn render_color_picker(&self) -> Option<impl IntoElement + use<>> {
+        let (picker, _) = self.color_picker.as_ref()?;
+        let forward = picker.clone();
+        let release = picker.clone();
+        let cancel = picker.clone();
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(px(48.0))
+                // A drag keeps going outside the panel.
+                .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+                    let pressed = event.pressed_button == Some(MouseButton::Left);
+                    forward.update(cx, |picker, cx| picker.drag_to(event.position, pressed, cx));
+                })
+                .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                    release.update(cx, |picker, _| picker.end_drag());
+                })
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cancel.update(cx, |_, cx| cx.emit(ColorPickerEvent::Cancelled));
+                })
+                .child(picker.clone()),
+        )
     }
 
     /// The open menu, drawn above everything at the click position.

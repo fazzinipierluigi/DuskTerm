@@ -1135,3 +1135,9 @@ msgstr "Riempimento"
 
 msgid "Space between the terminal text and the edges of the pane"
 msgstr "Spazio tra il testo del terminale e i bordi del pannello"
+
+msgid "Custom…"
+msgstr "Personalizzato…"
+
+msgid "Apply"
+msgstr "Applica"

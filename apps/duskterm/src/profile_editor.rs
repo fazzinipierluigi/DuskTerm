@@ -5,6 +5,7 @@
 //! The keyboard moves through every control as a browser form does: Tab and Shift+Tab, Space or
 //! Enter to activate, Left and Right to change a choice.
 
+use crate::color_picker::{ColorPicker, ColorPickerEvent, format_hex, parse_hex};
 use crate::icons;
 use crate::settings_ui::{NOT_SUPPORTED, radio_button, radio_group, select_button, toggle};
 use crate::text_field::{TextField, TextFieldEvent};
@@ -299,6 +300,8 @@ pub(crate) struct ProfileEditor {
     error: Option<FormError>,
     theme: Theme,
     subscriptions: Vec<Subscription>,
+    /// The color picker under the Color field, while open.
+    picker: Option<(Entity<ColorPicker>, Subscription)>,
 }
 
 impl EventEmitter<ProfileEditorEvent> for ProfileEditor {}
@@ -331,6 +334,7 @@ impl ProfileEditor {
             error: None,
             theme,
             subscriptions: Vec::new(),
+            picker: None,
         };
         editor.build_inputs(window, cx);
         editor.focus_current(window, cx);
@@ -1130,7 +1134,7 @@ impl ProfileEditor {
                     ),
                 ),
             )
-            .child(div().child(self.label("Color")).child(self.color.clone()))
+            .child(self.render_color(cx))
             .child(self.form_line(
                 "Disable dynamic tab title",
                 Some("Connection name will be used instead"),
@@ -1173,6 +1177,62 @@ impl ProfileEditor {
                     ),
                 ))
             })
+    }
+
+    /// The Color field with a swatch that opens the color picker under it.
+    fn render_color(&self, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme;
+        let current = parse_hex(self.color.read(cx).text());
+        let swatch = div()
+            .id("editor-color-swatch")
+            .flex_none()
+            .size(px(30.0))
+            .rounded(px(3.0))
+            .border_1()
+            .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.3))
+            .bg(rgb(current.unwrap_or(theme.background)))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(window, cx)));
+        div()
+            .child(self.label("Color"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(swatch)
+                    .child(div().flex_1().child(self.color.clone())),
+            )
+            .children(
+                self.picker
+                    .as_ref()
+                    .map(|(picker, _)| div().mt_2().child(picker.clone())),
+            )
+    }
+
+    /// Opens the picker on the field's color, or on the accent color, or closes it.
+    fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.take().is_some() {
+            self.focus_current(window, cx);
+            cx.notify();
+            return;
+        }
+        let initial = parse_hex(self.color.read(cx).text()).unwrap_or(self.theme.accent);
+        let theme = self.theme;
+        let picker = cx.new(|cx| ColorPicker::new(initial, theme, window, cx));
+        let subscription = cx.subscribe_in(&picker, window, |this, _, event, window, cx| {
+            if let ColorPickerEvent::Picked(color) = event {
+                let text = format_hex(*color);
+                this.color.update(cx, |field, cx| field.set_text(&text, cx));
+                this.sync(cx);
+            }
+            this.picker = None;
+            this.focus_current(window, cx);
+            cx.notify();
+        });
+        window.focus(&picker.read(cx).focus_handle());
+        self.picker = Some((picker, subscription));
+        cx.notify();
     }
 
     fn disabled_line(&self, index: usize, title: &str) -> Div {
