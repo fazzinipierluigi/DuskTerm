@@ -186,13 +186,17 @@ pub(crate) fn reflow(
         evicted: 0,
         cursor: None,
     };
-    history.drain(|row| wrap.push_source(row, None));
-    wrap.in_screen = true;
-
     let last_content = screen
         .iter()
         .rposition(|row| row.wrapped || row.cells.iter().any(|cell| !cell.is_blank()))
         .unwrap_or(0);
+    // Content that reaches the bottom row stays anchored to the bottom, so rows freed by a
+    // taller or wider screen come back from scrollback, like xterm.js. Otherwise, such as
+    // after `clear`, the top stays put and blank rows are added below.
+    wrap.in_screen = last_content.max(cursor.y) + 1 >= screen.len();
+    history.drain(|row| wrap.push_source(row, None));
+    wrap.in_screen = true;
+
     // The rows of the logical line that holds the cursor.
     let cursor_y = cursor.y.min(screen.len().saturating_sub(1));
     let mut first = cursor_y;

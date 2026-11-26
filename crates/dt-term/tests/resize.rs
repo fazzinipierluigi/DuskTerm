@@ -86,3 +86,104 @@ fn rows_outside_the_cursor_line_still_reflow() {
     t.resize(20, 4);
     assert_eq!(screen(&t), ["aaaaaaaaaabbbbb", "$", "", ""]);
 }
+
+fn fill(t: &mut Terminal, lines: usize) {
+    for n in 0..lines {
+        t.feed(format!("line{n:02}-xxxxxxxxxxxxxxxxxxxx\r\n").as_bytes());
+    }
+    t.feed(b"$ ");
+}
+
+#[test]
+fn growing_rows_at_the_bottom_pulls_scrollback_back() {
+    let mut t = term(40, 10, 100);
+    fill(&mut t, 30);
+    let before = screen(&t);
+    t.resize(40, 5);
+    t.resize(40, 10);
+    assert_eq!(screen(&t), before);
+    assert_eq!(cursor(&t), (2, 9));
+    assert_eq!(t.history_len(), 21);
+}
+
+#[test]
+fn growing_columns_at_the_bottom_pulls_scrollback_back() {
+    let mut t = term(40, 6, 100);
+    fill(&mut t, 30);
+    let before = screen(&t);
+    t.resize(20, 6);
+    t.resize(40, 6);
+    assert_eq!(screen(&t), before);
+    assert_eq!(cursor(&t), (2, 5));
+}
+
+#[test]
+fn growing_rows_with_room_below_keeps_the_top() {
+    // After `clear` the prompt sits at the top: growing adds blank rows below it.
+    let mut t = term(40, 5, 100);
+    fill(&mut t, 10);
+    t.feed(b"\x1b[H\x1b[2J$ ");
+    t.resize(40, 10);
+    assert_eq!(cursor(&t), (2, 0));
+    assert_eq!(screen(&t)[0], "$");
+}
+
+#[test]
+fn round_trip_keeps_hard_and_soft_lines() {
+    let mut t = term(40, 10, 100);
+    let long = "A".repeat(60);
+    t.feed(format!("{long}\r\nshort\r\n{}\r\n$ ", "B".repeat(35)).as_bytes());
+    let lines = t.logical_lines();
+    let before = screen(&t);
+    t.resize(20, 10);
+    t.resize(13, 3);
+    t.resize(40, 10);
+    assert_eq!(t.logical_lines(), lines);
+    assert_eq!(screen(&t), before);
+    assert_eq!(cursor(&t), (2, 4));
+}
+
+#[test]
+fn alt_screen_is_not_reflowed_and_primary_comes_back() {
+    let mut t = term(20, 5, 100);
+    t.feed(b"primary aaaaaaaaaaaaaaaa\r\nsecond\r\n$ vim");
+    let lines = t.logical_lines();
+    t.feed(b"\x1b[?1049h\x1b[H\x1b[2Jalt-row-0123456789\x1b[5;1Hstatus");
+    t.resize(10, 3);
+    assert_eq!(screen(&t), ["alt-row-01", "", ""]);
+    t.feed(b"\x1b[H\x1b[2Jredrawn\x1b[3;1Hstatus");
+    t.resize(20, 5);
+    assert_eq!(screen(&t)[0], "redrawn");
+    t.feed(b"\x1b[?1049l");
+    assert_eq!(t.logical_lines(), lines);
+    assert_eq!(cursor(&t), (5, 3));
+}
+
+#[test]
+fn tiny_sizes_and_back_keep_content() {
+    // Scrollback is capped in rows, so it must hold the lines at one column.
+    let mut t = term(40, 6, 1000);
+    fill(&mut t, 10);
+    let lines = t.logical_lines();
+    for (cols, rows) in [(1, 1), (2, 1), (1, 3), (3, 2), (40, 6)] {
+        t.resize(cols, rows);
+    }
+    // The cursor line is truncated like xterm.js does; the shell redraws it.
+    assert_eq!(t.logical_lines()[..10], lines[..10]);
+    assert_eq!(t.display_text(4), "line09-xxxxxxxxxxxxxxxxxxxx");
+    assert_eq!(cursor(&t).1, 5);
+}
+
+#[test]
+fn resize_storm_lands_on_the_last_size() {
+    let mut t = term(80, 24, 1000);
+    fill(&mut t, 200);
+    let lines = t.logical_lines();
+    for step in 0..60u16 {
+        t.resize(40 + step % 50, 10 + step % 20);
+    }
+    t.resize(80, 24);
+    assert_eq!(t.size(), (80, 24));
+    assert_eq!(t.logical_lines(), lines);
+    assert_eq!(cursor(&t), (2, 23));
+}
