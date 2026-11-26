@@ -535,7 +535,7 @@ The owner chose control mode in addition to list, attach and create. Public tmux
 - [x] **Step 2: Run** `cargo test -p dt-mod-tmux`. Expected: FAIL.
 - [x] **Step 3: Implement** the parser, encoder, layout parser and the bridge: attach with `tmux -CC attach -t <name>` (or `new -s`) on a local PTY or through `SshConfig.command`; build tabs and splits from `list-windows` and `%layout-change`; keep sizes in sync with `refresh-client -C` on window resize; `%exit` closes the control tabs with a notice. No thread beyond the existing transport reader.
 - [x] **Step 4: Run** the tests. Expected: PASS. `tmux_ui.sh` control steps: attach in control mode to a session with two windows and a split → two tabs, one with two panes; split in DuskTerm → `tmux list-panes` shows three panes; `tmux new-window` from a shell → a new tab appears; close the tab → the session still exists (`tmux ls`); reconnect re-attaches; same over SSH.
-- [ ] **Step 5: Commit** `feat(tmux): control mode with windows as tabs and panes as splits` after `verify: ok`.
+- [x] **Step 5: Commit** `feat(tmux): control mode with windows as tabs and panes as splits` after `verify: ok`.
 
 ### Task 20: Containers and virtual machines (all five runtimes confirmed, owner 2026-11-26)
 
