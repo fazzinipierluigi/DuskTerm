@@ -19,7 +19,8 @@ selected() { for _ in 1 2 3 4 5; do v=$(sed -n 's/^selected=//p' $T/dump.txt); [
 mkdir -p "$DUSKTERM_CONFIG_DIR/plugins/hello"
 cp /fixtures/hello.wasm "$DUSKTERM_CONFIG_DIR/plugins/hello/plugin.wasm"
 cp /fixtures/hello.toml "$DUSKTERM_CONFIG_DIR/plugins/hello/plugin.toml"
-printf 'version = 1\n[modules]\n"plugin:hello" = true\n' > "$CONFIG"
+# Enabled, with both permissions granted: only granted permissions apply.
+printf 'version = 1\n[modules]\n"plugin:hello" = true\n[module_settings."plugin:hello"]\ngranted = ["terminal-input", "terminal-output"]\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window; sleep 1
 palette() { key ctrl+shift+p; xdotool type --delay 20 "$1"; sleep 0.5; key Return; sleep 1; }
 palette 'Hello: type a greeting'

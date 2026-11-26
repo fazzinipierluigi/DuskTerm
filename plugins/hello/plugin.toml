@@ -1,4 +1,11 @@
-name = "hello"
+# Every key is documented in docs/plugin-manifest.md.
+id = "hello"
+name = "Hello"
 version = "0.1.0"
+api = 1
+entry = "plugin.wasm"
 description = "Example plugin: types a greeting, watches output for errors"
 permissions = ["terminal-input", "terminal-output"]
+# Optional keys this example does not need:
+# homepage = "https://example.invalid/duskterm-plugin-hello"
+# min_duskterm = "1.0.0"

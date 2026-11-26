@@ -1,6 +1,7 @@
-//! Third-party WASM plugins (ADR 0003) in the app: installed in `<data dir>/plugins/<name>/`,
-//! listed on the Plugins page with their permissions, and loaded only once enabled. The engine
-//! exists only while a plugin is on, so a build with the feature costs nothing until then.
+//! Third-party WASM plugins (ADR 0003) in the app: installed in `<data dir>/plugins/<id>/`,
+//! listed on the Plugins page with their permissions, and loaded only once enabled, with the
+//! permissions the user granted in `[module_settings."plugin:<id>"] granted`. The engine exists
+//! only while a plugin is on, so a build with the feature costs nothing until then.
 
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::settings::ModuleRow;
@@ -18,7 +19,7 @@ pub(crate) const PLUGIN_PREFIX: &str = "plugin:";
 pub(crate) struct PluginState {
     host: Option<PluginHost>,
     loaded: Vec<LoadedPlugin>,
-    /// Plugins that failed to load, with the reason, for the Plugins page.
+    /// Plugins that failed to load, by id, with the reason, for the Plugins page.
     failed: Vec<(String, String)>,
 }
 
@@ -95,27 +96,39 @@ impl Workspace {
         }
     }
 
-    fn plugin_enabled(&self, name: &str) -> bool {
+    fn plugin_enabled(&self, id: &str) -> bool {
         self.config
             .modules
-            .get(&format!("{PLUGIN_PREFIX}{name}"))
+            .get(&format!("{PLUGIN_PREFIX}{id}"))
             .copied()
             .unwrap_or(false)
     }
 
+    /// The permissions the user granted the plugin `id`; none unless listed.
+    fn plugin_granted(&self, id: &str) -> Vec<Permission> {
+        crate::settings_model::module_list(&self.config, &format!("{PLUGIN_PREFIX}{id}"), "granted")
+            .iter()
+            .filter_map(|name| Permission::from_id(name))
+            .collect()
+    }
+
     /// Loads newly enabled plugins and drops disabled ones; the engine follows.
     pub(crate) fn sync_plugins(&mut self) {
-        let wanted: Vec<(PathBuf, Manifest)> = installed()
+        let wanted: Vec<(PathBuf, Manifest, Vec<Permission>)> = installed()
             .into_iter()
-            .filter(|(_, manifest)| self.plugin_enabled(&manifest.name))
+            .filter(|(_, manifest)| self.plugin_enabled(&manifest.id))
+            .map(|(dir, manifest)| {
+                let granted = self.plugin_granted(&manifest.id);
+                (dir, manifest, granted)
+            })
             .collect();
         let state = &mut self.plugins;
         state
             .loaded
-            .retain(|plugin| wanted.iter().any(|(dir, _)| *dir == plugin.dir));
+            .retain(|plugin| wanted.iter().any(|(dir, _, _)| *dir == plugin.dir));
         state
             .failed
-            .retain(|(name, _)| wanted.iter().any(|(_, m)| m.name == *name));
+            .retain(|(id, _)| wanted.iter().any(|(_, m, _)| m.id == *id));
         if wanted.is_empty() {
             state.host = None;
             return;
@@ -130,15 +143,15 @@ impl Workspace {
             }
         }
         let Some(host) = &state.host else { return };
-        for (dir, manifest) in wanted {
+        for (dir, manifest, granted) in wanted {
             let known = state.loaded.iter().any(|plugin| plugin.dir == dir)
-                || state.failed.iter().any(|(name, _)| *name == manifest.name);
+                || state.failed.iter().any(|(id, _)| *id == manifest.id);
             if known {
                 continue;
             }
-            match LoadedPlugin::load(host, &dir) {
+            match LoadedPlugin::load(host, &dir, &granted) {
                 Ok(plugin) => state.loaded.push(plugin),
-                Err(error) => state.failed.push((manifest.name, error.to_string())),
+                Err(error) => state.failed.push((manifest.id, error.to_string())),
             }
         }
     }
@@ -148,12 +161,12 @@ impl Workspace {
         installed()
             .into_iter()
             .map(|(_, manifest)| {
-                let enabled = self.plugin_enabled(&manifest.name);
+                let enabled = self.plugin_enabled(&manifest.id);
                 let failure = self
                     .plugins
                     .failed
                     .iter()
-                    .find(|(name, _)| *name == manifest.name)
+                    .find(|(id, _)| *id == manifest.id)
                     .map(|(_, error)| error.clone());
                 let state = match (enabled, failure) {
                     (_, Some(error)) => format!("{}: {error}", tr("Error")),
@@ -161,7 +174,7 @@ impl Workspace {
                     (false, None) => tr("Disabled").to_owned(),
                 };
                 ModuleRow {
-                    id: format!("{PLUGIN_PREFIX}{}", manifest.name),
+                    id: format!("{PLUGIN_PREFIX}{}", manifest.id),
                     name: format!("{} {}", manifest.name, manifest.version),
                     description: format!(
                         "{} ({})",
@@ -180,9 +193,10 @@ impl Workspace {
         let mut items = Vec::new();
         for plugin in &mut self.plugins.loaded {
             let name = plugin.manifest.name.clone();
+            let id = plugin.manifest.id.clone();
             if let Ok(commands) = plugin.commands() {
                 items.extend(commands.into_iter().map(|command| PaletteItem {
-                    id: format!("{PLUGIN_PREFIX}{name}:{}", command.id),
+                    id: format!("{PLUGIN_PREFIX}{id}:{}", command.id),
                     title: command.title,
                     detail: Some(name.clone()),
                 }));
@@ -198,17 +212,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((name, command)) = id.split_once(':') else {
+        let Some((plugin_id, command)) = id.split_once(':') else {
             return;
         };
         let Some(plugin) = self
             .plugins
             .loaded
             .iter_mut()
-            .find(|plugin| plugin.manifest.name == name)
+            .find(|plugin| plugin.manifest.id == plugin_id)
         else {
             return;
         };
+        let name = plugin.manifest.name.clone();
         let message = match plugin.run_command(command) {
             Ok(Action::None) => return,
             Ok(Action::TypeText(text)) => {
