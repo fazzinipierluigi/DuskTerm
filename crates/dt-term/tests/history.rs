@@ -79,9 +79,15 @@ fn reflow_preserves_cursor_logical_position() {
     t.resize(5, 4);
     t.feed(b"typed");
     assert_eq!(t.logical_lines(), ["first", "$ typed"]);
+    // The cursor's line keeps its rows like xterm.js; the line above it still reflows.
     t.resize(30, 4);
     t.feed(b"!");
-    assert_eq!(t.logical_lines(), ["first", "$ typed!"]);
+    assert_eq!(t.logical_lines()[0], "first");
+    assert_eq!(t.display_text(2), "ed!");
+    t.feed(b"\r\n");
+    t.resize(5, 4);
+    t.resize(30, 4);
+    assert_eq!(t.logical_lines()[1].replace(' ', ""), "$typed!");
 }
 
 #[test]
@@ -196,5 +202,6 @@ fn reflow_keeps_cursor_on_its_logical_line() {
     t.feed(b"aaaaaaaaaa\r\nbbbbbbbbbb\r\ncccccccccc\r\ndddddddddd\x1b[1;3H");
     t.resize(5, 4);
     t.feed(b"X");
-    assert_eq!(t.logical_lines()[0], "aaXaaaaaaa");
+    // The cursor's row is cut to the new width like xterm.js; the other rows reflow.
+    assert_eq!(t.logical_lines()[..2], ["aaXaa", "bbbbbbbbbb"]);
 }

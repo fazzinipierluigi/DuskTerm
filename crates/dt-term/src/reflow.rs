@@ -130,6 +130,39 @@ impl Rewrap {
             self.emit(false);
         }
     }
+
+    /// Copies a row of the cursor's line without rewrapping it, cutting or padding it to the
+    /// new width like xterm.js. Shells redraw their edit line from the layout they knew before
+    /// the resize, so moving the cursor to another row would make them draw over output.
+    fn push_verbatim(&mut self, row: &Row, cursor: Option<(usize, bool)>) {
+        if self.open {
+            self.emit(true);
+        }
+        let mut out = row.clone();
+        if out.cells.len() != self.cols {
+            out.cells.resize(self.cols, Cell::default());
+            out.extras.retain(|(x, _)| usize::from(*x) < self.cols);
+            out.wide_pad = false;
+            if let Some(last) = out.cells.last_mut()
+                && last.is_wide()
+            {
+                *last = Cell::default();
+            }
+        }
+        if let Some((x, pending_wrap)) = cursor {
+            let next = x + usize::from(pending_wrap);
+            self.cursor = Some(if next < self.cols {
+                (self.emitted, next, false)
+            } else if pending_wrap && x + 1 == self.cols {
+                (self.emitted, x, true)
+            } else {
+                (self.emitted, self.cols - 1, false)
+            });
+        }
+        self.current = out;
+        self.open = true;
+        self.emit(row.wrapped);
+    }
 }
 
 /// Rewraps history and screen to `cols`, holding only one decoded block at a time.
@@ -160,12 +193,26 @@ pub(crate) fn reflow(
         .iter()
         .rposition(|row| row.wrapped || row.cells.iter().any(|cell| !cell.is_blank()))
         .unwrap_or(0);
-    let last = last_content
-        .max(cursor.y)
-        .min(screen.len().saturating_sub(1));
+    // The rows of the logical line that holds the cursor.
+    let cursor_y = cursor.y.min(screen.len().saturating_sub(1));
+    let mut first = cursor_y;
+    while first > 0 && screen[first - 1].wrapped {
+        first -= 1;
+    }
+    let mut end = cursor_y;
+    while end + 1 < screen.len() && screen[end].wrapped {
+        end += 1;
+    }
+    let last = last_content.max(end).min(screen.len().saturating_sub(1));
     for (y, row) in screen.iter().enumerate().take(last + 1) {
-        let cursor_x = (y == cursor.y).then_some(cursor.x + usize::from(cursor.pending_wrap));
-        wrap.push_source(row, cursor_x);
+        if (first..=end).contains(&y) {
+            wrap.push_verbatim(
+                row,
+                (y == cursor_y).then_some((cursor.x, cursor.pending_wrap)),
+            );
+        } else {
+            wrap.push_source(row, None);
+        }
     }
     if wrap.open {
         wrap.emit(false);
