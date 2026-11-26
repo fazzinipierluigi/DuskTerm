@@ -6,6 +6,10 @@ use crate::schemes::Scheme;
 pub const ACCENT_DARK: u32 = 0x95_FE_A2;
 /// The accent on light backgrounds: deep blue (owner, 2026-11-25).
 pub const ACCENT_LIGHT: u32 = 0x11_3E_5D;
+/// Primary, success, warning, error and info of Dusk Raccoon, for dark backgrounds.
+const SEMANTIC_DARK: [u32; 5] = [0x4E_A8_DE, 0x6E_E7_B7, 0xFC_D3_4D, 0xF8_71_71, 0x7D_D3_FC];
+/// Primary, success, warning, error and info of Light Raccoon, for light backgrounds.
+const SEMANTIC_LIGHT: [u32; 5] = [0x11_3E_5D, 0x16_A3_4A, 0xD9_77_06, 0xDC_26_26, 0x02_84_C7];
 
 /// Colors as `0xRRGGBB`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +25,13 @@ pub struct Theme {
     pub foreground: u32,
     pub muted: u32,
     pub accent: u32,
+    /// Primary buttons, links, focus rings and the current-tab indicator.
+    pub primary: u32,
+    /// Status colors: dots, notices, validation and badges.
+    pub success: u32,
+    pub warning: u32,
+    pub error: u32,
+    pub info: u32,
     pub violet: u32,
     /// Default cell background of the terminal, always from the color scheme.
     pub terminal_background: u32,
@@ -28,8 +39,13 @@ pub struct Theme {
     pub terminal_foreground: u32,
     pub cursor: u32,
     pub cursor_text: u32,
+    /// Selected text in the terminal, always from the color scheme.
     pub selection_bg: u32,
     pub selection_fg: u32,
+    /// Selected items in interface lists, menus and button groups: the scheme's selection when
+    /// following it, the UI theme's accent under a fixed theme.
+    pub selected_bg: u32,
+    pub selected_fg: u32,
     pub ansi: [u32; 16],
     /// Colors 16 to 255 generated from the scheme, as Tabby's `terminal.paletteGenerate`.
     /// `None` keeps the standard xterm cube and grayscale ramp.
@@ -52,6 +68,11 @@ impl Theme {
             foreground: 0xDD_DF_F5,
             muted: 0xA3_A8_CF,
             accent: ACCENT_DARK,
+            primary: SEMANTIC_DARK[0],
+            success: SEMANTIC_DARK[1],
+            warning: SEMANTIC_DARK[2],
+            error: SEMANTIC_DARK[3],
+            info: SEMANTIC_DARK[4],
             violet: 0xB3_9D_F5,
             terminal_background: 0x12_14_2B,
             terminal_foreground: 0xDD_DF_F5,
@@ -59,6 +80,8 @@ impl Theme {
             cursor_text: 0x12_14_2B,
             selection_bg: 0x4A_3F_8C,
             selection_fg: 0xFF_FF_FF,
+            selected_bg: 0x4A_3F_8C,
+            selected_fg: 0xFF_FF_FF,
             ansi: [
                 0x2A_2D_52, 0xFF_7A_90, 0x8F_E3_9C, 0xF5_C8_6B, 0x82_AA_FF, 0xC7_A3_FF, 0x6F_E0_E8,
                 0xD5_D8_F0, 0x7F_84_B3, 0xFF_9A_AC, 0xB0_F2_B9, 0xFF_DD_8F, 0xA8_C4_FF, 0xDB_C2_FF,
@@ -87,6 +110,8 @@ impl Theme {
             };
         // Tabby darkens a dark background twice by 25% of its lightness, and lightens a light one.
         let chrome = scale_lightness(scheme.background, if dark { 0.5625 } else { 1.5625 });
+        let [primary, success, warning, error, info] =
+            if dark { SEMANTIC_DARK } else { SEMANTIC_LIGHT };
         Self {
             background: scheme.background,
             panel: mix(scheme.background, toward, 0.07),
@@ -95,6 +120,11 @@ impl Theme {
             foreground: scheme.foreground,
             muted: mix(scheme.foreground, scheme.background, 0.3),
             accent: if dark { ACCENT_DARK } else { ACCENT_LIGHT },
+            primary,
+            success,
+            warning,
+            error,
+            info,
             violet: self.violet,
             terminal_background: scheme.background,
             terminal_foreground: scheme.foreground,
@@ -102,6 +132,8 @@ impl Theme {
             cursor_text: scheme.background,
             selection_bg: highlight,
             selection_fg: highlight_text,
+            selected_bg: highlight,
+            selected_fg: highlight_text,
             ansi: scheme.ansi,
             extended: None,
             bold_is_bright: self.bold_is_bright,
@@ -157,34 +189,110 @@ pub struct UiTheme {
     pub chrome_text: u32,
     pub muted: u32,
     pub accent: u32,
+    pub primary: u32,
+    pub success: u32,
+    pub warning: u32,
+    pub error: u32,
+    pub info: u32,
 }
 
-/// The fixed themes `DuskTerm` ships, after Tabby's "Follow the color scheme".
-/// Provisional colors: today's dusk chrome and its light counterpart, to be reviewed by the owner.
+/// The default UI theme (owner, 2026-11-26).
+pub use dt_config::DEFAULT_UI_THEME;
+
+/// One of the owner's themes from its ten colors, in the order of the owner's table:
+/// background, surface, primary, accent, text, success, warning, error, info, text muted.
+/// The background is also the tab bar and title bar.
+fn owner_theme(name: &str, colors: [u32; 10]) -> UiTheme {
+    let [
+        background,
+        surface,
+        primary,
+        accent,
+        text,
+        success,
+        warning,
+        error,
+        info,
+        muted,
+    ] = colors;
+    UiTheme {
+        name: name.to_owned(),
+        background,
+        panel: surface,
+        chrome: background,
+        chrome_text: text,
+        muted,
+        accent,
+        primary,
+        success,
+        warning,
+        error,
+        info,
+    }
+}
+
+/// The fixed themes `DuskTerm` ships, after Tabby's "Follow the color scheme": the owner's eight
+/// (2026-11-26). The first is the dark base of theme files, the second the light one.
 #[must_use]
 pub fn builtin_ui_themes() -> &'static [UiTheme] {
-    static THEMES: std::sync::LazyLock<[UiTheme; 2]> = std::sync::LazyLock::new(|| {
-        let dusk = Theme::dusk();
+    static THEMES: std::sync::LazyLock<[UiTheme; 8]> = std::sync::LazyLock::new(|| {
         [
-            UiTheme {
-                name: "Dusk".to_owned(),
-                background: dusk.background,
-                panel: dusk.panel,
-                chrome: dusk.chrome,
-                chrome_text: dusk.chrome_text,
-                muted: dusk.muted,
-                accent: dusk.accent,
-            },
-            // Dusk's chrome over Tabby Default Light, as `with_scheme` derives it today.
-            UiTheme {
-                name: "Dusk Light".to_owned(),
-                background: 0xFF_FF_FF,
-                panel: 0xED_ED_ED,
-                chrome: 0xFF_FF_FF,
-                chrome_text: 0x71_71_70,
-                muted: 0x82_82_82,
-                accent: ACCENT_LIGHT,
-            },
+            owner_theme(
+                "Dusk Raccoon",
+                [
+                    0x0A_19_24, 0x11_3E_5D, 0x4E_A8_DE, 0x95_FE_A2, 0xE2_ED_F5, 0x6E_E7_B7,
+                    0xFC_D3_4D, 0xF8_71_71, 0x7D_D3_FC, 0x7F_A3_BE,
+                ],
+            ),
+            owner_theme(
+                "Light Raccoon",
+                [
+                    0xF4_F8_FA, 0xE3_EE_F5, 0x11_3E_5D, 0x15_80_3D, 0x0F_25_37, 0x16_A3_4A,
+                    0xD9_77_06, 0xDC_26_26, 0x02_84_C7, 0x56_74_8B,
+                ],
+            ),
+            owner_theme(
+                "Charcoal",
+                [
+                    0x1C_1B_19, 0x26_25_22, 0xD4_A3_73, 0x8A_B1_7D, 0xDF_DC_D6, 0x8A_B1_7D,
+                    0xE9_C4_6A, 0xE0_7A_5F, 0x7F_9E_B2, 0x96_91_88,
+                ],
+            ),
+            owner_theme(
+                "Warm Paper",
+                [
+                    0xF5_F2_EB, 0xEA_E5_D9, 0x3D_5A_80, 0x58_81_57, 0x2B_2A_27, 0x4A_7C_59,
+                    0xB5_7F_1D, 0xBC_47_49, 0x45_7B_9D, 0x78_73_6A,
+                ],
+            ),
+            owner_theme(
+                "Deep Raccoon",
+                [
+                    0x0B_1D_2B, 0x11_3E_5D, 0x6C_B4_E0, 0xB9_A3_F0, 0xD8_E3_EB, 0x7F_D1_A0,
+                    0xE8_C1_70, 0xF2_84_8A, 0x6F_D0_D8, 0x93_A9_BA,
+                ],
+            ),
+            owner_theme(
+                "Shallow Raccoon",
+                [
+                    0xF4_F7_F9, 0xE2_EA_F0, 0x11_3E_5D, 0x6B_45_B8, 0x16_29_3A, 0x1C_6E_43,
+                    0x8A_57_00, 0xB0_26_2C, 0x0B_6A_80, 0x4C_63_76,
+                ],
+            ),
+            owner_theme(
+                "Focus Dark",
+                [
+                    0x1C_20_26, 0x25_2B_33, 0x86_B3_CC, 0xCD_AA_80, 0xC8_CE_D5, 0x93_BF_98,
+                    0xD6_B4_70, 0xDB_8E_8E, 0xA3_AD_E0, 0x8F_98_A2,
+                ],
+            ),
+            owner_theme(
+                "Focus Light",
+                [
+                    0xF3_EF_E6, 0xE7_E1_D4, 0x2E_5A_78, 0x8A_4F_33, 0x2C_30_36, 0x3B_6E_48,
+                    0x7A_57_12, 0x9E_3B_3B, 0x4A_5F_A0, 0x5C_60_66,
+                ],
+            ),
         ]
     });
     &*THEMES
@@ -194,8 +302,8 @@ pub fn builtin_ui_themes() -> &'static [UiTheme] {
 /// [`FOLLOW_SCHEME`] derives the chrome from the scheme; a custom theme, then a built-in one,
 /// keeps its fixed chrome; an unknown name follows the scheme.
 ///
-/// A fixed theme colors only the interface: its `background`, `panel`, `chrome`, `muted` and
-/// `accent`, with `chrome_text` as the interface text, so text is always read against the
+/// A fixed theme colors only the interface: its `background`, `panel`, `chrome`, `muted`,
+/// `accent`, `primary` and status colors, with `chrome_text` as the interface text, so text is always read against the
 /// theme's own colors. The terminal keeps the scheme's background, foreground, palette, cursor
 /// and selection.
 ///
@@ -224,6 +332,13 @@ pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> 
         foreground: fixed.chrome_text,
         muted: fixed.muted,
         accent: fixed.accent,
+        primary: fixed.primary,
+        success: fixed.success,
+        warning: fixed.warning,
+        error: fixed.error,
+        info: fixed.info,
+        selected_bg: fixed.accent,
+        selected_fg: fixed.background,
         ..followed
     }
 }

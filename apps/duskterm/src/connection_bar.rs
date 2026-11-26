@@ -12,9 +12,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// Tabby's `text-success` and `text-danger` dots.
-const OPEN_DOT: u32 = 0x005c_b85c;
-const CLOSED_DOT: u32 = 0x00d9_534f;
 /// The bar's height, also the hover zone that reveals it while unpinned.
 pub(crate) const BAR_HEIGHT: f32 = 28.0;
 
@@ -246,6 +243,15 @@ fn bar_button(
     )
 }
 
+/// Tabby's `text-success` and `text-danger` dots, in the UI theme's status colors.
+fn status_dot(state: ConnState, theme: &Theme) -> u32 {
+    if state == ConnState::Open {
+        theme.success
+    } else {
+        theme.error
+    }
+}
+
 /// The bar: status dot, target, buttons and the pin, as Tabby's terminal toolbar.
 pub(crate) fn render(
     connection: &Connection,
@@ -254,11 +260,7 @@ pub(crate) fn render(
     theme: &Theme,
     on_click: BarHandler,
 ) -> Div {
-    let dot = if state == ConnState::Open {
-        OPEN_DOT
-    } else {
-        CLOSED_DOT
-    };
+    let dot = status_dot(state, theme);
     let mut buttons = div().flex().items_center().gap_1();
     for button in bar_buttons(connection.kind, state) {
         if button == BarButton::Sftp && !cfg!(feature = "sftp") {
@@ -319,6 +321,19 @@ pub(crate) fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_dot_follows_the_ui_theme() {
+        let Some(scheme) = dt_core::schemes::find_scheme("Dusk") else {
+            panic!("the Dusk scheme is built in");
+        };
+        let dark = dt_core::theme::ui_theme("Dusk Raccoon", &[], scheme, true);
+        let light = dt_core::theme::ui_theme("Light Raccoon", &[], scheme, true);
+        assert_eq!(status_dot(ConnState::Open, &dark), 0x6E_E7_B7);
+        assert_eq!(status_dot(ConnState::Closed, &dark), 0xF8_71_71);
+        assert_eq!(status_dot(ConnState::Open, &light), 0x16_A3_4A);
+        assert_eq!(status_dot(ConnState::Connecting, &light), 0xDC_26_26);
+    }
     use dt_config::{SerialProfile, SessionEnd, SshProfile, TelnetProfile};
     use dt_core::profiles::Profile;
 

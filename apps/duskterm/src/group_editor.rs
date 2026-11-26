@@ -153,7 +153,7 @@ impl Render for GroupEditor {
             .track_focus(&self.parent_focus)
             .on_key_down(cx.listener(Self::on_parent_key))
             .when(parent_focused, |button| {
-                button.border_color(rgb(theme.accent))
+                button.border_color(rgb(theme.primary))
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 window.focus(&this.parent_focus);
@@ -173,10 +173,10 @@ impl Render for GroupEditor {
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .when(primary, |b| {
-                    b.bg(rgb(theme.accent)).text_color(rgb(theme.background))
+                    b.bg(rgb(theme.primary)).text_color(rgb(theme.background))
                 })
                 .when(!primary, |b| {
-                    b.bg(rgb(theme.ansi[1])).text_color(rgb(theme.background))
+                    b.bg(rgb(theme.error)).text_color(rgb(theme.background))
                 })
                 .child(tr(text))
         };

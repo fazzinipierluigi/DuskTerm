@@ -25,7 +25,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Command palette | built-in | `tabby-core/src/components/appRoot.component.ts:13` | 2 | done |
 | Custom shell profiles | built-in | `tabby-local/src/api.ts:66` | 2 | done (profile editor and profiles page) |
 | Multi-chord hotkeys | built-in | `tabby-core/src/services/hotkeys.service.ts:266` | 2 | done |
-| UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | in-progress (Theme dropdown on the Window page: "Follow the color scheme" plus the fixed "Dusk" and "Dusk Light", provisional colors; custom theme files pending) |
+| UI themes | built-in | `tabby-core/src/services/themes.service.ts:10` | 2 | in-progress (Theme dropdown on the Window page: "Follow the color scheme", the owner's eight built-in themes with Dusk Raccoon as the default, and custom theme files; see `docs/ui-themes.md`) |
 | Custom CSS (`appearance.css`) | built-in | `tabby-core/src/services/themes.service.ts:226` | 2 | won't-do (GPUI has no CSS; UI themes cover the colors; not shown in settings) |
 | Community color schemes | built-in | `tabby-community-color-schemes/src/colorSchemes.ts:2` | 2 | done |
 | Fonts and ligatures | built-in | `tabby-terminal/src/components/appearanceSettingsTab.component.pug:24` | 1 | done |

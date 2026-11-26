@@ -190,7 +190,7 @@ impl Settings {
         if !busy {
             buttons.push(
                 button(("plugin-uninstall", row), "Uninstall", theme)
-                    .text_color(rgb(theme.ansi[1]))
+                    .text_color(rgb(theme.error))
                     .on_click(emit(SettingsEvent::UninstallPlugin(actions.dir))),
             );
         }
@@ -241,7 +241,7 @@ impl Settings {
                     .py(px(5.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
-                    .bg(rgb(theme.accent))
+                    .bg(rgb(theme.primary))
                     .text_color(rgb(theme.background))
                     .child(tr("Save and apply").to_owned())
                     .on_click(cx.listener(|this, _, _, cx| this.save_config_text(cx))),
@@ -252,7 +252,7 @@ impl Settings {
                     .px_3()
                     .py(px(5.0))
                     .rounded(px(4.0))
-                    .bg(rgb(theme.accent))
+                    .bg(rgb(theme.primary))
                     .text_color(rgb(theme.background))
                     .opacity(0.6)
                     .child(tr("Invalid syntax").to_owned()),
@@ -326,7 +326,7 @@ impl Settings {
             .children(self.config_check.as_ref().err().map(|error| {
                 div()
                     .mt_2()
-                    .text_color(rgb(theme.ansi[1]))
+                    .text_color(rgb(theme.error))
                     .child(SharedString::from(
                         error.lines().next().unwrap_or_default().to_owned(),
                     ))
@@ -371,8 +371,8 @@ impl Settings {
                     )))
                     .child(
                         button("vault-main", label, theme)
-                            .bg(rgb(theme.selection_bg))
-                            .text_color(rgb(theme.selection_fg))
+                            .bg(rgb(theme.primary))
+                            .text_color(rgb(theme.background))
                             .on_click(emit(action)),
                     ),
             );

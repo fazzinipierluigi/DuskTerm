@@ -309,7 +309,7 @@ impl ColorPicker {
             .child(SharedString::from(tr(label).to_owned()));
         if primary {
             button
-                .bg(Hsla::from(rgb(theme.accent)).opacity(if self.valid { 1.0 } else { 0.4 }))
+                .bg(Hsla::from(rgb(theme.primary)).opacity(if self.valid { 1.0 } else { 0.4 }))
                 .text_color(rgb(theme.background))
         } else {
             button
@@ -456,7 +456,7 @@ impl Render for ColorPicker {
             .gap_3()
             .bg(rgb(theme.panel))
             .border_1()
-            .border_color(Hsla::from(rgb(theme.accent)).opacity(if focused { 1.0 } else { 0.5 }))
+            .border_color(Hsla::from(rgb(theme.primary)).opacity(if focused { 1.0 } else { 0.5 }))
             .rounded_md()
             .text_size(px(13.0))
             .child(square)

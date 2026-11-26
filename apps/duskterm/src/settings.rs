@@ -728,11 +728,11 @@ impl Settings {
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .text_color(rgb(if active {
-                        theme.selection_fg
+                        theme.selected_fg
                     } else {
                         theme.foreground
                     }))
-                    .when(active, |item| item.bg(rgb(theme.selection_bg)))
+                    .when(active, |item| item.bg(rgb(theme.selected_bg)))
                     .when(!active, |item| {
                         item.hover(|item| {
                             item.bg(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.06))
@@ -744,7 +744,7 @@ impl Settings {
                             .flex_none()
                             .size(px(16.0))
                             .text_color(rgb(if active {
-                                theme.selection_fg
+                                theme.selected_fg
                             } else {
                                 theme.foreground
                             })),
@@ -821,7 +821,7 @@ impl Render for Settings {
             .children(
                 self.status
                     .clone()
-                    .map(|status| div().mb_2().text_color(rgb(theme.ansi[1])).child(status)),
+                    .map(|status| div().mb_2().text_color(rgb(theme.error)).child(status)),
             )
             .children(preview.map(crate::settings_ui::content_box))
             .children(stats_editor.map(crate::settings_ui::content_box))

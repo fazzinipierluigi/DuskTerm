@@ -88,6 +88,13 @@ impl Config {
         appearance.opacity = bounded(appearance.opacity, 1.0, 0.1, 1.0);
         // Tabby's spaciness slider: 0.6 to 1.4.
         appearance.spaciness = bounded(appearance.spaciness, 1.0, 0.6, 1.4);
+        // The provisional built-in themes became the owner's (2026-11-26).
+        if let Some((_, new)) = RENAMED_UI_THEMES
+            .iter()
+            .find(|(old, _)| *old == appearance.theme)
+        {
+            (*new).clone_into(&mut appearance.theme);
+        }
         // Older configs name one key in `key_file`; it is the first private key now.
         for ssh in self.profiles.iter_mut().filter_map(|p| p.ssh.as_mut()) {
             if let Some(key) = ssh.key_file.take()
@@ -172,6 +179,13 @@ pub enum SchemeMode {
 /// Tabby's only built-in UI theme: the interface colors follow the terminal color scheme.
 pub const FOLLOW_SCHEME: &str = "Follow the color scheme";
 
+/// The default UI theme (owner, 2026-11-26). "Follow the color scheme" stays a choice.
+pub const DEFAULT_UI_THEME: &str = "Dusk Raccoon";
+
+/// Built-in UI theme names that were renamed: a saved old name loads as the new one.
+const RENAMED_UI_THEMES: [(&str, &str); 2] =
+    [("Dusk", "Dusk Raccoon"), ("Dusk Light", "Light Raccoon")];
+
 /// Window and tab appearance.
 #[allow(clippy::struct_excessive_bools, reason = "independent user settings")]
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -213,7 +227,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            theme: FOLLOW_SCHEME.to_owned(),
+            theme: DEFAULT_UI_THEME.to_owned(),
             tabs_location: TabsLocation::Top,
             flex_tabs: false,
             cycle_tabs: true,

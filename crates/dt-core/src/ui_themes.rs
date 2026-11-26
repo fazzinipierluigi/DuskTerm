@@ -1,7 +1,7 @@
 //! Custom UI themes read from `<config dir>/themes/*.toml`, one theme per file.
 //!
-//! A file holds only the six interface tokens of [`UiTheme`]: the terminal colors always come
-//! from the color scheme, so a theme file cannot recolor the terminal. See `docs/ui-themes.md`.
+//! A file holds only the interface tokens of [`UiTheme`]: the terminal colors always come from
+//! the color scheme, so a theme file cannot recolor the terminal. See `docs/ui-themes.md`.
 
 use crate::i18n::{tr, tr_with};
 use crate::theme::{FOLLOW_SCHEME, UiTheme, builtin_ui_themes};
@@ -35,7 +35,14 @@ struct ThemeFile {
     chrome: Option<String>,
     chrome_text: Option<String>,
     muted: Option<String>,
+    /// The owner's name for `muted`; it wins when both are set.
+    text_muted: Option<String>,
     accent: Option<String>,
+    primary: Option<String>,
+    success: Option<String>,
+    warning: Option<String>,
+    error: Option<String>,
+    info: Option<String>,
 }
 
 /// Reads every `*.toml` file of `dir` as a UI theme, sorted by name. Files that cannot be read
@@ -104,8 +111,16 @@ fn load_file(file: &Path) -> Result<UiTheme, String> {
         panel: token("panel", parsed.panel.as_ref(), base.panel)?,
         chrome: token("chrome", parsed.chrome.as_ref(), base.chrome)?,
         chrome_text: token("chrome_text", parsed.chrome_text.as_ref(), base.chrome_text)?,
-        muted: token("muted", parsed.muted.as_ref(), base.muted)?,
+        muted: match parsed.text_muted.as_ref() {
+            Some(value) => token("text_muted", Some(value), base.muted)?,
+            None => token("muted", parsed.muted.as_ref(), base.muted)?,
+        },
         accent: token("accent", parsed.accent.as_ref(), base.accent)?,
+        primary: token("primary", parsed.primary.as_ref(), base.primary)?,
+        success: token("success", parsed.success.as_ref(), base.success)?,
+        warning: token("warning", parsed.warning.as_ref(), base.warning)?,
+        error: token("error", parsed.error.as_ref(), base.error)?,
+        info: token("info", parsed.info.as_ref(), base.info)?,
     })
 }
 

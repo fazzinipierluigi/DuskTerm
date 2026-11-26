@@ -319,7 +319,7 @@ impl Render for Selector {
                 .as_deref()
                 .and_then(|color| u32::from_str_radix(color.trim_start_matches('#'), 16).ok())
                 .unwrap_or(if selected {
-                    theme.selection_fg
+                    theme.selected_fg
                 } else {
                     theme.foreground
                 });
@@ -333,11 +333,11 @@ impl Render for Selector {
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .text_color(rgb(if selected {
-                        theme.selection_fg
+                        theme.selected_fg
                     } else {
                         theme.foreground
                     }))
-                    .when(selected, |item| item.bg(rgb(theme.selection_bg)))
+                    .when(selected, |item| item.bg(rgb(theme.selected_bg)))
                     .when(!selected, |item| {
                         item.hover(|item| {
                             item.bg(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.06))

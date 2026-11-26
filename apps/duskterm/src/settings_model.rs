@@ -1969,24 +1969,40 @@ mod tests {
             Kind::UiTheme
         ));
         let options = ui_theme_options(&[]);
-        assert_eq!(options, ["Follow the color scheme", "Dusk", "Dusk Light"]);
-        assert_eq!(builtin_ui_theme_count(), 3);
+        assert_eq!(
+            options,
+            [
+                "Follow the color scheme",
+                "Dusk Raccoon",
+                "Light Raccoon",
+                "Charcoal",
+                "Warm Paper",
+                "Deep Raccoon",
+                "Shallow Raccoon",
+                "Focus Dark",
+                "Focus Light"
+            ]
+        );
+        assert_eq!(builtin_ui_theme_count(), 9);
         let builtin: Vec<&str> = dt_core::theme::builtin_ui_themes()
             .iter()
             .map(|theme| theme.name.as_str())
             .collect();
         assert_eq!(options[1..], builtin[..]);
-        assert_eq!(ui_theme_index(&config, &options), 0);
+        // The owner's default (2026-11-26).
+        assert_eq!(ui_theme_index(&config, &options), 1);
         set_ui_theme(&mut config, &options, 2);
-        assert_eq!(config.appearance.theme, "Dusk Light");
+        assert_eq!(config.appearance.theme, "Light Raccoon");
         assert_eq!(ui_theme_index(&config, &options), 2);
+        set_ui_theme(&mut config, &options, 0);
+        assert_eq!(config.appearance.theme, "Follow the color scheme");
     }
 
     #[test]
     fn theme_dropdown_lists_custom_themes_after_the_builtins() {
         let mut config = Config::default();
         let custom = [
-            "Dusk".to_owned(),
+            "Dusk Raccoon".to_owned(),
             "Forest".to_owned(),
             "Follow the color scheme".to_owned(),
             "Ocean".to_owned(),
@@ -1997,15 +2013,21 @@ mod tests {
             options,
             [
                 "Follow the color scheme",
-                "Dusk",
-                "Dusk Light",
+                "Dusk Raccoon",
+                "Light Raccoon",
+                "Charcoal",
+                "Warm Paper",
+                "Deep Raccoon",
+                "Shallow Raccoon",
+                "Focus Dark",
+                "Focus Light",
                 "Forest",
                 "Ocean"
             ]
         );
-        set_ui_theme(&mut config, &options, 3);
+        set_ui_theme(&mut config, &options, 9);
         assert_eq!(config.appearance.theme, "Forest");
-        assert_eq!(ui_theme_index(&config, &options), 3);
+        assert_eq!(ui_theme_index(&config, &options), 9);
         // The file is gone: the dropdown shows what the theme falls back to.
         assert_eq!(ui_theme_index(&config, &ui_theme_options(&[])), 0);
     }

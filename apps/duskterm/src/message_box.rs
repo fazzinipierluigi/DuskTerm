@@ -126,12 +126,12 @@ impl MessageBox {
                                 .rounded(px(3.0))
                                 .border_1()
                                 .border_color(if *on {
-                                    rgb(theme.accent).into()
+                                    rgb(theme.primary).into()
                                 } else {
                                     gpui::Hsla::from(rgb(theme.foreground)).opacity(0.4)
                                 })
                                 .when(*on, |box_| {
-                                    box_.bg(rgb(theme.accent))
+                                    box_.bg(rgb(theme.primary))
                                         .text_color(rgb(theme.background))
                                         .text_size(px(11.0))
                                         .child("\u{2713}")
@@ -182,13 +182,13 @@ impl Render for MessageBox {
                     .cursor_pointer()
                     .border_1()
                     .border_color(if selected {
-                        rgb(theme.accent).into()
+                        rgb(theme.primary).into()
                     } else {
                         gpui::Hsla::from(rgb(theme.foreground)).opacity(0.25)
                     })
                     .when(selected, |button| {
                         button
-                            .bg(rgb(theme.accent))
+                            .bg(rgb(theme.primary))
                             .text_color(rgb(theme.background))
                     })
                     .when(!selected, |button| button.text_color(rgb(theme.foreground)))
@@ -216,11 +216,11 @@ impl Render for MessageBox {
                     Tone::Plain => line.text_color(rgb(theme.muted)),
                     Tone::Heading => line.text_color(rgb(theme.accent)).pt_1(),
                     Tone::Removed => line
-                        .text_color(rgb(theme.ansi[9]))
-                        .bg(gpui::Hsla::from(rgb(theme.ansi[1])).opacity(0.15)),
+                        .text_color(rgb(theme.error))
+                        .bg(gpui::Hsla::from(rgb(theme.error)).opacity(0.15)),
                     Tone::Added => line
-                        .text_color(rgb(theme.ansi[10]))
-                        .bg(gpui::Hsla::from(rgb(theme.ansi[2])).opacity(0.15)),
+                        .text_color(rgb(theme.success))
+                        .bg(gpui::Hsla::from(rgb(theme.success)).opacity(0.15)),
                 });
             }
             list

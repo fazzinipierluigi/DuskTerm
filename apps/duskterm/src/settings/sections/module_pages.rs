@@ -431,7 +431,7 @@ impl Settings {
                 .when(busy.is_none(), |line| {
                     line.child(
                         button("plugin-get", "Get")
-                            .bg(rgb(theme.accent))
+                            .bg(rgb(theme.primary))
                             .text_color(rgb(theme.background))
                             .on_click(cx.listener(|this, _, _, cx| this.submit_plugin_install(cx))),
                     )
@@ -465,7 +465,7 @@ impl Settings {
             );
         } else if let Some(notice) = self.plugin_status.notice.clone() {
             let color = if self.plugin_status.error {
-                rgb(theme.ansi[1]).into()
+                rgb(theme.error).into()
             } else {
                 muted
             };

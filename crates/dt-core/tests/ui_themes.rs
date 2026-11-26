@@ -59,6 +59,7 @@ fn theme_file_loads() {
             chrome_text: 0x9F_B5_9F,
             muted: 0x7A_90_7A,
             accent: 0xE0_C0_60,
+            ..builtin_ui_themes()[0].clone()
         }]
     );
 }
@@ -112,7 +113,7 @@ fn missing_tokens_take_the_base() {
     let (themes, errors) = load_ui_themes(dir.path());
     assert!(errors.is_empty(), "{errors:?}");
     let light = &builtin_ui_themes()[1];
-    assert_eq!(light.name, "Dusk Light");
+    assert_eq!(light.name, "Light Raccoon");
     let dark = &builtin_ui_themes()[0];
     // Sorted by name: "Dark mine" before "Mine".
     assert_eq!(
@@ -167,4 +168,59 @@ fn custom_name_wins_over_builtin() {
     // The terminal keeps the scheme's colors.
     assert_eq!(theme.terminal_background, scheme.background);
     assert_eq!(theme.ansi, scheme.ansi);
+}
+
+#[test]
+fn theme_file_without_semantic_keys_loads() {
+    let dir = Dir::new("semantic");
+    dir.write("forest.toml", FOREST).write(
+        "paper.toml",
+        "version = 1\nname = \"Paper\"\nbase = \"light\"\nchrome = \"#FAFAFA\"\n",
+    );
+    let (themes, errors) = load_ui_themes(dir.path());
+    assert!(errors.is_empty(), "{errors:?}");
+    let semantic = |t: &UiTheme| [t.primary, t.success, t.warning, t.error, t.info];
+    // Forest has no base: the five keys come from Dusk Raccoon; Paper's from Light Raccoon.
+    assert_eq!(
+        semantic(&themes[0]),
+        [0x4E_A8_DE, 0x6E_E7_B7, 0xFC_D3_4D, 0xF8_71_71, 0x7D_D3_FC]
+    );
+    assert_eq!(
+        semantic(&themes[1]),
+        [0x11_3E_5D, 0x16_A3_4A, 0xD9_77_06, 0xDC_26_26, 0x02_84_C7]
+    );
+}
+
+#[test]
+fn semantic_keys_and_text_muted_load() {
+    let dir = Dir::new("keys");
+    dir.write(
+        "mine.toml",
+        "version = 1\nname = \"Mine\"\nprimary = \"#010203\"\nsuccess = \"#040506\"\n\
+         warning = \"#070809\"\nerror = \"#0A0B0C\"\ninfo = \"#0D0E0F\"\ntext_muted = \"#101112\"\n",
+    )
+    .write(
+        "old.toml",
+        "version = 1\nname = \"Old\"\nmuted = \"#202122\"\n",
+    )
+    .write("bad.toml", "version = 1\nname = \"Bad\"\nerror = \"red\"\n");
+    let (themes, errors) = load_ui_themes(dir.path());
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.contains("error"), "{}", errors[0].message);
+    let mine = themes.iter().find(|t| t.name == "Mine").unwrap();
+    assert_eq!(
+        [
+            mine.primary,
+            mine.success,
+            mine.warning,
+            mine.error,
+            mine.info,
+            mine.muted
+        ],
+        [
+            0x01_02_03, 0x04_05_06, 0x07_08_09, 0x0A_0B_0C, 0x0D_0E_0F, 0x10_11_12
+        ]
+    );
+    let old = themes.iter().find(|t| t.name == "Old").unwrap();
+    assert_eq!(old.muted, 0x20_21_22);
 }

@@ -89,8 +89,8 @@ pub(crate) fn toggle(
         .when(on, |switch| {
             switch
                 .justify_end()
-                .bg(rgb(theme.accent))
-                .border_color(rgb(theme.accent))
+                .bg(rgb(theme.primary))
+                .border_color(rgb(theme.primary))
         })
         .when(!on, |switch| {
             switch
@@ -192,11 +192,11 @@ pub(crate) fn select_menu(
                     .py_1()
                     .cursor_pointer()
                     .text_color(rgb(if highlighted {
-                        theme.selection_fg
+                        theme.selected_fg
                     } else {
                         theme.foreground
                     }))
-                    .when(highlighted, |row| row.bg(rgb(theme.selection_bg)))
+                    .when(highlighted, |row| row.bg(rgb(theme.selected_bg)))
                     .when(selected && !highlighted, |row| {
                         row.font_weight(gpui::FontWeight::BOLD)
                     })
@@ -277,8 +277,8 @@ pub(crate) fn radio_button(
         .border_color(faded(theme.foreground, 0.2))
         .when(active, |button| {
             button
-                .bg(rgb(theme.selection_bg))
-                .text_color(rgb(theme.selection_fg))
+                .bg(rgb(theme.selected_bg))
+                .text_color(rgb(theme.selected_fg))
         })
         .when(!active, |button| {
             button
@@ -341,7 +341,7 @@ pub(crate) fn nav_tab(
         .cursor_pointer()
         .border_b_2()
         .border_color(if active {
-            rgb(theme.accent).into()
+            rgb(theme.primary).into()
         } else {
             faded(theme.foreground, 0.0)
         })

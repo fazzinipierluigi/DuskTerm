@@ -103,8 +103,29 @@ msgstr "Mostra l'albero completo dei profili nella barra laterale."
 msgid "Dusk"
 msgstr "Dusk"
 
-msgid "Dusk Light"
-msgstr "Dusk Light"
+msgid "Dusk Raccoon"
+msgstr "Dusk Raccoon"
+
+msgid "Light Raccoon"
+msgstr "Light Raccoon"
+
+msgid "Charcoal"
+msgstr "Charcoal"
+
+msgid "Warm Paper"
+msgstr "Warm Paper"
+
+msgid "Deep Raccoon"
+msgstr "Deep Raccoon"
+
+msgid "Shallow Raccoon"
+msgstr "Shallow Raccoon"
+
+msgid "Focus Dark"
+msgstr "Focus Dark"
+
+msgid "Focus Light"
+msgstr "Focus Light"
 
 msgid "DuskTerm has one GPU renderer"
 msgstr "DuskTerm ha un solo renderer GPU"

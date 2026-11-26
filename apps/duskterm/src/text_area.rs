@@ -550,8 +550,8 @@ impl TextArea {
                 div()
                     .when(selected, |piece| {
                         piece
-                            .bg(rgb(theme.selection_bg))
-                            .text_color(rgb(theme.selection_fg))
+                            .bg(rgb(theme.selected_bg))
+                            .text_color(rgb(theme.selected_fg))
                     })
                     .child(text[from..to].replace('\t', "    ")),
             );
@@ -564,7 +564,7 @@ impl TextArea {
                 div()
                     .w(self.char_width)
                     .h(px(LINE_HEIGHT))
-                    .bg(rgb(theme.selection_bg)),
+                    .bg(rgb(theme.selected_bg)),
             );
         }
         row.on_mouse_down(
@@ -611,7 +611,7 @@ impl Render for TextArea {
         }
         let focused = self.focus.is_focused(window);
         let left = self.text_left.clone();
-        let border = Hsla::from(rgb(if focused { theme.accent } else { theme.muted }))
+        let border = Hsla::from(rgb(if focused { theme.primary } else { theme.muted }))
             .opacity(if focused { 1.0 } else { 0.4 });
         div()
             .id("text-area")

@@ -23,6 +23,8 @@ const TAB_WIDTH: f32 = 200.0;
 struct DraggedTab {
     id: TabId,
     title: SharedString,
+    /// Surface and text of the UI theme.
+    colors: (u32, u32),
 }
 
 impl Render for DraggedTab {
@@ -30,8 +32,8 @@ impl Render for DraggedTab {
         div()
             .px_2()
             .py_1()
-            .bg(rgb(0x2a_2438))
-            .text_color(rgb(0xff_ffff))
+            .bg(rgb(self.colors.0))
+            .text_color(rgb(self.colors.1))
             .text_size(px(13.0))
             .child(self.title.clone())
     }
@@ -136,6 +138,7 @@ impl Workspace {
             let dragged = DraggedTab {
                 id,
                 title: title.clone(),
+                colors: (theme.panel, theme.foreground),
             };
             let color = tab.color.as_deref().and_then(parse_color);
             let mut item = div()
@@ -202,7 +205,7 @@ impl Workspace {
                             .left_0()
                             .when(vertical, |bar| bar.bottom_0().w(px(2.0)))
                             .when(!vertical, |bar| bar.right_0().h(px(2.0)))
-                            .bg(rgb(theme.chrome_text)),
+                            .bg(rgb(theme.primary)),
                     );
             }
             if let Some(color) = color {
@@ -453,7 +456,7 @@ impl Workspace {
                         .left_0()
                         .when(vertical, |bar| bar.bottom_0().w(px(2.0)))
                         .when(!vertical, |bar| bar.right_0().h(px(2.0)))
-                        .bg(rgb(theme.chrome_text)),
+                        .bg(rgb(theme.primary)),
                 );
         }
         item.child(

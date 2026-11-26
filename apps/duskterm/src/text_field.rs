@@ -138,7 +138,7 @@ impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let focused = self.focus.is_focused(window);
-        let border = if focused { theme.accent } else { theme.muted };
+        let border = if focused { theme.primary } else { theme.muted };
         let caret = div()
             .flex_none()
             .w(px(1.5))

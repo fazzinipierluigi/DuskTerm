@@ -136,43 +136,63 @@ check window_frame_saved "$(wait_for 1 count 'frame = "native"')" 1
 goto 'Spaciness'
 key Right
 check spaciness_steps_by_tenth "$(wait_for 1 count 'spaciness = 1.1')" 1
-# Tabby's Theme dropdown: "Dusk Light" keeps its own chrome over the dark Dusk scheme, so the
-# tab bar is no longer the color the scheme gives it.
+# Tabby's Theme dropdown with the owner's eight built-in themes (2026-11-26). Dusk Raccoon is
+# the default; every theme keeps its own chrome over the dark Dusk scheme.
 tab_bar_pixel() {
   eval "$(xdotool getwindowgeometry --shell "$W")"
   # Capture the whole screen, then crop: a 1x1 grab straight from the X server came back with
   # its green and blue swapped under Xvfb.
   import -window root png:- | convert png:- -crop "1x1+$((X + 520))+$((Y + 8))" txt:- 2>/dev/null | sed -n 's/.*#\([0-9A-Fa-f]\{6\}\).*/\1/p' | head -1
 }
-FOLLOW_PIXEL=$(tab_bar_pixel)
+tab_bar_upper() { tab_bar_pixel | tr a-f A-F; }
+# How many window pixels have exactly the color $1: the primary color fills the current-tab
+# indicator and the toggles that are on.
+color_count() {
+  eval "$(xdotool getwindowgeometry --shell "$W")"
+  import -window root png:- | convert png:- -crop "${WIDTH}x${HEIGHT}+$X+$Y" txt:- 2>/dev/null | grep -ic "#$1"
+}
+THEMES=$DUSKTERM_CONFIG_DIR/themes
+check themes_folder_created "$([ -d "$THEMES" ] && echo yes)" yes
+check default_theme_is_dusk_raccoon "$(wait_for 0A1924 tab_bar_upper)" 0A1924
+# A broken theme file shows its error notice at the top of the page, in every screenshot.
+printf 'version = 1\nname = "Broken"\nchrome = "#12345"\n' > "$THEMES/broken.toml"
+status_names() { sed -n 's/^status=//p' $T/dump.txt | grep -o 'broken.toml' | head -1; }
+check broken_theme_file_notice "$(wait_for broken.toml status_names)" broken.toml
 goto 'Theme'
-key Right; key Right
-check theme_choice_saved "$(wait_for 1 count 'theme = "Dusk Light"')" 1
-sleep 1
-LIGHT_PIXEL=$(tab_bar_pixel)
-[ -d /out ] && import -window root /out/theme-dusk-light.png
-check theme_changes_tab_bar "$([ -n "$LIGHT_PIXEL" ] && [ "$LIGHT_PIXEL" != "$FOLLOW_PIXEL" ] && [ "${LIGHT_PIXEL^^}" != 12142B ] && echo yes || echo "no:$FOLLOW_PIXEL>$LIGHT_PIXEL")" yes
-key Left; key Left
+key Left
+check theme_follow_saved "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
+FOLLOW_PIXEL=$(tab_bar_upper)
+OWNER=("Dusk Raccoon" "Light Raccoon" "Charcoal" "Warm Paper" "Deep Raccoon" "Shallow Raccoon" "Focus Dark" "Focus Light")
+BARS=(0A1924 F4F8FA 1C1B19 F5F2EB 0B1D2B F4F7F9 1C2026 F3EFE6)
+for i in "${!OWNER[@]}"; do
+  name=${OWNER[$i]}; slug=$(echo "$name" | tr 'A-Z ' 'a-z-')
+  key Right
+  check "theme_${slug//-/_}_saved" "$(wait_for 1 count "theme = \"$name\"")" 1
+  check "theme_${slug//-/_}_tab_bar" "$(wait_for "${BARS[$i]}" tab_bar_upper)" "${BARS[$i]}"
+  sleep 0.5
+  [ -d /out ] && import -window root "/out/theme-$slug.png"
+  case $name in
+    "Dusk Raccoon") check primary_dusk_raccoon "$([ "$(color_count 4EA8DE)" -ge 300 ] && echo yes || echo "no:$(color_count 4EA8DE)")" yes ;;
+    "Light Raccoon") check primary_light_raccoon "$([ "$(color_count 113E5D)" -ge 300 ] && echo yes || echo "no:$(color_count 113E5D)")" yes ;;
+  esac
+done
+check theme_changes_tab_bar "$([ -n "$FOLLOW_PIXEL" ] && [ "$FOLLOW_PIXEL" != F4F8FA ] && echo yes || echo "no:$FOLLOW_PIXEL")" yes
+for _ in "${OWNER[@]}"; do key Left; done
 check theme_back_to_follow "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
 # Custom UI themes: a file in the themes folder joins the dropdown after the built-ins, a broken
 # file is named in a notice, and editing the chosen theme repaints the tab bar without a restart.
-THEMES=$DUSKTERM_CONFIG_DIR/themes
-check themes_folder_created "$([ -d "$THEMES" ] && echo yes)" yes
 printf 'version = 1\nname = "Forest"\nchrome = "#204020"\n' > "$THEMES/forest.toml"
-printf 'version = 1\nname = "Broken"\nchrome = "#12345"\n' > "$THEMES/broken.toml"
 choices() { sed -n 's/^choices=//p' $T/dump.txt; }
-status_names() { sed -n 's/^status=//p' $T/dump.txt | grep -o 'broken.toml' | head -1; }
-check broken_theme_file_notice "$(wait_for broken.toml status_names)" broken.toml
+ALL='Follow the color scheme|Dusk Raccoon|Light Raccoon|Charcoal|Warm Paper|Deep Raccoon|Shallow Raccoon|Focus Dark|Focus Light|Forest'
 key Return
-check custom_theme_in_dropdown "$(wait_for 'Follow the color scheme|Dusk|Dusk Light|Forest' choices)" 'Follow the color scheme|Dusk|Dusk Light|Forest'
-key Down; key Down; key Down; key Return
+check custom_theme_in_dropdown "$(wait_for "$ALL" choices)" "$ALL"
+for _ in $(seq 1 9); do key Down; done; key Return
 check custom_theme_saved "$(wait_for 1 count 'theme = "Forest"')" 1
-tab_bar_upper() { tab_bar_pixel | tr a-f A-F; }
 check custom_theme_colors_tab_bar "$(wait_for 204020 tab_bar_upper)" 204020
 [ -d /out ] && import -window root /out/theme-custom.png
 printf 'version = 1\nname = "Forest"\nchrome = "#602060"\n' > "$THEMES/forest.toml"
 check custom_theme_live_reload "$(wait_for 602060 tab_bar_upper)" 602060
-key Left; key Left; key Left
+for _ in $(seq 1 9); do key Left; done
 check custom_theme_back_to_follow "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
 rm -f "$THEMES/forest.toml" "$THEMES/broken.toml"
 check broken_theme_notice_cleared "$(wait_for '' status_names)" ''

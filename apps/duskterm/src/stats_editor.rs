@@ -335,8 +335,8 @@ fn ghost(title: SharedString, theme: Theme) -> impl IntoElement {
         .px_2()
         .py_1()
         .rounded(px(4.0))
-        .bg(rgb(theme.selection_bg))
-        .text_color(rgb(theme.selection_fg))
+        .bg(rgb(theme.selected_bg))
+        .text_color(rgb(theme.selected_fg))
         .text_size(px(12.0))
         .child(title)
 }
@@ -896,8 +896,8 @@ fn panel_button(id: &'static str, label: &str, active: bool, theme: Theme) -> St
         .border_1()
         .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.2))
         .when(active, |b| {
-            b.bg(rgb(theme.selection_bg))
-                .text_color(rgb(theme.selection_fg))
+            b.bg(rgb(theme.selected_bg))
+                .text_color(rgb(theme.selected_fg))
         })
         .when(!active, |b| b.bg(rgb(theme.chrome)))
         .cursor_pointer()

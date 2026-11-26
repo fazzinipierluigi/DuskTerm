@@ -1042,9 +1042,9 @@ impl ProfileEditor {
     }
 
     fn ring_mark(&self, element: gpui::Stateful<Div>, control: Control) -> gpui::Stateful<Div> {
-        let accent = self.theme.accent;
+        let ring = self.theme.primary;
         element.when(self.focused(control), |e| {
-            e.border_2().border_color(rgb(accent))
+            e.border_2().border_color(rgb(ring))
         })
     }
 
@@ -1366,14 +1366,14 @@ impl ProfileEditor {
                             Control::SetPassword,
                             "editor-set-password",
                             "Set password",
-                            theme.ansi[2],
+                            theme.success,
                             cx,
                         ))
                         .child(self.small_button(
                             Control::Forget,
                             "editor-forget",
                             "Forget",
-                            theme.ansi[1],
+                            theme.error,
                             cx,
                         )),
                 ),
@@ -1410,7 +1410,7 @@ impl ProfileEditor {
                                         svg()
                                             .path(icons::DELETE)
                                             .size(px(14.0))
-                                            .text_color(rgb(theme.ansi[1])),
+                                            .text_color(rgb(theme.error)),
                                     ),
                                 cx,
                             ),
@@ -1570,7 +1570,7 @@ impl ProfileEditor {
                                     svg()
                                         .path(icons::DELETE)
                                         .size(px(14.0))
-                                        .text_color(rgb(theme.ansi[1])),
+                                        .text_color(rgb(theme.error)),
                                 ),
                             cx,
                         ),
@@ -1650,7 +1650,7 @@ impl ProfileEditor {
                                     svg()
                                         .path(icons::DELETE)
                                         .size(px(14.0))
-                                        .text_color(rgb(theme.ansi[1])),
+                                        .text_color(rgb(theme.error)),
                                 ),
                             cx,
                         ),
@@ -1793,7 +1793,7 @@ impl Render for ProfileEditor {
             .children(self.error.map(|error| {
                 div()
                     .px_4()
-                    .text_color(rgb(theme.ansi[1]))
+                    .text_color(rgb(theme.error))
                     .child(error.to_string())
             }))
             .child(
@@ -1809,14 +1809,14 @@ impl Render for ProfileEditor {
                         Control::Save,
                         "profile-save",
                         "Save",
-                        theme.accent,
+                        theme.primary,
                         cx,
                     ))
                     .child(self.small_button(
                         Control::Cancel,
                         "profile-cancel",
                         "Cancel",
-                        theme.ansi[1],
+                        theme.error,
                         cx,
                     )),
             );

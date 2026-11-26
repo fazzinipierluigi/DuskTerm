@@ -347,8 +347,8 @@ impl Render for Palette {
                 );
             if row == self.selected {
                 entry = entry
-                    .bg(rgb(theme.selection_bg))
-                    .text_color(rgb(theme.selection_fg));
+                    .bg(rgb(theme.selected_bg))
+                    .text_color(rgb(theme.selected_fg));
             }
             list = list.child(entry);
         }

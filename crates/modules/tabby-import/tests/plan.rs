@@ -589,7 +589,7 @@ fn theme_is_imported() {
             .all(|line| !line.contains("theme"))
     );
     let mut current = Config::default();
-    current.appearance.theme = "Dusk Light".to_owned();
+    current.appearance.theme = "Light Raccoon".to_owned();
     let yaml = "appearance:\n  theme: Paper Plugin Theme\n";
     let plan = plan_import(yaml, &current).unwrap();
     assert_eq!(plan.config.appearance.theme, FOLLOW_SCHEME);

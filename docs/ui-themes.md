@@ -5,11 +5,44 @@ menus and settings. It is chosen in **Settings > Window > Theme**, as Tabby's Th
 
 The dropdown lists, in this order:
 
-1. **Follow the color scheme**: the interface colors are derived from the terminal color scheme
-   (the default, as in Tabby).
-2. The built-in themes **Dusk** and **Dusk Light**. Their colors are provisional and may change
-   after the owner's review.
+1. **Follow the color scheme**: the interface colors are derived from the terminal color scheme,
+   as in Tabby.
+2. The eight built-in themes (owner, 2026-11-26), below. **Dusk Raccoon** is the default.
 3. Your custom themes, one per file, sorted by name.
+
+A configuration saved with the earlier provisional names keeps working: `"Dusk"` loads as
+**Dusk Raccoon** and `"Dusk Light"` as **Light Raccoon**. A configuration that saved
+**Follow the color scheme** keeps it.
+
+## Built-in themes
+
+| Theme | Kind | background | surface | primary | accent | text | success | warning | error | info | text muted |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dusk Raccoon | dark | #0A1924 | #113E5D | #4EA8DE | #95FEA2 | #E2EDF5 | #6EE7B7 | #FCD34D | #F87171 | #7DD3FC | #7FA3BE |
+| Light Raccoon | light | #F4F8FA | #E3EEF5 | #113E5D | #15803D | #0F2537 | #16A34A | #D97706 | #DC2626 | #0284C7 | #56748B |
+| Charcoal | dark | #1C1B19 | #262522 | #D4A373 | #8AB17D | #DFDCD6 | #8AB17D | #E9C46A | #E07A5F | #7F9EB2 | #969188 |
+| Warm Paper | light | #F5F2EB | #EAE5D9 | #3D5A80 | #588157 | #2B2A27 | #4A7C59 | #B57F1D | #BC4749 | #457B9D | #78736A |
+| Deep Raccoon | dark | #0B1D2B | #113E5D | #6CB4E0 | #B9A3F0 | #D8E3EB | #7FD1A0 | #E8C170 | #F2848A | #6FD0D8 | #93A9BA |
+| Shallow Raccoon | light | #F4F7F9 | #E2EAF0 | #113E5D | #6B45B8 | #16293A | #1C6E43 | #8A5700 | #B0262C | #0B6A80 | #4C6376 |
+| Focus Dark | dark | #1C2026 | #252B33 | #86B3CC | #CDAA80 | #C8CED5 | #93BF98 | #D6B470 | #DB8E8E | #A3ADE0 | #8F98A2 |
+| Focus Light | light | #F3EFE6 | #E7E1D4 | #2E5A78 | #8A4F33 | #2C3036 | #3B6E48 | #7A5712 | #9E3B3B | #4A5FA0 | #5C6066 |
+
+Where each color goes:
+
+- **background**: the window, the tab bar and the title bar (file keys `background` and
+  `chrome`).
+- **surface**: panels, cards, menus, the command palette and the settings sidebar (file key
+  `panel`).
+- **text**: interface text (file key `chrome_text`); **text muted**: secondary text and borders.
+- **accent**: highlights, headings and icons, and the selected item of lists, menus and button
+  groups (its text in the background color).
+- **primary**: primary buttons, links, focus rings, toggles that are on and the current-tab
+  indicator.
+- **success**, **warning**, **error**, **info**: status dots, notices, validation messages and
+  badges.
+
+When the interface follows the color scheme, primary and the four status colors come from
+Dusk Raccoon on a dark scheme and from Light Raccoon on a light one.
 
 ## What a UI theme cannot change
 
@@ -41,16 +74,24 @@ the window, with no restart.
 |---------------|------------------------------|----------|---------|
 | `version`     | integer                      | yes      | File format version. Must be `1`. |
 | `name`        | string                       | yes      | Name shown in the Theme dropdown and saved in `config.toml` as `appearance.theme`. Cannot be empty or `Follow the color scheme`. |
-| `base`        | string, `"dark"` or `"light"`| no       | Theme that gives the colors this file leaves out: `"dark"` is **Dusk** (the default), `"light"` is **Dusk Light**. |
+| `base`        | string, `"dark"` or `"light"`| no       | Theme that gives the colors this file leaves out: `"dark"` is **Dusk Raccoon** (the default), `"light"` is **Light Raccoon**. |
 | `background`  | color                        | no       | Window and interface background, under the tabs and in settings. |
 | `panel`       | color                        | no       | Raised surfaces: menus, dropdowns, side panels, dialogs. |
 | `chrome`      | color                        | no       | Tab bar and title bar background. |
 | `chrome_text` | color                        | no       | Interface text, inactive tab titles and window control glyphs. |
 | `muted`       | color                        | no       | Secondary text and borders. |
-| `accent`      | color                        | no       | Active tab marker, selected rows, toggles and focus. |
+| `text_muted`  | color                        | no       | Same as `muted`, with the name of the table above. When both are set, `text_muted` wins. |
+| `accent`      | color                        | no       | Highlights, selected items, headings and icons. |
+| `primary`     | color                        | no       | Primary buttons, links, focus rings, toggles and the current-tab indicator. |
+| `success`     | color                        | no       | Success status: connected dot, added lines, success badges. |
+| `warning`     | color                        | no       | Warning status and badges. |
+| `error`       | color                        | no       | Errors: notices, validation messages, disconnected dot, delete actions. |
+| `info`        | color                        | no       | Information badges. |
 
 A color is a string `"#RRGGBB"` (hexadecimal, either case), such as `"#1A2E1A"`. Short forms,
-alpha and color names are not accepted. A key left out takes the value of the `base` theme.
+alpha and color names are not accepted. A key left out takes the value of the `base` theme, so
+files written before `primary`, `success`, `warning`, `error` and `info` existed still load,
+with those five colors from the base. The format stays `version = 1`.
 Unknown keys are refused.
 
 If a custom theme has the same name as a built-in one, the custom theme replaces it and the

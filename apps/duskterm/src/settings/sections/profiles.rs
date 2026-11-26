@@ -644,9 +644,9 @@ impl Settings {
         let theme = self.theme;
         let color = match type_color(profile) {
             TypeColor::Secondary => theme.muted,
-            TypeColor::Info => theme.ansi[6],
-            TypeColor::Success => theme.ansi[2],
-            TypeColor::Warning => theme.ansi[3],
+            TypeColor::Info => theme.info,
+            TypeColor::Success => theme.success,
+            TypeColor::Warning => theme.warning,
         };
         Some(
             div()
@@ -832,7 +832,7 @@ impl Settings {
                                 .path(icons::EYE_OFF)
                                 .ml_1()
                                 .size(px(14.0))
-                                .text_color(rgb(theme.ansi[1])),
+                                .text_color(rgb(theme.error)),
                         )
                     })
                     .when(menu_open, |row| {
@@ -944,7 +944,7 @@ impl Settings {
                     .px_3()
                     .rounded(px(4.0))
                     .cursor_pointer()
-                    .bg(rgb(theme.accent))
+                    .bg(rgb(theme.primary))
                     .text_color(rgb(theme.background))
                     .when(new_selected, |b| {
                         b.border_2().border_color(rgb(theme.foreground))

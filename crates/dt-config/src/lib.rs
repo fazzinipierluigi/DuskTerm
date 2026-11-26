@@ -12,11 +12,11 @@ mod store;
 pub use migrate::CURRENT_VERSION;
 pub use paths::{config_dir, data_dir};
 pub use schema::{
-    AgentType, Appearance, Bell, Config, CursorStyle, CustomColorScheme, Dock, FOLLOW_SCHEME,
-    ForwardKind, ForwardedPort, General, LinkModifier, LocalState, LoginScript, ProfileConfig,
-    ProfileGroup, RightClick, SchemeMode, SerialInputMode, SerialNewlines, SerialOutputMode,
-    SerialProfile, SessionEnd, SshAuth, SshProfile, SshSettings, TabsLocation, TelnetProfile,
-    TerminalSettings, WindowFrame,
+    AgentType, Appearance, Bell, Config, CursorStyle, CustomColorScheme, DEFAULT_UI_THEME, Dock,
+    FOLLOW_SCHEME, ForwardKind, ForwardedPort, General, LinkModifier, LocalState, LoginScript,
+    ProfileConfig, ProfileGroup, RightClick, SchemeMode, SerialInputMode, SerialNewlines,
+    SerialOutputMode, SerialProfile, SessionEnd, SshAuth, SshProfile, SshSettings, TabsLocation,
+    TelnetProfile, TerminalSettings, WindowFrame,
 };
 pub use store::{
     ConfigError, ConfigStore, LoadReport, LoadStatus, save_text, validate_text, write_atomic,

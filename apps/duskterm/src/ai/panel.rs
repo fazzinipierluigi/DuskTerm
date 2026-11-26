@@ -269,7 +269,7 @@ impl AiChat {
         let theme = self.theme;
         let request = &pending.request;
         let remote = request.host.is_some() || request.production;
-        let warn = rgb(theme.ansi[1]);
+        let warn = rgb(theme.error);
         let muted = Hsla::from(rgb(theme.foreground)).opacity(0.6);
         let location = match (&request.pane, &request.host) {
             (Some(pane), Some(host)) => format!("{} {pane} \u{2022} {host}", tr("Pane")),
@@ -285,8 +285,8 @@ impl AiChat {
                 .cursor_pointer()
                 .when(primary, |button| {
                     button
-                        .bg(rgb(theme.selection_bg))
-                        .text_color(rgb(theme.selection_fg))
+                        .bg(rgb(theme.primary))
+                        .text_color(rgb(theme.background))
                 })
                 .when(!primary, |button| {
                     button.bg(Hsla::from(rgb(theme.foreground)).opacity(0.08))
@@ -360,7 +360,7 @@ impl Render for AiChat {
             let (label, color) = match line.speaker {
                 Speaker::User => (tr("You"), rgb(theme.accent)),
                 Speaker::Assistant => (tr("Assistant"), rgb(theme.violet)),
-                Speaker::Notice => (tr("Notice"), rgb(theme.ansi[1])),
+                Speaker::Notice => (tr("Notice"), rgb(theme.error)),
             };
             div()
                 .px_3()

@@ -376,7 +376,7 @@ impl SftpPanel {
                 .px_2()
                 .bg(rgb(theme.background))
                 .border_1()
-                .border_color(rgb(theme.accent))
+                .border_color(rgb(theme.primary))
                 .child(format!("{text}▏"))
                 .into_any_element(),
             None => div().flex_1().child(crumbs).into_any_element(),
@@ -516,8 +516,8 @@ impl SftpPanel {
         }
         if index == self.selected {
             item = item
-                .bg(rgb(theme.selection_bg))
-                .text_color(rgb(theme.selection_fg));
+                .bg(rgb(theme.selected_bg))
+                .text_color(rgb(theme.selected_fg));
         }
         item
     }

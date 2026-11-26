@@ -174,8 +174,8 @@ impl Settings {
                     .border_b_1()
                     .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.06))
                     .when(active, |row| {
-                        row.bg(rgb(theme.selection_bg))
-                            .text_color(rgb(theme.selection_fg))
+                        row.bg(rgb(theme.selected_bg))
+                            .text_color(rgb(theme.selected_fg))
                     })
                     .when(!active, |row| {
                         row.hover(|row| row.bg(Hsla::from(rgb(theme.foreground)).opacity(0.05)))
