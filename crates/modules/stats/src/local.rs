@@ -35,8 +35,10 @@ mod imp {
             source: e.into(),
         })?;
         let kib = |blocks: u64| blocks.saturating_mul(vfs.f_frsize) / 1024;
-        let total = kib(vfs.f_blocks);
-        Ok((total, kib(vfs.f_bavail).min(total)))
+        // As `df`: used plus available, so root's reserve is not counted as free or as used.
+        let used = kib(vfs.f_blocks.saturating_sub(vfs.f_bfree));
+        let available = kib(vfs.f_bavail);
+        Ok((used.saturating_add(available), available))
     }
 }
 
@@ -73,7 +75,14 @@ mod imp {
         let (cpu_busy, cpu_total) = cpu()?;
         let (mem_total_kib, mem_available_kib) = memory()?;
         let (disk_total_kib, disk_free_kib) = disk()?;
-        let (net_rx, net_tx) = network()?;
+        // A failing interface table costs the network field only.
+        let ((net_rx, net_tx), net_ok) = match network() {
+            Ok(counters) => (counters, true),
+            Err(error) => {
+                tracing::debug!(%error, "network counters unavailable");
+                ((0, 0), false)
+            }
+        };
         Ok(Snapshot {
             cpu_busy,
             cpu_total,
@@ -83,6 +92,7 @@ mod imp {
             disk_free_kib,
             net_rx,
             net_tx,
+            net_ok,
             at: Instant::now(),
         })
     }
@@ -131,21 +141,24 @@ mod imp {
         if n >= 2 && n < cap && dir[1] == u16::from(b':') {
             root[0] = dir[0];
         }
-        let (mut free, mut total) = (0u64, 0u64);
-        // SAFETY: `root` is a NUL-terminated 4-unit path; `free` and `total` are valid, writable
-        // u64 values and the last out pointer may be null.
+        let (mut available, mut total, mut free) = (0u64, 0u64, 0u64);
+        // SAFETY: `root` is a NUL-terminated 4-unit path; the three out pointers are valid,
+        // writable u64 values owned by this frame.
         let ok = unsafe {
             GetDiskFreeSpaceExW(
                 root.as_ptr(),
-                &raw mut free,
+                &raw mut available,
                 &raw mut total,
-                std::ptr::null_mut(),
+                &raw mut free,
             )
         };
         if ok == 0 {
             return Err(os_error("GetDiskFreeSpaceExW"));
         }
-        Ok((total / 1024, (free / 1024).min(total / 1024)))
+        // As `df`: used plus what this user may still write.
+        let used = total.saturating_sub(free) / 1024;
+        let available = available / 1024;
+        Ok((used.saturating_add(available), available))
     }
 
     /// Owns a table returned by `GetIfTable2` and frees it with `FreeMibTable` on every path.

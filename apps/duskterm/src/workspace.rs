@@ -184,6 +184,9 @@ pub struct Workspace {
     )>,
     #[cfg(feature = "updater")]
     pub(crate) updater: crate::updater_ui::UpdaterState,
+    /// The system stats bar, while its module is on.
+    #[cfg(feature = "stats")]
+    pub(crate) stats: Option<crate::stats_bar::StatsBar>,
     #[cfg(feature = "wasm")]
     pub(crate) plugins: crate::plugins::PluginState,
     /// Tabby's docking and global toggle-window hotkey.
@@ -469,6 +472,8 @@ impl Workspace {
             dialogs: crate::message_box::DialogQueue::default(),
             #[cfg(feature = "updater")]
             updater: crate::updater_ui::UpdaterState::default(),
+            #[cfg(feature = "stats")]
+            stats: None,
             #[cfg(feature = "wasm")]
             plugins: crate::plugins::PluginState::default(),
             quake: crate::quake::QuakeState::default(),
@@ -2583,6 +2588,8 @@ impl Render for Workspace {
         #[cfg(feature = "updater")]
         self.sync_updater(window, cx);
         self.sync_quake(window, cx);
+        #[cfg(feature = "stats")]
+        self.sync_stats(window, cx);
         let location = self.config.appearance.tabs_location;
         // Tabby hides the tab bar in fullscreen unless "Show tabs in fullscreen mode" is on.
         let show_bar = !window.is_fullscreen() || self.config.appearance.tabs_in_fullscreen;
@@ -2626,6 +2633,8 @@ impl Render for Workspace {
                     .into_any_element()
             }
         };
+        #[cfg(feature = "stats")]
+        let content = self.wrap_with_stats(content);
         let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
         let dialog = self.dialog.as_ref().map(|(dialog, _)| dialog.clone());
         let selector = self.selector_view();

@@ -21,6 +21,7 @@ fn snapshot(at: Instant) -> Snapshot {
         disk_free_kib: 500,
         net_rx: 10_000,
         net_tx: 20_000,
+        net_ok: true,
         at,
     }
 }
@@ -35,8 +36,47 @@ fn proc_fixture_parses() {
     assert_eq!(snap.net_tx, 9_458_601_494);
     assert_eq!(snap.cpu_total, 397_567_532);
     assert_eq!(snap.cpu_busy, 44_051_770);
-    assert_eq!(snap.disk_total_kib, 1_960_648_156);
+    // As `df` counts it: used plus available, root's reserve left out.
+    assert_eq!(snap.disk_total_kib, 909_605_352 + 951_373_608);
     assert_eq!(snap.disk_free_kib, 951_373_608);
+}
+
+#[test]
+fn disk_percent_is_dfs() {
+    let snap = parse_proc(STAT, MEMINFO, NET_DEV, DF).unwrap();
+    // `df` prints 49%: used / (used + available), rounded up.
+    let pct = rates(&snap, &snap).disk_used_percent;
+    assert!((48.8..49.0).contains(&pct), "{pct}");
+}
+
+#[test]
+fn iowait_going_backwards_is_not_zero() {
+    let t0 = Instant::now();
+    let before = snapshot(t0);
+    let mut after = snapshot(t0 + Duration::from_secs(2));
+    // iowait went backwards, so busy grew by more than total.
+    after.cpu_busy += 150;
+    after.cpu_total += 100;
+    let stats = rates(&before, &after);
+    assert!(
+        (stats.cpu_percent - 100.0).abs() < f32::EPSILON,
+        "{}",
+        stats.cpu_percent
+    );
+}
+
+#[test]
+fn missing_network_counts_as_zero_without_spike() {
+    let t0 = Instant::now();
+    let mut before = snapshot(t0);
+    before.net_ok = false;
+    before.net_rx = 0;
+    before.net_tx = 0;
+    let after = snapshot(t0 + Duration::from_secs(2));
+    let stats = rates(&before, &after);
+    assert_eq!((stats.rx_per_s, stats.tx_per_s), (0, 0));
+    // The other fields still count.
+    assert!((stats.mem_used_percent - 75.0).abs() < f32::EPSILON);
 }
 
 #[test]
@@ -111,6 +151,45 @@ fn non_linux_remote_is_not_available() {
     assert!(matches!(out[0], Err(StatsError::NotLinux)));
     // Anything after that is ignored: one error, no error loop.
     assert!(reader.feed(sample_text().as_bytes()).is_empty());
+}
+
+#[test]
+fn no_os_marker_before_eof_is_unavailable() {
+    let mut reader = RemoteReader::new();
+    // A shell that is not `sh` (or a refused exec) prints an error and closes.
+    assert!(reader.feed(b"csh: Unmatched '.\n").is_empty());
+    assert!(matches!(reader.finish(), Some(StatsError::Unavailable)));
+    // Reported once.
+    assert!(reader.finish().is_none());
+    assert!(reader.feed(sample_text().as_bytes()).is_empty());
+}
+
+#[test]
+fn eof_after_samples_is_unavailable_once() {
+    let mut reader = RemoteReader::new();
+    let stream = format!("@@dt-stats@@ os Linux\n{}", sample_text());
+    assert_eq!(reader.feed(stream.as_bytes()).len(), 1);
+    assert!(matches!(reader.finish(), Some(StatsError::Unavailable)));
+    // A non-Linux server already gave its one error: EOF adds nothing.
+    let mut darwin = RemoteReader::new();
+    assert_eq!(darwin.feed(b"@@dt-stats@@ os Darwin\n").len(), 1);
+    assert!(darwin.finish().is_none());
+}
+
+#[test]
+fn motd_glued_to_the_marker_still_counts() {
+    let stream = format!("Welcome!@@dt-stats@@ os Linux\n{}", sample_text());
+    let out = RemoteReader::new().feed(stream.as_bytes());
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(out[0].is_ok());
+    // A traced script line (`set -x` in an rc file) is noise, not an OS name.
+    let traced = format!(
+        "+ printf '@@dt-stats@@ os %s\\n' Linux\n@@dt-stats@@ os Linux\n{}",
+        sample_text()
+    );
+    let out = RemoteReader::new().feed(traced.as_bytes());
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(out[0].is_ok());
 }
 
 #[test]
@@ -218,4 +297,42 @@ fn remote_script_runs_under_sh() {
     assert!(b.cpu_total >= a.cpu_total);
     let stats = rates(&a, &b);
     assert!((0.0..=100.0).contains(&stats.cpu_percent));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn remote_command_survives_a_login_shell() {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    let command = dt_mod_stats::remote_command(1);
+    // The script holds single quotes: they are closed, escaped and reopened.
+    assert!(command.starts_with("exec sh -c '"), "{command}");
+    assert!(command.contains(r"'\''"), "{command}");
+    assert!(command.ends_with("' dt-stats 1"), "{command}");
+    // The server's login shell runs the command as `$SHELL -c <command>`.
+    for shell in ["sh", "bash"] {
+        if Command::new(shell).arg("-c").arg("true").status().is_err() {
+            continue;
+        }
+        let mut child = Command::new(shell)
+            .args(["-c", &command])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut reader = RemoteReader::new();
+        let mut chunk = [0u8; 4096];
+        let first = loop {
+            let n = stdout.read(&mut chunk).unwrap();
+            assert!(n > 0, "{shell}: script ended early");
+            if let Some(first) = reader.feed(&chunk[..n]).pop() {
+                break first;
+            }
+        };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(first.unwrap().mem_total_kib > 0, "{shell}");
+    }
+    assert!(dt_mod_stats::remote_command(7).ends_with(" dt-stats 7"));
 }

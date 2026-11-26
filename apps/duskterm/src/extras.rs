@@ -63,6 +63,11 @@ impl Workspace {
                 self.pick_workspace(kind, window, cx);
                 true
             }
+            #[cfg(feature = "stats")]
+            dt_mod_stats::TOGGLE => {
+                self.toggle_stats(cx);
+                true
+            }
             #[cfg(feature = "docker")]
             dt_mod_docker::OPEN => {
                 Self::list_containers(window, cx);

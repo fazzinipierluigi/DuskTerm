@@ -37,12 +37,14 @@ pub enum Section {
     TitleControl,
     Background,
     SaveOutput,
+    /// The system stats bar module.
+    Stats,
 }
 
 /// Tabby's sidebar: Application, the prioritized pages, the other pages by title, Config file.
 /// Shell exists only on Windows, as in Tabby.
 #[cfg(not(windows))]
-pub const SECTIONS: [Section; 18] = [
+pub const SECTIONS: [Section; 19] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -61,10 +63,11 @@ pub const SECTIONS: [Section; 18] = [
     Section::TitleControl,
     Section::Background,
     Section::SaveOutput,
+    Section::Stats,
 ];
 
 #[cfg(windows)]
-pub const SECTIONS: [Section; 19] = [
+pub const SECTIONS: [Section; 20] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -84,6 +87,7 @@ pub const SECTIONS: [Section; 19] = [
     Section::TitleControl,
     Section::Background,
     Section::SaveOutput,
+    Section::Stats,
 ];
 
 impl Section {
@@ -109,6 +113,7 @@ impl Section {
             Self::TitleControl => "Title control",
             Self::Background => "Background",
             Self::SaveOutput => "Save output",
+            Self::Stats => "System stats",
         }
     }
 
@@ -137,7 +142,7 @@ impl Section {
             Self::Ssh => icons::WORLD,
             Self::Vault => icons::KEY,
             Self::ConfigFile => icons::CODE,
-            Self::Ai => icons::CPU,
+            Self::Ai | Self::Stats => icons::CPU,
             Self::QuickCommands => icons::RUN,
             Self::Highlight => icons::EYE,
             Self::TitleControl => icons::PENCIL,
@@ -158,6 +163,7 @@ impl Section {
             Self::TitleControl => Some("title-control"),
             Self::Background => Some("background"),
             Self::SaveOutput => Some("save-output"),
+            Self::Stats => Some("stats"),
             _ => None,
         }
     }
@@ -191,6 +197,9 @@ impl Section {
             Self::Background => {
                 Some("An image behind the terminal text. Turn the module on under Plugins.")
             }
+            Self::Stats => Some(
+                "CPU, memory, disk and network of the machine the focused tab runs on: this computer, or the server of an SSH tab. Show or hide the bar from the command palette.",
+            ),
             Self::SaveOutput => Some(
                 "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette. The log records everything the terminal shows, including echoed or pasted secrets. Keep the folder private.",
             ),
@@ -1409,6 +1418,72 @@ const SAVE_OUTPUT: &[Field] = &[
     ),
 ];
 
+/// The `stats` module's settings: the bar's side, its refresh interval and what it lists.
+#[cfg(feature = "stats")]
+const STATS: &[Field] = &[
+    Field {
+        title: "Position",
+        description: None,
+        kind: Kind::Radio {
+            options: &["Top", "Bottom", "Left", "Right"],
+            get: |c| {
+                const SIDES: [&str; 4] = ["top", "bottom", "left", "right"];
+                let side = c
+                    .module_settings
+                    .get("stats")
+                    .and_then(|table| table.get("side"))
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or("bottom");
+                SIDES.iter().position(|v| *v == side).unwrap_or(1)
+            },
+            set: |c, index| {
+                const SIDES: [&str; 4] = ["top", "bottom", "left", "right"];
+                set_module_value(c, "stats", "side", SIDES[index.min(3)].into());
+            },
+        },
+    },
+    Field {
+        title: "Refresh interval",
+        description: Some("Seconds between samples"),
+        kind: Kind::Number {
+            get: |c| stats_interval(c).to_string(),
+            step: |c, step| {
+                let next = (i64::from(stats_interval(c)) + i64::from(step)).clamp(1, 60);
+                set_module_value(c, "stats", "interval_s", toml::Value::Integer(next));
+            },
+        },
+    },
+    toggle(
+        "CPU",
+        None,
+        |c| crate::stats_bar::shown(c, crate::stats_bar::Metric::Cpu),
+        |c, on| crate::stats_bar::set_shown(c, crate::stats_bar::Metric::Cpu, on),
+    ),
+    toggle(
+        "Memory",
+        None,
+        |c| crate::stats_bar::shown(c, crate::stats_bar::Metric::Ram),
+        |c, on| crate::stats_bar::set_shown(c, crate::stats_bar::Metric::Ram, on),
+    ),
+    toggle(
+        "Disk",
+        None,
+        |c| crate::stats_bar::shown(c, crate::stats_bar::Metric::Disk),
+        |c, on| crate::stats_bar::set_shown(c, crate::stats_bar::Metric::Disk, on),
+    ),
+    toggle(
+        "Network",
+        None,
+        |c| crate::stats_bar::shown(c, crate::stats_bar::Metric::Net),
+        |c, on| crate::stats_bar::set_shown(c, crate::stats_bar::Metric::Net, on),
+    ),
+];
+
+#[cfg(feature = "stats")]
+fn stats_interval(config: &Config) -> u32 {
+    crate::stats_bar::BarSettings::from_table(config.module_settings.get("stats")).interval_s
+}
+
 /// The `background` module's settings: the image file and its opacity.
 const BACKGROUND: &[Field] = &[
     Field {
@@ -1507,6 +1582,8 @@ const fn page_rows(section: Section) -> &'static [Field] {
         Section::TitleControl => TITLE_CONTROL,
         Section::Background => BACKGROUND,
         Section::SaveOutput => SAVE_OUTPUT,
+        #[cfg(feature = "stats")]
+        Section::Stats => STATS,
         _ => &[],
     }
 }
@@ -1648,7 +1725,7 @@ mod tests {
         assert_eq!(titles[0], "Application");
         // Tabby ends with Config file; DuskTerm's AI page and the module pages follow it.
         assert_eq!(
-            titles[titles.len() - 7..],
+            titles[titles.len() - 8..],
             [
                 "Config file",
                 "AI assistant",
@@ -1656,7 +1733,8 @@ mod tests {
                 "Highlight",
                 "Title control",
                 "Background",
-                "Save output"
+                "Save output",
+                "System stats"
             ]
         );
         let prioritized: Vec<&str> = SECTIONS
@@ -1680,7 +1758,13 @@ mod tests {
             .map(|section| section.title())
             .collect();
         assert!(shown.contains(&"Quick commands"));
-        for hidden in ["AI assistant", "Highlight", "Title control", "Background"] {
+        for hidden in [
+            "AI assistant",
+            "Highlight",
+            "Title control",
+            "Background",
+            "System stats",
+        ] {
             assert!(!shown.contains(&hidden), "{hidden}");
         }
         assert!(shown.contains(&"Plugins"));

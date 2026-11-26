@@ -4,7 +4,8 @@
 
 use crate::{Snapshot, StatsError, parse_proc};
 
-/// Run as `sh -c "$REMOTE_SCRIPT" dt-stats <seconds>`. It prints `@@dt-stats@@ os <uname -s>`,
+/// Run as `sh -c "$REMOTE_SCRIPT" dt-stats <seconds>`; over SSH, [`remote_command`] builds
+/// that line. It prints `@@dt-stats@@ os <uname -s>`,
 /// so lines a shell rc file prints first are skipped; only on Linux it then prints one sample every `$1` seconds (2 when missing), each between
 /// `@@dt-stats@@ begin` and `@@dt-stats@@ end` lines. It stops when the channel closes,
 /// because the next write fails.
@@ -30,7 +31,28 @@ while :; do
 done
 "#;
 
+/// The full command for an SSH exec channel. The server hands it to the user's login shell as
+/// `$SHELL -c <command>`, so the script is single-quoted for a POSIX shell (each `'` in it
+/// becomes `'\''`) and run by `sh`, whatever the login shell is. `exec` leaves no login shell
+/// waiting behind it.
+#[must_use]
+pub fn remote_command(interval_s: u32) -> String {
+    let mut command = String::with_capacity(REMOTE_SCRIPT.len() + 64);
+    command.push_str("exec sh -c '");
+    for c in REMOTE_SCRIPT.chars() {
+        if c == '\'' {
+            command.push_str("'\\''");
+        } else {
+            command.push(c);
+        }
+    }
+    command.push_str("' dt-stats ");
+    command.push_str(&interval_s.to_string());
+    command
+}
+
 const MARK: &str = "@@dt-stats@@ ";
+const OS_MARK: &str = "@@dt-stats@@ os ";
 /// A sample is about 5 KiB; a remote that never prints the end marker is cut here.
 const MAX_BUFFER: usize = 64 * 1024;
 
@@ -67,6 +89,15 @@ impl RemoteReader {
         }
     }
 
+    /// Called when the channel ends. A stream that never printed the script's first line, or
+    /// that stops after samples, is [`StatsError::Unavailable`]; a non-Linux server already
+    /// reported its one error, so it gets nothing more. Reported once.
+    pub fn finish(&mut self) -> Option<StatsError> {
+        let state = std::mem::replace(&mut self.state, State::Done);
+        self.buf = Vec::new();
+        (state != State::Done).then_some(StatsError::Unavailable)
+    }
+
     /// Feeds bytes as they come from the channel, in any chunk size, and returns one result
     /// per complete sample. A non-Linux server gives one [`StatsError::NotLinux`], then nothing.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Result<Snapshot, StatsError>> {
@@ -83,10 +114,7 @@ impl RemoteReader {
                         break;
                     };
                     let line = String::from_utf8_lossy(trim_cr(&self.buf[..nl]));
-                    let os = line
-                        .strip_prefix(MARK)
-                        .and_then(|rest| rest.strip_prefix("os "));
-                    match os.map(str::trim) {
+                    match os_name(&line) {
                         None => {
                             self.buf.drain(..=nl);
                         }
@@ -129,6 +157,18 @@ impl RemoteReader {
         }
         out
     }
+}
+
+/// The OS name in an `@@dt-stats@@ os <name>` line, even when a MOTD without a newline is glued
+/// before it. A name that is not one plain word (a `set -x` trace of the `printf`) is noise.
+fn os_name(line: &str) -> Option<&str> {
+    let at = line.rfind(OS_MARK)?;
+    let name = line[at + OS_MARK.len()..].trim();
+    (!name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')))
+    .then_some(name)
 }
 
 /// Finds the line `@@dt-stats@@ <name>` at or after `from`, starting a line. Returns the

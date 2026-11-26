@@ -169,6 +169,14 @@ impl russh::server::Handler for Server {
         tokio::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let mut stream = channel.into_stream();
+            // The stats bar's sampler: run it with the local `sh` as a login shell would, and log
+            // when the client closes the channel.
+            if command.contains("@@dt-stats@@") {
+                log.log("stats-exec");
+                stats_exec(&command, stream).await;
+                log.log("stats-closed");
+                return;
+            }
             if command.starts_with("command -v sudo") {
                 let _ = stream
                     .write_all(
@@ -314,6 +322,43 @@ impl russh::server::Handler for Server {
         }
         Ok(())
     }
+}
+
+/// Pipes `sh -c <command>` to the channel until the client closes it, then stops the script.
+async fn stats_exec(command: &str, stream: russh::ChannelStream<Msg>) {
+    use std::io::Read;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Ok(mut child) = std::process::Command::new("sh")
+        .args(["-c", command])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+    else {
+        return;
+    };
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = stdout.read(&mut chunk) {
+            if n == 0 || tx.blocking_send(chunk[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let (mut read, mut write) = tokio::io::split(stream);
+    let mut buf = [0u8; 256];
+    loop {
+        tokio::select! {
+            chunk = rx.recv() => match chunk {
+                Some(chunk) if write.write_all(&chunk).await.is_ok() => {}
+                _ => break,
+            },
+            n = read.read(&mut buf) => if !matches!(n, Ok(n) if n > 0) { break },
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[tokio::main(flavor = "current_thread")]

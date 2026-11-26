@@ -39,6 +39,7 @@ pub(crate) fn parse_with_disk(
         disk_free_kib,
         net_rx,
         net_tx,
+        net_ok: true,
         at: Instant::now(),
     })
 }
@@ -123,7 +124,8 @@ fn parse_net_dev(net_dev: &str) -> Result<(u64, u64), StatsError> {
 }
 
 /// `df -kP /`: a header, then `fs total used available capacity mount`. The filesystem name may
-/// hold spaces, so fields count from the right.
+/// hold spaces, so fields count from the right. The total is used plus available, as `df`
+/// computes its capacity column.
 fn parse_df(df: &str) -> Result<(u64, u64), StatsError> {
     const ERR: StatsError = StatsError::Parse("df");
     let line = df
@@ -136,7 +138,7 @@ fn parse_df(df: &str) -> Result<(u64, u64), StatsError> {
     if n < 6 {
         return Err(ERR);
     }
-    let total: u64 = fields[n - 5].parse().map_err(|_| ERR)?;
+    let used: u64 = fields[n - 4].parse().map_err(|_| ERR)?;
     let available: u64 = fields[n - 3].parse().map_err(|_| ERR)?;
-    Ok((total, available.min(total)))
+    Ok((used.saturating_add(available), available))
 }

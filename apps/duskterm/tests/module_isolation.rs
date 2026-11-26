@@ -86,6 +86,19 @@ fn every_disabled_module_is_inert() {
             .default_enabled,
         "the updater stays off until the public feed exists"
     );
+    // The stats bar samples and opens SSH channels only while its module is on.
+    #[cfg(feature = "stats")]
+    assert!(manifests.contains(&"stats"), "{manifests:?}");
+    #[cfg(feature = "stats")]
+    assert!(
+        !builtin()
+            .iter()
+            .find(|module| module.manifest().id == "stats")
+            .unwrap()
+            .manifest()
+            .default_enabled,
+        "the stats bar is off by default"
+    );
     for module in builtin() {
         for event in module.manifest().activation {
             registry.dispatch(*event).unwrap();

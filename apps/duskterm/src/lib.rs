@@ -72,6 +72,8 @@ mod ssh_jump;
 #[cfg(feature = "ssh")]
 mod ssh_prompt;
 mod start_page;
+#[cfg(feature = "stats")]
+mod stats_bar;
 #[cfg(feature = "auto-sudo")]
 mod sudo;
 #[cfg(feature = "sync")]

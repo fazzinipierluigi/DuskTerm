@@ -39,6 +39,8 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     modules.push(&dt_mod_background::MODULE);
     #[cfg(feature = "updater")]
     modules.push(&dt_mod_updater::MODULE);
+    #[cfg(feature = "stats")]
+    modules.push(&dt_mod_stats::MODULE);
     modules
 }
 

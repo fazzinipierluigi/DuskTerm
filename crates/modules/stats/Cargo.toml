@@ -8,12 +8,14 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dt-module-api = { path = "../../dt-module-api" }
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 
 [target.'cfg(windows)'.dependencies]
+tracing.workspace = true
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",

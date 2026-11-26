@@ -1493,6 +1493,11 @@ impl Window {
         self.platform_window.is_maximized()
     }
 
+    /// Whether the window is minimized. Platforms that cannot tell (Wayland) report `false`.
+    pub fn is_minimized(&self) -> bool {
+        self.platform_window.is_minimized()
+    }
+
     /// request a certain window decoration (Wayland)
     pub fn request_decorations(&self, decorations: WindowDecorations) {
         self.platform_window.request_decorations(decorations);

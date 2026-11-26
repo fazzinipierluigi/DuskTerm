@@ -1125,7 +1125,7 @@ msgid "Starts logging when a tab opens"
 msgstr "Avvia la registrazione all'apertura di una scheda"
 
 msgid "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette. The log records everything the terminal shows, including echoed or pasted secrets. Keep the folder private."
-msgstr "Scrive l'output di un pannello in un file di testo mentre arriva. Avvialo dal menu della scheda o dalla tavolozza dei comandi. La registrazione contiene tutto ciò che il terminale mostra, anche i segreti visualizzati o incollati. Tieni privata la cartella."
+msgstr "Scrive l'output di un pannello in un file di testo mentre arriva. Avvialo dal menu della scheda o dalla palette dei comandi. La registrazione contiene tutto ciò che il terminale mostra, anche i segreti visualizzati o incollati. Tieni privata la cartella."
 
 msgid "Logging stopped: {error} ({path})"
 msgstr "Registrazione interrotta: {error} ({path})"
@@ -1411,3 +1411,36 @@ msgstr "{name} {version} è stato installato"
 
 msgid "The plugin's data stays at {path}"
 msgstr "I dati del plugin restano in {path}"
+
+msgid "System stats"
+msgstr "Statistiche di sistema"
+
+msgid "CPU, memory, disk and network of the machine the focused tab runs on"
+msgstr "CPU, memoria, disco e rete della macchina su cui gira la scheda attiva"
+
+msgid "System stats: Show or hide the bar"
+msgstr "Statistiche di sistema: mostra o nascondi la barra"
+
+msgid "CPU, memory, disk and network of the machine the focused tab runs on: this computer, or the server of an SSH tab. Show or hide the bar from the command palette."
+msgstr "CPU, memoria, disco e rete della macchina su cui gira la scheda attiva: questo computer, o il server di una scheda SSH. Mostra o nascondi la barra dalla palette dei comandi."
+
+msgid "Position"
+msgstr "Posizione"
+
+msgid "Refresh interval"
+msgstr "Intervallo di aggiornamento"
+
+msgid "Seconds between samples"
+msgstr "Secondi tra un campione e l'altro"
+
+msgid "Memory"
+msgstr "Memoria"
+
+msgid "Disk"
+msgstr "Disco"
+
+msgid "Network"
+msgstr "Rete"
+
+msgid "Not available"
+msgstr "Non disponibile"

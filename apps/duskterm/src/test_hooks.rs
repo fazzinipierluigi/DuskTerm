@@ -20,6 +20,7 @@
 //! | `DUSKTERM_TEST_VERSION` | the version the updater reports, standing in for a newer binary after a restart |
 //! | `DUSKTERM_TEST_UPDATER_DUMP` | updater events: start, check results, notices, restart |
 //! | `DUSKTERM_TEST_PLUGINS_DUMP` | plugin installer events: fetches, confirmation cards, results |
+//! | `DUSKTERM_TEST_STATS` | the stats bar: side, source, state, hidden and text |
 
 use std::ffi::OsString;
 

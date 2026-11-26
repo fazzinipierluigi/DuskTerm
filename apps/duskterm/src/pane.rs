@@ -1042,7 +1042,7 @@ impl TerminalPane {
     }
 
     /// The live SSH session of this pane, if any.
-    #[cfg(feature = "sftp")]
+    #[cfg(feature = "ssh")]
     pub(crate) fn ssh_session(&self) -> Option<Arc<dt_mod_ssh::SshSession>> {
         self.ssh_link.as_ref()?.lock().ok()?.as_ref()?.upgrade()
     }

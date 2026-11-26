@@ -19,7 +19,7 @@ path = "src/main.rs"
 # Profiling with hotpath, never on by default: `cargo run -p duskterm --features hotpath`.
 hotpath = ["hotpath/hotpath", "dt-term/hotpath", "dt-render/hotpath"]
 hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc", "dt-term/hotpath-alloc", "dt-render/hotpath-alloc"]
-default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem", "mcp-server", "background", "wasm", "updater"]
+default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem", "mcp-server", "background", "wasm", "updater", "stats"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ai = ["dep:dt-mod-ai"]
 # MCP clients use the AI module's tools, so the module needs it.
@@ -36,6 +36,8 @@ updater = ["dep:dt-mod-updater"]
 # Third-party plugins in the wasmtime sandbox (ADR 0003).
 wasm = ["dep:dt-wasm-host"]
 highlight = ["dep:dt-mod-highlight"]
+# The system stats bar; remote samples need `ssh` too.
+stats = ["dep:dt-mod-stats", "dep:tokio"]
 workspaces = ["dep:dt-mod-workspaces"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
 sftp = ["ssh", "dep:dt-mod-sftp"]
@@ -73,6 +75,7 @@ dt-mod-background = { path = "../../crates/modules/background", optional = true 
 dt-mod-updater = { path = "../../crates/modules/updater", optional = true }
 dt-wasm-host = { path = "../../crates/dt-wasm-host", optional = true }
 dt-mod-highlight = { path = "../../crates/modules/highlight", optional = true }
+dt-mod-stats = { path = "../../crates/modules/stats", optional = true }
 dt-mod-workspaces = { path = "../../crates/modules/workspaces", optional = true }
 dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }
 dt-mod-sftp = { path = "../../crates/modules/sftp", optional = true }
@@ -92,6 +95,8 @@ toml.workspace = true
 gpui.workspace = true
 notify.workspace = true
 thiserror.workspace = true
+# Already built for the SSH module; the stats bar reads its exec channel with it.
+tokio = { version = "1", default-features = false, features = ["io-util", "rt", "sync", "time", "macros"], optional = true }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 rpassword = { version = "7", optional = true }
