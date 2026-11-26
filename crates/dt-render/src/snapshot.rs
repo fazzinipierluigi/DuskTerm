@@ -109,6 +109,13 @@ fn cell_colors(
     (fg, (bg != theme.terminal_background).then_some(bg))
 }
 
+/// Powerline separators (U+E0A0-E0D7) and box drawing and block elements (U+2500-259F) join
+/// with a neighbouring cell's background, so they keep their color under the minimum contrast,
+/// as xterm.js does in Tabby.
+fn keeps_color_under_contrast(ch: char) -> bool {
+    matches!(ch, '\u{e0a0}'..='\u{e0d7}' | '\u{2500}'..='\u{259f}')
+}
+
 fn push_text(segment: &mut Segment, text: &str, run: TextRun) {
     segment.text.push_str(text);
     match segment.runs.last_mut() {
@@ -178,7 +185,7 @@ impl RowSnapshot {
                 }
             }
             let painted_bg = bg.unwrap_or(theme.terminal_background);
-            if contrast > 1.0 && adjustable {
+            if contrast > 1.0 && adjustable && !keeps_color_under_contrast(cell.ch) {
                 fg = match memo {
                     Some((from, under, to)) if from == fg && under == painted_bg => to,
                     _ => {

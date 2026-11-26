@@ -50,10 +50,52 @@ struct LoadedFont {
     is_known_emoji_font: bool,
 }
 
+/// DuskTerm patch: common fallback families with monochrome fonts first and the color emoji
+/// font last, as fontconfig orders them for browsers. cosmic-text's own list names
+/// "Noto Sans Symbols2", while the family is "Noto Sans Symbols 2", so text symbols such as
+/// U+2714 fell through to Noto Color Emoji and lost the text color.
+const COMMON_FALLBACK: &[&str] = &[
+    "Noto Sans",
+    "DejaVu Sans",
+    "FreeSans",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Adwaita Mono",
+    "Liberation Mono",
+    "FreeMono",
+    "Noto Sans Symbols",
+    "Noto Sans Symbols 2",
+    "Symbola",
+    "Noto Color Emoji",
+];
+
+/// DuskTerm patch: cosmic-text's platform fallback with [`COMMON_FALLBACK`].
+#[derive(Debug)]
+struct DuskFallback(cosmic_text::PlatformFallback);
+
+impl cosmic_text::Fallback for DuskFallback {
+    fn common_fallback(&self) -> &[&'static str] {
+        COMMON_FALLBACK
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        self.0.forbidden_fallback()
+    }
+
+    fn script_fallback(&self, script: unicode_script::Script, locale: &str) -> &[&'static str] {
+        self.0.script_fallback(script, locale)
+    }
+}
+
 impl CosmicTextSystem {
     pub(crate) fn new() -> Self {
         // todo(linux) make font loading non-blocking
-        let mut font_system = FontSystem::new();
+        let (locale, db) = FontSystem::new().into_locale_and_db();
+        let mut font_system = FontSystem::new_with_locale_and_db_and_fallback(
+            locale,
+            db,
+            DuskFallback(cosmic_text::PlatformFallback),
+        );
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,

@@ -58,6 +58,25 @@ fn minimum_contrast_lifts_dark_text() {
     );
 }
 
+/// Powerline separators and box drawing share their color with a neighbouring background, as
+/// xterm.js in Tabby: the minimum contrast must not lift them, or a separator in the segment's
+/// color (powerlevel10k's 236) turns into a lighter arrow beside the segment.
+#[test]
+fn minimum_contrast_keeps_powerline_and_box_drawing_colors() {
+    let segment_bg = Theme::dusk().indexed(236);
+    for glyph in ['\u{e0b0}', '\u{e0b2}', '\u{e0b4}', '\u{e0b6}', '─', '█'] {
+        let row = snapshot_with_contrast(&format!("\x1b[38;5;236m{glyph}"), 4.0);
+        assert_eq!(
+            row.segments[0].runs[0].fg, segment_bg,
+            "U+{:04X}",
+            glyph as u32
+        );
+    }
+    // Text in the same color is still lifted.
+    let text = snapshot_with_contrast("\x1b[38;5;236mab", 4.0);
+    assert_ne!(text.segments[0].runs[0].fg, segment_bg);
+}
+
 #[test]
 fn runs_merge_equal_styles() {
     let row = snapshot("abc\x1b[31mde\x1b[31mf\x1b[0mg", RowMarks::default());
