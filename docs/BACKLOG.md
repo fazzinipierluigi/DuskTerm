@@ -28,6 +28,17 @@ Telnet and serial cores exist and need UI wiring (already in the agreed plan). F
 
 Native integration with container and virtualization systems: list and open shells in containers (Docker, Podman), and possibly LXC, libvirt or Proxmox machines. A `docker` module crate exists as an empty scaffold.
 
+## Public module API (owner, 2026-11-26)
+
+Next phase, after the Windows benchmark. Owner's words: "In una seconda fase aggiungiamo anche
+delle api per i moduli in modo che chiunque possa scrivere i propri moduli e personalizzare
+DuskTerm, il tutto andrà anche documentato con esempi".
+
+- A WIT-based API surface for third-party WASM modules, versioned through the manifest's `api`
+  field introduced by the pre-benchmark plan, so installed plugins keep working.
+- A guide, a template repository, and example modules (a status-bar widget, a command, an output
+  hook), each installable with the git installer.
+
 ## Existing features still to wire into the UI
 
 - SFTP panel like Tabby's: the SFTP core (list, upload, download, safe file names) is tested but has no panel yet.

@@ -1,0 +1,427 @@
+# Pre-benchmark Realism Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Make the Windows benchmark package contain what the real product will hold: Pageant and the remaining serial features, every `in-progress` PARITY row finished, the self-updater, a git installer for WASM plugins, and the four backlog plugins; then rebuild the kits.
+
+**Architecture:** Each feature lives where its siblings already do: SSH in `crates/modules/ssh`, config in `dt-config` (additive fields, schema v1), Tabby import in `tabby-import`, UI in `apps/duskterm`. New modules follow `dt-module-api` (a cargo feature, `default_enabled: false`, added to `apps/duskterm/tests/module_isolation.rs`). Pure logic (agent choice, serial line editing, manifests, pack parsing, `/proc` parsing, CLI argument building) sits in library crates with unit tests; the app wires it and Docker flows in `spikes/baseline/` prove it end to end.
+
+**Tech Stack:** Rust, vendored GPUI, russh 0.65 (`AgentClient::connect_pageant`, exec channels), serial2, `dt-http` (ureq), `ed25519-dalek` 3 and `sha2` (already in `Cargo.lock`), `flate2` and `sha1` (already in `Cargo.lock`), wasmtime (`dt-wasm-host`), the `duskterm-smoke` Docker harness, Ollama in Docker (test only).
+
+**Spec:** `docs/superpowers/specs/2026-11-26-pre-benchmark-realism-design.md`; rows marked `todo` or `in-progress` in `docs/PARITY.md`; `docs/BACKLOG.md`.
+
+## Global Constraints
+
+- Budgets: idle **anonymous memory** (`Anonymous` in `smaps_rollup`) target ≤ 35 MB, with code pages (`Private_Clean`) reported beside it, per-tab ≤ 6 MB, disabled module ~0, cold start ≤ 150 ms, latency ≤ 8 ms, idle CPU ~0%, 500 MB `cat` within 1.5× Alacritty, binary ≤ 60 MB.
+- Retained code: `clippy::pedantic`, no `unwrap`/`expect` outside tests, `thiserror` in libraries, `anyhow` in apps, `tracing`, no telemetry.
+- Disabled modules must cost no threads, allocations or UI. Every new module is off by default and listed in `module_isolation.rs`.
+- License: MIT. Never copy or translate kitty or iTerm2 code (GPL). Tabby (MIT, `reference/tabby`) is the behavior and wording reference; Tabby's wording wins; every new string is in the catalog (`tabby-it-IT.po` when Tabby has it, else `duskterm-it-IT.po`).
+- Code, identifiers, commits and technical docs in English. Italian only for owner reports.
+- Work on `develop`. No remote, no push.
+- Ask before: irreversible on-disk formats, product dependencies over 1 MB or with their own runtime, budget changes. A step that would need one says **needs owner OK** and stops there instead of choosing.
+- `verify.sh` must print `verify: ok` before each commit; commit as a separate command from any heredoc.
+- End-to-end flows use the Docker `duskterm-smoke` harness in `spikes/baseline/`. Never run benchmarks on the owner's visible desktop.
+- Windows-only code compiles in the gnu cross build: `cargo check -p duskterm --target x86_64-pc-windows-gnu` inside image `duskterm-wincross-gnu` (`bench/windows/cross`), called "Windows check" below.
+- Secrets never in config, logs or commits; the updater's private key only in git-ignored `.private/`.
+
+## Review Focus
+
+- An install, update or uninstall that fails halfway (bad pack, network cut, rename error) leaves no half-installed plugin and the previous version intact: Tasks 14, 15, 16.
+- A download that is truncated, oversized or swapped after a valid manifest never replaces the binary, and the running binary still starts: Task 12.
+- A serial port unplugged while the readline prompt holds unsent text: reconnect restores the port and the line is not sent twice: Tasks 2, 3.
+- A remote host without `/proc` (BSD, macOS, a network switch) or a dropped SSH connection under the stats bar: "not available", no error loop, no retry storm: Tasks 17, 18.
+- The config editor saving text that parses as TOML but breaks the schema (unknown version, wrong types): refused with "Invalid syntax", the file untouched: Task 5.
+
+---
+
+## Block A: Pageant and serial
+
+### Task 1: Agent source choice and Pageant
+
+**Files:**
+- Modify: `crates/dt-config/src/schema.rs` (`SshSettings.agent_type`, `agent_path`)
+- Modify: `crates/modules/ssh/src/client.rs` (`AgentSource`, `choose_agent`, `agent_login`, agent forwarding)
+- Modify: `apps/duskterm/src/ssh.rs`, `apps/duskterm/src/settings/sections/pages.rs` (SSH page rows "Agent type", "Agent pipe path", Windows only, as Tabby's `sshSettingsTab.component.pug:34-51`)
+- Modify: `crates/modules/tabby-import/src/plan.rs` (`ssh.agentType`, `ssh.agentPath`)
+- Test: `crates/modules/ssh/tests/client.rs`, `crates/modules/tabby-import/tests/plan.rs`
+
+**Interfaces:**
+- Produces: `dt_config::AgentType { Auto, Pageant, Pipe }` (serde `auto`, `pageant`, `pipe`, default `Auto`); `SshSettings.agent_path: Option<String>`.
+- Produces: `pub enum AgentSource { Socket(PathBuf), NamedPipe(PathBuf), Pageant }`; `pub const WINDOWS_OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";`
+- Produces: `pub fn choose_agent(kind: AgentType, path: Option<&str>, env_socket: Option<PathBuf>, pipe_exists: bool, pageant_running: bool) -> Option<AgentSource>`; `pub fn agent_source(settings: &SshSettings) -> Option<AgentSource>` (probes, replaces `agent_socket()` at its call sites).
+- Produces: `SshAuth::Agent { source: AgentSource }`; `SshConfig.agent_forward: Option<AgentSource>`.
+
+- [ ] **Step 1: Write the failing test** `agent_choice_follows_tabby`: env socket set wins for every kind (`Some(Socket(p))`); `Auto` with pipe → `NamedPipe(WINDOWS_OPENSSH_PIPE)`; `Auto`, no pipe, Pageant running → `Pageant`; `Auto`, nothing → `None`; `Pipe` with `Some("\\\\.\\pipe\\x")` → `NamedPipe` of that path; `Pipe` with `None` → default pipe; `Pageant` → `Pageant`. Plus `agent_type_is_imported`: Tabby `ssh: {agentType: pageant, agentPath: null}` → `AgentType::Pageant`, `agent_path == None`.
+- [ ] **Step 2: Run** `cargo test -p dt-mod-ssh agent_choice_follows_tabby` and `cargo test -p dt-mod-tabby-import agent_type_is_imported`. Expected: FAIL, `choose_agent` and `AgentType` not found.
+- [ ] **Step 3: Implement** the config fields, `choose_agent`, `agent_source` (on Windows: pipe probe by opening it, `EBUSY`-equivalent counts as present, Pageant probe through `PageantStream::new()`; elsewhere: env socket only), `agent_login` connecting per source (`connect_uds`, `connect_named_pipe`, `connect_pageant`), agent forwarding through the same source, the two SSH page rows and the import. Under Auto with no agent, the notice is Tabby's "Agent auth selected, but no running Agent process is found".
+- [ ] **Step 4: Run** the two tests, the existing `dead_agent_socket_is_reported` and `agent_auth_logs_in`. Expected: PASS. Run the Windows check. Expected: no errors.
+- [ ] **Step 5: Commit** `feat(ssh): Pageant and Tabby's agent type on Windows` after `verify: ok`.
+
+### Task 2: Serial input and output modes
+
+**Files:**
+- Modify: `crates/modules/serial/src/lib.rs` (new `input.rs` for the line editor)
+- Modify: `crates/dt-config/src/schema.rs` (`SerialProfile` fields), `apps/duskterm/src/serial.rs` (stop hard-coding `Cr`/`Text`), profile editor serial page, `tabby-import` (`options.inputMode`, `outputMode`, `inputNewlines`, `outputNewlines`)
+- Test: `crates/modules/serial/tests/serial.rs`, `crates/modules/tabby-import/tests/plan.rs`
+
+**Interfaces:**
+- Produces in `dt-mod-serial` (no serde there): `pub enum InputMode { Normal, LocalEcho, Readline, ReadlineHex }`; existing `OutputMode { Text, Hexdump }`; `pub enum NewlineConversion { None, ImplicitCr, ImplicitLf }` for Tabby's `inputNewlines`/`outputNewlines`.
+- Produces in `dt-config`: `SerialInputMode`, `SerialOutputMode`, `SerialNewlines` with Tabby's serde values (absent/`null` → normal, `local-echo`, `readline`, `readline-hex`; `text`, `hex`; `implicit_cr`, `implicit_lf`), mapped to the serial crate's enums in `apps/duskterm/src/serial.rs`.
+- Produces: `pub struct LineEditor`; `LineEditor::new(mode: InputMode) -> Self`; `fn feed_terminal(&mut self, bytes: &[u8]) -> Fed` where `pub struct Fed { pub to_port: Vec<u8>, pub to_screen: Vec<u8> }`; `fn before_output(&mut self) -> Vec<u8>` (clears the prompt line) and `fn after_output(&mut self) -> Vec<u8>` (redraws `> ` or `hex> ` plus the pending text); `pub fn parse_hex_line(line: &str) -> Result<Vec<u8>, SerialError>`.
+- Produces: `SerialConfig.input: InputMode`, `input_newlines`, `output_newlines`; `SerialProfile.input_mode`, `output_mode`, `input_newlines`, `output_newlines` (all `#[serde(default)]`).
+
+- [ ] **Step 1: Write the failing tests** `readline_sends_whole_lines` (feed `b"ab\x7fc\r"` → `to_port == b"ac\n"`, nothing sent before `\r`, `to_screen` echoes); `readline_hex_parses_tokens` (`parse_hex_line("0x41 42  4344") == Ok(vec![0x41,0x42,0x43,0x44])`, `parse_hex_line("zz")` is `Err`); `local_echo_echoes_with_crlf` (`b"a\r"` → `to_screen == b"a\r\n"`, `to_port == b"a\r"`); `prompt_moves_below_output` (`before_output()` starts with `\r` and clears the line, `after_output()` ends with `"> ac"` when `ac` is pending); `serial_modes_are_imported` (Tabby `inputMode: readline-hex`, `outputMode: hex`, `inputNewlines: implicit_cr` map to the new enums).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-serial` and the import test. Expected: FAIL, types not found.
+- [ ] **Step 3: Implement** the editor (backspace, Ctrl-U, Enter; Tabby's prompts `> ` and `hex> `), newline conversion on both sides as Tabby's `replaceNewlines`, `SerialSession` using the editor and conversions, the profile fields, editor rows with Tabby's labels, the import. Invalid hex shows a red service line and sends nothing.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Add a `connections.sh` step: a pty-backed serial profile in `readline-hex` sends `41 42` and the peer reads `AB`.
+- [ ] **Step 5: Commit** `feat(serial): Tabby's input modes and newline conversion` after `verify: ok`.
+
+### Task 3: Serial automatic reconnect
+
+**Files:**
+- Modify: `crates/modules/serial/src/lib.rs` (`Reconnect`), `apps/duskterm/src/serial.rs`, `apps/duskterm/src/pane.rs` (serial session end path)
+- Test: `crates/modules/serial/tests/serial.rs`
+
+**Interfaces:**
+- Consumes: `SerialSession::open`, `LineEditor` (Task 2).
+- Produces: `pub struct Backoff`; `Backoff::new() -> Self`; `fn next_delay(&mut self) -> Duration` (1 s, 2 s, 4 s, 8 s, then 10 s); `fn reset(&mut self)`. The pane shows Tabby's "Port opened" on success and a "Reconnecting in N s" service line while waiting; the retry is a GPUI timer, not a thread, and stops when the tab closes.
+
+- [ ] **Step 1: Write the failing tests** `backoff_doubles_to_ten_seconds` (delays `[1,2,4,8,10,10]` s; `reset()` returns to 1 s) and `reconnects_when_port_returns` (open on a pty symlink, remove it, the sink gets `exited`; recreate the symlink to a new pty; a reopen through the same `SerialConfig` succeeds and bytes flow; the pending readline text is not sent twice).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-serial`. Expected: FAIL, `Backoff` not found.
+- [ ] **Step 3: Implement** `Backoff` and the app's retry loop on session end for serial panes (manual "Reconnect" stays). The PARITY row "Serial auto-reconnect" becomes `done`; "Serial readline and hex input" too.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `connections.sh`: unplug (remove the socat pty), plug back within 5 s, assert "Port opened" twice on screen.
+- [ ] **Step 5: Commit** `feat(serial): automatic reconnect with backoff` after `verify: ok`.
+
+## Block B: Partial features
+
+### Task 4: UI themes
+
+**Files:**
+- Modify: `crates/dt-core/src/theme.rs` (fixed themes), `crates/dt-config/src/schema.rs` (`Appearance.theme`), Appearance page in `apps/duskterm/src/settings/sections/pages.rs`, theme resolution in `apps/duskterm/src/app.rs`, `tabby-import` (`appearance.theme`)
+- Test: `crates/dt-core/tests/theme.rs` (create if absent), `crates/modules/tabby-import/tests/plan.rs`
+
+**Interfaces:**
+- Produces: `pub const FOLLOW_SCHEME: &str = "Follow the color scheme";` `pub fn ui_theme(name: &str, scheme: &Scheme, dark: bool) -> Theme` — `FOLLOW_SCHEME` returns `Theme::dusk().with_scheme(scheme)` as today; `"Dusk"` and `"Dusk Light"` return fixed chrome (`background`, `panel`, `chrome`, `chrome_text`, `muted`, `accent`) with the terminal colors (`ansi`, `foreground`, `cursor`, selection) still from `scheme`; unknown names fall back to `FOLLOW_SCHEME`. `pub const THEMES: [&str; 3]`.
+- Produces: `Appearance.theme: String` (default `FOLLOW_SCHEME`).
+
+- [ ] **Step 1: Write the failing tests** `fixed_theme_keeps_chrome_across_schemes` (two different schemes give equal `chrome` and `panel` under `"Dusk"`, different `ansi`); `follow_scheme_is_todays_theme` (equals `Theme::dusk().with_scheme(s)`); `unknown_theme_falls_back`; `theme_is_imported` (Tabby `appearance.theme: Follow the color scheme` → same; an unknown plugin theme name → `FOLLOW_SCHEME` with a skipped-item note).
+- [ ] **Step 2: Run** the tests. Expected: FAIL, `ui_theme` not found.
+- [ ] **Step 3: Implement** the function, the field, the Theme dropdown on the Appearance page in Tabby's position, the import. `appearance.css` is recorded as won't-do in PARITY (no CSS in GPUI).
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: pick "Dusk Light", screenshot the tab bar pixel, assert it differs from the scheme background.
+- [ ] **Step 5: Commit** `feat(appearance): Tabby's theme picker with fixed themes` after `verify: ok`.
+
+### Task 5: In-app config file editor
+
+**Files:**
+- Create: `apps/duskterm/src/text_area.rs` (multi-line editor view)
+- Modify: `apps/duskterm/src/settings.rs` (Config file page), `crates/dt-config/src/store.rs` (validation entry point)
+- Test: `crates/dt-config/tests/store.rs`, unit tests in `text_area.rs`, `spikes/baseline/settings_ui.sh`
+
+**Interfaces:**
+- Produces: `pub fn validate_text(text: &str) -> Result<Config, ConfigError>` in `dt-config` (TOML parse, then `Config` deserialize, then version check; error message carries line and column); `pub fn save_text(path: &Path, text: &str) -> Result<(), ConfigError>` (validates, writes a temp file, renames).
+- Produces: `pub(crate) struct TextArea` with `new(text: &str, cx)`, `text() -> String`, `set_text`, and a `TextAreaEvent::Changed` event; supports typing, Enter, Backspace/Delete, arrows, Home/End, PageUp/PageDown, selection with Shift, copy, cut, paste, scrolling.
+
+- [ ] **Step 1: Write the failing tests** `valid_text_saves_and_reloads` (round trip of `toml::to_string(&Config::default())`); `schema_errors_are_refused` (`version = 99`, `[appearance]\nopacity = "x"` and a broken quote all give `Err`, and `save_text` leaves the file's previous bytes unchanged); text area unit tests `enter_splits_line`, `backspace_joins_lines`, `paste_multiline_moves_cursor_to_end`.
+- [ ] **Step 2: Run** `cargo test -p dt-config` and `cargo test -p duskterm text_area`. Expected: FAIL.
+- [ ] **Step 3: Implement** the page as Tabby's `settingsTab.component.pug:141-175`: the text area, "Save and apply" enabled only while `validate_text` passes, a disabled "Invalid syntax" button with the error line otherwise, "Show defaults" showing the read-only defaults beside it, "Show config file". The file watcher's reload after our own save must not loop (reuse the existing self-write guard in `file_watch.rs`).
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: edit `opacity` on the Config file page, save, assert `config.toml` changed and the window applied it; type an invalid line, assert the button reads "Invalid syntax".
+- [ ] **Step 5: Commit** `feat(settings): edit the config file in the app` after `verify: ok`.
+
+### Task 6: Italian for the remaining notices
+
+**Files:**
+- Create: `apps/duskterm/tests/i18n_sources.rs`
+- Modify: notice call sites in `apps/duskterm/src` (`ssh.rs::notice`, `vault.rs::notice`, `ai/panel.rs::notice`, service lines, message boxes), `crates/dt-core/i18n/duskterm-it-IT.po`, `tabby-it-IT.po`
+
+**Interfaces:**
+- Consumes: `dt_core::i18n::{tr, tr_with}`.
+
+- [ ] **Step 1: Write the failing test** `notices_go_through_the_catalog`: scans `apps/duskterm/src/**/*.rs` for string literals passed directly to `notice(`, `service_line(`, `MessageBox::new(` and `.notice(` (a small regex over source text), and asserts the list of literals not wrapped in `tr(`/`tr_with(` is empty, printing each offender as `file:line`.
+- [ ] **Step 2: Run** `cargo test -p duskterm --test i18n_sources`. Expected: FAIL listing the English notices.
+- [ ] **Step 3: Implement**: wrap each, take Tabby's msgid and Italian where Tabby has the string, else add it to `duskterm-it-IT.po`; `every_duskterm_entry_is_translated` stays green.
+- [ ] **Step 4: Run** the test and `cargo test -p dt-core --test i18n`. Expected: PASS. `i18n_ui.sh` gains a step that triggers one SSH notice with `language = "it-IT"` and checks the Italian text.
+- [ ] **Step 5: Commit** `fix(i18n): every notice in Italian` after `verify: ok`. PARITY row "Interface languages" becomes `done`.
+
+### Task 7: Continuous output logging (`save-output`)
+
+**Files:**
+- Modify: `crates/modules/save-output/src/lib.rs` (new `log.rs`), `apps/duskterm/src/pane.rs` (output tap), tab menu and palette, the save-output settings page in `module_pages.rs`
+- Test: `crates/modules/save-output/tests/log.rs`
+
+**Interfaces:**
+- Produces: `pub const START_LOG: &str = "save-output.start-log";` `pub const STOP_LOG: &str = "save-output.stop-log";`
+- Produces: `pub struct OutputLog`; `OutputLog::create(dir: &Path, tab_title: &str, now: SystemTime) -> io::Result<Self>` (file name `<title>-<YYYY-MM-DD_HH-MM-SS>.log`, title made safe for the file system); `fn write(&mut self, bytes: &[u8]) -> io::Result<()>` (strips escape sequences, keeps text and newlines, buffered); `fn flush(&mut self) -> io::Result<()>`; `fn path(&self) -> &Path`.
+- Produces: settings `module_settings["save-output"]`: `log_dir` (default `<data dir>/logs`), `auto_log` (bool, default false).
+
+- [ ] **Step 1: Write the failing tests** `log_strips_escapes` (`b"\x1b[31mred\x1b[0m\r\nok\n"` → file text `"red\nok\n"`); `escape_split_across_writes` (CSI split over two `write` calls still stripped); `unsafe_title_gives_safe_name` (`"a/b:c"` → no `/` or `:` in the name); `flush_on_drop` (dropping the log leaves all bytes on disk).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-save-output`. Expected: FAIL.
+- [ ] **Step 3: Implement** `OutputLog`; the pane holds `Option<OutputLog>` and writes from the existing output path (no new thread; flush on a 1 s GPUI timer only while a log is open); palette and tab menu "Start logging" / "Stop logging"; `auto_log` starts it for new tabs; a stopped log shows its path in a notice.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `module_settings_ui.sh`: start logging, `echo hi`, stop, assert the log file holds `hi`.
+- [ ] **Step 5: Commit** `feat(save-output): continuous logging to a file` after `verify: ok`.
+
+### Task 8: Sync diff dialog and restore page
+
+**Files:**
+- Create: `crates/modules/sync-gist/src/diff.rs`
+- Modify: `apps/duskterm/src/sync_ui.rs` (conflict dialog, restore list)
+- Test: `crates/modules/sync-gist/tests/sync.rs`
+
+**Interfaces:**
+- Consumes: `SyncOutcome` conflict variant, `SyncEngine::snapshots()`, `SyncEngine::restore(&Path)`, `Resolution`.
+- Produces: `pub enum DiffLine { Same(String), Local(String), Remote(String) }`; `pub fn line_diff(local: &str, remote: &str) -> Vec<DiffLine>` (LCS over lines; no new dependency); `pub fn describe_snapshot(path: &Path) -> Option<SystemTime>`.
+
+- [ ] **Step 1: Write the failing tests** `diff_marks_changed_lines` (`"a\nb\nc"` vs `"a\nx\nc"` → `[Same a, Local b, Remote x, Same c]`); `identical_texts_are_all_same`; `restore_replaces_config` (restore an older snapshot through the engine, the returned `Config` equals it).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-sync-gist`. Expected: FAIL, `line_diff` not found.
+- [ ] **Step 3: Implement** `line_diff` and the UI: on conflict the dialog shows both TOML texts (secrets redacted as in the bundle) with changed lines colored, and "Keep local", "Use remote", "Cancel"; the sync page lists snapshots newest first with "Restore" and a confirmation.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow against the local fake Gist server: force a conflict, assert the dialog lists the changed key, choose "Use remote", assert `config.toml`.
+- [ ] **Step 5: Commit** `feat(sync): diff dialog on conflict and restore page` after `verify: ok`. PARITY `sync-gist` becomes `done`.
+
+### Task 9: Tabby vault and keychain passwords from the Import page
+
+**Files:**
+- Modify: `apps/duskterm/src/import.rs` (a "Passwords" step), reuse `apps/duskterm/src/import_keychain.rs` logic as functions callable from the UI
+- Test: `apps/duskterm/tests/import_cli.rs` (shared functions), `spikes/baseline/import_ui.sh`
+
+**Interfaces:**
+- Consumes: `tabby_import::{keychain_lookups, decrypt_vault, move_secrets, StoredVault, MoveReport}`.
+- Produces: `pub(crate) fn import_tabby_vault(stored: &StoredVault, passphrase: &str, target: &mut Vault) -> Result<MoveReport, ImportError>`; `pub(crate) fn import_keychain(config: &Config, target: &mut Vault) -> MoveReport` (the CLI calls the same functions).
+
+- [ ] **Step 1: Write the failing tests** `wrong_tabby_passphrase_is_reported` (gives `ImportError` and moves nothing); `vault_import_reports_counts` (fixture vault with two secrets → `MoveReport` counts 2); the CLI tests stay green.
+- [ ] **Step 2: Run** `cargo test -p duskterm --test import_cli`. Expected: FAIL, functions not found.
+- [ ] **Step 3: Implement** the UI step after the preview: a passphrase field when Tabby's config holds a vault, an "Import keychain passwords" button when lookups exist, the report in Tabby's wording; the DuskTerm vault must be unlocked first (reuse the vault prompt).
+- [ ] **Step 4: Run** the tests. Expected: PASS. `import_ui.sh` step: fixture Tabby vault, enter passphrase, assert the DuskTerm vault holds the secret (through `duskterm vault list` in the container).
+- [ ] **Step 5: Commit** `feat(import): Tabby vault and keychain passwords from the UI` after `verify: ok`.
+
+### Task 10: AI against a real provider (Ollama)
+
+**Files:**
+- Create: `crates/modules/ai/tests/ollama.rs`, `spikes/baseline/ollama.sh`
+
+**Interfaces:**
+- Consumes: `ProviderKind::OpenAi`, `ProviderConfig`, `HttpProvider::new`, the agent loop with the read-only tool list.
+- Produces: env `DT_OLLAMA_URL` (default `http://127.0.0.1:11434/v1`), model `qwen2.5:0.5b`.
+
+- [ ] **Step 1: Write the test** `ollama_answers_and_streams`: when `GET {base}/models` fails within 2 s, print `skipped: ollama not reachable` and return; else send "Reply with the word ready", assert a non-empty streamed text and a final `ProviderReply`; `ollama_tool_call_round_trip`: with the `list_panes` tool declared, assert either a tool call that parses or plain text (small models may decline), never a parse error.
+- [ ] **Step 2: Run** `cargo test -p dt-mod-ai --test ollama` without Ollama. Expected: PASS with the skip line.
+- [ ] **Step 3: Write** `ollama.sh`: `docker run -d --name dt-ollama -p 127.0.0.1:11434:11434 ollama/ollama`, `docker exec dt-ollama ollama pull qwen2.5:0.5b`, run the test, stop the container. Test tooling only, not a product dependency. Network: downloads the image and the model (public reads).
+- [ ] **Step 4: Run** `spikes/baseline/ollama.sh`. Expected: both tests PASS against the real model; record the result in `docs/benchmarks/` and set PARITY `ai` to "tested against a real provider (Ollama)".
+- [ ] **Step 5: Commit** `test(ai): real provider round trip through Ollama` after `verify: ok`.
+
+## Block C: Updater and plugin installer
+
+### Task 11: Update manifest and signature
+
+**Files:**
+- Modify: `crates/modules/updater/Cargo.toml`, `crates/modules/updater/src/lib.rs` (create `manifest.rs`)
+- Create: `xtask/src/updater.rs` (`cargo xtask updater-keygen`, `cargo xtask updater-sign <manifest>`)
+- Test: `crates/modules/updater/tests/manifest.rs`, fixtures in `crates/modules/updater/tests/fixtures/`
+
+**Interfaces:**
+- Produces: `pub struct UpdateManifest { pub version: Version, pub targets: BTreeMap<String, Artifact> }`; `pub struct Artifact { pub url: String, pub sha256: String, pub size: u64 }`; `pub struct Version(u32, u32, u32)` with `FromStr` for exactly `X.Y.Z` (release tags have no `v`) and `Ord`.
+- Produces: `pub fn verify_manifest(bytes: &[u8], signature: &[u8; 64], key: &VerifyingKey) -> Result<UpdateManifest, UpdateError>` (verify first, parse after); `pub fn pick(manifest: &UpdateManifest, target: &str, current: Version) -> Option<&Artifact>` (only strictly newer); `pub const TARGET: &str` (`x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-gnu` by cfg); `pub const PUBLIC_KEY: [u8; 32]`.
+- Produces: `pub enum UpdateError` (`thiserror`): `Signature`, `Manifest(String)`, `Http(String)`, `Size`, `Checksum`, `Io(io::Error)`, `NotWritable`, `PackageManaged`.
+- Signature file: `<manifest url>.sig`, 64 raw bytes. **needs owner OK** before the first public release: the manifest JSON shape and the `.sig` layout become a format every shipped binary reads.
+
+- [ ] **Step 1: Write the failing tests** `good_signature_parses`; `tampered_manifest_is_refused` (one byte changed → `Err(Signature)`, parse never attempted); `wrong_key_is_refused`; `never_downgrades` (`pick` with current `1.2.0` and manifest `1.1.9` → `None`; `1.2.0` → `None`; `1.10.0` → `Some`); `version_needs_three_parts` (`"v1.2.0"` and `"1.2"` are `Err`).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-updater`. Expected: FAIL.
+- [ ] **Step 3: Implement** with `ed25519-dalek` 3.0.0 (already in `Cargo.lock` through russh; check `cargo tree -d` shows no second copy) and `serde_json`. `updater-keygen` writes `.private/updater-dev.key` (mode 600) and prints the public key bytes for `PUBLIC_KEY`; it refuses to overwrite an existing key. Confirm `.private/` is in `.gitignore` and `git status` shows no key.
+- [ ] **Step 4: Run** the tests. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(updater): signed manifest with a development key` after `verify: ok` (the commit holds the public key only).
+
+### Task 12: Download, verify and replace
+
+**Files:**
+- Create: `crates/modules/updater/src/apply.rs`
+- Test: `crates/modules/updater/tests/apply.rs` (local `TcpListener` feed, as `crates/modules/ai/tests/providers.rs`)
+
+**Interfaces:**
+- Consumes: `Artifact`, `UpdateError` (Task 11), `dt_http::Client::get`.
+- Produces: `pub fn download(client: &Client, artifact: &Artifact, dir: &Path) -> Result<PathBuf, UpdateError>` (streams to a temp file in `dir`, stops past `size`, checks size then SHA-256, deletes the temp file on any error); `pub enum ApplyPlan { ReplaceInPlace, RenameAside, NotifyOnly(UpdateError) }`; `pub fn plan_for(exe: &Path) -> ApplyPlan`; `pub fn apply(exe: &Path, new: &Path) -> Result<(), UpdateError>`; `pub fn cleanup_old(exe: &Path)` (removes `<exe>.old` left by a Windows update).
+
+- [ ] **Step 1: Write the failing tests** `good_download_passes`; `truncated_download_fails` (server sends `size - 1` bytes → `Err(Size)`, no file left in `dir`); `oversized_download_stops` (server sends more → `Err(Size)` without reading past `size + 1`); `wrong_checksum_fails` (→ `Err(Checksum)`, nothing left); `apply_rename_aside_keeps_old` (on a temp "exe": after `apply`, `<exe>.old` holds the old bytes and `<exe>` the new; `cleanup_old` removes `.old`); `read_only_binary_is_notify_only` (Linux: a non-writable file → `NotifyOnly(NotWritable)`); `system_path_is_package_managed` (`/usr/bin/duskterm` → `NotifyOnly(PackageManaged)`).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-updater --test apply`. Expected: FAIL.
+- [ ] **Step 3: Implement**: Windows uses `RenameAside` (rename the running exe to `.old`, move the new file in, on failure rename back); Linux uses `ReplaceInPlace` (rename over, same directory) when the file and its directory are user-writable and not package-managed (path under `/usr` or `/opt`, or `dpkg -S`/`rpm -qf` knows it), else `NotifyOnly`. The new file keeps the old file's permissions.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Run the Windows check.
+- [ ] **Step 5: Commit** `feat(updater): verified download and safe replace` after `verify: ok`.
+
+### Task 13: Updater module, schedule, UI and kit state
+
+**Files:**
+- Modify: `crates/modules/updater/src/lib.rs` (module and `due`), `apps/duskterm/Cargo.toml` (feature `updater`, in `default`), `apps/duskterm/src/modules.rs`, a new "Updates" block on the Application settings page, `apps/duskterm/tests/module_isolation.rs`, `xtask/src/winkit.rs` and `bench/windows/run.ps1` (record the updater state)
+- Test: `crates/modules/updater/tests/schedule.rs`, `spikes/baseline/updater_ui.sh`
+
+**Interfaces:**
+- Consumes: Tasks 11 and 12.
+- Produces: `pub const CHECK: &str = "updater.check";` module id `updater`, `default_enabled: false` until the public feed exists; settings `module_settings["updater"]`: `url` (default empty = disabled), `check_on_start` (default true), `last_check` (Unix seconds).
+- Produces: `pub fn due(last_check: Option<u64>, now: u64) -> bool` (true when never checked or ≥ 86 400 s ago); `pub enum CheckResult { UpToDate, Available(Version), Disabled }`.
+- Produces: the kit's result JSON field `"updater": {"enabled": bool, "url_set": bool, "checked": bool}`.
+
+- [ ] **Step 1: Write the failing tests** `checks_at_most_daily` (`due(None, t)`; `!due(Some(t), t + 86_399)`; `due(Some(t), t + 86_400)`); `empty_url_is_disabled` (check returns `Disabled` without any HTTP call); `module_isolation` gains the updater (no thread, no allocation while off).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-updater --test schedule` and `cargo test -p duskterm --test module_isolation`. Expected: FAIL.
+- [ ] **Step 3: Implement**: the check runs off the UI thread once on start when enabled, due and the URL is set; the palette's "Check for updates" runs it on demand; "Update available" offers "Download and restart" (Windows, Linux writable) or a notice with the release URL (`NotifyOnly`); `cleanup_old` runs at start. Settings: switch, URL, "Check for updates" button, last check time. The kit writes the updater state field; `win-kit check` validates it.
+- [ ] **Step 4: Run** the tests. Expected: PASS. `updater_ui.sh`: a local signed feed (dev key) serving a "newer" copy of the binary; click "Check for updates", download, restart, assert the new process prints the new version and `.old` is gone on the second start (Linux path).
+- [ ] **Step 5: Commit** `feat(updater): daily check, manual check and settings` after `verify: ok`. PARITY `updater` becomes `done (feed disabled until the public repository)`.
+
+### Task 14: Git smart-HTTP fetch client
+
+**Files:**
+- Create: `crates/dt-git-fetch/` (`Cargo.toml`, `src/lib.rs`, `src/pktline.rs`, `src/pack.rs`, `src/objects.rs`)
+- Test: `crates/dt-git-fetch/tests/fetch.rs`, `crates/dt-git-fetch/tests/fixtures/make_repos.sh` (builds the fixture repos with the test-only `git` CLI and serves them through `git http-backend` behind a small local CGI shim in the test)
+
+**Interfaces:**
+- Consumes: `dt_http::Client` (`get`, plus a POST with a binary body and `Git-Protocol: version=2`; add `pub fn post_bytes(&self, url: &str, headers: &[(&str, &str)], body: &[u8], limit: u64) -> Result<Vec<u8>, HttpError>` if `dt-http` has none).
+- Produces: `pub enum RefSpec { LatestTag, Named(String) }` (a branch, a tag or a full commit id); `pub struct Fetched { pub commit: [u8; 20], pub files: BTreeMap<String, Vec<u8>> }`; `pub fn fetch_files(client: &Client, url: &str, spec: &RefSpec, wanted: &[&str], limit: u64) -> Result<Fetched, GitError>` (top-level paths only; nothing written to disk); `pub enum GitError` (`thiserror`): `Http(String)`, `Protocol(String)`, `RefNotFound(String)`, `MissingFile(String)`, `Corrupt(String)`, `IdMismatch`, `TooLarge`, `SshUrl`.
+- Uses `flate2` and `sha1`, both already in `Cargo.lock` (gpui, russh): check `cargo tree -d` shows no new copy. Any new crate over 1 MB: **needs owner OK**.
+- Latest tag: the highest `X.Y.Z` tag (an optional leading `v` accepted for third-party repos), else `HEAD`.
+
+- [ ] **Step 1: Write the failing tests** `fetches_two_files_at_latest_tag` (fixture with tags `0.1.0`, `0.2.0`; returns the `0.2.0` commit and both files' bytes); `resolves_named_branch_and_commit`; `delta_pack_is_resolved` (a fixture whose pack holds `OFS_DELTA` and `REF_DELTA` objects, forced with `git repack -adf --depth=50` and a thin pack; files equal the working tree); `missing_ref_is_refused` (`Err(RefNotFound)`); `missing_file_is_refused` (no `plugin.wasm` → `Err(MissingFile("plugin.wasm"))`); `corrupt_pack_is_refused` (the shim truncates the pack → `Err(Corrupt)`); `id_mismatch_is_refused` (the shim flips one byte of an object → `Err(IdMismatch)` or `Err(Corrupt)`); `ssh_url_is_refused` (`git@host:x/y.git` → `Err(SshUrl)`); `oversized_pack_stops` (`limit` exceeded → `Err(TooLarge)`). Each test also asserts that the temp directory given as the process's working directory stays empty.
+- [ ] **Step 2: Run** `cargo test -p dt-git-fetch`. Expected: FAIL.
+- [ ] **Step 3: Implement** pkt-line framing; `ls-refs` with `peel` and `ref-prefix refs/tags/`, `refs/heads/`, `HEAD`; `fetch` with `want <id>`, `deepen 1`, `no-progress`, `done`; sideband demultiplexing; pack header and object parsing (types 1–4, 6, 7), zlib inflate per object, delta application with bounds checks, SHA-1 of `"<type> <len>\0" + body` checked against every id the walk uses; commit → tree → the wanted blobs. All in memory, capped by `limit`.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Run the Windows check (the crate has no platform code).
+- [ ] **Step 5: Commit** `feat(plugins): minimal git smart-HTTP v2 fetch` after `verify: ok`.
+
+### Task 15: Plugin install with confirmed permissions
+
+**Files:**
+- Create: `crates/dt-wasm-host/src/install.rs`
+- Modify: `crates/dt-wasm-host/src/lib.rs` (`Manifest.api`, granted permissions in `LoadedPlugin::allows`), `plugins/hello/plugin.toml` (`api = 1`), `plugins/README.md`
+- Test: `crates/dt-wasm-host/tests/install.rs` (local `git http-backend` fixtures from Task 14 holding the `hello` plugin)
+
+**Interfaces:**
+- Consumes: `fetch_files`, `RefSpec`, `Fetched`, `GitError` (Task 14); `read_manifest`, `LoadedPlugin::load`, `PluginHost`.
+- Produces: `Manifest.api: u32` (`#[serde(default = "api_one")]`, accepted values `1`; a higher value → `PluginError::Manifest("needs a newer DuskTerm")`); `pub const PLUGIN_API: u32 = 1;`
+- Produces: `pub struct Candidate { pub manifest: Manifest, pub source: Source, staged: PathBuf }`; `pub struct Source { pub url: String, pub reference: String, pub commit: String }`; `pub fn prepare(host: &PluginHost, client: &Client, root: &Path, url: &str, spec: &RefSpec) -> Result<Candidate, InstallError>` (fetch, write `plugin.toml`, `plugin.wasm` and `source.toml` into `<root>/.staging-<random>/`, validate by loading); `pub fn commit(candidate: Candidate, root: &Path) -> Result<PathBuf, InstallError>` (one rename to `<root>/<name>`; refuses an existing name); `impl Drop for Candidate` removes the staging directory.
+- Produces: granted permissions in config `module_settings["plugin:<name>"].granted = [...]`; `LoadedPlugin::load(host, dir, granted: &[Permission])` and `allows` returns true only for permissions both requested and granted.
+- SSH git URLs: if `git` is on `PATH` (`git.exe` on Windows), clone with `--depth 1` into the staging directory; else `InstallError::NeedsHttps` with "Use the repository's HTTPS URL".
+- `source.toml` and the `api` field are the stable layout the public module API phase builds on: **needs owner OK** (on-disk format).
+
+- [ ] **Step 1: Write the failing tests** `installs_from_a_git_url` (dir `<root>/hello` has the three files, `source.toml` commit equals the fixture's tag commit); `bad_manifest_leaves_nothing`, `missing_wasm_leaves_nothing`, `bad_component_leaves_nothing` (a `.wasm` that is not a component), `missing_ref_leaves_nothing` (each: `Err`, and `root` lists no entries); `newer_api_is_refused` (`api = 2`); `only_granted_permissions_apply` (requested `terminal-input` and `terminal-output`, granted `terminal-output` → `allows(TerminalInput) == false`); `existing_hello_without_api_still_loads`.
+- [ ] **Step 2: Run** `cargo test -p dt-wasm-host --test install`. Expected: FAIL.
+- [ ] **Step 3: Implement** as above. The engine is created only for validation and dropped after; nothing runs at idle when no plugin is enabled.
+- [ ] **Step 4: Run** the tests and the existing `dt-wasm-host` tests. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(plugins): install from a git repository` after `verify: ok`.
+
+### Task 16: Plugin update, uninstall and UI
+
+**Files:**
+- Modify: `crates/dt-wasm-host/src/install.rs`, `apps/duskterm/src/plugins.rs`, the Plugins settings page (`settings/sections/module_pages.rs`), palette
+- Test: `crates/dt-wasm-host/tests/install.rs`, `spikes/baseline/wasm_ui.sh`
+
+**Interfaces:**
+- Consumes: Task 15.
+- Produces: `pub fn prepare_update(host: &PluginHost, client: &Client, root: &Path, name: &str) -> Result<Candidate, InstallError>` (re-fetches `source.toml`'s URL at the latest tag, or the same branch); `pub fn permission_changes(old: &Manifest, new: &Manifest) -> (Vec<Permission>, Vec<Permission>)` (added, removed); `pub fn commit_update(candidate: Candidate, root: &Path) -> Result<(), InstallError>` (renames the old directory to `.old-<name>`, the staged one in, then removes `.old-<name>`; on failure renames back); `pub fn uninstall(root: &Path, data_dir: &Path, name: &str, remove_data: bool) -> Result<(), InstallError>`.
+- Palette: "Plugins: Install from repository", "Plugins: Update <name>", "Plugins: Uninstall <name>".
+
+- [ ] **Step 1: Write the failing tests** `update_shows_permission_changes` (fixture tag `0.2.0` adds `terminal-input` → added `[TerminalInput]`); `failed_update_keeps_old_version` (the update's pack is corrupt → `Err`, `<root>/hello/plugin.toml` still says `0.1.0`, no `.staging-*` or `.old-*` left); `uninstall_keeps_data_unless_asked` (data dir survives with `remove_data = false`, is gone with `true`; config entries `plugin:hello` removed in both).
+- [ ] **Step 2: Run** `cargo test -p dt-wasm-host --test install`. Expected: FAIL.
+- [ ] **Step 3: Implement** the functions and the UI: an "Install from URL" field with an optional ref, a confirmation card with name, version, source URL, commit and per-permission checkboxes (all unchecked by default), list rows with "Update" and "Uninstall", a second confirmation for plugin data. Fetch runs off the UI thread with a spinner and can be cancelled.
+- [ ] **Step 4: Run** the tests. Expected: PASS. `wasm_ui.sh` step: serve the fixture over `git http-backend` in the container, install from the field, grant one permission, run its palette command, update, uninstall, assert the plugins directory is empty. Run the Windows check.
+- [ ] **Step 5: Commit** `feat(plugins): update, uninstall and the Plugins page installer` after `verify: ok`.
+
+## Block D: Backlog plugins
+
+### Task 17: System stats sampling
+
+**Files:**
+- Create: `crates/modules/stats/` (`dt-mod-stats`: `lib.rs`, `proc.rs`, `local.rs`, `remote.rs`)
+- Test: `crates/modules/stats/tests/proc.rs`, fixtures from a real Linux `/proc`
+
+**Interfaces:**
+- Produces: `pub struct Snapshot { pub cpu_busy: u64, pub cpu_total: u64, pub mem_total_kib: u64, pub mem_available_kib: u64, pub disk_total_kib: u64, pub disk_free_kib: u64, pub net_rx: u64, pub net_tx: u64, pub at: Instant }`; `pub struct Stats { pub cpu_percent: f32, pub mem_used_percent: f32, pub disk_used_percent: f32, pub rx_per_s: u64, pub tx_per_s: u64 }`; `pub fn rates(before: &Snapshot, after: &Snapshot) -> Stats` (counter wrap gives 0, not a spike).
+- Produces: `pub fn parse_proc(stat: &str, meminfo: &str, net_dev: &str, df: &str) -> Result<Snapshot, StatsError>` (net excludes `lo`); `pub fn local_snapshot() -> Result<Snapshot, StatsError>` (Linux: `/proc` and `statvfs("/")`; Windows: `GetSystemTimes`, `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetIfTable2` through `windows-sys` already in `Cargo.lock` — if the needed features would pull a new crate, **needs owner OK**; sysinfo is not used).
+- Produces: `pub const REMOTE_SCRIPT: &str` — `uname -s` then, only on `Linux`, a loop printing `/proc/stat` (first line), `/proc/meminfo`, `/proc/net/dev` and `df -kP /` between `@@dt-stats@@` markers every `$1` seconds; `pub struct RemoteReader`; `RemoteReader::feed(&mut self, bytes: &[u8]) -> Vec<Result<Snapshot, StatsError>>`; `StatsError::NotLinux`.
+
+- [ ] **Step 1: Write the failing tests** `proc_fixture_parses` (known fixture → exact `mem_total_kib`, `net_rx` without `lo`); `rates_from_two_snapshots` (busy +50 of total +100 → `cpu_percent == 50.0`; rx +2000 over 2 s → `rx_per_s == 1000`); `counter_wrap_is_zero`; `remote_reader_splits_on_markers` (two samples fed in odd chunk sizes → two `Ok`); `non_linux_remote_is_not_available` (`"Darwin\n"` → `Err(NotLinux)`); `local_snapshot_works_here` (Linux: totals > 0).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-stats`. Expected: FAIL.
+- [ ] **Step 3: Implement** as above. No thread and no allocation until a snapshot is asked for.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Run the Windows check.
+- [ ] **Step 5: Commit** `feat(stats): local and remote samples` after `verify: ok`.
+
+### Task 18: System stats bar
+
+**Files:**
+- Modify: `apps/duskterm/Cargo.toml` (feature `stats`, in `default`), `apps/duskterm/src/modules.rs`, new `apps/duskterm/src/stats_bar.rs`, window layout in `apps/duskterm/src/app.rs`/`chrome.rs`, module settings page, `module_isolation.rs`
+- Test: unit tests in `stats_bar.rs`, `spikes/baseline/stats_ui.sh`
+
+**Interfaces:**
+- Consumes: Task 17; `SshSession::exec` for the focused SSH pane.
+- Produces: module id `stats`, `default_enabled: false`; settings `module_settings["stats"]`: `side` (`top`, `bottom`, `left`, `right`; default `bottom`), `interval_s` (default 2, clamped 1–60), `show` (cpu, ram, disk, net).
+- Produces: `pub(crate) enum Source { Local, Remote, Unavailable }` (`Remote` carries the focused pane's SSH session handle, the one `SshSession::exec` is called on); `pub(crate) fn source_for(pane: &Pane) -> Source`; `pub(crate) fn format_stats(stats: &Stats) -> String` (e.g. `CPU 12% · RAM 41% · Disk 63% · ↓ 1.2 MB/s ↑ 20 kB/s`).
+
+- [ ] **Step 1: Write the failing tests** `format_is_compact` (exact string for a fixed `Stats`); `source_follows_focus` (local pane → `Local`; SSH pane → `Remote`; telnet or serial → `Unavailable`); `interval_is_clamped`; `module_isolation` gains `stats`.
+- [ ] **Step 2: Run** `cargo test -p duskterm stats_bar` and `--test module_isolation`. Expected: FAIL.
+- [ ] **Step 3: Implement**: the bar is laid out on the chosen side, beside the tab bar when they share it; a GPUI timer samples only while the bar is visible and the window is not minimized; switching focus to an SSH pane opens one exec channel with `REMOTE_SCRIPT`, closed on focus change, hide or disable; a remote failure shows "not available" and retries only on the next focus change.
+- [ ] **Step 4: Run** the tests. Expected: PASS. `stats_ui.sh`: bar on the left, local values visible; focus an SSH tab to the test server, assert the bar changes source; hide the bar and assert no exec channel stays open (server log) and idle CPU stays ~0% over 10 s (`pidstat`).
+- [ ] **Step 5: Commit** `feat(stats): system stats bar on any side` after `verify: ok`.
+
+### Task 19: tmux sessions, local and over SSH
+
+**Files:**
+- Create: `crates/modules/tmux/` (`dt-mod-tmux`)
+- Modify: `crates/modules/ssh/src/client.rs` (`SshConfig.command`), `apps/duskterm/src/ssh.rs` and `pane.rs` (a pane option carrying the remote command), profile selector and palette providers, feature `tmux`, `module_isolation.rs`
+- Test: `crates/modules/tmux/src/lib.rs` unit tests, `crates/modules/ssh/tests/client.rs`, `spikes/baseline/tmux_ui.sh`
+
+**Interfaces:**
+- Produces: `SshConfig.command: Option<String>` — with `Some`, the session requests a PTY and `exec`s the command instead of `shell`; `PaneOptions.remote_command: Option<String>` (runtime only, not saved in profiles; restored tabs reopen the plain profile).
+- Produces: `pub const LIST_ARGS: [&str; 3] = ["ls", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}"];` `pub struct Session { pub name: String, pub windows: u32, pub attached: bool }`; `pub fn parse_ls(output: &str) -> Vec<Session>` ("no server running" → empty); `pub fn attach_args(name: &str) -> Vec<String>` (`attach -t <name>`); `pub fn new_args(name: Option<&str>) -> Vec<String>` (`new -s <name>` or `new`); `pub fn shell_command(args: &[String]) -> String` (POSIX quoting for the SSH command).
+- Palette: "tmux: Attach session", "tmux: New session" for local and for the focused SSH tab's host (sessions listed through `SshSession::exec("tmux ls -F …")`); profile selector entries "tmux: <session>" for local sessions.
+
+- [ ] **Step 1: Write the failing tests** `ls_output_becomes_sessions` (two lines → names, windows, attached flags; `"no server running on /tmp/tmux-1000/default\n"` → empty); `names_are_quoted` (`shell_command(&attach_args("a b'c"))` == `tmux attach -t 'a b'\''c'`); `exec_with_pty_runs_command` (ssh test server: `SshConfig.command = Some("echo hi")` → output `hi`, then the session exits).
+- [ ] **Step 2: Run** `cargo test -p dt-mod-tmux` and `cargo test -p dt-mod-ssh exec_with_pty_runs_command`. Expected: FAIL.
+- [ ] **Step 3: Implement** the module (CLI only, `tmux` missing → "tmux is not installed" notice), `SshConfig.command`, the pane option and the entries. No control mode; it is recorded in BACKLOG as a later option.
+- [ ] **Step 4: Run** the tests. Expected: PASS. `tmux_ui.sh`: create a local session from the palette, detach, attach from the selector, assert the session's marker text; same over SSH against the test server with tmux installed.
+- [ ] **Step 5: Commit** `feat(tmux): list, attach and create sessions` after `verify: ok`.
+
+### Task 20: Containers and virtual machines
+
+**Files:**
+- Modify: `crates/modules/docker/src/lib.rs` (new `runtimes.rs`), `apps/duskterm/src/extras.rs` (replace the docker-only path), profile selector provider
+- Test: `crates/modules/docker/tests/runtimes.rs`, `spikes/baseline/docker_ui.sh`
+
+**Interfaces:**
+- Consumes: `SshConfig.command`, `PaneOptions.remote_command`, `shell_command` (Task 19); existing `parse_ps`, `exec_args`.
+- Produces: `pub enum Runtime { Docker, Podman, Incus, Lxc, Virsh, ProxmoxCt, ProxmoxVm }`; `pub fn binary(runtime: Runtime) -> &'static str`; `pub fn list_args(runtime: Runtime) -> Vec<String>` (`docker|podman ps --format …`, `incus|lxc list --format csv -c ns`, `virsh list --name`, `pct list`, `qm list`); `pub struct Guest { pub runtime: Runtime, pub id: String, pub name: String, pub detail: String }`; `pub fn parse_list(runtime: Runtime, output: &str) -> Vec<Guest>` (only running guests); `pub fn open_args(guest: &Guest) -> Vec<String>` (`exec -it <id> sh -c …` as today; `incus|lxc exec <name> -- sh`; `virsh console <name>`; `pct enter <id>`; `qm terminal <id>`).
+- Module id stays `docker` (config compatibility), display name "Containers"; palette "Containers: Open" lists every runtime found on `PATH` locally, and on the focused SSH tab's host (detected with `command -v` in one exec).
+
+- [ ] **Step 1: Write the failing tests** one per runtime: `podman_ps_parses`, `incus_csv_parses` (only `RUNNING`), `virsh_names_parse`, `pct_list_parses` (header skipped, only `running`), `qm_list_parses`; `open_args_per_runtime` (exact vectors); the existing `ps_output_becomes_containers` stays green.
+- [ ] **Step 2: Run** `cargo test -p dt-mod-docker`. Expected: FAIL.
+- [ ] **Step 3: Implement** the module and the app wiring: lists run off the UI thread; a runtime whose command fails (no permission, daemon down) shows its error line in the list, not a crash. PARITY row `docker` loses "not in the profile selector".
+- [ ] **Step 4: Run** the tests. Expected: PASS. `docker_ui.sh`: a Podman and a Docker container in the smoke image (or the host socket, as today), open each, assert a prompt; over SSH to the test server with a fake `pct` script on `PATH`, assert the command line it received.
+- [ ] **Step 5: Commit** `feat(containers): Podman, Incus, LXC, libvirt and Proxmox shells` after `verify: ok`.
+
+### Task 21: AI harness integration
+
+**Files:**
+- Create: `crates/modules/harness/` (`dt-mod-harness`)
+- Modify: feature `harness`, `apps/duskterm/src/modules.rs`, profile selector and palette providers, `module_isolation.rs`, `docs/mcp-server.md` (per-harness commands)
+- Test: `crates/modules/harness/src/lib.rs` unit tests, `spikes/baseline/harness_ui.sh`
+
+**Interfaces:**
+- Consumes: the `mcp-server` module's bridge command `duskterm mcp`.
+- Produces: `pub enum Harness { ClaudeCode, Codex, Gemini, Aider, OpenCode }`; `pub fn binary(h: Harness) -> &'static str` (`claude`, `codex`, `gemini`, `aider`, `opencode`); `pub fn detect(path_var: &OsStr, pathext: Option<&OsStr>) -> Vec<(Harness, PathBuf)>` (no process spawned; Windows `PATHEXT`); `pub enum Connect { Command(Vec<String>), Snippet { file_hint: String, text: String }, Unsupported }`; `pub fn connect(h: Harness, duskterm: &Path) -> Connect`.
+- Exact `mcp add` syntax per harness is pinned in tests after checking each harness's `--help` at implementation time (expected shape: `claude mcp add duskterm -- <duskterm> mcp`, `codex mcp add duskterm -- <duskterm> mcp`, `gemini mcp add duskterm <duskterm> mcp`; OpenCode as a config `Snippet`; Aider `Unsupported` unless its current release supports MCP).
+- Launch profiles "Claude Code", "Codex", … run the harness binary in the focused pane's working directory; "Connect to DuskTerm" shows the command or snippet with "Copy" and "Run in a new tab" (runs only after a confirmation; snippets are copied, never written to the harness's files).
+
+- [ ] **Step 1: Write the failing tests** `detects_on_path` (temp dir with executable `claude` and `codex` → both found, nothing else; Windows-style `claude.cmd` found with `PATHEXT=.CMD`); `connect_commands_are_exact` (each harness's exact vector or snippet); `module_isolation` gains `harness`.
+- [ ] **Step 2: Run** `cargo test -p dt-mod-harness`. Expected: FAIL.
+- [ ] **Step 3: Implement** the module and the app wiring; detection runs when the selector or palette opens, not at start; a harness that is not installed is not listed. The "Connect" card warns when the `mcp-server` module is off and offers to turn it on.
+- [ ] **Step 4: Run** the tests. Expected: PASS. `harness_ui.sh`: fake `claude` script on `PATH` that records its arguments; launch the profile, assert cwd; "Connect to DuskTerm", confirm, assert the recorded `mcp add` arguments.
+- [ ] **Step 5: Commit** `feat(harness): AI coding harness profiles and MCP connect` after `verify: ok`. Update `docs/BACKLOG.md`: the four plugins move to done, tmux control mode stays as a later option.
+
+## Closing
+
+### Task 22: Phase optimization round
+
+**Files:**
+- Create: `docs/benchmarks/optimization-2026-11-26.md`
+- Modify: `docs/PARITY.md`, `docs/AUTONOMOUS-DECISIONS.md`
+
+- [ ] **Step 1: Measure** on a release build in headless `mutter`/Xvfb (not the owner's desktop), with load noted: idle anonymous memory and `Private_Clean` (default build, then every new module on one by one), per-tab memory over 20 tabs, cold start to first prompt, binary size, idle CPU over 60 s with the stats bar visible and hidden, `cargo deny check`.
+- [ ] **Step 2: Compare** to the budgets (≤ 35 MB anonymous, ≤ 6 MB per tab, ≤ 150 ms, ≤ 60 MB, ~0% CPU, disabled module ~0). Look with hotpath for any bottleneck with a large gain; fix the cheap ones in their own commits after `verify: ok`.
+- [ ] **Step 3: Write** the report with every number and the machine load; update PARITY rows and the decisions ledger; commit `docs: optimization round for the pre-benchmark work`.
+
+### Task 23: Rebuild the Windows kits
+
+- [ ] **Step 1: Build** the gnu kit: `cargo xtask win-kit --build gnu`. Expected: `dist/duskterm-bench-kit-windows.zip` from the current commit, with the updater state field in its schema.
+- [ ] **Step 2:** The controller (not the implementer) builds the msvc-xwin kit with the command in `bench/windows/README.md` and packages it with `--variant msvc-xwin`.
+- [ ] **Step 3: Check** both zips: sizes, commit id, `win-kit check` on a dry-run result file; record them in the owner's report (Italian). No commit of `dist/`.
