@@ -32,7 +32,7 @@ impl Settings {
                 set(&mut self.config, !on);
             }
             Kind::Number { step: change, .. } => change(&mut self.config, step),
-            Kind::Unsupported | Kind::Heading => return,
+            Kind::Unsupported(_) | Kind::Heading => return,
             Kind::Picker { picker, .. } => {
                 let picker = *picker;
                 self.open_picker(picker, window, cx);
@@ -153,7 +153,7 @@ impl Settings {
             // Rows before the fields (such as Tabby's nav tabs) shift the keyboard row.
             let selected = index + self.fields_offset() == self.row;
             let description = match &field.kind {
-                Kind::Unsupported => Some(unsupported(field.description)),
+                Kind::Unsupported(_) => Some(unsupported(field.description)),
                 Kind::Picker {
                     picker: Picker::Font,
                     ..
@@ -162,7 +162,9 @@ impl Settings {
             };
             let control: AnyElement = match &field.kind {
                 Kind::Heading => continue,
-                Kind::Unsupported => any(select_button(("unsupported", index), "—", false, theme)),
+                Kind::Unsupported(_) => {
+                    any(select_button(("unsupported", index), "—", false, theme))
+                }
                 Kind::Radio { options, get, .. } => {
                     let current = get(&self.config);
                     let buttons = options

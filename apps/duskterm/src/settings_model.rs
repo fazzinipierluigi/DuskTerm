@@ -200,6 +200,7 @@ impl Section {
 }
 
 /// How a field is edited.
+#[derive(Clone, Copy)]
 pub enum Kind {
     Toggle {
         get: fn(&Config) -> bool,
@@ -232,8 +233,59 @@ pub enum Kind {
     UiTheme,
     /// Tabby's `h3` between groups of rows; the keyboard skips it.
     Heading,
-    /// Shown as in Tabby but disabled: `DuskTerm` does not support it yet.
-    Unsupported,
+    /// A Tabby row `DuskTerm` has no control for; the class says what the page does with it.
+    Unsupported(Unsupported),
+}
+
+/// Why a row has no control, and so where it shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unsupported {
+    /// No meaning in `DuskTerm` (web technology, Electron, devtools, a second renderer): never
+    /// listed.
+    Never,
+    /// Listed, disabled, only on that platform.
+    OtherPlatform(Platform),
+    /// Planned: listed disabled, with its note.
+    NotYet,
+}
+
+/// The operating systems a row can be tied to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Platform {
+    Linux,
+    Windows,
+    MacOs,
+}
+
+impl Platform {
+    /// The platform this build runs on.
+    #[must_use]
+    pub const fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// Whether a page lists `row` on `platform`.
+#[must_use]
+pub const fn shown(row: &Field, platform: Platform) -> bool {
+    match row.kind {
+        Kind::Unsupported(Unsupported::Never) => false,
+        Kind::Unsupported(Unsupported::OtherPlatform(only)) => {
+            matches!(
+                (only, platform),
+                (Platform::Linux, Platform::Linux)
+                    | (Platform::Windows, Platform::Windows)
+                    | (Platform::MacOs, Platform::MacOs)
+            )
+        }
+        _ => true,
+    }
 }
 
 /// Which picker a `Kind::Picker` row opens.
@@ -271,6 +323,7 @@ pub enum Picker {
 }
 
 /// One `form-line` of a page.
+#[derive(Clone, Copy)]
 pub struct Field {
     pub title: &'static str,
     pub description: Option<&'static str>,
@@ -312,11 +365,15 @@ const fn heading(title: &'static str) -> Field {
     }
 }
 
-const fn unsupported(title: &'static str, description: Option<&'static str>) -> Field {
+const fn unsupported(
+    title: &'static str,
+    description: Option<&'static str>,
+    class: Unsupported,
+) -> Field {
     Field {
         title,
         description,
-        kind: Kind::Unsupported,
+        kind: Kind::Unsupported(class),
     }
 }
 
@@ -368,8 +425,9 @@ const APPLICATION: &[Field] = &[
     unsupported(
         "Automatic Updates",
         Some("Enable automatic installation of updates when they become available."),
+        Unsupported::NotYet,
     ),
-    unsupported("Debugging", None),
+    unsupported("Debugging", None, Unsupported::Never),
     Field {
         title: "Import from Tabby",
         description: Some(
@@ -463,6 +521,7 @@ const APPEARANCE: &[Field] = &[
     unsupported(
         "Terminal background",
         Some("The background always comes from the color scheme"),
+        Unsupported::Never,
     ),
     CONTRAST,
     Field {
@@ -491,7 +550,7 @@ const APPEARANCE: &[Field] = &[
             },
         },
     },
-    unsupported("Custom CSS", None),
+    unsupported("Custom CSS", None, Unsupported::Never),
 ];
 
 /// Tabby's weight inputs: 100 to 900 in steps of 100.
@@ -517,7 +576,11 @@ const DOCKS: [Dock; 5] = [Dock::Off, Dock::Top, Dock::Left, Dock::Right, Dock::B
 
 const TERMINAL: &[Field] = &[
     heading("Rendering"),
-    unsupported("Frontend", Some("DuskTerm has one GPU renderer")),
+    unsupported(
+        "Frontend",
+        Some("DuskTerm has one GPU renderer"),
+        Unsupported::Never,
+    ),
     Field {
         title: "Scrollback",
         description: Some("Maximum number of lines of terminal output kept in memory"),
@@ -538,7 +601,11 @@ const TERMINAL: &[Field] = &[
         |c| c.terminal.bold_is_bright,
         |c, on| c.terminal.bold_is_bright = on,
     ),
-    unsupported("Sixel graphics support (experimental)", None),
+    unsupported(
+        "Sixel graphics support (experimental)",
+        None,
+        Unsupported::NotYet,
+    ),
     heading("Keyboard"),
     toggle(
         "Scroll on input",
@@ -599,6 +666,7 @@ const TERMINAL: &[Field] = &[
     unsupported(
         "Copy with formatting",
         Some("The clipboard receives plain text only"),
+        Unsupported::NotYet,
     ),
     toggle(
         "Bracketed paste (requires shell support)",
@@ -642,6 +710,7 @@ const TERMINAL: &[Field] = &[
     unsupported(
         "Flash taskbar",
         Some("Flashes the taskbar icon when the terminal bell rings"),
+        Unsupported::NotYet,
     ),
     heading("Startup"),
     toggle(
@@ -678,7 +747,11 @@ const SSH: &[Field] = &[
         |c| c.ssh.verify_host_keys,
         |c, on| c.ssh.verify_host_keys = on,
     ),
-    unsupported("WinSCP path", Some("Windows only")),
+    unsupported(
+        "WinSCP path",
+        Some("Windows only"),
+        Unsupported::OtherPlatform(Platform::Windows),
+    ),
     #[cfg(windows)]
     Field {
         title: "Agent type",
@@ -710,11 +783,7 @@ const SSH: &[Field] = &[
             },
         },
     },
-    #[cfg(not(windows))]
-    unsupported("Agent type", Some("Windows only")),
-    #[cfg(not(windows))]
-    unsupported("Agent pipe path", Some("Windows only")),
-    unsupported("Override X11 display", None),
+    unsupported("Override X11 display", None, Unsupported::NotYet),
 ];
 
 /// Tabby's Config sync page, with a private GitHub Gist in place of Tabby Web.
@@ -788,7 +857,11 @@ const CONFIG_SYNC: &[Field] = &[
         |c| crate::sync_ui::flag(c, "settings", true),
         |c, on| crate::sync_ui::set_value(c, "settings", toml::Value::Boolean(on)),
     ),
-    unsupported("Sync Vault", Some("The vault stays on this device")),
+    unsupported(
+        "Sync Vault",
+        Some("The vault stays on this device"),
+        Unsupported::NotYet,
+    ),
 ];
 
 /// Tabby's Config sync page without the sync feature.
@@ -797,20 +870,23 @@ const CONFIG_SYNC: &[Field] = &[
     unsupported(
         "Sync host",
         Some("DuskTerm syncs through a private GitHub Gist"),
+        Unsupported::Never,
     ),
     unsupported(
         "Secret sync token",
         Some("A GitHub token with the gist scope"),
+        Unsupported::NotYet,
     ),
-    unsupported("Configs", None),
+    unsupported("Configs", None, Unsupported::NotYet),
     unsupported(
         "Sync automatically",
         Some("Automatically upload changes and check for updates every minute"),
+        Unsupported::NotYet,
     ),
     heading("Advanced"),
-    unsupported("Sync hotkeys", None),
-    unsupported("Sync window settings", None),
-    unsupported("Sync Vault", None),
+    unsupported("Sync hotkeys", None, Unsupported::NotYet),
+    unsupported("Sync window settings", None, Unsupported::NotYet),
+    unsupported("Sync Vault", None, Unsupported::NotYet),
 ];
 
 /// `DuskTerm`'s AI assistant page.
@@ -887,6 +963,7 @@ const AI: &[Field] = &[
 const SHELL: &[Field] = &[unsupported(
     "Use bundled ConPTY",
     Some("Windows only. DuskTerm uses the system ConPTY"),
+    Unsupported::OtherPlatform(Platform::Windows),
 )];
 
 const FRAMES: [WindowFrame; 3] = [WindowFrame::Native, WindowFrame::Thin, WindowFrame::Full];
@@ -973,10 +1050,11 @@ const WINDOW: &[Field] = &[
             set: |c, index| c.appearance.frame = FRAMES[index.min(2)],
         },
     },
-    unsupported("Hide tray icon", None),
+    unsupported("Hide tray icon", None, Unsupported::NotYet),
     unsupported(
         "Show profile sidebar",
         Some("Displays a full tree of profiles in the sidebar."),
+        Unsupported::NotYet,
     ),
     heading("Docking"),
     Field {
@@ -1100,6 +1178,7 @@ const WINDOW: &[Field] = &[
     unsupported(
         "Disable GPU acceleration",
         Some("Tick this if you're experiencing aliasing, ghosting or other visual issues"),
+        Unsupported::NotYet,
     ),
 ];
 
@@ -1175,7 +1254,7 @@ pub const PROFILES_ADVANCED: &[Field] = &[
     Field {
         title: "Default profile settings",
         description: Some("These apply to all profiles of a given type"),
-        kind: Kind::Unsupported,
+        kind: Kind::Unsupported(Unsupported::NotYet),
     },
 ];
 
@@ -1329,9 +1408,8 @@ fn title_max_length(config: &Config) -> u64 {
         .unwrap_or(0)
 }
 
-/// Editable fields of a page.
-#[must_use]
-pub const fn fields(section: Section) -> &'static [Field] {
+/// The rows of a page in the order they are listed, before the platform filter.
+const fn page_rows(section: Section) -> &'static [Field] {
     match section {
         Section::Application => APPLICATION,
         Section::Appearance => APPEARANCE,
@@ -1348,6 +1426,35 @@ pub const fn fields(section: Section) -> &'static [Field] {
         Section::SaveOutput => SAVE_OUTPUT,
         _ => &[],
     }
+}
+
+/// The rows of a page shown on this platform: rows that cannot apply are not listed, so the
+/// keyboard, the search and the settings dump never see them. A page with nothing to filter
+/// is returned as it is; the others are filtered once and kept.
+#[must_use]
+pub fn fields(section: Section) -> &'static [Field] {
+    static FILTERED: std::sync::Mutex<Vec<(Section, &'static [Field])>> =
+        std::sync::Mutex::new(Vec::new());
+    let rows = page_rows(section);
+    let platform = Platform::current();
+    if rows.iter().all(|row| shown(row, platform)) {
+        return rows;
+    }
+    let Ok(mut kept) = FILTERED.lock() else {
+        return rows;
+    };
+    if let Some((_, page)) = kept.iter().find(|(known, _)| *known == section) {
+        return page;
+    }
+    let page: &'static [Field] = Box::leak(
+        rows.iter()
+            .filter(|row| shown(row, platform))
+            .copied()
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+    kept.push((section, page));
+    page
 }
 
 /// The next keyboard row from `row`, skipping headings; `offset` rows come before the fields.
@@ -1406,6 +1513,52 @@ mod tests {
             .unwrap_or_else(|| panic!("{title} missing"))
     }
 
+    fn every_field() -> Vec<&'static Field> {
+        SECTIONS
+            .iter()
+            .flat_map(|section| fields(*section))
+            .chain(COLOR_SCHEME)
+            .chain(PROFILES_ADVANCED)
+            .collect()
+    }
+
+    #[test]
+    fn no_web_only_rows() {
+        for field in every_field() {
+            for web in ["Custom CSS", "Frontend", "Debugging"] {
+                assert_ne!(field.title, web);
+            }
+        }
+    }
+
+    #[test]
+    fn windows_rows_only_on_windows() {
+        let winscp = Field {
+            title: "WinSCP path",
+            description: None,
+            kind: Kind::Unsupported(Unsupported::OtherPlatform(Platform::Windows)),
+        };
+        assert!(!shown(&winscp, Platform::Linux));
+        assert!(shown(&winscp, Platform::Windows));
+        let never = unsupported("x", None, Unsupported::Never);
+        assert!(!shown(&never, Platform::Windows));
+        let not_yet = unsupported("x", None, Unsupported::NotYet);
+        assert!(shown(&not_yet, Platform::Linux));
+        if !cfg!(windows) {
+            assert!(every_field().iter().all(|f| f.title != "WinSCP path"));
+        }
+    }
+
+    #[test]
+    fn every_unsupported_row_is_classified() {
+        // Whatever the page lists is either a real control or a `NotYet`/`OtherPlatform` row.
+        for field in every_field() {
+            if let Kind::Unsupported(class) = field.kind {
+                assert_ne!(class, Unsupported::Never, "{}", field.title);
+            }
+        }
+    }
+
     #[test]
     fn sidebar_order_is_tabbys() {
         let titles: Vec<&str> = SECTIONS.iter().map(|s| s.title()).collect();
@@ -1462,7 +1615,6 @@ mod tests {
                 "Application settings",
                 "Language",
                 "Automatic Updates",
-                "Debugging",
                 "Import from Tabby",
                 "Accessibility",
                 "Enable animations",
@@ -1510,11 +1662,9 @@ mod tests {
                 "Bold font weight",
                 "Cursor shape",
                 "Blink cursor",
-                "Terminal background",
                 "Minimum contrast ratio",
                 "Fallback font",
-                "Line padding",
-                "Custom CSS"
+                "Line padding"
             ]
         );
     }
