@@ -550,11 +550,11 @@ Docker, Podman, Incus/LXC, libvirt and Proxmox are all confirmed; no other chang
 - Produces: `pub enum Runtime { Docker, Podman, Incus, Lxc, Virsh, ProxmoxCt, ProxmoxVm }`; `pub fn binary(runtime: Runtime) -> &'static str`; `pub fn list_args(runtime: Runtime) -> Vec<String>` (`docker|podman ps --format …`, `incus|lxc list --format csv -c ns`, `virsh list --name`, `pct list`, `qm list`); `pub struct Guest { pub runtime: Runtime, pub id: String, pub name: String, pub detail: String }`; `pub fn parse_list(runtime: Runtime, output: &str) -> Vec<Guest>` (only running guests); `pub fn open_args(guest: &Guest) -> Vec<String>` (`exec -it <id> sh -c …` as today; `incus|lxc exec <name> -- sh`; `virsh console <name>`; `pct enter <id>`; `qm terminal <id>`).
 - Module id stays `docker` (config compatibility), display name "Containers"; palette "Containers: Open" lists every runtime found on `PATH` locally, and on the focused SSH tab's host (detected with `command -v` in one exec).
 
-- [ ] **Step 1: Write the failing tests** one per runtime: `podman_ps_parses`, `incus_csv_parses` (only `RUNNING`), `virsh_names_parse`, `pct_list_parses` (header skipped, only `running`), `qm_list_parses`; `open_args_per_runtime` (exact vectors); the existing `ps_output_becomes_containers` stays green.
-- [ ] **Step 2: Run** `cargo test -p dt-mod-docker`. Expected: FAIL.
-- [ ] **Step 3: Implement** the module and the app wiring: lists run off the UI thread; a runtime whose command fails (no permission, daemon down) shows its error line in the list, not a crash. PARITY row `docker` loses "not in the profile selector".
-- [ ] **Step 4: Run** the tests. Expected: PASS. `docker_ui.sh`: a Podman and a Docker container in the smoke image (or the host socket, as today), open each, assert a prompt; over SSH to the test server with a fake `pct` script on `PATH`, assert the command line it received.
-- [ ] **Step 5: Commit** `feat(containers): Podman, Incus, LXC, libvirt and Proxmox shells` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** one per runtime: `podman_ps_parses`, `incus_csv_parses` (only `RUNNING`), `virsh_names_parse`, `pct_list_parses` (header skipped, only `running`), `qm_list_parses`; `open_args_per_runtime` (exact vectors); the existing `ps_output_becomes_containers` stays green.
+- [x] **Step 2: Run** `cargo test -p dt-mod-docker`. Expected: FAIL.
+- [x] **Step 3: Implement** the module and the app wiring: lists run off the UI thread; a runtime whose command fails (no permission, daemon down) shows its error line in the list, not a crash. PARITY row `docker` loses "not in the profile selector".
+- [x] **Step 4: Run** the tests. Expected: PASS. `docker_ui.sh`: a Podman and a Docker container in the smoke image (or the host socket, as today), open each, assert a prompt; over SSH to the test server with a fake `pct` script on `PATH`, assert the command line it received.
+- [x] **Step 5: Commit** `feat(containers): Podman, Incus, LXC, libvirt and Proxmox shells` after `verify: ok`.
 
 ### Task 21: AI harnesses: detect, install, launch, connect (owner, 2026-11-26)
 
