@@ -285,7 +285,7 @@ pub fn window_controls(window: &Window, theme: Theme) -> AnyElement {
     let offered = window.window_controls();
     let (_, order, style) = controls_layout(Os::current());
     if style == Style::TrafficLights {
-        return traffic_lights(offered, order, window.is_maximized());
+        return traffic_lights(offered, order);
     }
     let maximize_icon = if window.is_maximized() {
         icons::RESTORE
@@ -315,78 +315,122 @@ pub fn window_controls(window: &Window, theme: Theme) -> AnyElement {
         .into_any_element()
 }
 
+/// A macOS traffic light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // built on every platform, read by the macOS elements and by tests
+pub(crate) enum Button {
+    Close,
+    Minimize,
+    Zoom,
+}
+
+/// Data of one traffic light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) struct Light {
+    pub button: Button,
+    pub id: &'static str,
+    pub color: u32,
+    pub glyph: &'static str,
+}
+
+/// Diameter of a traffic light.
+#[allow(dead_code)]
+pub(crate) const LIGHT_SIZE: f32 = 12.0;
+/// Space between two traffic lights.
+#[allow(dead_code)]
+pub(crate) const LIGHT_GAP: f32 = 8.0;
+/// Space between the window edge and the first traffic light.
+#[allow(dead_code)]
+pub(crate) const LIGHT_EDGE: f32 = 13.0;
+/// Color of a light whose control the window does not offer.
+#[allow(dead_code)]
+pub(crate) const LIGHT_OFF: u32 = 0x4d_4d_4d;
+/// Color of the glyph shown while the pointer is over the lights.
+#[allow(dead_code)]
+pub(crate) const LIGHT_GLYPH: u32 = 0x4c_00_00;
+
+/// The traffic lights in `order`, with macOS colors and glyphs.
+#[allow(dead_code)]
+pub(crate) fn lights(order: Order) -> [Light; 3] {
+    let close = Light {
+        button: Button::Close,
+        id: "window-close",
+        color: 0xff_5f_57,
+        glyph: "\u{d7}",
+    };
+    let minimize = Light {
+        button: Button::Minimize,
+        id: "window-minimize",
+        color: 0xfe_bc_2e,
+        glyph: "\u{2212}",
+    };
+    let zoom = Light {
+        button: Button::Zoom,
+        id: "window-maximize",
+        color: 0x28_c8_40,
+        glyph: "+",
+    };
+    match order {
+        Order::CloseMinZoom => [close, minimize, zoom],
+        Order::MinMaxClose => [minimize, zoom, close],
+    }
+}
+
 /// macOS traffic lights are compiled for macOS only: other platforms never choose that style.
 #[cfg(not(target_os = "macos"))]
-fn traffic_lights(_offered: gpui::WindowControls, _order: Order, _maximized: bool) -> AnyElement {
+fn traffic_lights(_offered: gpui::WindowControls, _order: Order) -> AnyElement {
     div().into_any_element()
 }
 
-/// Round 12 px close, minimize and zoom buttons, 8 px apart, in macOS colors. Their glyph shows
-/// while the pointer is over the group, as in macOS. A control the window does not offer is grey.
+/// Round close, minimize and zoom buttons. Their glyphs show together while the pointer is over
+/// the group, as in macOS. A control the window does not offer is grey.
 #[cfg(target_os = "macos")]
-fn traffic_lights(offered: gpui::WindowControls, order: Order, _maximized: bool) -> AnyElement {
-    const SIZE: f32 = 12.0;
-    let light =
-        |id: &'static str, color: u32, glyph: &'static str, on: bool, action: fn(&mut Window)| {
-            div()
-                .id(id)
-                .group("traffic-lights")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(SIZE))
-                .rounded_full()
-                .bg(rgb(if on { color } else { 0x4d4d4d }))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, _| {
-                    if on {
-                        action(window);
-                    }
-                })
-                .child(
-                    div()
-                        .text_size(px(9.0))
-                        .text_color(rgb(0x4c0000))
-                        .opacity(0.0)
-                        .group_hover("traffic-lights", |style| style.opacity(1.0))
-                        .child(glyph),
-                )
+fn traffic_lights(offered: gpui::WindowControls, order: Order) -> AnyElement {
+    let buttons = lights(order).map(|light| {
+        let on = match light.button {
+            Button::Close => true,
+            Button::Minimize => offered.minimize,
+            Button::Zoom => offered.maximize,
         };
-    let close = light(
-        "window-close",
-        0xff5f57,
-        "\u{d7}",
-        true,
-        Window::remove_window,
-    );
-    let minimize = light(
-        "window-minimize",
-        0xfebc2e,
-        "\u{2212}",
-        offered.minimize,
-        |window| window.minimize_window(),
-    );
-    let zoom = light(
-        "window-maximize",
-        0x28c840,
-        "+",
-        offered.maximize,
-        |window| window.zoom_window(),
-    );
-    let lights = match order {
-        Order::CloseMinZoom => vec![close, minimize, zoom],
-        Order::MinMaxClose => vec![minimize, zoom, close],
-    };
+        div()
+            .id(light.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(LIGHT_SIZE))
+            .rounded_full()
+            .bg(rgb(if on { light.color } else { LIGHT_OFF }))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, _| {
+                if on {
+                    match light.button {
+                        Button::Close => window.remove_window(),
+                        Button::Minimize => window.minimize_window(),
+                        Button::Zoom => window.zoom_window(),
+                    }
+                }
+            })
+            .child(
+                div()
+                    .text_size(px(9.0))
+                    .text_color(rgb(LIGHT_GLYPH))
+                    .opacity(0.0)
+                    .group_hover("traffic-lights", |style| style.opacity(1.0))
+                    .child(light.glyph),
+            )
+    });
     div()
+        .group("traffic-lights")
         .flex()
         .flex_none()
         .items_center()
         .h_full()
-        .pl(px(13.0))
-        .gap(px(8.0))
-        .children(lights)
+        .pl(px(LIGHT_EDGE))
+        .gap(px(LIGHT_GAP))
+        .children(buttons)
         .into_any_element()
 }
 
@@ -497,5 +541,20 @@ mod tests {
         // Without drawn controls only the two insets remain.
         let none = slot_spans(&bar_slots(None), width, controls, inset);
         assert_eq!(span_of(&none, Slot::Content), (inset, width - inset));
+    }
+
+    #[test]
+    fn traffic_lights_follow_macos_order_and_colors() {
+        let lights = lights(Order::CloseMinZoom);
+        assert_eq!(
+            lights.map(|l| (l.button, l.color)),
+            [
+                (Button::Close, 0xff_5f_57),
+                (Button::Minimize, 0xfe_bc_2e),
+                (Button::Zoom, 0x28_c8_40)
+            ]
+        );
+        assert_eq!((LIGHT_SIZE, LIGHT_GAP), (12.0, 8.0));
+        assert_eq!(super::lights(Order::MinMaxClose)[2].button, Button::Close);
     }
 }

@@ -193,6 +193,13 @@ xdotool mousemove $((X + WIDTH - 20)) $((Y + 19)); sleep 0.6
 EDGE_HOVER=$(px_at $((X + WIDTH - 1)) $((Y + 19)))
 [ -d /out ] && import -window root /out/controls.png
 check close_hover_reaches_last_column "$([ -n "$EDGE_IDLE" ] && [ "$EDGE_IDLE" != "$EDGE_HOVER" ] && echo yes || echo "no:$EDGE_IDLE/$EDGE_HOVER")" yes
+# No tab or gear pixel lies right of the controls: between the gear's right edge and the controls
+# (x = width - 135 .. width - 121) every pixel is the empty bar color: that is the 15 px
+# inset left of the controls, so the controls are flush and no tab pixel lies beyond them.
+BAR=$(px_at $((X + WIDTH - 300)) $((Y + 19)))
+GAP_OK=yes
+for dx in 123 127 131 134; do [ "$(px_at $((X + WIDTH - dx)) $((Y + 19)))" = "$BAR" ] || GAP_OK="no:$dx"; done
+check no_content_right_of_controls "$GAP_OK" yes
 click_at $((X + 200 + 20)) $((Y + 19))
 check plus_button_opens_tab "$(shells)" 2
 click_at $((X + WIDTH - 150)) $((Y + 19))
