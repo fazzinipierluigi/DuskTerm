@@ -1,10 +1,14 @@
 //! `DuskTerm` tmux module: lists, attaches and creates tmux sessions on this machine and on the
 //! focused SSH tab's host. This crate only builds tmux command lines and reads `tmux ls`; the
-//! app runs them off the UI thread. Control mode builds on it (Task 19b).
+//! app runs them off the UI thread. Control mode ([`control`], [`layout`]) shows a session's
+//! windows as tabs and its panes as splits.
 //!
 //! Session names come from `tmux ls`, so they are untrusted text: [`shell_command`] quotes them
 //! for a remote shell, a local tmux gets them as plain arguments with no shell between, and
 //! [`display_name`] escapes them for the screen.
+
+pub mod control;
+pub mod layout;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -19,6 +23,19 @@ pub const ATTACH: &str = "tmux.attach";
 /// Asks a name and creates a session: on the focused SSH tab's host, else on this machine.
 pub const NEW: &str = "tmux.new";
 
+/// Lists the sessions like [`ATTACH`], then shows the chosen one in control mode: its windows
+/// as tabs, its panes as splits.
+pub const CONTROL: &str = "tmux.control";
+
+/// Why tmux text could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum TmuxError {
+    #[error("not a tmux layout")]
+    Layout,
+    #[error("the tmux layout checksum does not match")]
+    Checksum,
+}
+
 /// `tmux` arguments whose output [`parse_ls`] reads.
 pub const LIST_ARGS: [&str; 3] = [
     "ls",
@@ -31,7 +48,11 @@ static MANIFEST: ModuleManifest = ModuleManifest {
     name: "tmux",
     description: "Attach and create tmux sessions, on this machine or over SSH",
     depends_on: &[],
-    activation: &[Activation::OnCommand(ATTACH), Activation::OnCommand(NEW)],
+    activation: &[
+        Activation::OnCommand(ATTACH),
+        Activation::OnCommand(NEW),
+        Activation::OnCommand(CONTROL),
+    ],
     commands: &[
         CommandDecl {
             id: ATTACH,
@@ -40,6 +61,10 @@ static MANIFEST: ModuleManifest = ModuleManifest {
         CommandDecl {
             id: NEW,
             title: "tmux: New session",
+        },
+        CommandDecl {
+            id: CONTROL,
+            title: "tmux: Attach in control mode",
         },
     ],
     default_enabled: false,
@@ -116,6 +141,20 @@ pub fn new_args(name: Option<&str>) -> Vec<String> {
         args.push("-A".to_owned());
         args.push("-s".to_owned());
         args.push(name.to_owned());
+    }
+    args
+}
+
+/// `tmux` arguments that attach `name` in control mode (`-CC`: no echo, the stream wrapped in a
+/// DCS so the pane that runs it can tell where control mode starts). `create`: make the session
+/// when it does not exist (`new -A`), so a reconnect finds it again.
+#[must_use]
+pub fn control_args(name: &str, create: bool) -> Vec<String> {
+    let mut args = vec!["-CC".to_owned()];
+    if create {
+        args.extend(new_args(Some(name)));
+    } else {
+        args.extend(attach_args(name));
     }
     args
 }
@@ -274,6 +313,18 @@ mod tests {
         assert_eq!(
             list_command(),
             "tmux ls -F '#{session_name}\t#{session_windows}\t#{session_attached}'"
+        );
+    }
+
+    #[test]
+    fn control_mode_attaches_exactly() {
+        assert_eq!(
+            shell_command(&control_args("far x", false)),
+            "tmux -CC attach -t '=far x'"
+        );
+        assert_eq!(
+            shell_command(&control_args("work", true)),
+            "tmux -CC new -A -s work"
         );
     }
 

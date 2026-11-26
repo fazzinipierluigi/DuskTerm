@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 dt-module-api = { path = "../../dt-module-api" }
+thiserror.workspace = true
 
 [lints]
 workspace = true

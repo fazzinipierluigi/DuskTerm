@@ -1589,6 +1589,9 @@ msgstr "tmux: Collegati a una sessione"
 msgid "tmux: New session"
 msgstr "tmux: Nuova sessione"
 
+msgid "tmux: Attach in control mode"
+msgstr "tmux: Collegati in modalità controllo"
+
 msgid "tmux is not installed"
 msgstr "tmux non è installato"
 
