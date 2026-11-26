@@ -13,8 +13,7 @@ use gpui::{
     font, prelude::FluentBuilder, px, rgb, svg,
 };
 
-/// Tab bar height and tab width, as Tabby at spaciness 1 (`tabHeader.component.scss`: 38 px
-/// high, 200 px wide, 10 px of horizontal padding).
+/// Tab bar height and tab width, as Tabby at spaciness 1.
 const BAR_HEIGHT: f32 = 38.0;
 const BAR_WIDTH: f32 = 200.0;
 const TAB_WIDTH: f32 = 200.0;
@@ -217,13 +216,11 @@ impl Workspace {
                         .bg(rgb(color)),
                 );
             }
-            // Tabby's `.index`: a centered column of 22 px × spaciness.
             if !hide_index {
                 item = item.child(
                     div()
                         .flex_none()
                         .w(px(22.0 * spaciness))
-                        .text_center()
                         .text_color(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.4))
                         .font_weight(FontWeight::BOLD)
                         .child(SharedString::from((position + 1).to_string())),
@@ -237,7 +234,7 @@ impl Workspace {
                     svg()
                         .path(path)
                         .flex_none()
-                        .mr(px(4.0))
+                        .mr(px(6.0))
                         .size(px(14.0))
                         .text_color(rgb(color.unwrap_or(theme.foreground)))
                 });
@@ -284,17 +281,10 @@ impl Workspace {
                         cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
                     )
             });
-            // Tabby's `.index + .name`: 10 px between the number and the title.
-            let gap = if !hide_index && icon.is_none() {
-                10.0
-            } else {
-                0.0
-            };
             tabs = tabs.child(
                 item.children(icon)
                     .child(
                         div()
-                            .ml(px(gap))
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
@@ -352,17 +342,30 @@ impl Workspace {
         } else {
             let drag = chrome::drag_area("tab-bar-drag")
                 .when(client_drawn, |area| area.min_w(px(chrome::DRAG_MIN_WIDTH)));
+            // The bar's ends are inset by the terminal padding, so the first tab lines up with
+            // the prompt below it. Tabby's bar has no such inset outside macOS; the ends still
+            // move the window, as the rest of the empty bar does.
+            let inset = self.config.terminal.padding;
+            // `drag_area` grows from a zero basis: the ends keep a fixed one.
+            let edge = |id| {
+                chrome::drag_area(id)
+                    .flex_none()
+                    .flex_basis(px(inset))
+                    .w(px(inset))
+            };
             bar = bar
                 .flex_row()
                 .h(px(bar_height))
                 .w_full()
+                .child(edge("tab-bar-start"))
                 .child(tabs)
                 .child(new_tab)
                 .child(profiles)
                 .children(transfers)
                 .child(drag)
                 .child(settings)
-                .children(controls);
+                .children(controls)
+                .child(edge("tab-bar-end"));
         }
         bar
     }

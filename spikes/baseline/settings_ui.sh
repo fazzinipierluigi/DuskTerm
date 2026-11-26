@@ -44,9 +44,9 @@ goto_section() {
 printf 'version = 1\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
 
-# Terminal padding and tab spacing as Tabby: the terminal is inset by 15 px on each side
-# (`baseTerminalTab.component.scss`, margin max(0, 30 px x spaciness - 15 px)), and the tab title
-# sits after a centered 22 px index column and 10 px (`tabHeader.component.scss`).
+# Terminal and tab bar padding: the terminal is inset by `terminal.padding` (15 px, Tabby's
+# margin max(0, 30 px x spaciness - 15 px) in `baseTerminalTab.component.scss`), and the tab bar
+# ends are inset by the same value, so the first tab lines up with the prompt below it.
 # bright X0 Y0 W H prints the first column and first row, relative to the window, of the pixels
 # brighter than half white inside that area (text on the dark default scheme), or "none".
 bright() {
@@ -61,10 +61,48 @@ prompt_at() { bright 0 38 300 120; }
 for _ in $(seq 1 100); do P=$(prompt_at); [ "$P" != none ] && break; sleep 0.2; done
 read -r PX PY <<< "$P"
 check prompt_inside_padding "$([ "$P" != none ] && [ "$PX" -ge 15 ] && [ "$((PY - 38))" -ge 15 ] && echo yes || echo "no:$P")" yes
-# The first tab's title: the index "1" is dimmed below the threshold, the title is not.
-T1=$(bright 0 4 200 30); read -r TX _ <<< "$T1"
-check tab_title_after_index "$([ "$T1" != none ] && [ "$TX" -ge 42 ] && echo yes || echo "no:$T1")" yes
+# span X0 Y0 W H prints the first and last column, relative to the window, of the pixels in that
+# area whose luminance differs by more than 20 from the empty tab bar (the drag area 300 px from
+# the right edge), or "none".
+span() {
+  eval "$(xdotool getwindowgeometry --shell "$W")"
+  import -window root png:- | convert png:- -crop "${WIDTH}x38+$X+$Y" txt:- 2>/dev/null |
+    awk -F'[ ,:()]+' -v x0="$1" -v y0="$2" -v w="$3" -v h="$4" -v rx="$((WIDTH - 300))" '
+      NR > 1 { l[$1 "," $2] = 0.299 * $3 + 0.587 * $4 + 0.114 * $5 }
+      END { bg = l[rx ",19"]
+        for (x = x0; x < x0 + w; x++) for (y = y0; y < y0 + h; y++) { d = l[x "," y] - bg; if (d < 0) d = -d
+          if (d > 20) { if (mn == "") mn = x; mx = x } }
+        if (mn == "") print "none"; else print mn, mx }'
+}
+eval "$(xdotool getwindowgeometry --shell "$W")"
+# The first tab's left edge: the current-tab indicator, 2 px on the tab's top edge.
+TAB=$(span 0 0 100 2); TL=${TAB%% *}
+check first_tab_after_padding "$([ "$TAB" != none ] && [ "$TL" -ge 15 ] && [ "$TL" -le 16 ] && echo yes || echo "no:$TAB prompt:$PX")" yes
+# The last element on the right (the settings button) ends inside the padding.
+END_AT=$(span $((WIDTH - 120)) 8 120 22); RE=${END_AT##* }
+check bar_end_before_padding "$([ "$END_AT" != none ] && [ "$RE" -le $((WIDTH - 15)) ] && echo yes || echo "no:$END_AT width:$WIDTH")" yes
+# A 13-character title on an inactive, unhovered tab is shown whole. The title has 106 px
+# (200 - 2 x 10 padding - 22 index - 2 x 26 buttons) and 13 px JetBrains Mono cells are 7.8 px,
+# so it ends before the clip at the tab's left + 138 px.
+xdotool type --delay 20 "PROMPT_COMMAND=; printf '\\033]0;WWWWWWWWWWWWW\\007'"; key Return
+key ctrl+shift+t
+check second_tab_opened "$(wait_for 2 tabs)" 2
+xdotool mousemove --window "$W" 500 400; sleep 0.5
+title_end() { span "$TL" 8 200 22 | cut -d' ' -f2; }
+for _ in $(seq 1 50); do E=$(title_end); [ -n "$E" ] && [ "$E" != none ] && [ "$E" -ge $((TL + 120)) ] && break; sleep 0.2; done
+check title_fully_visible "$([ -n "$E" ] && [ "$E" != none ] && [ "$E" -ge $((TL + 120)) ] && [ "$E" -lt $((TL + 137)) ] && echo yes || echo "no:$(span "$TL" 8 200 22) tab:$TL")" yes
 [ -d /out ] && import -window root /out/padding.png
+# Tabs still work after the inset: the close button on hover and a middle click close a tab.
+xdotool mousemove --window "$W" $((TL + 300)) 19; sleep 0.5
+[ -d /out ] && import -window root /out/tab-hover.png
+# The close button is the last in the tab, 26 px wide, before its 10 px right padding.
+xdotool mousemove --window "$W" $((TL + 400 - 10 - 13)) 19 click 1
+check hover_close_button_closes "$(wait_for 1 tabs)" 1
+key ctrl+shift+t
+check third_tab_opened "$(wait_for 2 tabs)" 2
+xdotool mousemove --window "$W" $((TL + 300)) 19 click 2
+check middle_click_closes "$(wait_for 1 tabs)" 1
+xdotool mousemove --window "$W" 500 400
 
 key ctrl+comma; sleep 0.3
 # Module pages follow, only for the modules that are on: Quick commands and Save output by default, after the built-in pages as Tabby plugin pages.
