@@ -268,7 +268,19 @@ mod windows {
         let rc_file = std::path::Path::new("resources/windows/gpui.rc");
         println!("cargo:rerun-if-changed={}", manifest.display());
         println!("cargo:rerun-if-changed={}", rc_file.display());
-        embed_resource::compile(rc_file, embed_resource::NONE)
+        // DuskTerm: llvm-rc (cargo-xwin) preprocesses the script into OUT_DIR and resolves the
+        // manifest path from there, so the script compiled is a copy in OUT_DIR naming the
+        // manifest by absolute path, with forward slashes, which rc, windres and llvm-rc accept.
+        let manifest_abs = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join(manifest);
+        let script = fs::read_to_string(rc_file)
+            .expect("Failed to read gpui.rc")
+            .replace(
+                "\"resources/windows/gpui.manifest.xml\"",
+                &format!("\"{}\"", manifest_abs.display().to_string().replace('\\', "/")),
+            );
+        let rc_copy = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("gpui.rc");
+        fs::write(&rc_copy, script).expect("Failed to write gpui.rc");
+        embed_resource::compile(&rc_copy, embed_resource::NONE)
             .manifest_required()
             .unwrap();
     }

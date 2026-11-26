@@ -43,7 +43,11 @@ while ($true) {
         $ok = $true
         $verb, $rest = $line.Split(' ', 2)
         switch ($verb) {
-            'action' { if ($rest -eq 'new-tab') { $state.tabs++ } elseif ($rest -like 'split-*') { $state.panes++ } }
+            'action' {
+                # As the real driver: only built-in action ids are accepted.
+                if ($rest -notin @('new-tab', 'split-right', 'split-bottom', 'pane-nav-next')) { $ok = $false }
+                elseif ($rest -eq 'new-tab') { $state.tabs++ } elseif ($rest -like 'split-*') { $state.panes++ }
+            }
             'send' {
                 $flag = [regex]::Match($rest, 'echo done>"([^"]+)"')
                 if ($flag.Success) {

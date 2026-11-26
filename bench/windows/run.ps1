@@ -21,7 +21,9 @@
 param(
     # Label for this machine in the file name and the result, such as office or laptop.
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9_-]{1,32}$')][string]$Machine,
-    [ValidateSet('Low', 'Medium', 'High', 'Extreme')][string[]]$Levels = @('Low', 'Medium', 'High', 'Extreme'),
+    # Low, Medium, High, Extreme. `-Levels Low,Medium` also works through `powershell -File`,
+    # which passes one string: every item is split on commas and checked below.
+    [string[]]$Levels = @('Low', 'Medium', 'High', 'Extreme'),
     [string]$Exe = '',
     # Launches for the startup measurement; the first one is the cold start.
     [ValidateRange(2, 50)][int]$StartupRuns = 6,
@@ -41,6 +43,17 @@ $OnWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or ((Test-Path variable:
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $Clock = [Diagnostics.Stopwatch]::StartNew()
 $Scale = if ($DryRun) { 0.05 } else { 1.0 }
+$KnownLevels = @('Low', 'Medium', 'High', 'Extreme')
+$Levels = @(foreach ($item in $Levels) {
+        foreach ($part in ($item -split ',')) {
+            $part = $part.Trim()
+            if (-not $part) { continue }
+            $match = @($KnownLevels | Where-Object { $_ -eq $part })
+            if (-not $match) { throw "Unknown level '$part'. Use Low, Medium, High or Extreme." }
+            $match[0]
+        }
+    })
+if (-not $Levels) { throw 'No level given. Use Low, Medium, High or Extreme.' }
 
 # Level definitions (owner, 2026-11-25). Sizes in MB; repeats give min/median/p95.
 $LevelTable = [ordered]@{
@@ -114,16 +127,6 @@ function Read-Shared([string]$Path) {
     try { return (New-Object IO.StreamReader($stream, $Utf8)).ReadToEnd() } finally { $stream.Dispose() }
 }
 
-function Read-Jsonl([string]$Path) {
-    $events = New-Object System.Collections.Generic.List[object]
-    foreach ($line in ((Read-Shared $Path) -split "`n")) {
-        $line = $line.Trim()
-        if (-not $line) { continue }
-        try { $events.Add(($line | ConvertFrom-Json)) } catch { }
-    }
-    return , $events
-}
-
 function Get-Field($Object, [string]$Name) {
     if ($null -eq $Object) { return $null }
     $property = $Object.PSObject.Properties[$Name]
@@ -135,56 +138,87 @@ function Get-MiB([double]$Bytes) { [math]::Round($Bytes / 1MB, 2) }
 
 # ---------------------------------------------------------------- machine load
 
-$LoadSamples = New-Object System.Collections.Generic.List[object]
-$script:LastLoad = -10000
+# Sampled in a background runspace, so CIM queries (the GPU engine counters can take over a
+# second) never block a timed phase. The runspace's CPU is part of the harness CPU reported.
 $script:CurrentLevel = 'setup'
-
-function Update-Load([switch]$Force) {
-    if (-not $Force -and ($Clock.ElapsedMilliseconds - $script:LastLoad) -lt 1000) { return }
-    $script:LastLoad = $Clock.ElapsedMilliseconds
-    $sample = [ordered]@{ level = $script:CurrentLevel; t_ms = $Clock.ElapsedMilliseconds; cpu_percent = $null; ram_used_percent = $null; gpu_percent = $null }
-    if ($OnWindows) {
-        try {
-            $cpu = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction Stop
-            $sample.cpu_percent = [double]$cpu.PercentProcessorTime
-        } catch { }
-        try {
-            $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
-            $sample.ram_used_percent = [math]::Round(100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize), 1)
-        } catch { }
-        try {
-            # Class names are not localized, unlike Get-Counter paths on an Italian Windows.
-            $engines = Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop |
-                Where-Object { $_.Name -like '*engtype_3D*' }
-            $sum = ($engines | Measure-Object -Property UtilizationPercentage -Sum).Sum
-            if ($null -ne $sum) { $sample.gpu_percent = [math]::Min(100, [double]$sum) }
-        } catch { }
-    } else {
-        try {
-            $load = (Get-Content /proc/loadavg -ErrorAction Stop) -split ' '
-            $sample.cpu_percent = [math]::Round(100 * [double]$load[0] / [Environment]::ProcessorCount, 1)
-            $mem = Get-Content /proc/meminfo -ErrorAction Stop
-            $total = [double](($mem | Where-Object { $_ -like 'MemTotal:*' }) -replace '\D', '')
-            $avail = [double](($mem | Where-Object { $_ -like 'MemAvailable:*' }) -replace '\D', '')
-            $sample.ram_used_percent = [math]::Round(100 * (1 - $avail / $total), 1)
-        } catch { }
+$LoadShared = [hashtable]::Synchronized(@{ Level = 'setup'; Stop = $false; Samples = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)); QueryMs = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) })
+$LoadSampler = {
+    param($Shared, [bool]$OnWindows)
+    $ErrorActionPreference = 'SilentlyContinue'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $tick = 0
+    while (-not $Shared.Stop) {
+        $began = $clock.ElapsedMilliseconds
+        $sample = [ordered]@{ level = $Shared.Level; t_ms = $began; cpu_percent = $null; ram_used_percent = $null; gpu_percent = $null }
+        if ($OnWindows) {
+            try {
+                $cpu = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction Stop
+                $sample.cpu_percent = [double]$cpu.PercentProcessorTime
+            } catch { }
+            try {
+                $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+                $sample.ram_used_percent = [math]::Round(100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize), 1)
+            } catch { }
+            # The GPU engine class has hundreds of instances: read it every 5 s only. Class
+            # names are not localized, unlike Get-Counter paths on an Italian Windows.
+            if ($tick % 5 -eq 0) {
+                try {
+                    $engines = Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop |
+                        Where-Object { $_.Name -like '*engtype_3D*' }
+                    $sum = ($engines | Measure-Object -Property UtilizationPercentage -Sum).Sum
+                    if ($null -ne $sum) { $sample.gpu_percent = [math]::Min(100, [double]$sum) }
+                } catch { }
+            }
+        } else {
+            try {
+                $load = ([IO.File]::ReadAllText('/proc/loadavg')) -split ' '
+                $sample.cpu_percent = [math]::Round(100 * [double]$load[0] / [Environment]::ProcessorCount, 1)
+                $mem = [IO.File]::ReadAllLines('/proc/meminfo')
+                $total = [double](($mem | Where-Object { $_ -like 'MemTotal:*' }) -replace '\D', '')
+                $avail = [double](($mem | Where-Object { $_ -like 'MemAvailable:*' }) -replace '\D', '')
+                $sample.ram_used_percent = [math]::Round(100 * (1 - $avail / $total), 1)
+            } catch { }
+        }
+        [void]$Shared.Samples.Add($sample)
+        [void]$Shared.QueryMs.Add([double]($clock.ElapsedMilliseconds - $began))
+        $tick++
+        $wait = 1000 - ($clock.ElapsedMilliseconds - $began)
+        while ($wait -gt 0 -and -not $Shared.Stop) { Start-Sleep -Milliseconds ([math]::Min(100, $wait)); $wait -= 100 }
     }
-    $LoadSamples.Add($sample)
 }
+$script:Sampler = $null
+function Start-LoadSampler {
+    $runspace = [runspacefactory]::CreateRunspace()
+    $runspace.Open()
+    $shell = [powershell]::Create()
+    $shell.Runspace = $runspace
+    [void]$shell.AddScript($LoadSampler).AddArgument($LoadShared).AddArgument($OnWindows)
+    $script:Sampler = @{ Shell = $shell; Runspace = $runspace; Handle = $shell.BeginInvoke() }
+}
+function Stop-LoadSampler {
+    if (-not $script:Sampler) { return }
+    $LoadShared.Stop = $true
+    try {
+        if ($script:Sampler.Handle.AsyncWaitHandle.WaitOne(10000)) { [void]$script:Sampler.Shell.EndInvoke($script:Sampler.Handle) }
+        else { $script:Sampler.Shell.Stop() }
+    } catch { }
+    $script:Sampler.Shell.Dispose()
+    $script:Sampler.Runspace.Dispose()
+    $script:Sampler = $null
+}
+function Set-Level([string]$Name) { $script:CurrentLevel = $Name; $LoadShared.Level = $Name }
 
 function Wait-Until([scriptblock]$Condition, [int]$TimeoutSec, [string]$What, $Session = $null) {
     $deadline = $Clock.ElapsedMilliseconds + 1000 * $TimeoutSec
     while (-not (& $Condition)) {
         if ($Session -and $Session.Process.HasExited) { throw "DuskTerm exited while waiting for $What" }
         if ($Clock.ElapsedMilliseconds -gt $deadline) { throw "timed out after $TimeoutSec s waiting for $What" }
-        Update-Load
         Start-Sleep -Milliseconds 20
     }
 }
 
 function Wait-Settle([double]$Seconds) {
-    $end = $Clock.ElapsedMilliseconds + 1000 * $Seconds * $Scale
-    while ($Clock.ElapsedMilliseconds -lt $end) { Update-Load; Start-Sleep -Milliseconds 50 }
+    Start-Sleep -Milliseconds ([int](1000 * $Seconds * $Scale))
 }
 
 # ---------------------------------------------------------------- system information
@@ -258,7 +292,10 @@ function Start-Session([string]$Name, [switch]$ProbeOnly) {
         Name = $Name; Dir = $dir; Seq = 0
         Telemetry = Join-Path $dir 'telemetry.jsonl'; Driver = Join-Path $dir 'driver.txt'
         Probe = Join-Path $dir 'probe.jsonl'; Err = Join-Path $dir 'stderr.txt'; Out = Join-Path $dir 'stdout.txt'
-        Process = $null; StartupMs = $null; Children = @{}
+        Process = $null; StartupMs = $null; ProbeOnly = [bool]$ProbeOnly
+        # Telemetry is read incrementally: bytes already parsed are never read again.
+        TelOffset = [int64]0; TelEvents = (New-Object System.Collections.Generic.List[object]); Acks = @{}; Checked = 0
+        Lines = (New-Object System.Collections.Generic.List[string])
     }
     [IO.File]::WriteAllText($session.Driver, '', $Utf8)
     $vars = @{
@@ -292,31 +329,73 @@ function Start-Session([string]$Name, [switch]$ProbeOnly) {
     return $session
 }
 
+# Never throws: it runs from `finally` blocks, and a failure here must not lose the result.
 function Stop-Session($Session) {
     if (-not $Session -or -not $Session.Process) { return }
+    $ErrorActionPreference = 'SilentlyContinue'
     try {
-        if (-not $Session.Process.HasExited) {
+        # A startup session has no driver: nobody would read `quit`, so it is killed at once.
+        if (-not $Session.ProbeOnly -and -not $Session.Process.HasExited) {
             Send-Driver $Session @('quit') | Out-Null
             $Session.Process.WaitForExit(10000) | Out-Null
         }
     } catch { }
-    if (-not $Session.Process.HasExited) {
-        if ($OnWindows) { & taskkill.exe /T /F /PID $Session.Process.Id 2>&1 | Out-Null }
-        else { Stop-Process -Id $Session.Process.Id -Force -ErrorAction SilentlyContinue }
-    }
+    try {
+        if (-not $Session.Process.HasExited) {
+            # taskkill /T also ends the shells and console hosts of every tab. Its stderr is
+            # discarded through cmd.exe so Windows PowerShell 5.1 never sees it as an error.
+            if ($OnWindows) { & cmd.exe /d /c "taskkill /T /F /PID $($Session.Process.Id) >nul 2>&1" | Out-Null }
+            else { Stop-Process -Id $Session.Process.Id -Force -ErrorAction SilentlyContinue }
+            $Session.Process.WaitForExit(5000) | Out-Null
+        }
+    } catch { }
 }
 
 # Appends driver commands; returns the sequence number of the last one.
 function Send-Driver($Session, [string[]]$Lines) {
     [IO.File]::AppendAllText($Session.Driver, (($Lines -join "`n") + "`n"), $Utf8)
+    foreach ($line in $Lines) { $Session.Lines.Add($line) }
     $Session.Seq += $Lines.Count
     return $Session.Seq
 }
 
+# Parses the telemetry lines written since the last call. Only complete lines are consumed.
+function Update-Telemetry($Session) {
+    if (-not (Test-Path -LiteralPath $Session.Telemetry)) { return }
+    $stream = [IO.File]::Open($Session.Telemetry, 'Open', 'Read', 'ReadWrite, Delete')
+    try {
+        $length = $stream.Length - $Session.TelOffset
+        if ($length -le 0) { return }
+        $bytes = New-Object byte[] $length
+        [void]$stream.Seek($Session.TelOffset, 'Begin')
+        $read = $stream.Read($bytes, 0, $length)
+    } finally { $stream.Dispose() }
+    $end = [Array]::LastIndexOf($bytes, [byte]10, $read - 1)
+    if ($end -lt 0) { return }
+    $Session.TelOffset += $end + 1
+    foreach ($line in ($Utf8.GetString($bytes, 0, $end + 1) -split "`n")) {
+        $line = $line.Trim()
+        if (-not $line) { continue }
+        try { $event = $line | ConvertFrom-Json } catch { continue }
+        $Session.TelEvents.Add($event)
+        if ((Get-Field $event 'event') -eq 'ack') { $Session.Acks[[int](Get-Field $event 'n')] = [bool](Get-Field $event 'ok') }
+    }
+}
+
+# Waits for the ack of driver command $Sequence; a command the app refused (ok: false) fails.
 function Wait-Ack($Session, [int]$Sequence, [int]$TimeoutSec = $StepTimeoutSec) {
-    $telemetry = $Session.Telemetry
-    $needle = "`"event`":`"ack`",`"n`":$Sequence,"
-    Wait-Until { (Read-Shared $telemetry).Contains($needle) } $TimeoutSec "driver command $Sequence" $Session
+    $acks = $Session.Acks
+    Wait-Until { Update-Telemetry $Session; $acks.ContainsKey($Sequence) } $TimeoutSec "driver command $Sequence" $Session
+    # Acks arrive in order, so every command up to $Sequence is answered now.
+    for ($n = $Session.Checked + 1; $n -le $Sequence; $n++) {
+        $Session.Checked = $n
+        if ($acks.ContainsKey($n) -and -not $acks[$n]) {
+            $words = @($Session.Lines[$n - 1] -split ' ')
+            # The verb, plus the action or module id; never typed text, which may hold paths.
+            $what = if ($words[0] -in @('action', 'module') -and $words.Count -gt 1) { "$($words[0]) $($words[1])" } else { $words[0] }
+            throw "DuskTerm refused driver command $n ($what)"
+        }
+    }
 }
 
 function Invoke-Driver($Session, [string[]]$Lines, [int]$TimeoutSec = $StepTimeoutSec) {
@@ -393,7 +472,8 @@ function Test-DiskSpace([int64]$Needed) {
 # ---------------------------------------------------------------- telemetry analysis
 
 function Get-Telemetry($Session) {
-    $events = Read-Jsonl $Session.Telemetry
+    Update-Telemetry $Session
+    $events = $Session.TelEvents
     $marks = @{}
     $acks = @{}
     $gpu = $null
@@ -466,7 +546,7 @@ function Measure-Shell($Session, [string]$Command, [string]$Flag) {
 
 function Invoke-Level([string]$Name) {
     $p = $LevelTable[$Name]
-    $script:CurrentLevel = $Name
+    Set-Level $Name
     Write-Host "Level $Name"
     $level = [ordered]@{ name = $Name; params = $p; measurements = [ordered]@{}; memory = [ordered]@{}; modules = @(); failures = 0 }
     $m = $level.measurements
@@ -475,6 +555,12 @@ function Invoke-Level([string]$Name) {
     try {
         $session = Start-Session "level-$Name"
         $m.startup_to_prompt_ms = New-Measure 'ms' @($session.StartupMs)
+        if ($DryRun) {
+            # Self-test of the ack check: a refused command must fail its phase.
+            $refused = $false
+            try { Invoke-Driver $session @('action no-such-action') 60 | Out-Null } catch { $refused = "$_" -like '*refused driver command*' }
+            if (-not $refused) { Add-Failure $Name 'self-test' 'an unknown driver action was not reported as refused' }
+        }
         Wait-Settle 3
         $level.memory.idle_start = Get-AppMemory $session
         $level.memory.idle_start.cpu_percent = Measure-IdleCpu $session 5
@@ -665,7 +751,7 @@ function Invoke-Level([string]$Name) {
 }
 
 function Measure-Startup {
-    $script:CurrentLevel = 'startup'
+    Set-Level 'startup'
     Write-Host 'Startup (cold, then warm)'
     $times = New-Object System.Collections.Generic.List[double]
     for ($run = 1; $run -le $StartupRuns; $run++) {
@@ -692,17 +778,30 @@ $script:Renderer = $null
 $script:Logs = [ordered]@{}
 $started = Get-Date
 Write-Host "DuskTerm benchmark kit, machine '$Machine'$(if ($DryRun) { ' (dry run)' })"
-Update-Load -Force
-$system = Get-SystemInfo
-$build = Get-BuildInfo $Exe
-$startup = Measure-Startup
+$harnessStart = (Get-Process -Id $PID).TotalProcessorTime.TotalMilliseconds
+Start-LoadSampler
 $levelResults = @()
-foreach ($name in $LevelTable.Keys) {
-    if ($Levels -contains $name) { $levelResults += Invoke-Level $name }
+try {
+    $system = Get-SystemInfo
+    $build = Get-BuildInfo $Exe
+    $startup = Measure-Startup
+    foreach ($name in $LevelTable.Keys) {
+        if ($Levels -contains $name) { $levelResults += Invoke-Level $name }
+    }
+    Set-Level 'end'
+} finally {
+    Stop-LoadSampler
 }
-$script:CurrentLevel = 'end'
-Update-Load -Force
+# The harness's own CPU (this script and its load sampler), so its cost can be judged on a
+# weak PC: percent of one core over the whole run.
+$harnessMs = (Get-Process -Id $PID).TotalProcessorTime.TotalMilliseconds - $harnessStart
+$harness = [ordered]@{
+    cpu_ms = [math]::Round($harnessMs, 0)
+    cpu_percent_of_one_core = [math]::Round(100 * $harnessMs / [math]::Max(1, $Clock.Elapsed.TotalMilliseconds), 2)
+    load_sample_query_ms = New-Measure 'ms' @($LoadShared.QueryMs | ForEach-Object { [double]$_ })
+}
 
+$LoadSamples = @($LoadShared.Samples)
 $load = [ordered]@{}
 foreach ($group in @($LoadSamples | Group-Object { $_.level })) {
     $load[$group.Name] = [ordered]@{
@@ -724,6 +823,7 @@ $result = [ordered]@{
     startup = $startup
     levels = $levelResults
     machine_load = $load
+    harness = $harness
     failures = $Failures.ToArray()
     logs = $script:Logs
 }

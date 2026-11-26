@@ -41,8 +41,26 @@ function Protect-Text([string]$Text) {
     return $Text
 }
 
+# Runs a native program and returns its output lines as strings, stderr included, with its
+# exit code in $LASTEXITCODE. Windows PowerShell 5.1 turns redirected stderr lines into
+# errors, which 'Stop' makes terminating (cargo prints "Compiling..." there), so native calls
+# run with 'Continue' and are judged by their exit code only.
+function Invoke-Native([string]$Command, [string[]]$Arguments) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Command @Arguments 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $saved }
+}
+
 function Get-Version([string]$Command, [string[]]$Arguments) {
-    try { return ((& $Command @Arguments 2>&1) | Select-Object -First 1).ToString().Trim() } catch { return $null }
+    if (-not (Get-Command $Command -ErrorAction SilentlyContinue)) { return $null }
+    try {
+        # The first call of rustup may print a toolchain download on stderr: keep the version line.
+        $lines = @(Invoke-Native $Command $Arguments)
+        if ($LASTEXITCODE -ne 0) { return $null }
+        $line = $lines | Where-Object { $_ -match '^\S+ \d+\.\d+' } | Select-Object -Last 1
+        if (-not $line) { $line = $lines | Select-Object -Last 1 }
+        return "$line".Trim()
+    } catch { return $null }
 }
 
 # fxc.exe: GPUI_FXC_PATH, PATH, or the newest Windows 10/11 SDK.
@@ -66,7 +84,11 @@ $report = [ordered]@{
 }
 
 $fxc = Find-Fxc
-if ($fxc) { $env:GPUI_FXC_PATH = $fxc; $report.tools.fxc = 'found (' + (Split-Path (Split-Path (Split-Path $fxc -Parent) -Parent) -Leaf) + ')' }
+if ($fxc) {
+    $env:GPUI_FXC_PATH = $fxc
+    # Only the SDK version goes in the report, never the path.
+    $report.tools.fxc = if ($fxc -match '[\\/](\d+\.\d+\.\d+\.\d+)[\\/]') { "Windows SDK $($Matches[1])" } else { 'found' }
+}
 $vswhere = if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe' } else { '' }
 if ($vswhere -and (Test-Path $vswhere)) {
     $report.tools.msvc_linker = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property catalog_productDisplayVersion 2>$null | Select-Object -First 1)
@@ -87,7 +109,7 @@ try {
             if ($variant.features) { $arguments += @('--features', $variant.features) }
             $log = Join-Path ([IO.Path]::GetTempPath()) "duskterm-build-$PID.log"
             $watch = [Diagnostics.Stopwatch]::StartNew()
-            & cargo @arguments 2>&1 | Tee-Object -FilePath $log | Out-Host
+            Invoke-Native 'cargo' $arguments | Tee-Object -FilePath $log | Out-Host
             $code = $LASTEXITCODE
             $seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
             $exe = Join-Path $Source "target\$Target\release\duskterm.exe"
@@ -103,7 +125,14 @@ try {
             Remove-Item $log -ErrorAction SilentlyContinue
         }
     } finally { Pop-Location }
-    $commit = (& git -C $Source rev-parse --short HEAD 2>$null)
+    # git is optional: a source tree copied without it still gets its build report.
+    $commit = $null
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        try {
+            $out = @(Invoke-Native 'git' @('-C', $Source, 'rev-parse', '--short', 'HEAD'))
+            if ($LASTEXITCODE -eq 0 -and $out) { $commit = "$($out[-1])".Trim() }
+        } catch { }
+    }
     $info = [ordered]@{ variant = 'msvc-laptop'; target = $Target; profile = 'release'; features = 'default,bench-telemetry'; commit = $commit }
     [IO.File]::WriteAllText((Join-Path $Root 'build-info.json'), ($info | ConvertTo-Json), $Utf8)
     $report.ok = $true

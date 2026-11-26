@@ -1,9 +1,9 @@
 {
   "schema": "duskterm-bench/1",
   "machine": "dryrun",
-  "date": "2026-11-25",
+  "date": "2026-11-26",
   "dry_run": true,
-  "duration_s": 46.5,
+  "duration_s": 25.1,
   "system": {
     "os": {
       "caption": "dry run on Unix",
@@ -34,114 +34,110 @@
     "profile": null,
     "features": null,
     "commit": null,
-    "size_bytes": 4024,
-    "sha256": "ce8e0ccf918f340f66f81d2b4142fc248d55b257d5e28f4917a47dd9819636ef"
+    "size_bytes": 4245,
+    "sha256": "63255f3b04611ec1f0cc43f9afb45d64eea6f23c1598b5729b986c5fff2f9690"
   },
   "startup": {
     "definition": "process start to the first shell prompt painted; cold = first launch of this run (the OS file cache may still hold the files), warm = the following launches",
-    "cold_ms": 414.3,
+    "cold_ms": 369.2,
     "warm_ms": {
       "unit": "ms",
       "n": 2,
-      "min": 361.669,
-      "median": 445.899,
-      "p95": 530.129,
-      "max": 530.129
+      "min": 358.155,
+      "median": 365.934,
+      "p95": 373.712,
+      "max": 373.712
     }
   },
   "levels": [
     {
       "name": "Low",
       "params": {
+        "tabs": 1,
         "commands": 100,
+        "cat_mb": 10,
+        "splits": 1,
+        "scrollback": 10000,
         "cat_parallel": 1,
         "cat_repeats": 3,
-        "scrollback": 10000,
-        "cat_mb": 10,
-        "tabs": 1,
-        "splits": 1,
         "resizes": 20
       },
       "measurements": {
         "startup_to_prompt_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 349.601,
-          "median": 349.601,
-          "p95": 349.601,
-          "max": 349.601
+          "min": 402.054,
+          "median": 402.054,
+          "p95": 402.054,
+          "max": 402.054
         },
         "split_open_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 33.0,
-          "median": 33.0,
-          "p95": 33.0,
-          "max": 33.0
+          "min": 32.0,
+          "median": 32.0,
+          "p95": 32.0,
+          "max": 32.0
         },
         "ram_per_split_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 23.79,
-          "median": 23.79,
-          "p95": 23.79,
-          "max": 23.79
+          "min": 0.75,
+          "median": 0.75,
+          "p95": 0.75,
+          "max": 0.75
         },
         "cat_ms": {
           "unit": "ms",
           "n": 3,
-          "min": 61.48,
-          "median": 61.86,
-          "p95": 63.794,
-          "max": 63.794
+          "min": 61.464,
+          "median": 61.862,
+          "p95": 108.501,
+          "max": 108.501
         },
         "cat_throughput_mb_s": {
           "unit": "MB/s",
           "n": 3,
-          "min": 7.84,
+          "min": 4.61,
           "median": 8.08,
           "p95": 8.13,
           "max": 8.13
         },
         "cat_paint_ms": {
           "unit": "ms",
-          "n": 2,
-          "min": 0.465,
-          "median": 1.418,
-          "p95": 2.372,
-          "max": 2.372
+          "n": 5,
+          "min": 0.678,
+          "median": 1.951,
+          "p95": 2.63,
+          "max": 2.63
         },
         "short_commands_total_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 63.048,
-          "median": 63.048,
-          "p95": 63.048,
-          "max": 63.048
+          "min": 62.756,
+          "median": 62.756,
+          "p95": 62.756,
+          "max": 62.756
         },
         "short_command_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 12.61,
-          "median": 12.61,
-          "p95": 12.61,
-          "max": 12.61
+          "min": 12.551,
+          "median": 12.551,
+          "p95": 12.551,
+          "max": 12.551
         },
         "short_commands_paint_ms": {
           "unit": "ms",
-          "n": 5,
-          "min": 0.463,
-          "median": 1.794,
-          "p95": 2.497,
-          "max": 2.497
+          "n": 0
         },
         "scrollback_fill_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 102.926,
-          "median": 102.926,
-          "p95": 102.926,
-          "max": 102.926
+          "min": 60.846,
+          "median": 60.846,
+          "p95": 60.846,
+          "max": 60.846
         },
         "scrollback_ram_delta_mib": {
           "unit": "MiB",
@@ -154,58 +150,62 @@
         "resize_storm_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 47.0,
-          "median": 47.0,
-          "p95": 47.0,
-          "max": 47.0
+          "min": 42.0,
+          "median": 42.0,
+          "p95": 42.0,
+          "max": 42.0
         },
         "resize_paint_ms": {
           "unit": "ms",
-          "n": 0
+          "n": 2,
+          "min": 1.144,
+          "median": 1.554,
+          "p95": 1.965,
+          "max": 1.965
         }
       },
       "memory": {
         "idle_start": {
-          "private_bytes": 196268032,
-          "working_set_bytes": 104849408,
-          "tree_private_bytes": 196268032,
-          "tree_working_set_bytes": 104849408,
-          "cpu_ms": 250.0,
+          "private_bytes": 216408064,
+          "working_set_bytes": 108019712,
+          "tree_private_bytes": 216408064,
+          "tree_working_set_bytes": 108019712,
+          "cpu_ms": 400.0,
           "processes": 1,
-          "cpu_percent": 19.76
+          "cpu_percent": 67.46
         },
         "after_splits": {
-          "private_bytes": 231813120,
-          "working_set_bytes": 140701696,
-          "tree_private_bytes": 231813120,
-          "tree_working_set_bytes": 140701696,
-          "cpu_ms": 560.0,
+          "private_bytes": 249827328,
+          "working_set_bytes": 141504512,
+          "tree_private_bytes": 249827328,
+          "tree_working_set_bytes": 141504512,
+          "cpu_ms": 670.0,
           "processes": 1
         },
         "after_cat": {
-          "private_bytes": 237232128,
-          "working_set_bytes": 149585920,
-          "tree_private_bytes": 237232128,
-          "tree_working_set_bytes": 149585920,
-          "cpu_ms": 850.0,
+          "private_bytes": 254939136,
+          "working_set_bytes": 152608768,
+          "tree_private_bytes": 254939136,
+          "tree_working_set_bytes": 152608768,
+          "cpu_ms": 1370.0,
           "processes": 1
         },
         "after_scrollback": {
-          "private_bytes": 237232128,
-          "working_set_bytes": 150585344,
-          "tree_private_bytes": 237232128,
-          "tree_working_set_bytes": 150585344,
-          "cpu_ms": 940.0,
+          "private_bytes": 255033344,
+          "working_set_bytes": 153128960,
+          "tree_private_bytes": 255033344,
+          "tree_working_set_bytes": 153128960,
+          "cpu_ms": 1510.0,
           "processes": 1
         },
         "idle_end": {
-          "private_bytes": 237232128,
-          "working_set_bytes": 151068672,
-          "tree_private_bytes": 237232128,
-          "tree_working_set_bytes": 151068672,
-          "cpu_ms": 1070.0,
+          "private_bytes": 255049728,
+          "working_set_bytes": 153325568,
+          "tree_private_bytes": 255049728,
+          "tree_working_set_bytes": 153325568,
+          "cpu_ms": 1590.0,
           "processes": 1,
-          "cpu_percent": 35.71,
+          "cpu_percent": 0.0,
           "telemetry_private_bytes": 39845888,
           "telemetry_working_set_bytes": 60817408
         }
@@ -214,26 +214,26 @@
         {
           "id": "ai",
           "default_on": true,
-          "private_on_bytes": 232140800,
-          "private_off_bytes": 232714240,
-          "delta_private_kib": -560.0,
-          "delta_working_set_kib": -872.0
+          "private_on_bytes": 250220544,
+          "private_off_bytes": 254349312,
+          "delta_private_kib": -4032.0,
+          "delta_working_set_kib": -4724.0
         },
         {
           "id": "linkifier",
           "default_on": true,
-          "private_on_bytes": 233062400,
-          "private_off_bytes": 236863488,
-          "delta_private_kib": -3712.0,
-          "delta_working_set_kib": -4424.0
+          "private_on_bytes": 254377984,
+          "private_off_bytes": 254930944,
+          "delta_private_kib": -540.0,
+          "delta_working_set_kib": -4324.0
         },
         {
           "id": "docker",
           "default_on": false,
-          "private_on_bytes": 236998656,
-          "private_off_bytes": 236883968,
-          "delta_private_kib": 112.0,
-          "delta_working_set_kib": 472.0
+          "private_on_bytes": 254930944,
+          "private_off_bytes": 254930944,
+          "delta_private_kib": 0.0,
+          "delta_working_set_kib": 104.0
         }
       ],
       "failures": 0
@@ -241,47 +241,47 @@
     {
       "name": "Medium",
       "params": {
+        "tabs": 5,
         "commands": 300,
+        "cat_mb": 100,
+        "splits": 2,
+        "scrollback": 50000,
         "cat_parallel": 1,
         "cat_repeats": 3,
-        "scrollback": 50000,
-        "cat_mb": 100,
-        "tabs": 5,
-        "splits": 2,
         "resizes": 50
       },
       "measurements": {
         "startup_to_prompt_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 353.253,
-          "median": 353.253,
-          "p95": 353.253,
-          "max": 353.253
+          "min": 463.276,
+          "median": 463.276,
+          "p95": 463.276,
+          "max": 463.276
         },
         "tab_open_ms": {
           "unit": "ms",
           "n": 4,
           "min": 0.0,
-          "median": 0.0,
-          "p95": 33.0,
-          "max": 33.0
+          "median": 0.5,
+          "p95": 35.0,
+          "max": 35.0
         },
         "ram_per_tab_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 7.29,
-          "median": 7.29,
-          "p95": 7.29,
-          "max": 7.29
+          "min": 8.1,
+          "median": 8.1,
+          "p95": 8.1,
+          "max": 8.1
         },
         "ram_per_tab_tree_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 7.29,
-          "median": 7.29,
-          "p95": 7.29,
-          "max": 7.29
+          "min": 8.1,
+          "median": 8.1,
+          "p95": 8.1,
+          "max": 8.1
         },
         "split_open_ms": {
           "unit": "ms",
@@ -294,62 +294,66 @@
         "ram_per_split_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 2.35,
-          "median": 2.35,
-          "p95": 2.35,
-          "max": 2.35
+          "min": 0.22,
+          "median": 0.22,
+          "p95": 0.22,
+          "max": 0.22
         },
         "cat_ms": {
           "unit": "ms",
           "n": 3,
-          "min": 61.304,
-          "median": 82.29,
-          "p95": 102.093,
-          "max": 102.093
+          "min": 61.511,
+          "median": 61.707,
+          "p95": 81.885,
+          "max": 81.885
         },
         "cat_throughput_mb_s": {
           "unit": "MB/s",
           "n": 3,
-          "min": 48.97,
-          "median": 60.76,
-          "p95": 81.56,
-          "max": 81.56
+          "min": 61.06,
+          "median": 81.03,
+          "p95": 81.29,
+          "max": 81.29
         },
         "cat_paint_ms": {
           "unit": "ms",
-          "n": 6,
-          "min": 0.465,
-          "median": 1.28,
-          "p95": 2.63,
-          "max": 2.63
+          "n": 11,
+          "min": 0.517,
+          "median": 1.951,
+          "p95": 2.698,
+          "max": 2.698
         },
         "short_commands_total_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 62.416,
-          "median": 62.416,
-          "p95": 62.416,
-          "max": 62.416
+          "min": 61.701,
+          "median": 61.701,
+          "p95": 61.701,
+          "max": 61.701
         },
         "short_command_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 4.161,
-          "median": 4.161,
-          "p95": 4.161,
-          "max": 4.161
+          "min": 4.113,
+          "median": 4.113,
+          "p95": 4.113,
+          "max": 4.113
         },
         "short_commands_paint_ms": {
           "unit": "ms",
-          "n": 0
+          "n": 2,
+          "min": 2.067,
+          "median": 2.276,
+          "p95": 2.484,
+          "max": 2.484
         },
         "scrollback_fill_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 81.747,
-          "median": 81.747,
-          "p95": 81.747,
-          "max": 81.747
+          "min": 81.754,
+          "median": 81.754,
+          "p95": 81.754,
+          "max": 81.754
         },
         "scrollback_ram_delta_mib": {
           "unit": "MiB",
@@ -362,70 +366,66 @@
         "resize_storm_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 115.0,
-          "median": 115.0,
-          "p95": 115.0,
-          "max": 115.0
+          "min": 116.0,
+          "median": 116.0,
+          "p95": 116.0,
+          "max": 116.0
         },
         "resize_paint_ms": {
           "unit": "ms",
-          "n": 5,
-          "min": 1.791,
-          "median": 2.067,
-          "p95": 2.585,
-          "max": 2.585
+          "n": 0
         }
       },
       "memory": {
         "idle_start": {
-          "private_bytes": 204890112,
-          "working_set_bytes": 104787968,
-          "tree_private_bytes": 204890112,
-          "tree_working_set_bytes": 104787968,
-          "cpu_ms": 300.0,
+          "private_bytes": 223793152,
+          "working_set_bytes": 106168320,
+          "tree_private_bytes": 223793152,
+          "tree_working_set_bytes": 106168320,
+          "cpu_ms": 320.0,
           "processes": 1,
-          "cpu_percent": 15.87
+          "cpu_percent": 24.0
         },
         "after_tabs": {
-          "private_bytes": 235446272,
-          "working_set_bytes": 135217152,
-          "tree_private_bytes": 235446272,
-          "tree_working_set_bytes": 135217152,
-          "cpu_ms": 550.0,
+          "private_bytes": 257765376,
+          "working_set_bytes": 140431360,
+          "tree_private_bytes": 257765376,
+          "tree_working_set_bytes": 140431360,
+          "cpu_ms": 640.0,
           "processes": 1
         },
         "after_splits": {
-          "private_bytes": 240513024,
-          "working_set_bytes": 140496896,
-          "tree_private_bytes": 240513024,
-          "tree_working_set_bytes": 140496896,
-          "cpu_ms": 650.0,
+          "private_bytes": 258805760,
+          "working_set_bytes": 141688832,
+          "tree_private_bytes": 258805760,
+          "tree_working_set_bytes": 141688832,
+          "cpu_ms": 690.0,
           "processes": 1
         },
         "after_cat": {
-          "private_bytes": 245243904,
-          "working_set_bytes": 148701184,
-          "tree_private_bytes": 245243904,
-          "tree_working_set_bytes": 148701184,
-          "cpu_ms": 980.0,
+          "private_bytes": 263499776,
+          "working_set_bytes": 150908928,
+          "tree_private_bytes": 263499776,
+          "tree_working_set_bytes": 150908928,
+          "cpu_ms": 1210.0,
           "processes": 1
         },
         "after_scrollback": {
-          "private_bytes": 245243904,
-          "working_set_bytes": 149581824,
-          "tree_private_bytes": 245243904,
-          "tree_working_set_bytes": 149581824,
-          "cpu_ms": 1090.0,
+          "private_bytes": 263757824,
+          "working_set_bytes": 152506368,
+          "tree_private_bytes": 263757824,
+          "tree_working_set_bytes": 152506368,
+          "cpu_ms": 1560.0,
           "processes": 1
         },
         "idle_end": {
-          "private_bytes": 245469184,
-          "working_set_bytes": 150667264,
-          "tree_private_bytes": 245469184,
-          "tree_working_set_bytes": 150667264,
-          "cpu_ms": 1260.0,
+          "private_bytes": 263782400,
+          "working_set_bytes": 152829952,
+          "tree_private_bytes": 263782400,
+          "tree_working_set_bytes": 152829952,
+          "cpu_ms": 1740.0,
           "processes": 1,
-          "cpu_percent": 71.43,
+          "cpu_percent": 7.97,
           "telemetry_private_bytes": 58720256,
           "telemetry_working_set_bytes": 79691776
         }
@@ -434,26 +434,26 @@
         {
           "id": "ai",
           "default_on": true,
-          "private_on_bytes": 240775168,
-          "private_off_bytes": 244903936,
-          "delta_private_kib": -4032.0,
-          "delta_working_set_kib": -4688.0
+          "private_on_bytes": 259067904,
+          "private_off_bytes": 263065600,
+          "delta_private_kib": -3904.0,
+          "delta_working_set_kib": -4580.0
         },
         {
           "id": "linkifier",
           "default_on": true,
-          "private_on_bytes": 244903936,
-          "private_off_bytes": 244903936,
-          "delta_private_kib": 0.0,
-          "delta_working_set_kib": -172.0
+          "private_on_bytes": 263098368,
+          "private_off_bytes": 263122944,
+          "delta_private_kib": -24.0,
+          "delta_working_set_kib": -188.0
         },
         {
           "id": "docker",
           "default_on": false,
-          "private_on_bytes": 245006336,
-          "private_off_bytes": 244903936,
-          "delta_private_kib": 100.0,
-          "delta_working_set_kib": 532.0
+          "private_on_bytes": 263249920,
+          "private_off_bytes": 263155712,
+          "delta_private_kib": 92.0,
+          "delta_working_set_kib": 352.0
         }
       ],
       "failures": 0
@@ -461,23 +461,23 @@
     {
       "name": "High",
       "params": {
+        "tabs": 20,
         "commands": 1000,
+        "cat_mb": 500,
+        "splits": 4,
+        "scrollback": 100000,
         "cat_parallel": 1,
         "cat_repeats": 2,
-        "scrollback": 100000,
-        "cat_mb": 500,
-        "tabs": 20,
-        "splits": 4,
         "resizes": 100
       },
       "measurements": {
         "startup_to_prompt_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 350.864,
-          "median": 350.864,
-          "p95": 350.864,
-          "max": 350.864
+          "min": 350.645,
+          "median": 350.645,
+          "p95": 350.645,
+          "max": 350.645
         },
         "tab_open_ms": {
           "unit": "ms",
@@ -490,166 +490,166 @@
         "ram_per_tab_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 1.68,
-          "median": 1.68,
-          "p95": 1.68,
-          "max": 1.68
+          "min": 1.53,
+          "median": 1.53,
+          "p95": 1.53,
+          "max": 1.53
         },
         "ram_per_tab_tree_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 1.68,
-          "median": 1.68,
-          "p95": 1.68,
-          "max": 1.68
+          "min": 1.53,
+          "median": 1.53,
+          "p95": 1.53,
+          "max": 1.53
         },
         "split_open_ms": {
           "unit": "ms",
           "n": 4,
           "min": 0.0,
-          "median": 0.5,
-          "p95": 33.0,
-          "max": 33.0
+          "median": 0.0,
+          "p95": 32.0,
+          "max": 32.0
         },
         "ram_per_split_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 1.21,
-          "median": 1.21,
-          "p95": 1.21,
-          "max": 1.21
+          "min": 0.95,
+          "median": 0.95,
+          "p95": 0.95,
+          "max": 0.95
         },
         "cat_ms": {
           "unit": "ms",
           "n": 2,
-          "min": 82.14,
-          "median": 92.518,
-          "p95": 102.896,
-          "max": 102.896
+          "min": 102.025,
+          "median": 102.08,
+          "p95": 102.135,
+          "max": 102.135
         },
         "cat_throughput_mb_s": {
           "unit": "MB/s",
           "n": 2,
-          "min": 242.96,
-          "median": 273.66,
-          "p95": 304.36,
-          "max": 304.36
+          "min": 244.77,
+          "median": 244.905,
+          "p95": 245.04,
+          "max": 245.04
         },
         "cat_paint_ms": {
           "unit": "ms",
-          "n": 2,
-          "min": 0.465,
-          "median": 0.491,
-          "p95": 0.517,
-          "max": 0.517
+          "n": 5,
+          "min": 0.463,
+          "median": 1.794,
+          "p95": 2.497,
+          "max": 2.497
         },
         "short_commands_total_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 61.88,
-          "median": 61.88,
-          "p95": 61.88,
-          "max": 61.88
+          "min": 102.626,
+          "median": 102.626,
+          "p95": 102.626,
+          "max": 102.626
         },
         "short_command_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 1.238,
-          "median": 1.238,
-          "p95": 1.238,
-          "max": 1.238
+          "min": 2.053,
+          "median": 2.053,
+          "p95": 2.053,
+          "max": 2.053
         },
         "short_commands_paint_ms": {
           "unit": "ms",
           "n": 4,
-          "min": 0.609,
-          "median": 2.224,
-          "p95": 2.63,
-          "max": 2.63
+          "min": 0.666,
+          "median": 1.617,
+          "p95": 2.484,
+          "max": 2.484
         },
         "scrollback_fill_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 61.168,
-          "median": 61.168,
-          "p95": 61.168,
-          "max": 61.168
+          "min": 102.173,
+          "median": 102.173,
+          "p95": 102.173,
+          "max": 102.173
         },
         "scrollback_ram_delta_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 0.0,
-          "median": 0.0,
-          "p95": 0.0,
-          "max": 0.0
+          "min": 0.14,
+          "median": 0.14,
+          "p95": 0.14,
+          "max": 0.14
         },
         "resize_storm_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 221.0,
-          "median": 221.0,
-          "p95": 221.0,
-          "max": 221.0
+          "min": 217.0,
+          "median": 217.0,
+          "p95": 217.0,
+          "max": 217.0
         },
         "resize_paint_ms": {
           "unit": "ms",
-          "n": 4,
-          "min": 1.717,
-          "median": 2.236,
-          "p95": 2.698,
-          "max": 2.698
+          "n": 8,
+          "min": 0.343,
+          "median": 1.878,
+          "p95": 2.344,
+          "max": 2.344
         }
       },
       "memory": {
         "idle_start": {
-          "private_bytes": 196481024,
-          "working_set_bytes": 105013248,
-          "tree_private_bytes": 196481024,
-          "tree_working_set_bytes": 105013248,
-          "cpu_ms": 270.0,
+          "private_bytes": 215142400,
+          "working_set_bytes": 106594304,
+          "tree_private_bytes": 215142400,
+          "tree_working_set_bytes": 106594304,
+          "cpu_ms": 300.0,
           "processes": 1,
-          "cpu_percent": 15.87
+          "cpu_percent": 24.0
         },
         "after_tabs": {
-          "private_bytes": 229933056,
-          "working_set_bytes": 138674176,
-          "tree_private_bytes": 229933056,
-          "tree_working_set_bytes": 138674176,
-          "cpu_ms": 540.0,
+          "private_bytes": 245620736,
+          "working_set_bytes": 137617408,
+          "tree_private_bytes": 245620736,
+          "tree_working_set_bytes": 137617408,
+          "cpu_ms": 600.0,
           "processes": 1
         },
         "after_splits": {
-          "private_bytes": 235155456,
-          "working_set_bytes": 144547840,
-          "tree_private_bytes": 235155456,
-          "tree_working_set_bytes": 144547840,
-          "cpu_ms": 610.0,
+          "private_bytes": 251359232,
+          "working_set_bytes": 144007168,
+          "tree_private_bytes": 251359232,
+          "tree_working_set_bytes": 144007168,
+          "cpu_ms": 670.0,
           "processes": 1
         },
         "after_cat": {
-          "private_bytes": 235290624,
-          "working_set_bytes": 147472384,
-          "tree_private_bytes": 235290624,
-          "tree_working_set_bytes": 147472384,
-          "cpu_ms": 930.0,
+          "private_bytes": 251801600,
+          "working_set_bytes": 148238336,
+          "tree_private_bytes": 251801600,
+          "tree_working_set_bytes": 148238336,
+          "cpu_ms": 1130.0,
           "processes": 1
         },
         "after_scrollback": {
-          "private_bytes": 235290624,
-          "working_set_bytes": 148324352,
-          "tree_private_bytes": 235290624,
-          "tree_working_set_bytes": 148324352,
-          "cpu_ms": 1040.0,
+          "private_bytes": 251953152,
+          "working_set_bytes": 149045248,
+          "tree_private_bytes": 251953152,
+          "tree_working_set_bytes": 149045248,
+          "cpu_ms": 1240.0,
           "processes": 1
         },
         "idle_end": {
-          "private_bytes": 235511808,
-          "working_set_bytes": 149471232,
-          "tree_private_bytes": 235511808,
-          "tree_working_set_bytes": 149471232,
-          "cpu_ms": 1220.0,
+          "private_bytes": 255590400,
+          "working_set_bytes": 153100288,
+          "tree_private_bytes": 255590400,
+          "tree_working_set_bytes": 153100288,
+          "cpu_ms": 1410.0,
           "processes": 1,
-          "cpu_percent": 7.94,
+          "cpu_percent": 67.73,
           "telemetry_private_bytes": 125829120,
           "telemetry_working_set_bytes": 146800640
         }
@@ -658,26 +658,26 @@
         {
           "id": "ai",
           "default_on": true,
-          "private_on_bytes": 235155456,
-          "private_off_bytes": 235155456,
+          "private_on_bytes": 251359232,
+          "private_off_bytes": 251359232,
           "delta_private_kib": 0.0,
-          "delta_working_set_kib": -12.0
+          "delta_working_set_kib": -16.0
         },
         {
           "id": "linkifier",
           "default_on": true,
-          "private_on_bytes": 235155456,
-          "private_off_bytes": 235155456,
-          "delta_private_kib": 0.0,
-          "delta_working_set_kib": -300.0
+          "private_on_bytes": 251412480,
+          "private_off_bytes": 251461632,
+          "delta_private_kib": -48.0,
+          "delta_working_set_kib": -428.0
         },
         {
           "id": "docker",
           "default_on": false,
-          "private_on_bytes": 235155456,
-          "private_off_bytes": 235155456,
-          "delta_private_kib": 0.0,
-          "delta_working_set_kib": 544.0
+          "private_on_bytes": 251801600,
+          "private_off_bytes": 251555840,
+          "delta_private_kib": 240.0,
+          "delta_working_set_kib": 824.0
         }
       ],
       "failures": 0
@@ -685,23 +685,23 @@
     {
       "name": "Extreme",
       "params": {
+        "tabs": 50,
         "commands": 2000,
+        "cat_mb": 500,
+        "splits": 8,
+        "scrollback": 200000,
         "cat_parallel": 4,
         "cat_repeats": 1,
-        "scrollback": 200000,
-        "cat_mb": 500,
-        "tabs": 50,
-        "splits": 8,
         "resizes": 200
       },
       "measurements": {
         "startup_to_prompt_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 330.466,
-          "median": 330.466,
-          "p95": 330.466,
-          "max": 330.466
+          "min": 352.147,
+          "median": 352.147,
+          "p95": 352.147,
+          "max": 352.147
         },
         "tab_open_ms": {
           "unit": "ms",
@@ -709,23 +709,23 @@
           "min": 0.0,
           "median": 0.0,
           "p95": 1.0,
-          "max": 33.0
+          "max": 34.0
         },
         "ram_per_tab_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 0.64,
-          "median": 0.64,
-          "p95": 0.64,
-          "max": 0.64
+          "min": 0.67,
+          "median": 0.67,
+          "p95": 0.67,
+          "max": 0.67
         },
         "ram_per_tab_tree_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 0.64,
-          "median": 0.64,
-          "p95": 0.64,
-          "max": 0.64
+          "min": 0.67,
+          "median": 0.67,
+          "p95": 0.67,
+          "max": 0.67
         },
         "split_open_ms": {
           "unit": "ms",
@@ -738,66 +738,62 @@
         "ram_per_split_private_mib": {
           "unit": "MiB",
           "n": 1,
-          "min": 0.43,
-          "median": 0.43,
-          "p95": 0.43,
-          "max": 0.43
+          "min": 0.2,
+          "median": 0.2,
+          "p95": 0.2,
+          "max": 0.2
         },
         "cat_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 270.663,
-          "median": 270.663,
-          "p95": 270.663,
-          "max": 270.663
+          "min": 517.462,
+          "median": 517.462,
+          "p95": 517.462,
+          "max": 517.462
         },
         "cat_throughput_mb_s": {
           "unit": "MB/s",
           "n": 1,
-          "min": 369.46,
-          "median": 369.46,
-          "p95": 369.46,
-          "max": 369.46
+          "min": 193.25,
+          "median": 193.25,
+          "p95": 193.25,
+          "max": 193.25
         },
         "cat_paint_ms": {
           "unit": "ms",
-          "n": 2,
-          "min": 0.465,
-          "median": 1.418,
-          "p95": 2.372,
-          "max": 2.372
+          "n": 7,
+          "min": 0.463,
+          "median": 1.794,
+          "p95": 2.497,
+          "max": 2.497
         },
         "short_commands_total_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 102.192,
-          "median": 102.192,
-          "p95": 102.192,
-          "max": 102.192
+          "min": 101.85,
+          "median": 101.85,
+          "p95": 101.85,
+          "max": 101.85
         },
         "short_command_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 1.022,
-          "median": 1.022,
-          "p95": 1.022,
-          "max": 1.022
+          "min": 1.018,
+          "median": 1.018,
+          "p95": 1.018,
+          "max": 1.018
         },
         "short_commands_paint_ms": {
           "unit": "ms",
-          "n": 5,
-          "min": 0.463,
-          "median": 1.794,
-          "p95": 2.698,
-          "max": 2.698
+          "n": 0
         },
         "scrollback_fill_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 102.447,
-          "median": 102.447,
-          "p95": 102.447,
-          "max": 102.447
+          "min": 121.629,
+          "median": 121.629,
+          "p95": 121.629,
+          "max": 121.629
         },
         "scrollback_ram_delta_mib": {
           "unit": "MiB",
@@ -810,70 +806,70 @@
         "resize_storm_ms": {
           "unit": "ms",
           "n": 1,
-          "min": 448.0,
-          "median": 448.0,
-          "p95": 448.0,
-          "max": 448.0
+          "min": 458.0,
+          "median": 458.0,
+          "p95": 458.0,
+          "max": 458.0
         },
         "resize_paint_ms": {
           "unit": "ms",
-          "n": 8,
-          "min": 0.666,
-          "median": 2.192,
+          "n": 6,
+          "min": 1.144,
+          "median": 2.002,
           "p95": 2.585,
           "max": 2.585
         }
       },
       "memory": {
         "idle_start": {
-          "private_bytes": 204922880,
-          "working_set_bytes": 104910848,
-          "tree_private_bytes": 204922880,
-          "tree_working_set_bytes": 104910848,
-          "cpu_ms": 260.0,
+          "private_bytes": 206548992,
+          "working_set_bytes": 106680320,
+          "tree_private_bytes": 206548992,
+          "tree_working_set_bytes": 106680320,
+          "cpu_ms": 310.0,
           "processes": 1,
-          "cpu_percent": 15.87
+          "cpu_percent": 24.0
         },
         "after_tabs": {
-          "private_bytes": 237903872,
-          "working_set_bytes": 138887168,
-          "tree_private_bytes": 237903872,
-          "tree_working_set_bytes": 138887168,
-          "cpu_ms": 540.0,
+          "private_bytes": 241160192,
+          "working_set_bytes": 142516224,
+          "tree_private_bytes": 241160192,
+          "tree_working_set_bytes": 142516224,
+          "cpu_ms": 650.0,
           "processes": 1
         },
         "after_splits": {
-          "private_bytes": 241475584,
-          "working_set_bytes": 142675968,
-          "tree_private_bytes": 241475584,
-          "tree_working_set_bytes": 142675968,
-          "cpu_ms": 620.0,
+          "private_bytes": 242835456,
+          "working_set_bytes": 144297984,
+          "tree_private_bytes": 242835456,
+          "tree_working_set_bytes": 144297984,
+          "cpu_ms": 680.0,
           "processes": 1
         },
         "after_cat": {
-          "private_bytes": 241819648,
-          "working_set_bytes": 146415616,
-          "tree_private_bytes": 241819648,
-          "tree_working_set_bytes": 146415616,
-          "cpu_ms": 990.0,
-          "processes": 1
-        },
-        "after_scrollback": {
-          "private_bytes": 241819648,
-          "working_set_bytes": 146808832,
-          "tree_private_bytes": 241819648,
-          "tree_working_set_bytes": 146808832,
+          "private_bytes": 243273728,
+          "working_set_bytes": 148090880,
+          "tree_private_bytes": 243273728,
+          "tree_working_set_bytes": 148090880,
           "cpu_ms": 1070.0,
           "processes": 1
         },
+        "after_scrollback": {
+          "private_bytes": 243482624,
+          "working_set_bytes": 149311488,
+          "tree_private_bytes": 243482624,
+          "tree_working_set_bytes": 149311488,
+          "cpu_ms": 1270.0,
+          "processes": 1
+        },
         "idle_end": {
-          "private_bytes": 245526528,
-          "working_set_bytes": 151478272,
-          "tree_private_bytes": 245526528,
-          "tree_working_set_bytes": 151478272,
-          "cpu_ms": 1330.0,
+          "private_bytes": 247103488,
+          "working_set_bytes": 153747456,
+          "tree_private_bytes": 247103488,
+          "tree_working_set_bytes": 153747456,
+          "cpu_ms": 1610.0,
           "processes": 1,
-          "cpu_percent": 71.71,
+          "cpu_percent": 28.0,
           "telemetry_private_bytes": 260046848,
           "telemetry_working_set_bytes": 281018368
         }
@@ -882,70 +878,48 @@
         {
           "id": "ai",
           "default_on": true,
-          "private_on_bytes": 241475584,
-          "private_off_bytes": 241475584,
+          "private_on_bytes": 242835456,
+          "private_off_bytes": 242835456,
           "delta_private_kib": 0.0,
-          "delta_working_set_kib": -16.0
+          "delta_working_set_kib": -12.0
         },
         {
           "id": "linkifier",
           "default_on": true,
-          "private_on_bytes": 241475584,
-          "private_off_bytes": 241475584,
-          "delta_private_kib": 0.0,
-          "delta_working_set_kib": -348.0
+          "private_on_bytes": 242884608,
+          "private_off_bytes": 242929664,
+          "delta_private_kib": -44.0,
+          "delta_working_set_kib": -392.0
         },
         {
           "id": "docker",
           "default_on": false,
-          "private_on_bytes": 241819648,
-          "private_off_bytes": 241582080,
-          "delta_private_kib": 232.0,
-          "delta_working_set_kib": 784.0
+          "private_on_bytes": 243040256,
+          "private_off_bytes": 243040256,
+          "delta_private_kib": 0.0,
+          "delta_working_set_kib": 232.0
         }
       ],
       "failures": 0
     }
   ],
   "machine_load": {
-    "end": {
-      "cpu_percent": {
-        "unit": "%",
-        "n": 1,
-        "min": 27.8,
-        "median": 27.8,
-        "p95": 27.8,
-        "max": 27.8
-      },
-      "ram_used_percent": {
-        "unit": "%",
-        "n": 1,
-        "min": 18.1,
-        "median": 18.1,
-        "p95": 18.1,
-        "max": 18.1
-      },
-      "gpu_percent": {
-        "unit": "%",
-        "n": 0
-      }
-    },
     "Extreme": {
       "cpu_percent": {
         "unit": "%",
-        "n": 4,
-        "min": 27.8,
-        "median": 28.15,
-        "p95": 28.5,
-        "max": 28.5
+        "n": 5,
+        "min": 2146.8,
+        "median": 2146.8,
+        "p95": 2153.6,
+        "max": 2153.6
       },
       "ram_used_percent": {
         "unit": "%",
-        "n": 4,
-        "min": 16.4,
-        "median": 17.6,
-        "p95": 18.2,
-        "max": 18.2
+        "n": 5,
+        "min": 39.0,
+        "median": 39.1,
+        "p95": 39.2,
+        "max": 39.2
       },
       "gpu_percent": {
         "unit": "%",
@@ -955,19 +929,19 @@
     "High": {
       "cpu_percent": {
         "unit": "%",
-        "n": 3,
-        "min": 28.5,
-        "median": 28.5,
-        "p95": 28.5,
-        "max": 28.5
+        "n": 5,
+        "min": 2153.6,
+        "median": 2153.6,
+        "p95": 2158.8,
+        "max": 2158.8
       },
       "ram_used_percent": {
         "unit": "%",
-        "n": 3,
-        "min": 15.7,
-        "median": 17.9,
-        "p95": 17.9,
-        "max": 17.9
+        "n": 5,
+        "min": 39.0,
+        "median": 39.1,
+        "p95": 39.2,
+        "max": 39.2
       },
       "gpu_percent": {
         "unit": "%",
@@ -977,19 +951,19 @@
     "Low": {
       "cpu_percent": {
         "unit": "%",
-        "n": 3,
-        "min": 29.9,
-        "median": 30.9,
-        "p95": 30.9,
-        "max": 30.9
+        "n": 8,
+        "min": 2158.0,
+        "median": 2158.0,
+        "p95": 2162.9,
+        "max": 2162.9
       },
       "ram_used_percent": {
         "unit": "%",
-        "n": 3,
-        "min": 15.5,
-        "median": 16.9,
-        "p95": 17.4,
-        "max": 17.4
+        "n": 8,
+        "min": 38.7,
+        "median": 38.85,
+        "p95": 39.1,
+        "max": 39.1
       },
       "gpu_percent": {
         "unit": "%",
@@ -999,19 +973,19 @@
     "Medium": {
       "cpu_percent": {
         "unit": "%",
-        "n": 4,
-        "min": 29.9,
-        "median": 29.9,
-        "p95": 29.9,
-        "max": 29.9
+        "n": 5,
+        "min": 2158.8,
+        "median": 2158.8,
+        "p95": 2162.9,
+        "max": 2162.9
       },
       "ram_used_percent": {
         "unit": "%",
-        "n": 4,
-        "min": 16.4,
-        "median": 16.85,
-        "p95": 17.6,
-        "max": 17.6
+        "n": 5,
+        "min": 38.8,
+        "median": 38.8,
+        "p95": 38.9,
+        "max": 38.9
       },
       "gpu_percent": {
         "unit": "%",
@@ -1022,18 +996,18 @@
       "cpu_percent": {
         "unit": "%",
         "n": 1,
-        "min": 40.8,
-        "median": 40.8,
-        "p95": 40.8,
-        "max": 40.8
+        "min": 2157.1,
+        "median": 2157.1,
+        "p95": 2157.1,
+        "max": 2157.1
       },
       "ram_used_percent": {
         "unit": "%",
         "n": 1,
-        "min": 16.2,
-        "median": 16.2,
-        "p95": 16.2,
-        "max": 16.2
+        "min": 38.4,
+        "median": 38.4,
+        "p95": 38.4,
+        "max": 38.4
       },
       "gpu_percent": {
         "unit": "%",
@@ -1043,24 +1017,36 @@
     "startup": {
       "cpu_percent": {
         "unit": "%",
-        "n": 3,
-        "min": 30.9,
-        "median": 30.9,
-        "p95": 35.5,
-        "max": 35.5
+        "n": 1,
+        "min": 2157.1,
+        "median": 2157.1,
+        "p95": 2157.1,
+        "max": 2157.1
       },
       "ram_used_percent": {
         "unit": "%",
-        "n": 3,
-        "min": 14.5,
-        "median": 16.5,
-        "p95": 19.8,
-        "max": 19.8
+        "n": 1,
+        "min": 38.6,
+        "median": 38.6,
+        "p95": 38.6,
+        "max": 38.6
       },
       "gpu_percent": {
         "unit": "%",
         "n": 0
       }
+    }
+  },
+  "harness": {
+    "cpu_ms": 3940.0,
+    "cpu_percent_of_one_core": 15.7,
+    "load_sample_query_ms": {
+      "unit": "ms",
+      "n": 25,
+      "min": 0.0,
+      "median": 1.0,
+      "p95": 11.0,
+      "max": 14.0
     }
   },
   "failures": [],

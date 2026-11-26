@@ -99,7 +99,10 @@ impl Workspace {
     fn bench_command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
         match verb {
-            "action" if !rest.is_empty() => self.run_action(rest, window, cx),
+            // An id that is not a built-in action is refused, so `run.ps1` sees `ok: false`.
+            "action" if dt_core::commands::action(rest).is_some() => {
+                self.run_action(rest, window, cx);
+            }
             "send" => self.send_text(unescape(rest), cx),
             "module" => {
                 let Some((id, state)) = rest.split_once(' ') else {

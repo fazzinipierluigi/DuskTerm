@@ -98,6 +98,10 @@ It replaces `duskterm.exe` and `build-info.json` in the kit folder and writes
   image of `bench/windows/cross`; add `--hotpath` for `duskterm-hotpath.exe`), or package an
   existing executable: `cargo xtask win-kit --exe path\to\duskterm.exe --variant msvc-xwin
   --target x86_64-pc-windows-msvc`.
+- The cargo-xwin image (`bench/windows/cross/xwin.Dockerfile`) builds on the gnu image, so it
+  has vkd3d and `GPUI_SHADER_COMPILER=vkd3d-compiler` for the shaders, and llvm-rc for the
+  manifest. Running `cargo xwin` downloads Microsoft's CRT and SDK and needs the owner to accept
+  their license (`XWIN_ACCEPT_LICENSE=1`).
 - Check a result file: `cargo xtask win-kit check results/duskterm-bench-office-2026-11-26.json`.
 - Dry run of the script logic on Linux, with `dryrun/fake-duskterm.ps1` in place of the app:
 
