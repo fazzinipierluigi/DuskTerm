@@ -36,7 +36,7 @@ con tasti veri nel container `duskterm-smoke` (Xvfb, llvmpipe). Il tuo desktop n
 | Lavoro dell'app per tasto, p95 | ≤ 8 ms | 0,88 ms |
 | Binario release | ≤ 60 MB | 48,4 MB (48.413.472 byte) |
 | `cargo deny check` | ok | ok (solo avvisi di versioni duplicate) |
-| Flussi con tasti veri | tutti | 24 flussi, 273 controlli, tutti passano |
+| Flussi con tasti veri | tutti | 24 flussi: 21 passano sul binario `b763454`; i 3 che fallivano (`i18n_ui`, `phase2_ui`, `profiles_ui`) passano col binario corretto, rieseguiti solo loro e `settings_ui` (4 flussi) |
 
 Non misurati stasera: avvio a freddo e memoria per tab. Un altro progetto ha tenuto la macchina
 a carico 200-260, con swap, per quasi tutta la sera: i tempi di avvio non sarebbero stati

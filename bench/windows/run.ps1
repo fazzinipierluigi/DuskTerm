@@ -72,7 +72,7 @@ function Add-Secret([string]$Value, [string]$Placeholder) {
 foreach ($pair in @(
         @($env:USERPROFILE, '<home>'), @($env:LOCALAPPDATA, '<localappdata>'), @($env:APPDATA, '<appdata>'),
         @($env:TEMP, '<temp>'), @($env:HOME, '<home>'), @($Root, '<kit>'), @($env:USERNAME, '<user>'),
-        @($env:USER, '<user>'), @($env:COMPUTERNAME, '<host>'), @($env:USERDOMAIN, '<domain>'),
+        @($env:USER, '<user>'), @($env:COMPUTERNAME, '<host>'), @($env:USERDOMAIN, '<domain>'), @($env:USERDNSDOMAIN, '<dnsdomain>'),
         @($env:LOGONSERVER, '<server>'), @([Environment]::MachineName, '<host>'), @([Environment]::UserName, '<user>'))) {
     Add-Secret $pair[0] $pair[1]
 }
@@ -97,8 +97,10 @@ function Add-Failure([string]$Level, [string]$Phase, [string]$Message) {
     Write-Warning "[$Level/$Phase] $Message"
 }
 
-function Get-Stats([double[]]$Values) {
-    $sorted = @($Values | Where-Object { $null -ne $_ } | Sort-Object)
+# Values stay objects until the missing ones are dropped: a [double[]] parameter would turn a
+# null (a counter that gave nothing, such as GPU % without counters) into 0 and skew min and median.
+function Get-Stats([object[]]$Values) {
+    $sorted = @($Values | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { [double]$_ } | Sort-Object)
     $n = $sorted.Count
     if ($n -eq 0) { return $null }
     $mid = [int][math]::Floor($n / 2)
@@ -113,7 +115,7 @@ function Get-Stats([double[]]$Values) {
     }
 }
 
-function New-Measure([string]$Unit, [double[]]$Values) {
+function New-Measure([string]$Unit, [object[]]$Values) {
     $stats = Get-Stats $Values
     $entry = [ordered]@{ unit = $Unit }
     if ($null -eq $stats) { $entry.n = 0; return $entry }
