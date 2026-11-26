@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use xtask::release_check::{
-    CheckRun, REQUIRED_CHECKS, ReleaseError, check_release, ci_green, valid_tag,
+    CheckRun, REQUIRED_CHECKS, ReleaseError, check_release, ci_green, release_key_check, valid_tag,
 };
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -156,4 +156,30 @@ fn ci_gate_uses_latest_attempt() {
     assert!(matches!(ci_green(&runs), Err(ReleaseError::CiNotGreen(_))));
     runs.push(run("ci-deny", "success", "2026-11-23T12:00:00Z"));
     ci_green(&runs).unwrap();
+}
+
+#[test]
+fn release_key_check_refuses_only_the_development_key() {
+    let (dev, release) = ([1_u8; 32], [2_u8; 32]);
+    assert!(matches!(
+        release_key_check(&dev, &dev),
+        Err(ReleaseError::DevKeyEmbedded)
+    ));
+    release_key_check(&release, &dev).unwrap();
+}
+
+/// Today the build embeds the development key, so the release check must refuse it.
+/// Switching `PUBLIC_KEY` to `RELEASE_PUBLIC_KEY` makes the same test require a pass.
+#[test]
+fn release_key_is_embedded() {
+    let result = xtask::release_check::release_key_is_embedded();
+    if dt_mod_updater::PUBLIC_KEY == dt_mod_updater::DEV_PUBLIC_KEY {
+        let message = result.unwrap_err().to_string();
+        assert_eq!(
+            message,
+            "development key embedded: set PUBLIC_KEY = RELEASE_PUBLIC_KEY in crates/modules/updater/src/manifest.rs"
+        );
+    } else {
+        result.unwrap();
+    }
 }

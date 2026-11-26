@@ -1,0 +1,216 @@
+//! The signed update manifest: format, signature check, versions and the artifact choice.
+//!
+//! The format is documented key by key in `docs/updater-manifest.md`.
+
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io;
+use std::str::FromStr;
+use thiserror::Error;
+
+/// Development public key, embedded in every build until the first release.
+pub const DEV_PUBLIC_KEY: [u8; 32] = [
+    0x65, 0xf8, 0xbc, 0x81, 0x05, 0x5b, 0x00, 0xa7, 0xdc, 0xf3, 0x76, 0x43, 0xf2, 0xb6, 0x92, 0xee,
+    0xf6, 0xdf, 0xc4, 0x85, 0xab, 0x39, 0xb7, 0x9c, 0x74, 0x21, 0xbd, 0x31, 0x13, 0x71, 0xaa, 0x5a,
+];
+
+/// Release public key. Its private half is kept offline by the owner.
+pub const RELEASE_PUBLIC_KEY: [u8; 32] = [
+    0xbc, 0x9e, 0xea, 0xeb, 0xe8, 0x0f, 0xc0, 0xde, 0xdb, 0xbf, 0x2a, 0x91, 0x0f, 0x75, 0xb8, 0xec,
+    0xaa, 0x8b, 0xc9, 0xeb, 0x7c, 0x10, 0x95, 0x10, 0xac, 0xb7, 0x44, 0x4d, 0x56, 0xdd, 0x78, 0xc4,
+];
+
+/// The key this build trusts. Set it to `RELEASE_PUBLIC_KEY` before the first release;
+/// `cargo xtask release-check` refuses a release while it is the development key.
+pub const PUBLIC_KEY: [u8; 32] = DEV_PUBLIC_KEY;
+
+/// The manifest target this build updates from.
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+pub const TARGET: &str = "x86_64-pc-windows-msvc";
+/// The manifest target this build updates from.
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "gnu"))]
+pub const TARGET: &str = "x86_64-pc-windows-gnu";
+/// The manifest target this build updates from.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub const TARGET: &str = "x86_64-unknown-linux-gnu";
+/// No published target: no manifest entry ever matches.
+#[cfg(not(any(
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
+    all(target_os = "windows", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+)))]
+pub const TARGET: &str = "unsupported";
+
+/// Why an update check or install failed.
+#[derive(Debug, Error)]
+pub enum UpdateError {
+    #[error("the manifest signature is not valid")]
+    Signature,
+    #[error("invalid update manifest: {0}")]
+    Manifest(String),
+    #[error("update download failed: {0}")]
+    Http(String),
+    #[error("the download size does not match the manifest")]
+    Size,
+    #[error("the download checksum does not match the manifest")]
+    Checksum,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("the installed binary is not writable")]
+    NotWritable,
+    #[error("the installed binary is managed by a package manager")]
+    PackageManaged,
+}
+
+/// A release version, exactly `X.Y.Z` with ASCII digits like the release tags (no `v`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Version(pub u32, pub u32, pub u32);
+
+impl FromStr for Version {
+    type Err = UpdateError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let invalid = || UpdateError::Manifest(format!("version {text:?} is not X.Y.Z"));
+        let mut parts = text.split('.').map(|part| {
+            if !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()) {
+                part.parse::<u32>().map_err(|_| invalid())
+            } else {
+                Err(invalid())
+            }
+        });
+        let (Some(major), Some(minor), Some(patch), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(invalid());
+        };
+        Ok(Self(major?, minor?, patch?))
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+/// One downloadable binary for one target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Artifact {
+    pub url: String,
+    /// Lowercase hex SHA-256 of the file, 64 characters.
+    pub sha256: String,
+    /// Exact file size in bytes.
+    pub size: u64,
+}
+
+/// A verified update manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateManifest {
+    pub version: Version,
+    /// Keyed by Rust target triple, for example `x86_64-unknown-linux-gnu`.
+    pub targets: BTreeMap<String, Artifact>,
+}
+
+/// Unknown keys are ignored at every level, so a later format can add optional keys
+/// without stopping older builds from updating.
+#[derive(Deserialize)]
+struct RawManifest {
+    version: String,
+    targets: BTreeMap<String, RawArtifact>,
+}
+
+#[derive(Deserialize)]
+struct RawArtifact {
+    url: String,
+    sha256: String,
+    size: u64,
+}
+
+fn loopback_http(url: &str) -> bool {
+    ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|host| {
+            url.strip_prefix(host)
+                .is_some_and(|rest| rest.starts_with([':', '/']))
+        })
+}
+
+fn artifact(target: &str, raw: RawArtifact) -> Result<Artifact, UpdateError> {
+    let bad = |what: &str| UpdateError::Manifest(format!("target {target:?}: {what}"));
+    if target.is_empty() {
+        return Err(bad("empty target name"));
+    }
+    if !(raw.url.starts_with("https://") || loopback_http(&raw.url))
+        || raw.url.len() <= "https://".len()
+    {
+        return Err(bad(
+            "url must be https:// (http:// only on a loopback host)",
+        ));
+    }
+    if raw.sha256.len() != 64
+        || !raw
+            .sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(bad("sha256 must be 64 lowercase hex characters"));
+    }
+    if raw.size == 0 {
+        return Err(bad("size must be greater than zero"));
+    }
+    Ok(Artifact {
+        url: raw.url,
+        sha256: raw.sha256,
+        size: raw.size,
+    })
+}
+
+/// Checks the detached signature over the exact manifest bytes, then parses them.
+///
+/// Nothing in `bytes` is parsed before the signature passes.
+///
+/// # Errors
+/// [`UpdateError::Signature`] when the signature does not verify with `key`;
+/// [`UpdateError::Manifest`] when signed bytes are not a valid manifest.
+pub fn verify_manifest(
+    bytes: &[u8],
+    signature: &[u8; 64],
+    key: &VerifyingKey,
+) -> Result<UpdateManifest, UpdateError> {
+    key.verify_strict(bytes, &Signature::from_bytes(signature))
+        .map_err(|_| UpdateError::Signature)?;
+    let raw: RawManifest =
+        serde_json::from_slice(bytes).map_err(|error| UpdateError::Manifest(error.to_string()))?;
+    let version = raw.version.parse()?;
+    if raw.targets.is_empty() {
+        return Err(UpdateError::Manifest("targets is empty".to_owned()));
+    }
+    let targets = raw
+        .targets
+        .into_iter()
+        .map(|(target, entry)| Ok((target.clone(), artifact(&target, entry)?)))
+        .collect::<Result<_, UpdateError>>()?;
+    Ok(UpdateManifest { version, targets })
+}
+
+/// The artifact for `target` when the manifest is strictly newer than `current`.
+#[must_use]
+pub fn pick<'a>(
+    manifest: &'a UpdateManifest,
+    target: &str,
+    current: Version,
+) -> Option<&'a Artifact> {
+    (manifest.version > current)
+        .then(|| manifest.targets.get(target))
+        .flatten()
+}
+
+/// The embedded trusted key as a verifying key.
+///
+/// # Errors
+/// [`UpdateError::Signature`] if the embedded bytes are not a valid ed25519 point.
+pub fn trusted_key() -> Result<VerifyingKey, UpdateError> {
+    VerifyingKey::from_bytes(&PUBLIC_KEY).map_err(|_| UpdateError::Signature)
+}

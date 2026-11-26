@@ -2169,6 +2169,12 @@ dependencies = [
 [[package]]
 name = "dt-mod-updater"
 version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "dt-mod-vault"
@@ -9645,11 +9651,15 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "dt-mod-updater",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
  "wit-component",
+ "zeroize",
  "zip",
 ]
 

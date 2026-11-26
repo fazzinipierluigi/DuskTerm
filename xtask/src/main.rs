@@ -18,9 +18,58 @@ fn main() -> anyhow::Result<()> {
         Some("win-kit") => win_kit(args),
         Some("install-desktop") => install_desktop(args),
         Some("plugin-component") => plugin_component(args),
+        Some("updater-keygen") => updater_keygen(args),
+        Some("updater-sign") => updater_sign(args),
         Some(command) => bail!("unknown xtask command: {command}"),
         None => bail!("usage: cargo xtask <command>"),
     }
+}
+
+fn private_dir() -> anyhow::Result<PathBuf> {
+    Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .context("xtask has no parent directory")?
+        .join(".private"))
+}
+
+/// `cargo xtask updater-keygen --name dev|release`: writes `.private/updater-<name>.key`
+/// (mode 0600, never overwritten) and prints only the public key.
+fn updater_keygen(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let mut name = None;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--name" => name = Some(args.next().context("--name needs dev or release")?),
+            other => bail!("unknown updater-keygen flag: {other}"),
+        }
+    }
+    let name = name.context("--name dev|release is required")?;
+    let dir = private_dir()?;
+    let public = xtask::updater::keygen(&dir, &name)?;
+    println!(
+        "{}: new {name} key, mode 0600. Public key:",
+        xtask::updater::key_path(&dir, &name)?.display()
+    );
+    println!("{}", xtask::updater::rust_array(&public));
+    Ok(())
+}
+
+/// `cargo xtask updater-sign --key dev|release <manifest>`: writes `<manifest>.sig`.
+fn updater_sign(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let (mut name, mut manifest) = (None, None);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--key" => name = Some(args.next().context("--key needs dev or release")?),
+            flag if flag.starts_with("--") => bail!("unknown updater-sign flag: {flag}"),
+            _ => manifest = Some(PathBuf::from(arg)),
+        }
+    }
+    let name = name.context("--key dev|release is required")?;
+    let manifest = manifest.context("missing the manifest path")?;
+    let key_file = xtask::updater::key_path(&private_dir()?, &name)?;
+    let expected = xtask::updater::embedded_public_key(&name)?;
+    let (sig, version) = xtask::updater::sign_manifest(&key_file, &manifest, &expected)?;
+    println!("{}: {name} signature for version {version}", sig.display());
+    Ok(())
 }
 
 /// `cargo xtask plugin-component <core.wasm> <plugin.wasm>`: turns a plugin built for
@@ -171,6 +220,7 @@ fn release_check(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     }
     let tag = tag.context("--tag is required")?;
     let sha = sha.context("--sha is required")?;
+    xtask::release_check::release_key_is_embedded()?;
     xtask::release_check::check_release(&std::env::current_dir()?, &tag, &sha, &main_ref)?;
     println!("release {tag} at {sha} is valid");
     Ok(())

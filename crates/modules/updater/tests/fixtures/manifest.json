@@ -1,0 +1,21 @@
+{
+  "version": "1.2.0",
+  "notes": "Test fixture.",
+  "targets": {
+    "x86_64-unknown-linux-gnu": {
+      "url": "https://example.invalid/1.2.0/duskterm-x86_64-unknown-linux-gnu",
+      "sha256": "0f343b0931126a20f133d67c2b018a3b5c7a1e4d9f0e8b7a6c5d4e3f2a1b0c9d",
+      "size": 31457280
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "https://example.invalid/1.2.0/duskterm-x86_64-pc-windows-msvc.exe",
+      "sha256": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+      "size": 29360128
+    },
+    "x86_64-pc-windows-gnu": {
+      "url": "https://example.invalid/1.2.0/duskterm-x86_64-pc-windows-gnu.exe",
+      "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "size": 30408704
+    }
+  }
+}

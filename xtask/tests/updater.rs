@@ -1,0 +1,126 @@
+//! Updater key generation and manifest signing, in throwaway directories.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use dt_mod_updater::{VerifyingKey, verify_manifest};
+use std::fs;
+use std::path::PathBuf;
+use xtask::updater::{KeyError, key_path, keygen, rust_array, sign_manifest};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("dt-updater-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+fn manifest_file(dir: &std::path::Path) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join("latest.json");
+    fs::write(
+        &path,
+        format!(
+            r#"{{"version":"3.4.5","targets":{{"x86_64-unknown-linux-gnu":{{"url":"https://a.invalid/d","sha256":"{}","size":9}}}}}}"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn keygen_writes_a_private_file_and_refuses_to_overwrite() {
+    let dir = scratch("keygen").join(".private");
+    let public = keygen(&dir, "dev").unwrap();
+    let path = key_path(&dir, "dev").unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().len(), 32);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(keygen(&dir, "dev"), Err(KeyError::Exists(_))));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    VerifyingKey::from_bytes(&public).unwrap();
+    assert_ne!(keygen(&dir, "release").unwrap(), public);
+    assert!(matches!(
+        keygen(&dir, "other"),
+        Err(KeyError::UnknownName(_))
+    ));
+}
+
+#[test]
+fn signed_manifest_verifies_with_the_public_key() {
+    let dir = scratch("sign");
+    let private = dir.join(".private");
+    let public = keygen(&private, "release").unwrap();
+    let manifest = manifest_file(&dir);
+    let (sig, version) =
+        sign_manifest(&key_path(&private, "release").unwrap(), &manifest, &public).unwrap();
+    assert_eq!(sig, dir.join("latest.json.sig"));
+    assert_eq!(version.to_string(), "3.4.5");
+    let signature: [u8; 64] = fs::read(&sig).unwrap().try_into().unwrap();
+    let bytes = fs::read(&manifest).unwrap();
+    verify_manifest(
+        &bytes,
+        &signature,
+        &VerifyingKey::from_bytes(&public).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn sign_refuses_a_key_that_is_not_the_embedded_one() {
+    let dir = scratch("wrong");
+    let private = dir.join(".private");
+    keygen(&private, "dev").unwrap();
+    let manifest = manifest_file(&dir);
+    assert!(matches!(
+        sign_manifest(&key_path(&private, "dev").unwrap(), &manifest, &[0; 32]),
+        Err(KeyError::WrongKey(_))
+    ));
+    assert!(!dir.join("latest.json.sig").exists());
+}
+
+#[test]
+fn sign_refuses_an_invalid_manifest() {
+    let dir = scratch("invalid");
+    let private = dir.join(".private");
+    let public = keygen(&private, "dev").unwrap();
+    let manifest = dir.join("bad.json");
+    fs::write(&manifest, br#"{"version":"v1.0.0","targets":{}}"#).unwrap();
+    assert!(matches!(
+        sign_manifest(&key_path(&private, "dev").unwrap(), &manifest, &public),
+        Err(KeyError::Manifest(_))
+    ));
+    assert!(!dir.join("bad.json.sig").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn sign_refuses_a_key_readable_by_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("mode");
+    let private = dir.join(".private");
+    let public = keygen(&private, "dev").unwrap();
+    let key = key_path(&private, "dev").unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+    let manifest = manifest_file(&dir);
+    assert!(matches!(
+        sign_manifest(&key, &manifest, &public),
+        Err(KeyError::Permissions(_))
+    ));
+}
+
+#[test]
+fn public_key_prints_as_a_rust_array() {
+    let text = rust_array(&[0xab; 32]);
+    assert!(text.starts_with("[0xab, 0xab"));
+    assert_eq!(text.matches("0xab").count(), 32);
+}
