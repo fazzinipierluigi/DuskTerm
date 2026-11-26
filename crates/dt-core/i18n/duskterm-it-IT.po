@@ -727,3 +727,9 @@ msgstr "Porta chiusa"
 
 msgid "Reconnecting in {seconds} s"
 msgstr "Riconnessione tra {seconds} s"
+
+msgid "Connect"
+msgstr "Connetti"
+
+msgid "No forwarded ports"
+msgstr "Nessuna porta inoltrata"

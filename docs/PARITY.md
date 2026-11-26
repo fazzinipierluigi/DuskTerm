@@ -60,6 +60,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Serial hexdump output | built-in | `tabby-serial/src/profiles.ts:28` | 4 | done |
 | Serial newline conversion | built-in | `tabby-serial/src/profiles.ts:29` | 4 | done |
 | Serial auto-reconnect | built-in | `tabby-serial/src/components/serialTab.component.ts:42` | 4 | done (a lost port retries after 1 s, doubling to 10 s, with the default "Auto" unless the session ended cleanly and always with "Reconnect"; never with "Keep", "Close" or after a disconnect by hand. Tabby retries only with "Reconnect". The pending readline text survives and is sent once) |
+| Connection toolbar, tab menu Disconnect/Reconnect, restart hotkeys | built-in | `tabby-ssh/src/components/sshTab.component.pug:1`, `tabby-terminal/src/tabContextMenu.ts:94`, `tabby-ssh/src/config.ts:16` | 4 | done (status dot, target, Reconnect; SFTP and Ports while an SSH session is open; serial Disconnect/Reconnect or Connect; hover reveal and Pin; `restart-ssh-session`, `restart-telnet-session`, `restart-serial-session` unbound and imported. Ports lists the forwards read only; no baud rate change yet) |
 | Serial timestamps | new | Not found in Tabby at this commit | 4 | done |
 | `vault` | built-in | `tabby-core/src/services/vault.service.ts:106` | 4 | done (settings page, SSH passwords, secrets, import) |
 | `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done (no hover underline yet) |

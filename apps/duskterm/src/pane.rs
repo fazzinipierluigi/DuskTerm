@@ -2,6 +2,7 @@
 
 use crate::backend::BackendSlot;
 use crate::bridge::TerminalBridge;
+use crate::connection_bar::{self, BarButton, BarClick, ConnState, Connection};
 use crate::keys::{chord_input, mods, to_key_input};
 use dt_config::{Bell, CursorStyle, LinkModifier, RightClick, TerminalSettings};
 use dt_core::activity::{ActivityTracker, Notification};
@@ -29,6 +30,7 @@ use gpui::{
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,6 +38,8 @@ const INITIAL_COLS: u16 = 120;
 const INITIAL_ROWS: u16 = 36;
 const BLINK_INTERVAL: Duration = Duration::from_millis(530);
 const NOTIFY_MIN_COMMAND: Duration = Duration::from_secs(10);
+/// Tabby hides the unpinned toolbar one second after the pointer leaves it.
+const BAR_HIDE_DELAY: Duration = Duration::from_secs(1);
 const WAKE_WATCHDOG: Duration = Duration::from_millis(250);
 
 /// Settings that a pane applies live.
@@ -200,6 +204,8 @@ pub struct PaneOptions {
     /// A serial pane's line editor, kept across reconnects.
     #[cfg(feature = "serial")]
     pub serial_editor: Option<dt_mod_serial::SharedEditor>,
+    /// A connection pane's toolbar, as Tabby's: `None` for local shells.
+    pub connection: Option<Connection>,
 }
 
 /// What a pane reports to its container.
@@ -215,6 +221,10 @@ pub enum PaneEvent {
     /// The wait before an automatic reconnect is over.
     #[cfg(feature = "serial")]
     RetryDue,
+    /// A button of the connection toolbar was clicked.
+    Bar(BarButton),
+    /// The toolbar's Pin was clicked: the window's toolbars change together.
+    PinToggled,
     /// A command finished, with its output; sent only while a plugin may read output.
     CommandFinished(String),
     /// A sudo prompt appeared. The workspace looks up the saved password.
@@ -279,6 +289,39 @@ pub struct TerminalPane {
     pub(crate) ssh_link: Option<crate::ssh::SshLink>,
     #[cfg(feature = "serial")]
     serial: SerialState,
+    /// The connection toolbar, its window-wide pin, and whether hovering revealed it.
+    connection: Option<Connection>,
+    pin_toolbar: Rc<Cell<bool>>,
+    bar_revealed: bool,
+    bar_hide: Option<Task<()>>,
+    /// The backend count when the last connection started, so an attach means "open".
+    connect_attaches: u64,
+    /// Closed by hand: the session end setting does not apply, as Tabby's `isDisconnectedByHand`.
+    by_hand: bool,
+    /// Whether the current connection may still write into the pane.
+    live: Arc<AtomicBool>,
+}
+
+/// One connection's way into the pane. Once the app stops that connection (disconnect or
+/// reconnect), its late output and end no longer reach the pane, which may already show the
+/// next connection.
+struct ConnectionSink {
+    inner: Arc<dyn PtySink>,
+    live: Arc<AtomicBool>,
+}
+
+impl PtySink for ConnectionSink {
+    fn output(&self, bytes: &[u8]) {
+        if self.live.load(Ordering::Acquire) {
+            self.inner.output(bytes);
+        }
+    }
+
+    fn exited(&self, code: Option<i32>) {
+        if self.live.load(Ordering::Acquire) {
+            self.inner.exited(code);
+        }
+    }
 }
 
 /// A serial pane's line editor and automatic reconnect. The retry is a GPUI timer, dropped
@@ -383,17 +426,29 @@ fn start_remote(
     sink: &Arc<dyn PtySink>,
     backend: &Arc<BackendSlot>,
     clear_on_connect: bool,
+    live: &Arc<AtomicBool>,
 ) {
+    let sink: Arc<dyn PtySink> = Arc::new(ConnectionSink {
+        inner: sink.clone(),
+        live: live.clone(),
+    });
+    let sink = &sink;
     let slot = Arc::downgrade(backend);
     let watched = slot.clone();
-    let cancelled: CancelCheck = Arc::new(move || watched.strong_count() == 0);
+    let alive = live.clone();
+    // A pane closed, or a connection stopped by hand, cancels the attempt.
+    let cancelled: CancelCheck =
+        Arc::new(move || watched.strong_count() == 0 || !alive.load(Ordering::Acquire));
+    let attach_live = live.clone();
     let spawned = std::thread::Builder::new()
         .name("dt-connect".into())
         .spawn({
             let bridge = sink.clone();
             move || match connector(INITIAL_COLS, INITIAL_ROWS, bridge.clone(), cancelled) {
                 Ok(remote) => {
-                    if let Some(backend) = slot.upgrade() {
+                    if let Some(backend) = slot.upgrade()
+                        && attach_live.load(Ordering::Acquire)
+                    {
                         backend.attach(remote);
                         if clear_on_connect {
                             bridge.output(b"\x1b[H\x1b[2J");
@@ -494,9 +549,10 @@ impl TerminalPane {
         #[cfg(not(feature = "zmodem"))]
         let sink: Arc<dyn PtySink> = bridge.clone();
         let mut start_error = None;
+        let live = Arc::new(AtomicBool::new(true));
         if let Some(connector) = options.connector {
             bridge.output(b"Connecting...\r\n");
-            start_remote(connector, &sink, &backend, options.clear_on_connect);
+            start_remote(connector, &sink, &backend, options.clear_on_connect, &live);
         } else if let Some(message) = &options.waiting {
             bridge.output(format!("{message}\r\n").as_bytes());
         } else {
@@ -634,6 +690,13 @@ impl TerminalPane {
                 editor: options.serial_editor,
                 ..SerialState::default()
             },
+            connection: options.connection,
+            pin_toolbar: Rc::new(Cell::new(true)),
+            bar_revealed: false,
+            bar_hide: None,
+            connect_attaches: 0,
+            by_hand: false,
+            live,
         }
     }
 
@@ -661,13 +724,103 @@ impl TerminalPane {
         {
             self.serial.begin_connect(self.backend.attaches());
         }
+        // The previous connection, if any, no longer writes into the pane.
+        self.live.store(false, Ordering::Release);
+        self.live = Arc::new(AtomicBool::new(true));
+        self.by_hand = false;
+        self.connect_attaches = self.backend.attaches();
         self.bridge.reset_exit();
         self.exit = None;
         if self.reconnectable {
             self.bridge.output(b"Connecting...\r\n");
         }
-        start_remote(connector, &self.sink, &self.backend, self.clear_on_connect);
+        start_remote(
+            connector,
+            &self.sink,
+            &self.backend,
+            self.clear_on_connect,
+            &self.live,
+        );
         cx.notify();
+    }
+
+    /// Closes the session by hand, as Tabby's `disconnect()`: no automatic reconnect follows
+    /// (`isDisconnectedByHand`), and the pane shows the session closed at once, since a session
+    /// the app stopped reports no end.
+    pub(crate) fn disconnect(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "serial")]
+        self.stop_retry();
+        self.by_hand = true;
+        self.live.store(false, Ordering::Release);
+        drop(self.backend.detach());
+        if self.exit.is_none() {
+            self.exit = Some(None);
+            self.blink_task = None;
+            self.cursor_on = true;
+        }
+        cx.notify();
+    }
+
+    /// Whether the session was closed by hand since the last connect.
+    pub(crate) const fn closed_by_hand(&self) -> bool {
+        self.by_hand
+    }
+
+    /// The connection toolbar's kind and target, `None` for a local shell.
+    pub(crate) const fn connection(&self) -> Option<&Connection> {
+        self.connection.as_ref()
+    }
+
+    /// Where the session is, as the toolbar's status dot shows it.
+    pub(crate) fn conn_state(&self) -> ConnState {
+        ConnState::of(self.exit, self.backend.attaches(), self.connect_attaches)
+    }
+
+    /// Shares the window's toolbar pin, as Tabby's `pinTerminalToolbar`.
+    pub(crate) fn set_toolbar_pin(&mut self, pin: Rc<Cell<bool>>) {
+        self.pin_toolbar = pin;
+    }
+
+    fn on_bar_click(&mut self, click: BarClick, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus);
+        cx.emit(PaneEvent::Focused);
+        match click {
+            BarClick::Button(button) => cx.emit(PaneEvent::Bar(button)),
+            BarClick::Pin => {
+                self.bar_revealed = false;
+                cx.emit(PaneEvent::PinToggled);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Tabby reveals the unpinned toolbar while the pointer is at the top of the pane and
+    /// hides it a second after the pointer leaves it.
+    fn reveal_bar(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.connection.is_none() || self.pin_toolbar.get() {
+            return;
+        }
+        let Some(geometry) = self.geometry.get() else {
+            return;
+        };
+        let over =
+            f32::from(event.position.y - geometry.bounds.origin.y) < connection_bar::BAR_HEIGHT;
+        if over {
+            self.bar_hide = None;
+            if !self.bar_revealed {
+                self.bar_revealed = true;
+                cx.notify();
+            }
+        } else if self.bar_revealed && self.bar_hide.is_none() {
+            self.bar_hide = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(BAR_HIDE_DELAY).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.bar_hide = None;
+                    this.bar_revealed = false;
+                    cx.notify();
+                });
+            }));
+        }
     }
 
     /// The serial line editor of this pane, kept across reconnects.
@@ -711,7 +864,6 @@ impl TerminalPane {
     /// `isDisconnectedByHand`: the session end that follows a disconnect, or a connect attempt
     /// already running that fails, does not retry.
     #[cfg(feature = "serial")]
-    #[expect(dead_code, reason = "Task 3b's disconnect calls it")]
     pub(crate) fn stop_retry(&mut self) {
         self.serial.suspend();
     }
@@ -1376,6 +1528,7 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reveal_bar(event, cx);
         // Tabby's focus follows mouse: hovering an inactive pane activates it.
         if self.settings.focus_follows_mouse && !self.focus.is_focused(window) {
             window.focus(&self.focus);
@@ -1529,6 +1682,42 @@ impl TerminalPane {
         })
     }
 
+    /// The connection toolbar: pinned, it takes its own row above the terminal; unpinned,
+    /// hovering the top of the pane shows it over the first rows.
+    fn toolbar(&self, cx: &mut Context<Self>) -> (Option<gpui::Div>, Option<gpui::Div>) {
+        let pinned = self.pin_toolbar.get();
+        let bar = self.connection.as_ref().map(|connection| {
+            let view = cx.entity().downgrade();
+            let on_click: connection_bar::BarHandler = Rc::new(move |click, window, cx| {
+                let _ = view.update(cx, |pane, cx| pane.on_bar_click(click, window, cx));
+            });
+            connection_bar::render(connection, self.conn_state(), pinned, &self.theme, on_click)
+        });
+        match bar {
+            Some(bar) if pinned => (Some(bar), None),
+            Some(bar) if self.bar_revealed => (None, Some(bar.absolute().top_0().left_0())),
+            _ => (None, None),
+        }
+    }
+
+    /// The end-of-session or start error line, at the bottom of the pane.
+    fn banner_element(&self) -> Option<gpui::Div> {
+        self.banner().map(|text| {
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .px_3()
+                .py_1()
+                .bg(rgb(self.theme.panel))
+                .text_color(rgb(self.theme.accent))
+                .font(font(FONT_FAMILY))
+                .text_size(px(14.0))
+                .child(text)
+        })
+    }
+
     fn preedit_overlay(&self) -> Option<impl IntoElement> {
         let text = self.preedit.clone()?;
         let geometry = self.geometry.get()?;
@@ -1613,26 +1802,13 @@ impl Render for TerminalPane {
         )
         .absolute()
         .size_full();
-        let banner = self.banner().map(|text| {
-            div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .px_3()
-                .py_1()
-                .bg(rgb(self.theme.panel))
-                .text_color(rgb(self.theme.accent))
-                .font(font(FONT_FAMILY))
-                .text_size(px(14.0))
-                .child(text)
-        });
-        div()
+        let banner = self.banner_element();
+        let (pinned_bar, hover_bar) = self.toolbar(cx);
+        let content = div()
             .relative()
-            .size_full()
-            .bg(crate::chrome::surface(self.theme.background, &self.theme))
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
@@ -1652,6 +1828,16 @@ impl Render for TerminalPane {
                     .size_full()
                     .bg(gpui::Hsla::from(rgb(self.theme.foreground)).opacity(0.15))
             }))
+            .children(hover_bar);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(crate::chrome::surface(self.theme.background, &self.theme))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .children(pinned_bar)
+            .child(content)
     }
 }
 

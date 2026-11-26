@@ -1,5 +1,6 @@
 //! Tabby's tab context menu, opened by the tab's options button or a right click: Close and the
-//! other close actions, then Rename and Duplicate.
+//! other close actions, then Rename and Duplicate, then Disconnect and Reconnect on connection
+//! tabs (Tabby's `ReconnectContextMenu`).
 
 use crate::settings_ui::{MenuEntry, select_menu};
 use crate::workspace::Workspace;
@@ -20,6 +21,8 @@ pub(crate) enum TabMenuAction {
     Rename,
     Duplicate,
     Color,
+    Disconnect,
+    Reconnect,
 }
 
 /// Tabby's `TAB_COLORS`: the name and the color, `None` for no color.
@@ -45,9 +48,22 @@ pub(crate) const ITEMS: [Option<(TabMenuAction, &str)>; 8] = [
     Some((TabMenuAction::Color, "Color")),
 ];
 
+/// The lines Tabby adds for a tab whose focused pane holds a connection.
+const CONNECTION_ITEMS: [Option<(TabMenuAction, &str)>; 3] = [
+    None,
+    Some((TabMenuAction::Disconnect, "Disconnect")),
+    Some((TabMenuAction::Reconnect, "Reconnect")),
+];
+
+/// The menu's lines for a tab, with the connection lines when it holds one.
+fn items(connection: bool) -> impl Iterator<Item = Option<(TabMenuAction, &'static str)>> {
+    let extra: &[Option<(TabMenuAction, &str)>] = if connection { &CONNECTION_ITEMS } else { &[] };
+    ITEMS.into_iter().chain(extra.iter().copied())
+}
+
 /// The actions in menu order, without separators.
-pub(crate) fn actions() -> impl Iterator<Item = (TabMenuAction, &'static str)> {
-    ITEMS.into_iter().flatten()
+pub(crate) fn actions(connection: bool) -> impl Iterator<Item = (TabMenuAction, &'static str)> {
+    items(connection).flatten()
 }
 
 /// Which tabs an action closes, by position, for a menu opened on `position` of `count` tabs.
@@ -57,7 +73,11 @@ pub(crate) fn closed_positions(action: TabMenuAction, position: usize, count: us
         TabMenuAction::CloseOthers => (0..count).filter(|p| *p != position).collect(),
         TabMenuAction::CloseRight => (position + 1..count).collect(),
         TabMenuAction::CloseLeft => (0..position.min(count)).collect(),
-        TabMenuAction::Rename | TabMenuAction::Duplicate | TabMenuAction::Color => Vec::new(),
+        TabMenuAction::Rename
+        | TabMenuAction::Duplicate
+        | TabMenuAction::Color
+        | TabMenuAction::Disconnect
+        | TabMenuAction::Reconnect => Vec::new(),
     }
 }
 
@@ -66,15 +86,27 @@ pub(crate) struct TabMenu {
     pub tab: TabId,
     pub at: Point<Pixels>,
     pub highlighted: usize,
+    /// The tab's focused pane holds a connection: the menu offers Disconnect and Reconnect.
+    pub connection: bool,
 }
 
 impl Workspace {
+    /// The focused pane of a tab, which Tabby's tab menu acts on.
+    fn tab_pane(&self, tab: TabId) -> Option<gpui::Entity<crate::pane::TerminalPane>> {
+        let tree = &self.tabs.get(tab)?.tree;
+        tree.get(tree.focused()?).map(|slot| slot.pane.clone())
+    }
+
     /// Opens the menu of `tab` at a window position.
     pub(crate) fn open_tab_menu(&mut self, tab: TabId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let connection = self
+            .tab_pane(tab)
+            .is_some_and(|pane| pane.read(cx).connection().is_some());
         self.tab_menu = Some(TabMenu {
             tab,
             at,
             highlighted: 0,
+            connection,
         });
         cx.notify();
     }
@@ -90,7 +122,7 @@ impl Workspace {
             return false;
         };
         cx.stop_propagation();
-        let count = actions().count();
+        let count = actions(menu.connection).count();
         match event.keystroke.key.as_str() {
             "up" => menu.highlighted = (menu.highlighted + count - 1) % count,
             "down" => menu.highlighted = (menu.highlighted + 1) % count,
@@ -109,7 +141,7 @@ impl Workspace {
         let Some(menu) = self.tab_menu.take() else {
             return;
         };
-        let Some((action, _)) = actions().nth(index) else {
+        let Some((action, _)) = actions(menu.connection).nth(index) else {
             return;
         };
         let ids: Vec<TabId> = self.tabs.iter().map(|(id, _)| id).collect();
@@ -117,6 +149,19 @@ impl Workspace {
             return;
         };
         match action {
+            TabMenuAction::Disconnect | TabMenuAction::Reconnect => {
+                // Tabby's notice names the action once it is done.
+                if let Some(pane) = self.tab_pane(menu.tab) {
+                    let label = if action == TabMenuAction::Disconnect {
+                        pane.update(cx, crate::pane::TerminalPane::disconnect);
+                        "Disconnect"
+                    } else {
+                        self.restart_connection(&pane, window, cx);
+                        "Reconnect"
+                    };
+                    pane.update(cx, |pane, _| pane.show_line(tr(label)));
+                }
+            }
             TabMenuAction::Color => {
                 let current = self.tabs.get(menu.tab).and_then(|tab| tab.color.clone());
                 let items = TAB_COLORS
@@ -163,7 +208,7 @@ impl Workspace {
         let theme = self.theme;
         let mut entries = Vec::new();
         let mut index = 0;
-        for item in ITEMS {
+        for item in items(menu.connection) {
             match item {
                 Some((_, label)) => {
                     entries.push(MenuEntry::Choice {
@@ -220,7 +265,7 @@ mod tests {
 
     #[test]
     fn menu_follows_tabbys_order() {
-        let labels: Vec<&str> = actions().map(|(_, label)| label).collect();
+        let labels: Vec<&str> = actions(false).map(|(_, label)| label).collect();
         assert_eq!(
             labels,
             [
@@ -233,6 +278,13 @@ mod tests {
                 "Color"
             ]
         );
+    }
+
+    #[test]
+    fn connection_tabs_add_disconnect_and_reconnect() {
+        let labels: Vec<&str> = actions(true).map(|(_, label)| label).collect();
+        assert_eq!(labels[labels.len() - 2..], ["Disconnect", "Reconnect"]);
+        assert_eq!(labels.len(), actions(false).count() + 2);
     }
 
     #[test]

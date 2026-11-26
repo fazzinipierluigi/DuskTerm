@@ -3,6 +3,7 @@
 #[cfg(feature = "bench-telemetry")]
 mod bench_driver;
 
+use crate::connection_bar::{BarButton, ConnKind, EndAction};
 use crate::keys::to_chord;
 use crate::palette::{Palette, PaletteEvent, PaletteItem, PaletteKind};
 use crate::pane::{PaneEvent, PaneOptions, PaneSettings, TerminalPane};
@@ -44,11 +45,9 @@ const SESSION_DEBOUNCE: Duration = Duration::from_millis(400);
 const SESSION_FILE: &str = "session.toml";
 const MODULE_PREFIX: &str = "module:";
 /// Actions without a handler yet, hidden from the palette.
-const NOT_IN_PALETTE: [&str; 20] = [
+const NOT_IN_PALETTE: [&str; 18] = [
     "rearrange-panes",
     "restart-tab",
-    "reconnect-tab",
-    "disconnect-tab",
     "explode-tab",
     "combine-tabs",
     "pin-tab",
@@ -113,6 +112,8 @@ pub struct Workspace {
     covered_overlays: Vec<(Entity<Palette>, Subscription)>,
     /// Tabby's tab context menu, when open.
     pub(crate) tab_menu: Option<crate::tab_menu::TabMenu>,
+    /// Tabby's `pinTerminalToolbar`, shared by the window's connection panes.
+    pin_toolbar: Rc<Cell<bool>>,
     /// The window frame last requested from the platform.
     /// Whether server decorations (Tabby's native frame) were last requested.
     frame_applied: Option<bool>,
@@ -365,6 +366,7 @@ impl Workspace {
             selector: None,
             password_to_save: None,
             tab_menu: None,
+            pin_toolbar: Rc::new(Cell::new(true)),
             frame_applied: None,
             background_applied: None,
             #[cfg(feature = "ssh")]
@@ -460,7 +462,9 @@ impl Workspace {
         let separators = self.config.terminal.word_separator.clone();
         let background = self.background_image();
         let report = self.plugins_read_output();
+        let pin = self.pin_toolbar.clone();
         pane.update(cx, |pane, cx| {
+            pane.set_toolbar_pin(pin);
             pane.set_highlighter(highlighter, cx);
             pane.set_word_separators(&separators);
             pane.set_background(background, cx);
@@ -1045,6 +1049,13 @@ impl Workspace {
             }
             #[cfg(feature = "serial")]
             PaneEvent::RetryDue => self.reconnect(pane, window, cx),
+            PaneEvent::Bar(button) => self.on_bar_button(pane, *button, window, cx),
+            PaneEvent::PinToggled => {
+                self.pin_toolbar.set(!self.pin_toolbar.get());
+                for pane in self.all_panes() {
+                    pane.update(cx, |_, cx| cx.notify());
+                }
+            }
             #[cfg(feature = "auto-sudo")]
             PaneEvent::SudoPrompt { target, generation } => {
                 let (pane, generation) = (pane.downgrade(), *generation);
@@ -1093,31 +1104,116 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (profile_id, status) = {
+        let (profile_id, status, by_hand) = {
             let pane = pane.read(cx);
-            (pane.profile_id().map(str::to_owned), pane.exit_status())
+            (
+                pane.profile_id().map(str::to_owned),
+                pane.exit_status(),
+                pane.closed_by_hand(),
+            )
         };
         let behavior = profile_id
             .and_then(|id| self.config.profiles.iter().find(|p| p.id == id))
             // Panes without a saved profile, such as the default shell, behave as Tabby's
             // default "Auto": a clean exit closes the tab.
             .map_or(dt_config::SessionEnd::Auto, |p| p.behavior_on_session_end);
-        // A serial port may be gone for a while: retry with backoff instead of at once.
         #[cfg(feature = "serial")]
-        if pane.read(cx).serial_editor().is_some()
-            && crate::serial::retries(behavior, status.flatten())
-        {
-            pane.update(cx, TerminalPane::retry_later);
-            return;
-        }
-        match behavior {
-            dt_config::SessionEnd::Close => self.close_pane(tab_id, pane_id, window, cx),
-            dt_config::SessionEnd::Auto if status == Some(Some(0)) => {
-                self.close_pane(tab_id, pane_id, window, cx);
-            }
-            dt_config::SessionEnd::Reconnect => self.reconnect(pane, window, cx),
+        let serial = pane.read(cx).serial_editor().is_some();
+        #[cfg(not(feature = "serial"))]
+        let serial = false;
+        match crate::connection_bar::end_action(behavior, status, serial, by_hand) {
+            EndAction::Close => self.close_pane(tab_id, pane_id, window, cx),
+            EndAction::Reconnect => self.reconnect(pane, window, cx),
+            // A serial port may be gone for a while: retry with backoff instead of at once.
+            #[cfg(feature = "serial")]
+            EndAction::Retry => pane.update(cx, TerminalPane::retry_later),
             _ => {}
         }
+    }
+
+    /// A click on a connection pane's toolbar.
+    fn on_bar_button(
+        &mut self,
+        pane: &Entity<TerminalPane>,
+        button: BarButton,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match button {
+            BarButton::Reconnect | BarButton::Connect => self.restart_connection(pane, window, cx),
+            BarButton::Disconnect => pane.update(cx, TerminalPane::disconnect),
+            BarButton::Sftp => {
+                // The click focused the pane, so the panel opens on its connection.
+                self.after_change(window, cx);
+                self.run_action("open-sftp", window, cx);
+            }
+            BarButton::Ports => self.show_ports(pane, window, cx),
+        }
+    }
+
+    /// Tabby's `reconnect()`: the session is stopped if it still runs, then the pane connects
+    /// again through its usual reconnect path.
+    pub(crate) fn restart_connection(
+        &mut self,
+        pane: &Entity<TerminalPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        pane.update(cx, TerminalPane::disconnect);
+        self.reconnect(pane, window, cx);
+    }
+
+    /// The focused pane, when it holds a connection of `kind` (any kind for `None`).
+    fn focused_connection(
+        &self,
+        kind: Option<ConnKind>,
+        cx: &gpui::App,
+    ) -> Option<Entity<TerminalPane>> {
+        let pane = self.active_pane()?;
+        let held = pane.read(cx).connection()?.kind;
+        kind.is_none_or(|kind| kind == held).then_some(pane)
+    }
+
+    /// The forwarded ports of the pane's SSH profile, as Tabby's port forwarding list.
+    fn show_ports(
+        &mut self,
+        pane: &Entity<TerminalPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = pane.read(cx).profile_id().map(str::to_owned);
+        let ports = id
+            .and_then(|id| self.profiles().into_iter().find(|p| p.id == id))
+            .and_then(|profile| profile.ssh)
+            .map_or_default(|ssh| ssh.forwarded_ports);
+        let mut items: Vec<PaletteItem> = ports
+            .iter()
+            .map(|port| {
+                let kind = match port.kind {
+                    dt_config::ForwardKind::Local => "Local",
+                    dt_config::ForwardKind::Remote => "Remote",
+                    dt_config::ForwardKind::Dynamic => "Dynamic",
+                };
+                let target = if port.kind == dt_config::ForwardKind::Dynamic {
+                    tr("SOCKS proxy").to_owned()
+                } else {
+                    format!("{}:{}", port.target_address, port.target_port)
+                };
+                PaletteItem {
+                    id: String::new(),
+                    title: format!("{} {}:{} \u{2192} {target}", tr(kind), port.host, port.port),
+                    detail: None,
+                }
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(PaletteItem {
+                id: String::new(),
+                title: tr("No forwarded ports").to_owned(),
+                detail: None,
+            });
+        }
+        self.open_overlay(PaletteKind::ModulePick, items, String::new(), window, cx);
     }
 
     pub(crate) fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1233,6 +1329,7 @@ impl Workspace {
                     clear_on_connect: profile.clear_on_connect,
                     profile_id: Some(profile.id.clone()),
                     reconnectable: true,
+                    connection: crate::connection_bar::connection(&profile),
                     ..PaneOptions::default()
                 };
                 let slot = self.spawn_slot(options, window, cx);
@@ -1391,6 +1488,29 @@ impl Workspace {
         let cycle = self.config.appearance.cycle_tabs;
         match id {
             "toggle-window" => self.toggle_window(window, cx),
+            "restart-ssh-session" | "restart-telnet-session" | "restart-serial-session" => {
+                // Tabby's restart hotkeys act on the focused pane only when it is that kind.
+                let kind = [ConnKind::Ssh, ConnKind::Telnet, ConnKind::Serial]
+                    .into_iter()
+                    .find(|kind| kind.restart_action() == id);
+                if let Some(pane) = kind.and_then(|kind| self.focused_connection(Some(kind), cx)) {
+                    self.restart_connection(&pane, window, cx);
+                }
+            }
+            "reconnect-tab" => {
+                if let Some(pane) = self.focused_connection(None, cx) {
+                    self.restart_connection(&pane, window, cx);
+                    pane.update(cx, |pane, _| pane.show_line(tr("Reconnect")));
+                }
+            }
+            "disconnect-tab" => {
+                if let Some(pane) = self.focused_connection(None, cx) {
+                    pane.update(cx, |pane, cx| {
+                        pane.disconnect(cx);
+                        pane.show_line(tr("Disconnect"));
+                    });
+                }
+            }
             "open-sftp"
             | "sftp-refresh"
             | "sftp-upload-files"

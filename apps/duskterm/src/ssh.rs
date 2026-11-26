@@ -845,6 +845,7 @@ impl Workspace {
                 fixed_title: profile.disable_dynamic_title,
                 clear_on_connect: profile.clear_on_connect,
                 reconnectable: true,
+                connection: crate::connection_bar::connection(&profile),
                 ..PaneOptions::default()
             };
             self.open_tab(options, window, cx);

@@ -558,3 +558,18 @@ fn serial_modes_are_imported() {
     assert_eq!(plain.output_mode, SerialOutputMode::Text);
     assert_eq!(plain.input_newlines, SerialNewlines::Keep);
 }
+
+#[test]
+fn restart_hotkeys_are_imported() {
+    let yaml = "version: 1\nhotkeys:\n  restart-ssh-session: ['Ctrl-Alt-S']\n  restart-telnet-session: ['Ctrl-Alt-T']\n  restart-serial-session: ['Ctrl-Alt-L']\n";
+    let plan = plan_import(yaml, &Config::default()).unwrap();
+    assert_eq!(plan.config.hotkeys["restart-ssh-session"], ["Ctrl-Alt-S"]);
+    assert_eq!(
+        plan.config.hotkeys["restart-telnet-session"],
+        ["Ctrl-Alt-T"]
+    );
+    assert_eq!(
+        plan.config.hotkeys["restart-serial-session"],
+        ["Ctrl-Alt-L"]
+    );
+}

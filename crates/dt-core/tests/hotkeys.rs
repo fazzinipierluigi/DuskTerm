@@ -170,3 +170,19 @@ fn tabby_line_editing_keys_are_bound() {
         );
     }
 }
+
+/// Tabby's `restart-ssh-session`, `restart-telnet-session` and `restart-serial-session`, with
+/// Tabby's labels and no default key.
+#[test]
+fn restart_hotkeys_exist_unbound() {
+    for (id, title) in [
+        ("restart-ssh-session", "Restart current SSH session"),
+        ("restart-telnet-session", "Restart current Telnet session"),
+        ("restart-serial-session", "Restart current serial session"),
+    ] {
+        let found = action(id).unwrap_or_else(|| panic!("{id} is missing"));
+        assert_eq!(found.title, title);
+        assert!(found.keys.is_empty(), "{id} has no default key");
+        assert!(actions().iter().any(|entry| entry.id == id));
+    }
+}

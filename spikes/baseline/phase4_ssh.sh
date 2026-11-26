@@ -214,5 +214,33 @@ xdotool type --delay 15 'pw'; sleep 0.2; key Return; sleep 1
 check noverify_connects_without_prompt "$(grep -c '^auth' /tmp/ssh9.log)" 1
 [ -e "$DUSKTERM_CONFIG_DIR/known_hosts" ]; check noverify_stores_no_key "$?" 1
 kill "$APP" "$SRV" 2>/dev/null
+# --- Tabby's SSH toolbar: Reconnect after the server side went away, and on an open session ---
+sleep 0.5
+export DUSKTERM_CONFIG_DIR=/tmp/dt-bar; mkdir -p "$DUSKTERM_CONFIG_DIR"
+printf 'version = 1\n[ssh]\nverify_host_keys = false\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2222\nuser = "dusk"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+echo -n pw | secret-tool store --label=DuskTerm url "$SECRET_URL" username dusk
+bar_click() {
+  local at; at=$(grep "^$1 " /tmp/bar.txt | tail -1 | awk '{printf "%.0f %.0f", $2, $3}')
+  [ -n "$at" ] || { echo "bar_click: no $1 button"; return; }
+  xdotool mousemove --window "$W" $at click 1; sleep 0.8
+}
+prompts() { grep -c 'ssh-ok\$' /tmp/screen.txt; }
+rm -f /tmp/bar.txt /tmp/screen.txt
+test_server 2222 /tmp/ssh7.log /tmp/hostkey & SRV=$!; sleep 0.5
+DUSKTERM_TEST_BAR=/tmp/bar.txt DUSKTERM_TEST_SCREEN=/tmp/screen.txt duskterm >/tmp/app.log 2>&1 & APP=$!; window
+open_profile; sleep 1.5
+check bar_session_opens "$(prompts)" 1
+grep -q '^Sftp ' /tmp/bar.txt; check bar_offers_sftp_while_open "$?" 0
+kill "$SRV"; sleep 1
+test_server 2222 /tmp/ssh7.log /tmp/hostkey & SRV=$!; sleep 0.5
+bar_click Reconnect; sleep 2
+check bar_reconnects_after_server_loss "$(grep -c '^auth' /tmp/ssh7.log)" 2
+check bar_reconnect_shows_new_prompt "$(prompts)" 2
+# Reconnect on an open session replaces it; the old one's end must not close the new one.
+bar_click Reconnect; sleep 2
+check bar_reconnects_open_session "$(grep -c '^auth' /tmp/ssh7.log)" 3
+xdotool type --delay 15 'wq'; sleep 0.8
+grep -q '^data:w' /tmp/ssh7.log; check bar_reconnected_session_works "$?" 0
+kill "$APP" "$SRV" 2>/dev/null
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
 exit "$FAILED"

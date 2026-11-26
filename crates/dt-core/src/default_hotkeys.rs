@@ -485,6 +485,22 @@ pub const ACTIONS: &[Action] = &[
         title: "New tab",
         keys: &["Ctrl-Shift-T"],
     },
+    // Tabby's session restart hotkeys (`tabby-ssh`, `tabby-telnet`, `tabby-serial`), unbound.
+    Action {
+        id: "restart-ssh-session",
+        title: "Restart current SSH session",
+        keys: &[],
+    },
+    Action {
+        id: "restart-telnet-session",
+        title: "Restart current Telnet session",
+        keys: &[],
+    },
+    Action {
+        id: "restart-serial-session",
+        title: "Restart current serial session",
+        keys: &[],
+    },
     // Tabby's `open-sftp` has no default key.
     Action {
         id: "open-sftp",

@@ -37,8 +37,17 @@ impl BackendSlot {
         state.attaches += 1;
     }
 
+    /// Takes the backend out, so the caller drops it and its connection closes. Input typed
+    /// afterwards is not held for a later connection.
+    pub fn detach(&self) -> Option<Arc<dyn TerminalBackend>> {
+        let Ok(mut state) = self.state.lock() else {
+            return None;
+        };
+        state.pending.clear();
+        state.backend.take()
+    }
+
     /// How many backends were attached so far.
-    #[cfg_attr(not(feature = "serial"), allow(dead_code))]
     pub fn attaches(&self) -> u64 {
         self.state.lock().map_or(0, |state| state.attaches)
     }
