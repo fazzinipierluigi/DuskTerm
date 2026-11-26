@@ -56,7 +56,30 @@ xdotool type --delay 15 '41 42'; sleep 0.5
 check serial_readline_holds_the_line "$(grep '^data:' /tmp/ser-hex.log | grep -vc '^data:login: $')" 0
 key Return; sleep 0.8
 grep -q '^data:AB$' /tmp/ser-hex.log; check serial_hex_input_sends_bytes "$?" 0
+kill "$APP" "$DEV" 2>/dev/null; sleep 0.5
+
+# --- Serial unplugged and plugged back: automatic reconnect, the pending line sent once ---
+plug() {
+  rm -f /tmp/serial.path
+  serial_device /tmp/serial.path /tmp/ser-re.log & DEV=$!
+  for _ in $(seq 1 50); do [ -s /tmp/serial.path ] && break; sleep 0.1; done
+  ln -sfn "$(cat /tmp/serial.path)" /tmp/ttyDUSK
+}
+plug
+printf 'version = 1\n[[profiles]]\nid = "reboard"\nname = "re board"\nbehavior_on_session_end = "reconnect"\n[profiles.serial]\nport = "/tmp/ttyDUSK"\nbaud = 115200\ninput_mode = "readline"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+rm -f "$DUSKTERM_CONFIG_DIR/session.toml"
+DUSKTERM_TEST_SCREEN=/tmp/screen.txt duskterm >/tmp/app.log 2>&1 & APP=$!; window
+key ctrl+shift+e; xdotool type --delay 15 're board'; sleep 0.3; key Return; sleep 1.5
+check serial_port_opened "$(grep -c 'Port opened' /tmp/screen.txt)" 1
+xdotool type --delay 15 'ab'; sleep 0.5
+kill "$DEV"; rm -f /tmp/ttyDUSK; sleep 1.5
+grep -q 'Reconnecting in 1 s' /tmp/screen.txt; check serial_waits_to_reconnect "$?" 0
+plug
+for _ in $(seq 1 80); do [ "$(grep -c 'Port opened' /tmp/screen.txt)" = 2 ] && break; sleep 0.1; done
+check serial_reconnects_after_replug "$(grep -c 'Port opened' /tmp/screen.txt)" 2
+sleep 0.8; key Return; sleep 0.8
+check serial_pending_line_sent_once "$(grep -c '^data:ab' /tmp/ser-re.log)" 1
 kill "$APP" "$DEV" 2>/dev/null
 
-[ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log
+[ "$FAILED" -ne 0 ] && { tail -5 /tmp/app.log; tail -15 /tmp/screen.txt; }
 exit "$FAILED"

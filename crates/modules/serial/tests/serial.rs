@@ -164,7 +164,7 @@ fn readline_hex_sends_bytes_and_refuses_bad_lines() {
         screen.contains("\x1b[31m"),
         "a red service line: {screen:?}"
     );
-    assert!(screen.ends_with("hex> "), "{screen:?}");
+    assert!(screen.ends_with("hex> zz"), "kept for fixing: {screen:?}");
 }
 
 #[test]
@@ -270,5 +270,223 @@ fn sink_may_write_back_from_output() {
     while !received.ends_with(b"dusk\n") {
         let count = device_in.read(&mut buffer).unwrap();
         received.extend_from_slice(&buffer[..count]);
+    }
+}
+
+#[test]
+fn backoff_doubles_to_ten_seconds() {
+    use dt_mod_serial::Backoff;
+    use std::time::Duration;
+    let mut backoff = Backoff::new();
+    let delays: Vec<u64> = (0..6).map(|_| backoff.next_delay().as_secs()).collect();
+    assert_eq!(delays, [1, 2, 4, 8, 10, 10]);
+    backoff.reset();
+    assert_eq!(backoff.next_delay(), Duration::from_secs(1));
+}
+
+#[test]
+fn lone_escape_does_not_swallow_the_next_key() {
+    use dt_mod_serial::{InputMode, LineEditor};
+    let mut editor = LineEditor::new(InputMode::Readline);
+    editor.feed_terminal(b"ab");
+    assert_eq!(editor.feed_terminal(b"\x1b\r").to_port, b"ab\n");
+    editor.feed_terminal(b"\x1bx");
+    assert_eq!(editor.pending(), b"x");
+    // Arrow keys are still ignored.
+    editor.feed_terminal(b"\x1b[A\x1bOB");
+    assert_eq!(editor.pending(), b"x");
+}
+
+#[test]
+fn hex_digits_must_be_hex() {
+    use dt_mod_serial::parse_hex_line;
+    assert!(parse_hex_line("+4").is_err());
+    assert!(parse_hex_line("0x+4").is_err());
+    assert!(parse_hex_line("-1").is_err());
+    assert_eq!(parse_hex_line("aF").unwrap(), [0xaf]);
+}
+
+#[test]
+fn invalid_hex_line_stays_pending() {
+    use dt_mod_serial::{InputMode, LineEditor};
+    let mut editor = LineEditor::new(InputMode::ReadlineHex);
+    let bad = editor.feed_terminal(b"41 zz\r");
+    assert!(bad.to_port.is_empty());
+    assert!(bad.to_screen.windows(5).any(|w| w == b"\x1b[31m"));
+    assert_eq!(editor.pending(), b"41 zz", "kept so the user can fix it");
+    assert!(bad.to_screen.ends_with(b"hex> 41 zz"));
+    editor.feed_terminal(b"\x7f\x7f42");
+    assert_eq!(editor.feed_terminal(b"\r").to_port, b"AB");
+    assert!(editor.pending().is_empty());
+}
+
+#[test]
+fn closed_port_holds_lines_and_refuses_keys() {
+    use dt_mod_serial::{InputMode, LineEditor};
+    let mut editor = LineEditor::new(InputMode::Readline);
+    let fed = editor.feed_offline(b"ab\r");
+    assert!(fed.to_port.is_empty());
+    assert_eq!(editor.pending(), b"ab");
+    assert_eq!(
+        editor.feed_terminal(b"\r").to_port,
+        b"ab\n",
+        "sent once the port is back"
+    );
+    let mut echo = LineEditor::new(InputMode::LocalEcho);
+    let fed = echo.feed_offline(b"x");
+    assert!(fed.to_port.is_empty());
+    let screen = String::from_utf8(fed.to_screen).unwrap();
+    assert!(
+        screen.contains("Port closed") && !screen.contains('x'),
+        "{screen:?}"
+    );
+}
+
+#[cfg(unix)]
+mod port {
+    use dt_mod_serial::{
+        InputMode, LineEditor, NewlineConversion, OutputMode, SerialConfig, SerialSession,
+    };
+    use dt_pty::{PtySink, TerminalBackend};
+    use portable_pty::{PtyPair, PtySize, native_pty_system};
+    use std::io::{Read, Write};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct Recorder {
+        output: Mutex<Vec<u8>>,
+        exited: AtomicBool,
+    }
+
+    impl PtySink for Recorder {
+        fn output(&self, bytes: &[u8]) {
+            self.output.lock().unwrap().extend_from_slice(bytes);
+        }
+
+        fn exited(&self, _: Option<i32>) {
+            self.exited.store(true, Ordering::Release);
+        }
+    }
+
+    fn wait(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A device on a new pty, reached through `link` as a stable port path.
+    fn plug(link: &Path) -> PtyPair {
+        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+        let _ = std::fs::remove_file(link);
+        std::os::unix::fs::symlink(pair.master.tty_name().unwrap(), link).unwrap();
+        pair
+    }
+
+    fn readline(path: &Path) -> SerialConfig {
+        SerialConfig {
+            path: path.display().to_string(),
+            baud: 115_200,
+            input: InputMode::Readline,
+            input_newlines: NewlineConversion::None,
+            output: OutputMode::Text,
+            output_newlines: NewlineConversion::None,
+            timestamps: false,
+        }
+    }
+
+    fn link(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dt-serial-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("port")
+    }
+
+    /// Reads what the device got until `want` arrives, or a short quiet time passes.
+    fn device_reads(reader: &mut Box<dyn Read + Send>, want: &[u8]) -> Vec<u8> {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let mut reader = std::mem::replace(reader, Box::new(std::io::empty()));
+        let shared = received.clone();
+        std::thread::spawn(move || {
+            let mut buffer = [0; 64];
+            while let Ok(count) = reader.read(&mut buffer) {
+                if count == 0 {
+                    break;
+                }
+                shared.lock().unwrap().extend_from_slice(&buffer[..count]);
+            }
+        });
+        let deadline = Instant::now() + Duration::from_millis(800);
+        while Instant::now() < deadline && !received.lock().unwrap().ends_with(want) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        received.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn enter_on_a_closed_port_keeps_the_line() {
+        let link = link("closed");
+        let pair = plug(&link);
+        let sink = Arc::new(Recorder::default());
+        let session = SerialSession::open(&readline(&link), sink.clone()).unwrap();
+        TerminalBackend::write(&session, b"ab".to_vec());
+        drop(pair);
+        wait("exited", || sink.exited.load(Ordering::Acquire));
+        sink.output.lock().unwrap().clear();
+        TerminalBackend::write(&session, b"\r".to_vec());
+        let screen = String::from_utf8(sink.output.lock().unwrap().clone()).unwrap();
+        assert!(screen.contains("Port closed"), "{screen:?}");
+        assert!(
+            screen.ends_with("> ab"),
+            "the line is still pending: {screen:?}"
+        );
+    }
+
+    #[test]
+    fn reconnects_when_port_returns() {
+        let link = link("returns");
+        let config = readline(&link);
+        let editor = Arc::new(Mutex::new(LineEditor::new(config.input)));
+        let first = plug(&link);
+        let sink = Arc::new(Recorder::default());
+        let session =
+            SerialSession::open_with_editor(&config, editor.clone(), sink.clone()).unwrap();
+        TerminalBackend::write(&session, b"ab".to_vec());
+        // Unplugged: the session ends, and Enter on the dead port sends nothing.
+        drop(first);
+        wait("exited", || sink.exited.load(Ordering::Acquire));
+        TerminalBackend::write(&session, b"\r".to_vec());
+        drop(session);
+        std::fs::remove_file(&link).unwrap();
+        // Plugged back on a new pty: the same config and editor open it again.
+        let second = plug(&link);
+        let mut second_in = second.master.try_clone_reader().unwrap();
+        let sink = Arc::new(Recorder::default());
+        let session =
+            SerialSession::open_with_editor(&config, editor.clone(), sink.clone()).unwrap();
+        assert_eq!(
+            editor.lock().unwrap().pending(),
+            b"ab",
+            "pending text survives"
+        );
+        TerminalBackend::write(&session, b"c\r".to_vec());
+        assert_eq!(
+            device_reads(&mut second_in, b"abc\n"),
+            b"abc\n",
+            "sent once"
+        );
+        let mut writer = second.master.take_writer().unwrap();
+        writer.write_all(b"hello").unwrap();
+        writer.flush().unwrap();
+        wait("bytes flow", || {
+            sink.output
+                .lock()
+                .unwrap()
+                .windows(5)
+                .any(|w| w == b"hello")
+        });
     }
 }

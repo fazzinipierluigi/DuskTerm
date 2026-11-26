@@ -95,7 +95,11 @@ pub fn parse_hex_line(line: &str) -> Result<Vec<u8>, SerialError> {
             .or_else(|| token.strip_prefix("0X"))
             .unwrap_or(token);
         let invalid = || SerialError::InvalidHex(token.to_owned());
-        if digits.is_empty() || digits.len() % 2 != 0 {
+        // `from_str_radix` alone would accept a sign, as in `+4`.
+        if digits.is_empty()
+            || digits.len() % 2 != 0
+            || !digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
             return Err(invalid());
         }
         for pair in digits.as_bytes().chunks(2) {
@@ -104,6 +108,15 @@ pub fn parse_hex_line(line: &str) -> Result<Vec<u8>, SerialError> {
         }
     }
     Ok(out)
+}
+
+/// A service line as Tabby's serial tab writes it: a white ` Serial ` badge, then the message.
+#[must_use]
+pub fn service_line(message: &str) -> Vec<u8> {
+    let mut out = b"\r\n\x1b[30;47m Serial \x1b[0m ".to_vec();
+    out.extend_from_slice(message.as_bytes());
+    out.extend_from_slice(b"\r\n");
+    out
 }
 
 /// What one keyboard input gives.
@@ -134,6 +147,7 @@ pub struct LineEditor {
     escape: Escape,
     last_cr: bool,
     invalid_hex: String,
+    port_closed: Vec<u8>,
 }
 
 impl LineEditor {
@@ -146,7 +160,15 @@ impl LineEditor {
             escape: Escape::None,
             last_cr: false,
             invalid_hex: "Invalid hex value".to_owned(),
+            port_closed: service_line("Port closed"),
         }
+    }
+
+    /// Tabby's "Port closed" service line, already translated.
+    #[must_use]
+    pub fn with_port_closed_text(mut self, text: &str) -> Self {
+        self.port_closed = service_line(text);
+        self
     }
 
     /// The text shown before the bad token when a hex line is refused, already translated.
@@ -183,6 +205,26 @@ impl LineEditor {
 
     /// Handles keyboard bytes.
     pub fn feed_terminal(&mut self, bytes: &[u8]) -> Fed {
+        self.feed(bytes, true)
+    }
+
+    /// Handles keyboard bytes while the port is closed: the line is edited as usual, but Enter
+    /// keeps it pending and shows "Port closed", so it is sent once the port opens again.
+    /// The other modes have nothing to hold the bytes in: they show "Port closed" and send
+    /// nothing, so no key is dropped without a word.
+    pub fn feed_offline(&mut self, bytes: &[u8]) -> Fed {
+        if !self.mode.line_based() {
+            return Fed {
+                to_port: Vec::new(),
+                to_screen: self.port_closed.clone(),
+            };
+        }
+        let mut fed = self.feed(bytes, false);
+        fed.to_port.clear();
+        fed
+    }
+
+    fn feed(&mut self, bytes: &[u8], port_open: bool) -> Fed {
         let mut fed = Fed::default();
         match self.mode {
             InputMode::Normal => fed.to_port = bytes.to_vec(),
@@ -195,7 +237,7 @@ impl LineEditor {
                     fed.to_screen = self.after_output();
                 }
                 for &byte in bytes {
-                    self.edit(byte, &mut fed);
+                    self.edit(byte, port_open, &mut fed);
                 }
             }
         }
@@ -209,17 +251,15 @@ impl LineEditor {
         out.extend_from_slice(&self.pending);
     }
 
-    fn edit(&mut self, byte: u8, fed: &mut Fed) {
+    fn edit(&mut self, byte: u8, port_open: bool, fed: &mut Fed) {
         let after_cr = std::mem::replace(&mut self.last_cr, byte == b'\r');
         match self.escape {
-            Escape::Started => {
-                self.escape = if matches!(byte, b'[' | b'O') {
-                    Escape::Sequence
-                } else {
-                    Escape::None
-                };
+            Escape::Started if matches!(byte, b'[' | b'O') => {
+                self.escape = Escape::Sequence;
                 return;
             }
+            // A lone ESC: the byte after it is a key of its own.
+            Escape::Started => self.escape = Escape::None,
             Escape::Sequence => {
                 if (0x40..=0x7e).contains(&byte) {
                     self.escape = Escape::None;
@@ -231,7 +271,11 @@ impl LineEditor {
         match byte {
             0x1b => self.escape = Escape::Started,
             b'\n' if after_cr => {}
-            b'\r' | b'\n' => self.enter(fed),
+            b'\r' | b'\n' if port_open => self.enter(fed),
+            b'\r' | b'\n' => {
+                fed.to_screen.extend_from_slice(&self.port_closed);
+                self.redraw(&mut fed.to_screen);
+            }
             0x7f | 0x08 => {
                 while self.pending.pop().is_some_and(|b| b & 0xc0 == 0x80) {}
                 self.redraw(&mut fed.to_screen);
@@ -249,12 +293,19 @@ impl LineEditor {
     }
 
     fn enter(&mut self, fed: &mut Fed) {
-        let line = std::mem::take(&mut self.pending);
         fed.to_screen.extend_from_slice(b"\r\n");
         if self.mode == InputMode::ReadlineHex {
-            match parse_hex_line(&String::from_utf8_lossy(&line)) {
-                Ok(bytes) => fed.to_port.extend_from_slice(&bytes),
-                Err(SerialError::InvalidHex(token)) => {
+            match parse_hex_line(&String::from_utf8_lossy(&self.pending)) {
+                Ok(bytes) => {
+                    self.pending.clear();
+                    fed.to_port.extend_from_slice(&bytes);
+                }
+                // The line stays pending, so the user can fix it.
+                Err(error) => {
+                    let token = match error {
+                        SerialError::InvalidHex(token) => token,
+                        other => other.to_string(),
+                    };
                     fed.to_screen.extend_from_slice(RED);
                     fed.to_screen.extend_from_slice(self.invalid_hex.as_bytes());
                     fed.to_screen.extend_from_slice(b": ");
@@ -262,13 +313,13 @@ impl LineEditor {
                     fed.to_screen.extend_from_slice(RESET);
                     fed.to_screen.extend_from_slice(b"\r\n");
                 }
-                Err(_) => {}
             }
         } else {
-            fed.to_port.extend_from_slice(&line);
+            fed.to_port.append(&mut self.pending);
             fed.to_port.push(b'\n');
         }
         fed.to_screen.extend_from_slice(self.prompt());
+        fed.to_screen.extend_from_slice(&self.pending);
     }
 
     /// Clears the prompt line before port output is shown. Empty when no prompt is shown.

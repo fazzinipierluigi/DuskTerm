@@ -1037,7 +1037,14 @@ impl Workspace {
             PaneEvent::CloseRequested => self.close_pane(tab_id, pane_id, window, cx),
             PaneEvent::CwdChanged => self.schedule_save(cx),
             PaneEvent::Exited => self.on_session_end(pane, tab_id, pane_id, window, cx),
-            PaneEvent::ReconnectRequested => self.reconnect(pane, window, cx),
+            PaneEvent::ReconnectRequested => {
+                // A manual reconnect replaces a pending automatic one.
+                #[cfg(feature = "serial")]
+                pane.update(cx, |pane, _| pane.stop_retry());
+                self.reconnect(pane, window, cx);
+            }
+            #[cfg(feature = "serial")]
+            PaneEvent::RetryDue => self.reconnect(pane, window, cx),
             #[cfg(feature = "auto-sudo")]
             PaneEvent::SudoPrompt { target, generation } => {
                 let (pane, generation) = (pane.downgrade(), *generation);
@@ -1099,6 +1106,11 @@ impl Workspace {
             dt_config::SessionEnd::Close => self.close_pane(tab_id, pane_id, window, cx),
             dt_config::SessionEnd::Auto if status == Some(Some(0)) => {
                 self.close_pane(tab_id, pane_id, window, cx);
+            }
+            // A serial port may be gone for a while: retry with backoff instead of at once.
+            #[cfg(feature = "serial")]
+            dt_config::SessionEnd::Reconnect if pane.read(cx).serial_editor().is_some() => {
+                pane.update(cx, TerminalPane::retry_later);
             }
             dt_config::SessionEnd::Reconnect => self.reconnect(pane, window, cx),
             _ => {}
@@ -1644,8 +1656,10 @@ impl Workspace {
                     .and_then(|profile| profile.serial)
             });
             if let Some(serial) = serial {
-                let connector = crate::serial::connector(&serial);
+                let editor = crate::serial::reuse_editor(&serial, pane.read(cx).serial_editor());
+                let connector = crate::serial::connector(&serial, editor.clone());
                 pane.update(cx, |pane, cx| {
+                    pane.set_serial_editor(editor);
                     pane.show_line("Reconnecting...");
                     pane.connect(connector, cx);
                 });

@@ -56,10 +56,10 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `zmodem` | built-in | `tabby-terminal/src/features/zmodem.ts:329` | 4 | done (send and receive, tested with lrzsz) |
 | `telnet` | built-in | `tabby-telnet/src/session.ts:61` | 4 | done |
 | `serial` connections | built-in | `tabby-serial/src/api.ts:44` | 4 | done |
-| Serial readline and hex input | built-in | `tabby-serial/src/profiles.ts:27` | 4 | todo |
+| Serial readline and hex input | built-in | `tabby-serial/src/profiles.ts:27` | 4 | done |
 | Serial hexdump output | built-in | `tabby-serial/src/profiles.ts:28` | 4 | done |
 | Serial newline conversion | built-in | `tabby-serial/src/profiles.ts:29` | 4 | done |
-| Serial auto-reconnect | built-in | `tabby-serial/src/components/serialTab.component.ts:42` | 4 | in-progress (reconnect on session end; no automatic retry loop) |
+| Serial auto-reconnect | built-in | `tabby-serial/src/components/serialTab.component.ts:42` | 4 | done (with "Reconnect" on session end: retries after 1 s, doubling to 10 s; the pending readline text survives) |
 | Serial timestamps | new | Not found in Tabby at this commit | 4 | done |
 | `vault` | built-in | `tabby-core/src/services/vault.service.ts:106` | 4 | done (settings page, SSH passwords, secrets, import) |
 | `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done (no hover underline yet) |

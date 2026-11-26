@@ -10,6 +10,8 @@ struct SlotState {
     backend: Option<Arc<dyn TerminalBackend>>,
     pending: Vec<u8>,
     size: Option<(u16, u16)>,
+    /// How many backends were attached, so a pane can tell that a connection opened.
+    attaches: u64,
 }
 
 /// Forwards input to the backend, holding early input until it connects.
@@ -32,6 +34,13 @@ impl BackendSlot {
             backend.write(pending);
         }
         state.backend = Some(backend);
+        state.attaches += 1;
+    }
+
+    /// How many backends were attached so far.
+    #[cfg_attr(not(feature = "serial"), allow(dead_code))]
+    pub fn attaches(&self) -> u64 {
+        self.state.lock().map_or(0, |state| state.attaches)
     }
 
     /// Sends input, or holds it until the backend is attached.
@@ -92,6 +101,15 @@ mod tests {
         slot.write(b"d".to_vec());
         assert_eq!(*fake.written.lock().unwrap(), b"abcd");
         assert_eq!(*fake.sizes.lock().unwrap(), [(120, 40)]);
+    }
+
+    #[test]
+    fn attaches_are_counted() {
+        let slot = BackendSlot::default();
+        assert_eq!(slot.attaches(), 0);
+        slot.attach(Arc::new(Fake::default()));
+        slot.attach(Arc::new(Fake::default()));
+        assert_eq!(slot.attaches(), 2);
     }
 
     #[test]

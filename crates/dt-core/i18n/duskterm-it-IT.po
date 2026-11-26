@@ -721,3 +721,9 @@ msgstr "CR implicito in ogni LF"
 
 msgid "Implicit LF in every CR"
 msgstr "LF implicito in ogni CR"
+
+msgid "Port closed"
+msgstr "Porta chiusa"
+
+msgid "Reconnecting in {seconds} s"
+msgstr "Riconnessione tra {seconds} s"

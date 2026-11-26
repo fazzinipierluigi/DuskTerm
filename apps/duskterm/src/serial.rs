@@ -6,6 +6,7 @@ use dt_core::i18n::tr;
 use dt_core::profiles::Profile;
 use dt_mod_serial::{
     InputMode, LineEditor, NewlineConversion, OutputMode, SerialConfig, SerialSession,
+    SharedEditor, service_line,
 };
 use dt_pty::{PtySink, TerminalBackend};
 use std::sync::{Arc, Mutex};
@@ -51,23 +52,41 @@ fn config(serial: &SerialProfile) -> SerialConfig {
     }
 }
 
+/// A new line editor for the profile's input mode, with its messages translated.
+#[must_use]
+pub(crate) fn editor(serial: &SerialProfile) -> SharedEditor {
+    Arc::new(Mutex::new(
+        LineEditor::new(input_mode(serial.input_mode))
+            .with_invalid_hex_text(tr("Invalid hex value"))
+            .with_port_closed_text(tr("Port closed")),
+    ))
+}
+
+/// The pane's editor when it still fits the profile, else a new one: a reconnect keeps the
+/// text typed but not sent, unless the profile's input mode changed meanwhile.
+#[must_use]
+pub(crate) fn reuse_editor(serial: &SerialProfile, current: Option<SharedEditor>) -> SharedEditor {
+    let wanted = input_mode(serial.input_mode);
+    current
+        .filter(|editor| editor.lock().is_ok_and(|editor| editor.mode() == wanted))
+        .unwrap_or_else(|| editor(serial))
+}
+
 /// Opens the profile's port when the pane asks for it. The line editor belongs to the pane, so
 /// text typed but not sent survives a reconnect.
 #[must_use]
-pub(crate) fn connector(serial: &SerialProfile) -> Connector {
+pub(crate) fn connector(serial: &SerialProfile, editor: SharedEditor) -> Connector {
     let serial = serial.clone();
     let config = config(&serial);
-    let editor = Arc::new(Mutex::new(
-        LineEditor::new(config.input).with_invalid_hex_text(tr("Invalid hex value")),
-    ));
     Arc::new(move |_, _, sink: Arc<dyn PtySink>, _: CancelCheck| {
-        let (sink, scripts) = crate::login_tee::wrap(&serial.login_scripts, sink);
+        let (tee, scripts) = crate::login_tee::wrap(&serial.login_scripts, sink.clone());
         if let Ok(mut editor) = editor.lock() {
             // A new session starts on a fresh line, without the old prompt.
             editor.hide_prompt();
         }
-        let session = SerialSession::open_with_editor(&config, editor.clone(), sink)
+        let session = SerialSession::open_with_editor(&config, editor.clone(), tee)
             .map_err(|error| error.to_string())?;
+        sink.output(&service_line(tr("Port opened")));
         let session = Arc::new(session) as Arc<dyn TerminalBackend>;
         if let Some(state) = &scripts {
             crate::login_tee::attach(state, &session);
@@ -80,8 +99,10 @@ pub(crate) fn connector(serial: &SerialProfile) -> Connector {
 #[must_use]
 pub(crate) fn options(profile: &Profile) -> Option<PaneOptions> {
     let serial = profile.serial.as_ref()?;
+    let editor = editor(serial);
     Some(PaneOptions {
-        connector: Some(connector(serial)),
+        connector: Some(connector(serial, editor.clone())),
+        serial_editor: Some(editor),
         profile_id: Some(profile.id.clone()),
         title: Some(profile.name.clone()),
         fixed_title: profile.disable_dynamic_title,

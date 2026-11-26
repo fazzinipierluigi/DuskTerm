@@ -2,7 +2,9 @@
 
 mod input;
 
-pub use input::{Fed, InputMode, LineEditor, NewlineConversion, parse_hex_line, replace_newlines};
+pub use input::{
+    Fed, InputMode, LineEditor, NewlineConversion, parse_hex_line, replace_newlines, service_line,
+};
 
 use dt_pty::{PtySink, TerminalBackend};
 use std::fmt::Write as _;
@@ -27,6 +29,36 @@ pub enum SerialError {
     Thread(#[from] std::io::Error),
     #[error("invalid hex value: {0}")]
     InvalidHex(String),
+}
+
+/// Waits between attempts to reopen a lost port: 1 s, doubling up to 10 s.
+#[derive(Clone, Debug, Default)]
+pub struct Backoff {
+    attempts: u32,
+}
+
+impl Backoff {
+    const FIRST: Duration = Duration::from_secs(1);
+    const MAX: Duration = Duration::from_secs(10);
+
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { attempts: 0 }
+    }
+
+    /// The wait before the next attempt.
+    pub fn next_delay(&mut self) -> Duration {
+        let delay = Self::FIRST
+            .checked_mul(1 << self.attempts.min(4))
+            .map_or(Self::MAX, |delay| delay.min(Self::MAX));
+        self.attempts = self.attempts.saturating_add(1);
+        delay
+    }
+
+    /// Starts again from 1 s, after the port opened or a manual reconnect.
+    pub const fn reset(&mut self) {
+        self.attempts = 0;
+    }
 }
 
 /// How received bytes are shown.
@@ -169,6 +201,8 @@ pub struct SerialSession {
     editor: SharedEditor,
     sink: Arc<dyn PtySink>,
     stop: Arc<AtomicBool>,
+    /// Cleared once the port is lost, so typed lines are held instead of dropped.
+    open: Arc<AtomicBool>,
 }
 
 fn clock() -> String {
@@ -255,6 +289,8 @@ impl SerialSession {
         let (reader, writer) = (port.clone(), port);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let open = Arc::new(AtomicBool::new(true));
+        let (reader_open, writer_open) = (open.clone(), open.clone());
         let sink: Arc<dyn PtySink> = Arc::new(sink);
         let mut decoder = SerialDecoder::new(config.output, config.timestamps);
         let output_newlines = config.output_newlines;
@@ -286,6 +322,7 @@ impl SerialSession {
                         Err(_) => break,
                     }
                 }
+                reader_open.store(false, Ordering::Release);
                 let rest = decoder.flush();
                 if !rest.is_empty() {
                     reader_sink.output(&rest);
@@ -298,6 +335,7 @@ impl SerialSession {
             .spawn(move || {
                 while let Ok(bytes) = pending.recv() {
                     if writer.write_all(&bytes).is_err() {
+                        writer_open.store(false, Ordering::Release);
                         break;
                     }
                 }
@@ -308,17 +346,22 @@ impl SerialSession {
             editor,
             sink,
             stop,
+            open,
         })
     }
 }
 
 impl TerminalBackend for SerialSession {
     fn write(&self, bytes: Vec<u8>) {
-        let fed = self
-            .editor
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .feed_terminal(&bytes);
+        let fed = {
+            let mut editor = self.editor.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.open.load(Ordering::Acquire) {
+                editor.feed_terminal(&bytes)
+            } else {
+                // The threads are gone: a line typed now waits for the reopened port.
+                editor.feed_offline(&bytes)
+            }
+        };
         // Outside the lock, as the reader: the sink may write back.
         if !fed.to_screen.is_empty() {
             self.sink.output(&fed.to_screen);

@@ -197,6 +197,9 @@ pub struct PaneOptions {
     pub fixed_title: bool,
     /// Clears the screen once connected, as Tabby's "Clear terminal after connection".
     pub clear_on_connect: bool,
+    /// A serial pane's line editor, kept across reconnects.
+    #[cfg(feature = "serial")]
+    pub serial_editor: Option<dt_mod_serial::SharedEditor>,
 }
 
 /// What a pane reports to its container.
@@ -209,6 +212,9 @@ pub enum PaneEvent {
     CloseRequested,
     /// The user pressed a key in a closed reconnectable session.
     ReconnectRequested,
+    /// The wait before an automatic reconnect is over.
+    #[cfg(feature = "serial")]
+    RetryDue,
     /// A command finished, with its output; sent only while a plugin may read output.
     CommandFinished(String),
     /// A sudo prompt appeared. The workspace looks up the saved password.
@@ -271,6 +277,20 @@ pub struct TerminalPane {
     /// The SSH session behind this pane, for the SFTP panel.
     #[cfg(feature = "ssh")]
     pub(crate) ssh_link: Option<crate::ssh::SshLink>,
+    #[cfg(feature = "serial")]
+    serial: SerialState,
+}
+
+/// A serial pane's line editor and automatic reconnect. The retry is a GPUI timer, dropped
+/// with the pane.
+#[cfg(feature = "serial")]
+#[derive(Default)]
+struct SerialState {
+    editor: Option<dt_mod_serial::SharedEditor>,
+    backoff: dt_mod_serial::Backoff,
+    timer: Option<Task<()>>,
+    /// The backend slot's attach count when the last connection started.
+    attaches: u64,
 }
 
 fn integration_dir() -> PathBuf {
@@ -354,6 +374,17 @@ fn start_remote(
     if let Err(error) = spawned {
         sink.output(format!("Connection failed: {error}\r\n").as_bytes());
         sink.exited(None);
+    }
+}
+
+/// Real-key flows read the pane's text through this file.
+fn dump_screen(terminal: &SharedTerminal) {
+    static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    let path = PATH.get_or_init(|| std::env::var_os("DUSKTERM_TEST_SCREEN").map(PathBuf::from));
+    if let Some(path) = path
+        && let Ok(term) = terminal.lock()
+    {
+        let _ = std::fs::write(path, term.logical_lines().join("\n"));
     }
 }
 
@@ -563,6 +594,11 @@ impl TerminalPane {
             sudo: None,
             #[cfg(feature = "ssh")]
             ssh_link: None,
+            #[cfg(feature = "serial")]
+            serial: SerialState {
+                editor: options.serial_editor,
+                ..SerialState::default()
+            },
         }
     }
 
@@ -586,6 +622,11 @@ impl TerminalPane {
 
     /// Opens a new remote stream in this pane, keeping its scrollback, as Tabby reconnects.
     pub fn connect(&mut self, connector: Connector, cx: &mut Context<Self>) {
+        #[cfg(feature = "serial")]
+        {
+            self.serial.timer = None;
+            self.serial.attaches = self.backend.attaches();
+        }
         self.bridge.reset_exit();
         self.exit = None;
         if self.reconnectable {
@@ -593,6 +634,45 @@ impl TerminalPane {
         }
         start_remote(connector, &self.sink, &self.backend, self.clear_on_connect);
         cx.notify();
+    }
+
+    /// The serial line editor of this pane, kept across reconnects.
+    #[cfg(feature = "serial")]
+    pub(crate) fn serial_editor(&self) -> Option<dt_mod_serial::SharedEditor> {
+        self.serial.editor.clone()
+    }
+
+    #[cfg(feature = "serial")]
+    pub(crate) fn set_serial_editor(&mut self, editor: dt_mod_serial::SharedEditor) {
+        self.serial.editor = Some(editor);
+    }
+
+    /// Reconnects later, waiting longer after each failed attempt, as a serial port that was
+    /// unplugged may come back. A session that had opened starts again from the shortest wait.
+    #[cfg(feature = "serial")]
+    pub(crate) fn retry_later(&mut self, cx: &mut Context<Self>) {
+        if self.backend.attaches() != self.serial.attaches {
+            self.serial.backoff.reset();
+        }
+        self.serial.attaches = self.backend.attaches();
+        let delay = self.serial.backoff.next_delay();
+        let seconds = delay.as_secs().to_string();
+        let line = dt_core::i18n::tr_with("Reconnecting in {seconds} s", &[("seconds", &seconds)]);
+        self.bridge.output(&dt_mod_serial::service_line(&line));
+        self.serial.timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.serial.timer = None;
+                cx.emit(PaneEvent::RetryDue);
+            });
+        }));
+    }
+
+    /// Stops a pending automatic reconnect, and the next one starts from the shortest wait.
+    #[cfg(feature = "serial")]
+    pub(crate) fn stop_retry(&mut self) {
+        self.serial.timer = None;
+        self.serial.backoff.reset();
     }
 
     /// Writes a status line into the pane, as connection progress.
@@ -914,6 +994,7 @@ impl TerminalPane {
         for note in notes.iter().take(1) {
             notify_desktop(note);
         }
+        dump_screen(&self.terminal);
         if self.exit.is_none() {
             self.exit = self.bridge.exit_status();
             if self.exit.is_some() {
