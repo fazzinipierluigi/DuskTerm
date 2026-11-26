@@ -4,12 +4,13 @@
 use dt_http::Client;
 use dt_mod_updater::{
     ApplyPlan, Artifact, MAX_DOWNLOAD, UpdateError, apply, apply_with, cleanup_old, download,
-    plan_for,
+    download_within, plan_for,
 };
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -76,8 +77,8 @@ enum Answer {
     },
 }
 
-/// Serves one GET and returns its URL.
-fn serve(answer: Answer) -> (String, std::thread::JoinHandle<()>) {
+/// Serves one GET and returns its URL; the thread returns the request head it read.
+fn serve(answer: Answer) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/duskterm", listener.local_addr().unwrap());
     let handle = std::thread::spawn(move || {
@@ -107,6 +108,7 @@ fn serve(answer: Answer) -> (String, std::thread::JoinHandle<()>) {
                 let _ = release.recv_timeout(Duration::from_secs(20));
             }
         }
+        String::from_utf8_lossy(&request).into_owned()
     });
     (url, handle)
 }
@@ -128,10 +130,69 @@ fn good_download_passes() {
         body: bytes.clone(),
     });
     let path = download(&Client::new(), &artifact(&url, &bytes), &dir.0).unwrap();
-    server.join().unwrap();
+    let request = server.join().unwrap().to_ascii_lowercase();
     assert_eq!(path.parent(), Some(dir.0.as_path()));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert_eq!(dir.entries().len(), 1);
+    // The size and checksum are of the file as served: no compressed answer is asked for.
+    assert!(
+        request.contains("accept-encoding: identity\r\n"),
+        "{request}"
+    );
+    assert!(!request.contains("gzip"), "{request}");
+    // Only this user can read the download before it is installed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn stalled_download_times_out() {
+    let dir = TempDir::new("stalled");
+    let bytes = payload(100_000);
+    // Half the body, then nothing: the server neither sends nor closes.
+    let (release, wait) = mpsc::channel();
+    let (url, server) = serve(Answer::Hold {
+        body: bytes[..50_000].to_vec(),
+        release: wait,
+    });
+    let started = Instant::now();
+    let never = AtomicBool::new(false);
+    let result = download_within(
+        &Client::new(),
+        &artifact(&url, &bytes),
+        &dir.0,
+        Duration::from_secs(1),
+        &never,
+    );
+    let elapsed = started.elapsed();
+    release.send(()).unwrap();
+    server.join().unwrap();
+    assert!(matches!(result, Err(UpdateError::Http(_))), "{result:?}");
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    assert!(dir.entries().is_empty(), "{:?}", dir.entries());
+}
+
+#[test]
+fn cancelled_download_stops() {
+    let dir = TempDir::new("cancelled");
+    let bytes = payload(100_000);
+    // Nothing accepts on this listener: a cancelled download must not even connect.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/duskterm", listener.local_addr().unwrap());
+    let cancel = AtomicBool::new(true);
+    let result = download_within(
+        &Client::new(),
+        &artifact(&url, &bytes),
+        &dir.0,
+        Duration::from_secs(30),
+        &cancel,
+    );
+    assert!(matches!(result, Err(UpdateError::Cancelled)), "{result:?}");
+    assert!(dir.entries().is_empty(), "{:?}", dir.entries());
 }
 
 #[test]
@@ -282,8 +343,10 @@ fn apply_rename_aside_keeps_old() {
     cleanup_old(&exe);
 }
 
+/// The update file is gone before staging: nothing is renamed. A rename that fails after
+/// staging is covered by the unit tests in `src/apply.rs`, which inject the failure.
 #[test]
-fn failed_rename_aside_restores_the_binary() {
+fn missing_update_file_keeps_the_binary_aside() {
     let dir = TempDir::new("aside-fail");
     let exe = dir.0.join("duskterm.exe");
     write(&exe, b"old binary");
@@ -317,7 +380,7 @@ fn replace_in_place_keeps_permissions() {
 
 #[cfg(unix)]
 #[test]
-fn failed_replace_in_place_keeps_the_binary() {
+fn missing_update_file_keeps_the_binary_in_place() {
     let dir = TempDir::new("in-place-fail");
     let exe = dir.0.join("duskterm");
     write(&exe, b"old binary");
@@ -349,6 +412,14 @@ fn read_only_binary_is_notify_only() {
     let dir = TempDir::new("read-only");
     let exe = dir.0.join("duskterm");
     write(&exe, b"old binary");
+    // Root writes through any mode bit: the case cannot be built.
+    {
+        use std::os::unix::fs::MetadataExt;
+        if std::fs::metadata(&exe).unwrap().uid() == 0 {
+            eprintln!("skipped: running as root");
+            return;
+        }
+    }
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o555)).unwrap();
     assert!(
         matches!(
@@ -403,4 +474,30 @@ fn writable_binary_gets_the_platform_plan() {
     assert_eq!(std::fs::read(&exe).unwrap(), b"new binary");
     cleanup_old(&exe);
     assert_eq!(dir.entries(), ["duskterm.exe"]);
+}
+
+#[test]
+fn cleanup_old_sweeps_leftover_update_files() {
+    let dir = TempDir::new("sweep");
+    let exe = dir.0.join("duskterm.exe");
+    write(&exe, b"binary");
+    write(&old_path(&exe), b"old binary");
+    // No process has this id (it is above every pid_max): a download that was killed.
+    write(&dir.0.join(".duskterm-update-999999999-0"), b"partial");
+    write(&dir.0.join(".duskterm-probe-999999999-1"), b"");
+    // This process's own files may still be in use.
+    let own = format!(".duskterm-update-{}-7", std::process::id());
+    write(&dir.0.join(&own), b"in progress");
+    // Anything else is not the updater's.
+    write(&dir.0.join(".duskterm-config"), b"keep");
+    write(&dir.0.join("notes.txt"), b"keep");
+    cleanup_old(&exe);
+    let mut want = vec![
+        ".duskterm-config".to_owned(),
+        own,
+        "duskterm.exe".to_owned(),
+        "notes.txt".to_owned(),
+    ];
+    want.sort();
+    assert_eq!(dir.entries(), want);
 }

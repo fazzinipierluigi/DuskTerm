@@ -138,12 +138,24 @@ impl Client {
     /// GETs `url` and returns the body as a stream, for answers too large to hold in memory.
     ///
     /// The stream has no size limit of its own: the caller caps what it reads, for example
-    /// with [`Read::take`].
+    /// with [`Read::take`]. `read_timeout` bounds every single read from the network, so a
+    /// server that stops sending fails the read with [`std::io::ErrorKind::TimedOut`] instead
+    /// of blocking the caller forever; a slow but steady answer is never cut.
     ///
     /// # Errors
     /// Network failures or a non-success status.
-    pub fn get_stream(&self, url: &str, headers: &[(&str, &str)]) -> Result<Body, HttpError> {
-        let mut request = self.agent.get(url);
+    pub fn get_stream(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        read_timeout: Duration,
+    ) -> Result<Body, HttpError> {
+        let mut request = self
+            .agent
+            .get(url)
+            .config()
+            .timeout_per_read(Some(read_timeout))
+            .build();
         for (name, value) in headers {
             request = request.header(*name, *value);
         }

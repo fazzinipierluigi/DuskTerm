@@ -320,6 +320,12 @@ pub enum Picker {
     /// Tabby's `ssh.agentPath`, on Windows.
     #[cfg_attr(not(windows), allow(dead_code))]
     AgentPipePath,
+    /// The updater's feed URL.
+    #[cfg_attr(not(feature = "updater"), allow(dead_code))]
+    UpdateUrl,
+    /// "Check for updates".
+    #[cfg_attr(not(feature = "updater"), allow(dead_code))]
+    UpdateCheck,
 }
 
 /// One `form-line` of a page.
@@ -422,11 +428,6 @@ const APPLICATION: &[Field] = &[
             },
         },
     },
-    unsupported(
-        "Automatic Updates",
-        Some("Enable automatic installation of updates when they become available."),
-        Unsupported::NotYet,
-    ),
     unsupported("Debugging", None, Unsupported::Never),
     Field {
         title: "Import from Tabby",
@@ -447,6 +448,79 @@ const APPLICATION: &[Field] = &[
     ),
     CONTRAST,
 ];
+
+/// The updater's block of the Application page, shown while the module is on.
+#[cfg(feature = "updater")]
+const UPDATES: &[Field] = &[
+    heading("Updates"),
+    toggle(
+        "Automatic Updates",
+        Some("Check for a new version once a day at start"),
+        |c| updater_settings(c).check_on_start,
+        |c, on| set_module_value(c, "updater", "check_on_start", toml::Value::Boolean(on)),
+    ),
+    Field {
+        title: "Update feed",
+        description: Some("The address of the signed update manifest; empty turns checks off"),
+        kind: Kind::Picker {
+            picker: Picker::UpdateUrl,
+            get: |c| {
+                let url = updater_settings(c).url;
+                if url.is_empty() {
+                    dt_core::i18n::tr("Off").to_owned()
+                } else {
+                    url
+                }
+            },
+        },
+    },
+    Field {
+        title: "Check for updates",
+        description: None,
+        kind: Kind::Picker {
+            picker: Picker::UpdateCheck,
+            get: |_| dt_core::i18n::tr("Check").to_owned(),
+        },
+    },
+];
+
+#[cfg(feature = "updater")]
+fn updater_settings(config: &Config) -> dt_mod_updater::Settings {
+    dt_mod_updater::settings_from(config.module_settings.get(dt_mod_updater::ID))
+}
+
+/// The "Check for updates" row's description: when the last check ran.
+#[cfg(feature = "updater")]
+#[must_use]
+pub fn last_check_text(config: &Config) -> String {
+    updater_settings(config).last_check.map_or_else(
+        || dt_core::i18n::tr("Never checked").to_owned(),
+        |seconds| {
+            dt_core::i18n::tr_with(
+                "Last checked: {date}",
+                &[("date", &crate::sftp_format::date(Some(seconds)))],
+            )
+        },
+    )
+}
+
+/// The Application page with the Updates block before Accessibility.
+#[cfg(feature = "updater")]
+#[must_use]
+pub fn application_with_updates() -> &'static [Field] {
+    static PAGE: std::sync::OnceLock<&'static [Field]> = std::sync::OnceLock::new();
+    PAGE.get_or_init(|| {
+        let base = fields(Section::Application);
+        let at = base
+            .iter()
+            .position(|field| field.title == "Accessibility")
+            .unwrap_or(base.len());
+        let mut page = base[..at].to_vec();
+        page.extend_from_slice(UPDATES);
+        page.extend_from_slice(&base[at..]);
+        Box::leak(page.into_boxed_slice())
+    })
+}
 
 const CURSORS: [CursorStyle; 3] = [
     CursorStyle::Block,
@@ -1616,6 +1690,54 @@ mod tests {
         fields(section).iter().map(|field| field.title).collect()
     }
 
+    #[cfg(feature = "updater")]
+    #[test]
+    fn updates_block_shows_only_with_the_module() {
+        let titles: Vec<_> = application_with_updates()
+            .iter()
+            .map(|field| field.title)
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Application settings",
+                "Language",
+                "Import from Tabby",
+                "Updates",
+                "Automatic Updates",
+                "Update feed",
+                "Check for updates",
+                "Accessibility",
+                "Enable animations",
+                "Minimum contrast ratio"
+            ]
+        );
+        assert!(!self::titles(Section::Application).contains(&"Updates"));
+        let mut config = Config::default();
+        let Kind::Toggle { get, set } = &application_with_updates()[4].kind else {
+            panic!("not a toggle");
+        };
+        assert!(get(&config), "Automatic Updates is on by default");
+        set(&mut config, false);
+        assert!(!get(&config));
+        assert_eq!(
+            config.module_settings["updater"]["check_on_start"],
+            toml::Value::Boolean(false)
+        );
+        assert_eq!(last_check_text(&config), "Never checked");
+        set_module_value(
+            &mut config,
+            "updater",
+            "last_check",
+            toml::Value::Integer(86_400),
+        );
+        assert!(
+            last_check_text(&config).contains("1970"),
+            "{}",
+            last_check_text(&config)
+        );
+    }
+
     #[test]
     fn pages_follow_tabbys_order() {
         assert_eq!(
@@ -1623,7 +1745,6 @@ mod tests {
             [
                 "Application settings",
                 "Language",
-                "Automatic Updates",
                 "Import from Tabby",
                 "Accessibility",
                 "Enable animations",

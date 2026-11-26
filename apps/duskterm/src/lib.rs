@@ -61,7 +61,7 @@ mod settings_ui;
 mod sftp;
 #[cfg(feature = "sftp")]
 mod sftp_edit;
-#[cfg(feature = "sftp")]
+#[cfg(any(feature = "sftp", feature = "updater"))]
 mod sftp_format;
 #[cfg(feature = "sftp")]
 mod sftp_panel;
@@ -84,6 +84,8 @@ mod telnet;
 mod test_hooks;
 mod text_area;
 mod text_field;
+#[cfg(feature = "updater")]
+mod updater_ui;
 #[cfg(feature = "vault")]
 mod vault;
 mod welcome;

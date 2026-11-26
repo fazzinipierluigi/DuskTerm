@@ -1141,3 +1141,78 @@ msgstr "Personalizzato…"
 
 msgid "Apply"
 msgstr "Applica"
+
+msgid "Updates"
+msgstr "Aggiornamenti"
+
+msgid "Check for a new version once a day at start"
+msgstr "Cerca una nuova versione una volta al giorno all'avvio"
+
+msgid "Update feed"
+msgstr "Feed degli aggiornamenti"
+
+msgid "The address of the signed update manifest; empty turns checks off"
+msgstr "L'indirizzo del manifesto firmato degli aggiornamenti; vuoto disattiva le verifiche"
+
+msgid "Check"
+msgstr "Verifica"
+
+msgid "Never checked"
+msgstr "Mai verificato"
+
+msgid "Last checked: {date}"
+msgstr "Ultima verifica: {date}"
+
+msgid "Checking for updates…"
+msgstr "Verifica degli aggiornamenti in corso…"
+
+msgid "Set the update feed in Settings, Application, first"
+msgstr "Imposta prima il feed degli aggiornamenti in Impostazioni, Applicazione"
+
+msgid "Could not check for updates"
+msgstr "Impossibile verificare gli aggiornamenti"
+
+msgid "DuskTerm is up to date"
+msgstr "DuskTerm è aggiornato"
+
+msgid "Version {version} is available"
+msgstr "È disponibile la versione {version}"
+
+msgid "Download it from {url}"
+msgstr "Scaricala da {url}"
+
+msgid "Installing the update will close all tabs and restart DuskTerm."
+msgstr "L'installazione dell'aggiornamento chiuderà tutte le schede e riavvierà DuskTerm."
+
+msgid "Downloading the update…"
+msgstr "Download dell'aggiornamento in corso…"
+
+msgid "The update failed"
+msgstr "L'aggiornamento non è riuscito"
+
+msgid "The update is installed. Restart DuskTerm to use it."
+msgstr "L'aggiornamento è installato. Riavvia DuskTerm per usarlo."
+
+msgid "The update feed is not signed with DuskTerm's key"
+msgstr "Il feed degli aggiornamenti non è firmato con la chiave di DuskTerm"
+
+msgid "The update feed is not valid: {detail}"
+msgstr "Il feed degli aggiornamenti non è valido: {detail}"
+
+msgid "Network error: {detail}"
+msgstr "Errore di rete: {detail}"
+
+msgid "The download does not match the update feed"
+msgstr "Il file scaricato non corrisponde al feed degli aggiornamenti"
+
+msgid "The installed binary is not writable"
+msgstr "Il binario installato non è scrivibile"
+
+msgid "DuskTerm was installed by a package manager: update it there"
+msgstr "DuskTerm è stato installato da un gestore di pacchetti: aggiornalo da lì"
+
+msgid "The update was cancelled"
+msgstr "L'aggiornamento è stato annullato"
+
+msgid "The update failed and the binary was left at {path}; rename it back to start DuskTerm"
+msgstr "L'aggiornamento non è riuscito e il binario è rimasto in {path}; rinominalo com'era per avviare DuskTerm"

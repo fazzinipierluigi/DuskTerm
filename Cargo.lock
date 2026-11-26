@@ -2171,11 +2171,13 @@ name = "dt-mod-updater"
 version = "0.0.0"
 dependencies = [
  "dt-http",
+ "dt-module-api",
  "ed25519-dalek",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
 ]
 
@@ -2325,6 +2327,7 @@ dependencies = [
  "dt-mod-tabby-import",
  "dt-mod-telnet",
  "dt-mod-title-control",
+ "dt-mod-updater",
  "dt-mod-workspaces",
  "dt-mod-zmodem",
  "dt-module-api",

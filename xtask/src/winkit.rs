@@ -219,6 +219,7 @@ pub fn check_result(text: &str, personal: &[&str]) -> Result<(), ResultError> {
     if root["failures"].as_array().is_none() {
         return Err(ResultError::Field("failures".to_owned()));
     }
+    check_updater(&root["updater"])?;
     let levels = root["levels"]
         .as_array()
         .ok_or_else(|| ResultError::Field("levels".to_owned()))?;
@@ -250,6 +251,24 @@ pub fn check_result(text: &str, personal: &[&str]) -> Result<(), ResultError> {
         }
     }
     find_personal(&root, "$", personal)
+}
+
+/// `"updater": {"enabled", "url_set", "checked"}`, all booleans. A check needs the module on
+/// and a feed URL, so `checked` without both is refused as a corrupt result.
+fn check_updater(updater: &Value) -> Result<(), ResultError> {
+    if !updater.is_object() {
+        return Err(ResultError::Field("updater".to_owned()));
+    }
+    let flag = |key: &str| {
+        updater[key]
+            .as_bool()
+            .ok_or_else(|| ResultError::Field(format!("updater.{key}")))
+    };
+    let (enabled, url_set, checked) = (flag("enabled")?, flag("url_set")?, flag("checked")?);
+    if checked && !(enabled && url_set) {
+        return Err(ResultError::Field("updater.checked".to_owned()));
+    }
+    Ok(())
 }
 
 fn str_at<'a>(value: &'a Value, key: &str) -> Result<&'a str, ResultError> {

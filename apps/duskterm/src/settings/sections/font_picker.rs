@@ -91,6 +91,23 @@ impl Settings {
             Picker::BackgroundImage => self.background_picker(window, cx),
             Picker::LogDir => self.log_dir_picker(window, cx),
             Picker::AgentPipePath => self.agent_pipe_picker(window, cx),
+            Picker::UpdateCheck => cx.emit(SettingsEvent::CheckForUpdates),
+            Picker::UpdateUrl => {
+                let options = vec![
+                    SelectorOption {
+                        id: String::new(),
+                        name: tr("Off").to_owned(),
+                        ..SelectorOption::default()
+                    },
+                    SelectorOption {
+                        id: "free".to_owned(),
+                        free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
+                        weight: 10,
+                        ..SelectorOption::default()
+                    },
+                ];
+                self.show_picker("Update feed", options, picker, window, cx);
+            }
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -333,6 +350,16 @@ impl Settings {
                         this.config.terminal.word_separator = value;
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
+                    Picker::UpdateUrl => {
+                        let value = if id == "free" { query.trim() } else { "" };
+                        crate::settings_model::set_module_value(
+                            &mut this.config,
+                            "updater",
+                            "url",
+                            toml::Value::String(value.to_owned()),
+                        );
+                        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
+                    }
                     Picker::AgentPipePath => {
                         let value = if id == "free" { query.trim() } else { "" };
                         this.config.ssh.agent_path = (!value.is_empty()).then(|| value.to_owned());
@@ -344,7 +371,8 @@ impl Settings {
                     | Picker::TitleSuffix => {
                         this.apply_module_picker(picker, id, query, cx);
                     }
-                    Picker::SyncToken
+                    Picker::UpdateCheck
+                    | Picker::SyncToken
                     | Picker::SyncPassphrase
                     | Picker::SyncNow
                     | Picker::SyncRestore

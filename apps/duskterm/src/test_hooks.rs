@@ -16,6 +16,9 @@
 //! | `DUSKTERM_TEST_GIST_API` | Gist API base URL, for the local `fake_gist` server |
 //! | `DUSKTERM_TEST_OPEN_URL` | records URLs instead of opening a browser |
 //! | `DUSKTERM_TEST_PICK` | answers file dialogs from a folder |
+//! | `DUSKTERM_TEST_UPDATER_KEY` | hex public key the update feed is checked with, instead of the embedded one |
+//! | `DUSKTERM_TEST_VERSION` | the version the updater reports, standing in for a newer binary after a restart |
+//! | `DUSKTERM_TEST_UPDATER_DUMP` | updater events: start, check results, notices, restart |
 
 use std::ffi::OsString;
 
@@ -32,6 +35,19 @@ pub(crate) fn var(name: &str) -> Option<OsString> {
 pub(crate) const fn var(_name: &str) -> Option<OsString> {
     None
 }
+
+/// After an update the flows restart the same binary, which cannot report a newer version by
+/// itself: the restarted process is told the installed version. Nothing without the feature.
+#[cfg(all(feature = "test-hooks", feature = "updater"))]
+pub(crate) fn stand_in_version(command: &mut std::process::Command, version: &str) {
+    command.env("DUSKTERM_TEST_VERSION", version);
+}
+
+/// After an update the flows restart the same binary, which cannot report a newer version by
+/// itself: the restarted process is told the installed version. Nothing without the feature.
+#[cfg(all(not(feature = "test-hooks"), feature = "updater"))]
+#[inline]
+pub(crate) const fn stand_in_version(_command: &mut std::process::Command, _version: &str) {}
 
 #[cfg(test)]
 mod tests {

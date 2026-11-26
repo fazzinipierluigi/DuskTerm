@@ -102,6 +102,29 @@ fn result_needs_the_schema_and_levels() {
     ));
 }
 
+#[test]
+fn result_records_the_updater_state() {
+    let off = "\"updater\": {\n    \"enabled\": false,\n    \"url_set\": false,\n    \"checked\": false\n  }";
+    assert!(SAMPLE.contains(off), "the sample has no updater state");
+    let missing = SAMPLE.replacen(off, "\"updater_missing\": {}", 1);
+    assert_eq!(
+        check_result(&missing, &[]),
+        Err(ResultError::Field("updater".to_owned()))
+    );
+    let wrong = SAMPLE.replacen("\"enabled\": false", "\"enabled\": \"no\"", 1);
+    assert_eq!(
+        check_result(&wrong, &[]),
+        Err(ResultError::Field("updater.enabled".to_owned()))
+    );
+    let impossible = SAMPLE.replacen("\"checked\": false", "\"checked\": true", 1);
+    assert_eq!(
+        check_result(&impossible, &[]),
+        Err(ResultError::Field("updater.checked".to_owned()))
+    );
+    let on = off.replace("false", "true");
+    check_result(&SAMPLE.replacen(off, &on, 1), &[]).unwrap();
+}
+
 /// Kit and profiling builds never carry the real-key flows' environment hooks.
 #[test]
 fn kit_builds_leave_test_hooks_out() {

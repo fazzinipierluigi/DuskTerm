@@ -112,6 +112,23 @@ newer than the running version; an equal or older version returns nothing, so a 
 never downgrade a build. Versions compare numerically by major, then minor, then patch
 (`1.10.0` is newer than `1.9.9`).
 
+## Checks and settings
+
+The module `updater` is off by default until the public feed exists. Its settings are in
+`[module_settings.updater]`:
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `url` | string | empty | The manifest URL. Empty turns every check off: nothing is fetched. |
+| `check_on_start` | boolean | `true` | "Automatic Updates": check at start when the last check is at least 86400 seconds old. |
+| `last_check` | integer | absent | Unix seconds of the last check that reached the feed. |
+
+"Check for updates" (the palette and the Application page) checks at once. Every check and
+download runs off the UI thread; a network read that waits more than 30 s (check) or 60 s
+(download) fails. An available update asks first, then downloads, verifies, replaces the
+binary and restarts it with the same arguments. A binary that a package manager owns or that
+is not writable only gets a notice with the artifact URL.
+
 ## Signing keys
 
 There are two key pairs, both generated on 2026-11-26:

@@ -1,12 +1,13 @@
 //! Tabby's warning message box (`platform.showMessageBox`): a message and a row of buttons.
 //! Enter picks the highlighted button, which starts on the default; Escape picks the cancel one.
 
+use crate::workspace::Workspace;
 use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
-    Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Render, SharedString, Window,
-    div, font, prelude::*, px, rgb,
+    AppContext as _, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Render,
+    SharedString, Window, div, font, prelude::*, px, rgb,
 };
 
 /// The index of the chosen button.
@@ -62,13 +63,11 @@ impl MessageBox {
     }
 
     /// Adds detail lines, already translated where they need it.
-    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     pub(crate) fn with_lines(mut self, lines: Vec<(SharedString, Tone)>) -> Self {
         self.lines = lines;
         self
     }
 
-    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     pub(crate) fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }
@@ -174,5 +173,59 @@ impl Render for MessageBox {
                     .children(detail)
                     .child(buttons),
             )
+    }
+}
+
+/// What to do with the button chosen in a workspace dialog.
+pub(crate) type DialogDone =
+    Box<dyn FnOnce(&mut Workspace, usize, &mut Window, &mut Context<Workspace>)>;
+
+impl Workspace {
+    /// Shows Tabby's message box over the workspace. The last button cancels; `default` starts
+    /// highlighted (Tabby's warnings start on the cancel button, its update question on Update).
+    #[cfg_attr(
+        not(any(feature = "sync", feature = "updater")),
+        allow(dead_code, reason = "used by sync and the updater")
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the message box's parts, then GPUI's"
+    )]
+    pub(crate) fn show_dialog(
+        &mut self,
+        message: &str,
+        buttons: &[&str],
+        default: usize,
+        lines: Vec<(SharedString, Tone)>,
+        done: DialogDone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let theme = self.theme;
+        let cancel = buttons.len().saturating_sub(1);
+        let dialog = cx.new(|cx| {
+            MessageBox::new(
+                message.to_owned(),
+                buttons,
+                default,
+                cancel,
+                theme,
+                window,
+                cx,
+            )
+            .with_lines(lines)
+        });
+        let mut done = Some(done);
+        let subscription = cx.subscribe_in(&dialog, window, move |this, _, event, window, cx| {
+            let MessageBoxEvent(choice) = *event;
+            this.dialog = None;
+            this.after_change(window, cx);
+            if let Some(done) = done.take() {
+                done(this, choice, window, cx);
+            }
+            cx.notify();
+        });
+        self.dialog = Some((dialog, subscription));
+        cx.notify();
     }
 }

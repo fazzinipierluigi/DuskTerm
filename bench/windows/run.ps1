@@ -813,6 +813,26 @@ foreach ($group in @($LoadSamples | Group-Object { $_.level })) {
     }
 }
 
+# The updater's state in the run's own config. It is off by default, so a benchmark never
+# reaches the network; a result that shows a check was made is not comparable.
+function Get-UpdaterState {
+    $state = [ordered]@{ enabled = $false; url_set = $false; checked = $false }
+    $path = Join-Path $ConfigDir 'config.toml'
+    if (-not (Test-Path -LiteralPath $path)) { return $state }
+    $section = ''
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        $t = $line.Trim()
+        if ($t -match '^\[([^\]]+)\]$') { $section = $Matches[1].Trim(); continue }
+        if ($section -eq 'modules' -and $t -match '^"?updater"?\s*=\s*true\b') { $state.enabled = $true }
+        if ($section -eq 'module_settings.updater') {
+            if ($t -match '^url\s*=\s*"\s*[^"\s]') { $state.url_set = $true }
+            if ($t -match '^last_check\s*=\s*\d') { $state.checked = $true }
+        }
+    }
+    return $state
+}
+$updater = Get-UpdaterState
+
 $result = [ordered]@{
     schema = $SchemaVersion
     machine = $Machine
@@ -826,6 +846,7 @@ $result = [ordered]@{
     levels = $levelResults
     machine_load = $load
     harness = $harness
+    updater = $updater
     failures = $Failures.ToArray()
     logs = $script:Logs
 }
@@ -846,6 +867,7 @@ if ($system.ram_bytes) { Add-Line "RAM: $([math]::Round($system.ram_bytes / 1GB,
 foreach ($gpu in $system.gpus) { Add-Line "GPU: $($gpu.name) (driver $($gpu.driver_version))" }
 if ($script:Renderer) { Add-Line "Renderer: $($script:Renderer.device), software=$($script:Renderer.software)" }
 Add-Line "Build: $($build.variant), $([math]::Round([double]$build.size_bytes / 1MB, 1)) MB"
+Add-Line "Updater: enabled $($updater.enabled), feed set $($updater.url_set), checked $($updater.checked)"
 Add-Line "Startup to prompt: cold $($startup.cold_ms) ms, warm median $(if ($startup.warm_ms.n) { $startup.warm_ms.median }) ms"
 foreach ($level in $levelResults) {
     Add-Line ''

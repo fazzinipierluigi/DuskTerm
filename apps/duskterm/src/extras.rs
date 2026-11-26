@@ -78,6 +78,11 @@ impl Workspace {
                 self.toggle_log(id == dt_mod_save_output::START_LOG, window, cx);
                 true
             }
+            #[cfg(feature = "updater")]
+            dt_mod_updater::CHECK => {
+                self.check_updates(true, window, cx);
+                true
+            }
             _ => {
                 let _ = (window, &cx);
                 false

@@ -133,8 +133,13 @@ pub struct Workspace {
     pub(crate) selector: Option<(Entity<crate::selector::Selector>, Subscription)>,
     /// `None` when a one-off command runs, so it never replaces the saved session.
     session_path: Option<PathBuf>,
-    /// Held for the process lifetime. Only its owner restores and saves the session.
-    _session_lock: Option<File>,
+    /// Held for the process lifetime, or until a restart hands it over. Only its owner restores
+    /// and saves the session.
+    #[cfg_attr(
+        not(feature = "updater"),
+        allow(dead_code, reason = "held only for its lock")
+    )]
+    session_lock: Option<File>,
     save_task: Option<Task<()>>,
     welcome: bool,
     modules: Option<Registry>,
@@ -170,6 +175,10 @@ pub struct Workspace {
     pub(crate) ssh_prompt: crate::ssh_prompt::PromptState,
     #[cfg(feature = "mcp-server")]
     pub(crate) mcp: crate::ai::mcp::McpState,
+    /// Tabby's message box on screen: a sync conflict, a restore or an update question.
+    pub(crate) dialog: Option<(Entity<crate::message_box::MessageBox>, gpui::Subscription)>,
+    #[cfg(feature = "updater")]
+    pub(crate) updater: crate::updater_ui::UpdaterState,
     #[cfg(feature = "wasm")]
     pub(crate) plugins: crate::plugins::PluginState,
     /// Tabby's docking and global toggle-window hotkey.
@@ -257,8 +266,6 @@ pub(crate) struct SyncState {
     pub(crate) auto: Option<gpui::Task<()>>,
     /// Seconds before the next periodic run after a failure; 0 after a success.
     pub(crate) backoff: u64,
-    /// The conflict diff or the restore confirmation on screen.
-    pub(crate) dialog: Option<(Entity<crate::message_box::MessageBox>, gpui::Subscription)>,
 }
 
 /// Applies the terminal font and returns the theme for the desktop's current appearance.
@@ -425,7 +432,7 @@ impl Workspace {
             #[cfg(feature = "ssh")]
             user_for: None,
             session_path,
-            _session_lock: session_lock,
+            session_lock,
             save_task: None,
             welcome,
             modules,
@@ -453,6 +460,9 @@ impl Workspace {
             ssh_prompt: crate::ssh_prompt::PromptState::default(),
             #[cfg(feature = "mcp-server")]
             mcp: crate::ai::mcp::McpState::default(),
+            dialog: None,
+            #[cfg(feature = "updater")]
+            updater: crate::updater_ui::UpdaterState::default(),
             #[cfg(feature = "wasm")]
             plugins: crate::plugins::PluginState::default(),
             quake: crate::quake::QuakeState::default(),
@@ -491,6 +501,10 @@ impl Workspace {
         if !command_mode && crate::sync_ui::flag(&workspace.config, "auto", false) {
             workspace.sync.quiet = true;
             workspace.run_sync(std::collections::BTreeMap::new(), window, cx);
+        }
+        #[cfg(feature = "updater")]
+        if !command_mode {
+            workspace.start_updater(window, cx);
         }
         workspace
     }
@@ -1022,6 +1036,10 @@ impl Workspace {
             SettingsEvent::ImportTabby => self.preview_tabby_import(window, cx),
             #[cfg(not(feature = "tabby-import"))]
             SettingsEvent::ImportTabby => {}
+            #[cfg(feature = "updater")]
+            SettingsEvent::CheckForUpdates => self.check_updates(true, window, cx),
+            #[cfg(not(feature = "updater"))]
+            SettingsEvent::CheckForUpdates => {}
             SettingsEvent::SetAiKey => {
                 self.open_overlay(PaletteKind::AiKey, Vec::new(), String::new(), window, cx);
             }
@@ -1111,14 +1129,10 @@ impl Workspace {
                 .map(|open| open.panel.read(cx).focus_handle());
             #[cfg(not(feature = "sftp"))]
             let sftp: Option<gpui::FocusHandle> = None;
-            #[cfg(feature = "sync")]
             let dialog = self
-                .sync
                 .dialog
                 .as_ref()
                 .map(|(dialog, _)| dialog.read(cx).focus_handle());
-            #[cfg(not(feature = "sync"))]
-            let dialog: Option<gpui::FocusHandle> = None;
             let picker = self
                 .color_picker
                 .as_ref()
@@ -1525,6 +1539,19 @@ impl Workspace {
         #[cfg(not(feature = "ssh"))]
         drop(remote);
         true
+    }
+
+    /// Saves the session now and gives up its lock, for a process that takes over (the restart
+    /// after an update). This window then saves nothing more.
+    #[cfg(feature = "updater")]
+    pub(crate) fn hand_over_session(&mut self, cx: &mut Context<Self>) {
+        self.save_task = None;
+        if let Some(path) = self.session_path.take()
+            && let Err(error) = self.session_snapshot(cx).save(&path)
+        {
+            tracing::warn!(%error, "could not save the session");
+        }
+        drop(self.session_lock.take());
     }
 
     fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -2219,8 +2246,7 @@ impl Workspace {
         {
             return;
         }
-        #[cfg(feature = "sync")]
-        if self.sync.dialog.is_some() {
+        if self.dialog.is_some() {
             return;
         }
         let Some(pane) = self.active_pane() else {
@@ -2501,6 +2527,8 @@ impl Render for Workspace {
         self.apply_background(window);
         #[cfg(feature = "mcp-server")]
         self.sync_mcp(window, cx);
+        #[cfg(feature = "updater")]
+        self.sync_updater();
         self.sync_quake(window, cx);
         let location = self.config.appearance.tabs_location;
         // Tabby hides the tab bar in fullscreen unless "Show tabs in fullscreen mode" is on.
@@ -2546,10 +2574,7 @@ impl Render for Workspace {
             }
         };
         let overlay = self.overlay.as_ref().map(|(palette, _)| palette.clone());
-        #[cfg(feature = "sync")]
-        let dialog = self.sync.dialog.as_ref().map(|(dialog, _)| dialog.clone());
-        #[cfg(not(feature = "sync"))]
-        let dialog: Option<gpui::AnyElement> = None;
+        let dialog = self.dialog.as_ref().map(|(dialog, _)| dialog.clone());
         let selector = self.selector_view();
         let root = div()
             .relative()

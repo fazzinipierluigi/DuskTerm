@@ -158,6 +158,13 @@ impl Settings {
                     picker: Picker::Font,
                     ..
                 } if self.font_status.is_some() => self.font_status.clone().map(SharedString::from),
+                #[cfg(feature = "updater")]
+                Kind::Picker {
+                    picker: Picker::UpdateCheck,
+                    ..
+                } => Some(SharedString::from(crate::settings_model::last_check_text(
+                    &self.config,
+                ))),
                 _ => field.description.map(|text| SharedString::from(tr(text))),
             };
             let control: AnyElement = match &field.kind {

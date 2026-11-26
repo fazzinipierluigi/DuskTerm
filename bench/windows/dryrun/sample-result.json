@@ -1049,6 +1049,11 @@
       "max": 14.0
     }
   },
+  "updater": {
+    "enabled": false,
+    "url_set": false,
+    "checked": false
+  },
   "failures": [],
   "logs": {}
 }

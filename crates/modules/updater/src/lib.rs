@@ -1,12 +1,71 @@
-//! `DuskTerm` updater module.
+//! `DuskTerm` updater module: a daily or manual check of a signed feed, a verified download and
+//! the safe replacement of the binary. Settings in `[module_settings.updater]`: `url` (the
+//! manifest URL, empty turns checks off), `check_on_start` (default true) and `last_check`
+//! (Unix seconds). The module is off by default until the public feed exists.
+//!
+//! The module itself holds no state: the app runs the check on its background executor, so a
+//! disabled updater costs no thread, allocation or UI.
 
 mod apply;
+mod check;
 mod manifest;
 
-pub use apply::{ApplyPlan, MAX_DOWNLOAD, apply, apply_with, cleanup_old, download, plan_for};
+pub use apply::{
+    ApplyPlan, MAX_DOWNLOAD, READ_TIMEOUT, apply, apply_with, cleanup_old, download,
+    download_within, plan_for,
+};
+pub use check::{
+    CHECK_INTERVAL, CheckResult, Checked, Settings, check, current_version, due, settings_from,
+};
 pub use ed25519_dalek::VerifyingKey;
 
 pub use manifest::{
     Artifact, DEV_PUBLIC_KEY, PUBLIC_KEY, RELEASE_PUBLIC_KEY, TARGET, UpdateError, UpdateManifest,
     Version, pick, trusted_key, verify_manifest,
 };
+
+use dt_module_api::{
+    Activation, ActiveModule, CommandDecl, CommandOutcome, Module, ModuleContext, ModuleManifest,
+};
+
+pub const ID: &str = "updater";
+/// The palette's "Check for updates".
+pub const CHECK: &str = "updater.check";
+
+static MANIFEST: ModuleManifest = ModuleManifest {
+    id: ID,
+    name: "Updates",
+    description: "Check a signed feed for new versions and install them",
+    depends_on: &[],
+    activation: &[Activation::OnCommand(CHECK)],
+    commands: &[CommandDecl {
+        id: CHECK,
+        title: "Check for updates",
+    }],
+    // Off until the public feed exists.
+    default_enabled: false,
+    estimated_kib: 64,
+};
+
+pub static MODULE: Updater = Updater;
+
+pub struct Updater;
+
+struct Active;
+
+impl Module for Updater {
+    fn manifest(&self) -> &ModuleManifest {
+        &MANIFEST
+    }
+
+    fn activate(&self, _: &mut ModuleContext) -> Result<Box<dyn ActiveModule>, String> {
+        Ok(Box::new(Active))
+    }
+}
+
+impl ActiveModule for Active {
+    fn run_command(&mut self, _: &str, _: &mut ModuleContext) -> Result<CommandOutcome, String> {
+        // The app runs the check: it needs the window to show the answer.
+        Ok(CommandOutcome::None)
+    }
+}

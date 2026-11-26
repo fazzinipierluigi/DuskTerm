@@ -11,11 +11,23 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
 
 /// The largest artifact a manifest may announce. The binary budget is 60 MB, so this leaves a
 /// wide margin while refusing a manifest that would fill the disk.
 pub const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+
+/// How long [`download`] waits for the next bytes before giving up on a stalled server. A slow
+/// but steady connection is never cut.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Prefix of the updater's temporary files beside the binary; `cleanup_old` sweeps the ones
+/// a killed process left.
+const TEMP_PREFIX: &str = ".duskterm-";
+const TEMP_KINDS: [&str; 2] = ["update", "probe"];
+
+type Rename<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
 /// How an update can be installed for a given binary.
 #[derive(Debug)]
@@ -37,15 +49,23 @@ struct TempFile {
 }
 
 impl TempFile {
+    /// Creates the file readable by this user only, until it gets the binary's permissions.
     fn create(dir: &Path, what: &str) -> io::Result<Self> {
         loop {
             let name = format!(
-                ".duskterm-{what}-{}-{}",
+                "{TEMP_PREFIX}{what}-{}-{}",
                 std::process::id(),
                 COUNTER.fetch_add(1, Ordering::Relaxed)
             );
             let path = dir.join(name);
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&path) {
                 Ok(file) => {
                     return Ok(Self {
                         path,
@@ -68,7 +88,12 @@ impl TempFile {
     fn keep(mut self) -> io::Result<PathBuf> {
         self.file()?.sync_all()?;
         self.file = None;
-        Ok(std::mem::take(&mut self.path))
+        Ok(self.release())
+    }
+
+    /// Hands over the path without deleting the file.
+    fn release(&mut self) -> PathBuf {
+        std::mem::take(&mut self.path)
     }
 }
 
@@ -99,6 +124,14 @@ fn hex(bytes: &[u8]) -> String {
         })
 }
 
+/// [`download_within`] with [`READ_TIMEOUT`] and no cancel.
+///
+/// # Errors
+/// As [`download_within`].
+pub fn download(client: &Client, artifact: &Artifact, dir: &Path) -> Result<PathBuf, UpdateError> {
+    download_within(client, artifact, dir, READ_TIMEOUT, &AtomicBool::new(false))
+}
+
 /// Downloads `artifact` into a new temporary file in `dir` and returns its path once its size
 /// and SHA-256 match the manifest.
 ///
@@ -111,12 +144,30 @@ fn hex(bytes: &[u8]) -> String {
 /// or longer than it; [`UpdateError::Checksum`] when the bytes differ; [`UpdateError::Http`]
 /// for network failures; [`UpdateError::Io`] for local file errors. No file is left in `dir`
 /// on any error.
-pub fn download(client: &Client, artifact: &Artifact, dir: &Path) -> Result<PathBuf, UpdateError> {
+///
+/// Each network read waits at most `read_timeout`, and `cancel` is checked before every
+/// chunk, so the worker running this never hangs on a stalled server and can be stopped.
+/// [`UpdateError::Cancelled`] when `cancel` is set.
+pub fn download_within(
+    client: &Client,
+    artifact: &Artifact,
+    dir: &Path,
+    read_timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<PathBuf, UpdateError> {
     if artifact.size == 0 || artifact.size > MAX_DOWNLOAD {
         return Err(UpdateError::Size);
     }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(UpdateError::Cancelled);
+    }
+    // The size and checksum are of the file as served: never a compressed answer.
     let mut body = client
-        .get_stream(&artifact.url, &[])
+        .get_stream(
+            &artifact.url,
+            &[("accept-encoding", "identity")],
+            read_timeout,
+        )
         .map_err(|error| UpdateError::Http(error.to_string()))?;
     if body.length().is_some_and(|length| length != artifact.size) {
         return Err(UpdateError::Size);
@@ -127,6 +178,9 @@ pub fn download(client: &Client, artifact: &Artifact, dir: &Path) -> Result<Path
     let mut chunk = vec![0; 64 * 1024];
     let mut total = 0_u64;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(UpdateError::Cancelled);
+        }
         let read = match capped.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => read,
@@ -269,17 +323,29 @@ pub fn apply(exe: &Path, new: &Path) -> Result<(), UpdateError> {
 /// # Errors
 /// The [`ApplyPlan::NotifyOnly`] error, or the file error that stopped the replacement. The
 /// binary at `exe` is then the old one, unchanged.
+///
+/// [`UpdateError::LeftAside`] is the one exception: the binary could be neither replaced nor
+/// renamed back, so it is at `<exe>.old`, and `new` and its staged copy are kept for the user
+/// to put one of them back by hand.
 pub fn apply_with(plan: ApplyPlan, exe: &Path, new: &Path) -> Result<(), UpdateError> {
+    apply_by(plan, exe, new, &|from, to| fs::rename(from, to))
+}
+
+/// [`apply_with`] with the rename given, so tests can make any rename fail.
+fn apply_by(plan: ApplyPlan, exe: &Path, new: &Path, rename: Rename) -> Result<(), UpdateError> {
     let result = match plan {
         ApplyPlan::ReplaceInPlace => staged(exe, new, |source| {
-            fs::rename(source, exe)?;
+            rename(source, exe)?;
             sync_dir(parent(exe));
             Ok(())
         }),
-        ApplyPlan::RenameAside => staged(exe, new, |source| rename_aside(exe, source)),
+        ApplyPlan::RenameAside => staged(exe, new, |source| rename_aside(exe, source, rename)),
         ApplyPlan::NotifyOnly(error) => Err(error),
     };
-    if result.is_err() {
+    if result
+        .as_ref()
+        .is_err_and(|error| !matches!(error, UpdateError::LeftAside(_)))
+    {
         remove_quietly(new);
     }
     result
@@ -304,28 +370,42 @@ fn staged(
     }
     let source = copy.as_ref().map_or(new, |temp| temp.path.as_path());
     fs::set_permissions(source, permissions)?;
-    install(source)?;
-    if let Some(mut temp) = copy {
-        // Moved into place: nothing left to delete.
-        temp.path = PathBuf::new();
-        remove_quietly(new);
+    match install(source) {
+        Ok(()) => {
+            if let Some(mut temp) = copy {
+                // Moved into place: nothing left to delete.
+                temp.release();
+                remove_quietly(new);
+            }
+            Ok(())
+        }
+        Err(error @ UpdateError::LeftAside(_)) => {
+            // The staged copy may be the only good binary left: keep it.
+            if let Some(mut temp) = copy {
+                let kept = temp.release();
+                tracing::error!(path = %kept.display(), "kept the update file after a failed update");
+            }
+            Err(error)
+        }
+        Err(error) => Err(error),
     }
-    Ok(())
 }
 
 /// Renames `exe` aside to `<exe>.old` and moves `source` in, renaming `exe` back on failure.
-/// Windows allows renaming a running executable, not deleting it.
-fn rename_aside(exe: &Path, source: &Path) -> Result<(), UpdateError> {
+/// Windows allows renaming a running executable, not deleting it. When both the move in and
+/// the rename back fail, the binary is left at `<exe>.old` and the error says so.
+fn rename_aside(exe: &Path, source: &Path, rename: Rename) -> Result<(), UpdateError> {
     let old = old_path(exe);
     match fs::remove_file(&old) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    fs::rename(exe, &old)?;
-    if let Err(error) = fs::rename(source, exe) {
-        if let Err(back) = fs::rename(&old, exe) {
-            tracing::error!(%back, "could not restore the binary after a failed update");
+    rename(exe, &old)?;
+    if let Err(error) = rename(source, exe) {
+        if let Err(back) = rename(&old, exe) {
+            tracing::error!(%error, %back, path = %old.display(), "the binary was left aside after a failed update");
+            return Err(UpdateError::LeftAside(old));
         }
         return Err(error.into());
     }
@@ -343,8 +423,13 @@ fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-/// Removes `<exe>.old` left by a Windows update. Call it at start; an old binary still in use
-/// by another process is left for the next start.
+/// Removes `<exe>.old` left by a Windows update, and the temporary download and probe files a
+/// killed or crashed update left beside the binary. Call it at start; an old binary still in
+/// use by another process is left for the next start.
+///
+/// A temporary file is swept only when the process that made it (its name holds the process
+/// id) is gone: never this process's own, and on Linux never one whose process still runs. On
+/// Windows a file another process still writes cannot be deleted, so it stays.
 pub fn cleanup_old(exe: &Path) {
     let old = old_path(exe);
     if let Err(error) = fs::remove_file(&old)
@@ -352,26 +437,157 @@ pub fn cleanup_old(exe: &Path) {
     {
         tracing::debug!(path = %old.display(), %error, "old binary not removed yet");
     }
+    let Ok(entries) = fs::read_dir(parent(exe)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(leftover_pid) else {
+            continue;
+        };
+        if pid == std::process::id() || process_alive(pid) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            remove_quietly(&entry.path());
+        }
+    }
+}
+
+/// The process id in a temporary file name `.duskterm-<update|probe>-<pid>-<n>`.
+fn leftover_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix(TEMP_PREFIX)?;
+    let (kind, rest) = rest.split_once('-')?;
+    if !TEMP_KINDS.contains(&kind) {
+        return None;
+    }
+    let (pid, counter) = rest.split_once('-')?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(counter) {
+        return None;
+    }
+    digits(pid).then(|| pid.parse().ok()).flatten()
+}
+
+#[cfg(target_os = "linux")]
+fn process_alive(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn process_alive(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use std::cell::Cell;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../target/tmp")
+            .join(format!("updater-unit-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A rename that does the real rename on the calls listed in `real` (1-based) and fails
+    /// on the others.
+    fn rename_on(real: &'static [u32]) -> impl Fn(&Path, &Path) -> io::Result<()> {
+        let call = Cell::new(0);
+        move |from, to| {
+            call.set(call.get() + 1);
+            if real.contains(&call.get()) {
+                fs::rename(from, to)
+            } else {
+                Err(io::Error::other("injected rename failure"))
+            }
+        }
+    }
+
+    /// The update file in another directory, so `staged` makes a copy beside the binary.
+    fn setup(name: &str, exe_name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let dir = temp_dir(name);
+        let exe = dir.join(exe_name);
+        fs::write(&exe, b"old binary").unwrap();
+        let downloads = dir.join("downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        let new = downloads.join("new.part");
+        fs::write(&new, b"new binary").unwrap();
+        (dir, exe, new)
+    }
 
     #[test]
     fn rename_aside_puts_the_binary_back_when_the_move_in_fails() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../target/tmp")
-            .join(format!("updater-unit-aside-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("aside");
         let exe = dir.join("duskterm.exe");
         fs::write(&exe, b"old binary").unwrap();
         // The binary is renamed aside first; the missing source then fails the move in.
-        assert!(rename_aside(&exe, &dir.join("missing")).is_err());
+        assert!(
+            rename_aside(&exe, &dir.join("missing"), &|from, to| fs::rename(from, to)).is_err()
+        );
         assert_eq!(fs::read(&exe).unwrap(), b"old binary");
         assert!(!old_path(&exe).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_move_in_after_staging_restores_the_binary() {
+        let (dir, exe, new) = setup("aside-staged", "duskterm.exe");
+        // 1: binary aside, 2: move in fails, 3: binary back.
+        let result = apply_by(ApplyPlan::RenameAside, &exe, &new, &rename_on(&[1, 3]));
+        assert!(matches!(result, Err(UpdateError::Io(_))), "{result:?}");
+        assert_eq!(fs::read(&exe).unwrap(), b"old binary");
+        assert_eq!(names(&dir), ["downloads", "duskterm.exe"]);
+        assert!(!new.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_replace_after_staging_keeps_the_binary() {
+        let (dir, exe, new) = setup("in-place-staged", "duskterm");
+        let result = apply_by(ApplyPlan::ReplaceInPlace, &exe, &new, &rename_on(&[]));
+        assert!(matches!(result, Err(UpdateError::Io(_))), "{result:?}");
+        assert_eq!(fs::read(&exe).unwrap(), b"old binary");
+        assert_eq!(names(&dir), ["downloads", "duskterm"]);
+        assert!(!new.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn double_failure_leaves_the_binary_aside_and_keeps_the_files() {
+        let (dir, exe, new) = setup("aside-double", "duskterm.exe");
+        // 1: binary aside, 2: move in fails, 3: binary back fails too.
+        let result = apply_by(ApplyPlan::RenameAside, &exe, &new, &rename_on(&[1]));
+        match &result {
+            Err(UpdateError::LeftAside(path)) => assert_eq!(path, &old_path(&exe)),
+            other => panic!("{other:?}"),
+        }
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("duskterm.exe.old"), "{message}");
+        // The old binary is at `.old`; neither the download nor its staged copy is deleted,
+        // so the user can put either one back by hand.
+        assert!(!exe.exists());
+        assert_eq!(fs::read(old_path(&exe)).unwrap(), b"old binary");
+        assert_eq!(fs::read(&new).unwrap(), b"new binary");
+        let staged: Vec<String> = names(&dir)
+            .into_iter()
+            .filter(|name| name.starts_with(".duskterm-update-"))
+            .collect();
+        assert_eq!(staged.len(), 1, "{:?}", names(&dir));
+        assert_eq!(fs::read(dir.join(&staged[0])).unwrap(), b"new binary");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

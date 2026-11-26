@@ -62,6 +62,11 @@ pub enum UpdateError {
     NotWritable,
     #[error("the installed binary is managed by a package manager")]
     PackageManaged,
+    #[error("the update was cancelled")]
+    Cancelled,
+    /// The binary could not be replaced nor renamed back: it is at this path.
+    #[error("the update failed and the binary was left at {}; rename it back to start DuskTerm", .0.display())]
+    LeftAside(std::path::PathBuf),
 }
 
 /// A release version, exactly `X.Y.Z` with ASCII digits like the release tags (no `v`), each

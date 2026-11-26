@@ -44,6 +44,9 @@ pub enum SettingsEvent {
     SetSyncToken,
     #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     SetSyncPassphrase,
+    /// The Application page's "Check for updates".
+    #[cfg_attr(not(feature = "updater"), allow(dead_code))]
+    CheckForUpdates,
     /// The AI page's "API key" row: ask for the key and store it.
     #[cfg_attr(not(feature = "ai"), allow(dead_code))]
     SetAiKey,
@@ -330,8 +333,18 @@ impl Settings {
         self.config_stale = true;
     }
 
-    /// The typed fields of the current page, including the Advanced tab of profiles.
+    /// The typed fields of the current page, including the Advanced tab of profiles and the
+    /// Application page's Updates block while the updater is on.
     fn current_fields(&self) -> &'static [Field] {
+        #[cfg(feature = "updater")]
+        if self.current() == Section::Application
+            && self
+                .modules
+                .iter()
+                .any(|module| module.id == dt_mod_updater::ID && module.enabled)
+        {
+            return crate::settings_model::application_with_updates();
+        }
         if self.current() == Section::Profiles {
             if self.profiles_tab == 1 {
                 PROFILES_ADVANCED

@@ -73,6 +73,19 @@ fn every_disabled_module_is_inert() {
         .into_iter()
         .map(|module| module.manifest().id)
         .collect();
+    // Modules that start work of their own when on must be covered here too.
+    #[cfg(feature = "updater")]
+    assert!(manifests.contains(&"updater"), "{manifests:?}");
+    #[cfg(feature = "updater")]
+    assert!(
+        !builtin()
+            .iter()
+            .find(|module| module.manifest().id == "updater")
+            .unwrap()
+            .manifest()
+            .default_enabled,
+        "the updater stays off until the public feed exists"
+    );
     for module in builtin() {
         for event in module.manifest().activation {
             registry.dispatch(*event).unwrap();

@@ -1,7 +1,7 @@
 //! Config sync through a private GitHub Gist: the settings it reads, and running the engine
 //! off the UI thread. The token and the passphrase live in the vault or the keychain.
 
-use crate::message_box::{MessageBox, MessageBoxEvent, Tone};
+use crate::message_box::Tone;
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
 use dt_config::Config;
@@ -12,7 +12,7 @@ use dt_mod_sync_gist::{
     Conflict, KdfCost, Resolution, SyncCrypto, SyncEngine, SyncError, SyncOutcome,
     describe_snapshot, restore_snapshot, snapshots_in,
 };
-use gpui::{AppContext as _, Context, SharedString, Window};
+use gpui::{Context, SharedString, Window};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
@@ -74,9 +74,6 @@ fn device_name() -> String {
 fn sync_dir() -> std::path::PathBuf {
     dt_config::config_dir().join("sync")
 }
-
-/// What to do with the button chosen in a sync dialog.
-type DialogDone = Box<dyn FnOnce(&mut Workspace, usize, &mut Window, &mut Context<Workspace>)>;
 
 /// The conflict dialog's lines: a legend, then each section's diff. "-" marks this device's
 /// lines, "+" the remote ones.
@@ -262,9 +259,10 @@ impl Workspace {
             let _ = std::fs::write(path, text);
         }
         let sections: Vec<String> = conflicts.iter().map(|c| c.section.clone()).collect();
-        self.show_sync_dialog(
+        self.show_dialog(
             "Settings changed on both sides",
             &["Keep local", "Use remote", "Cancel"],
+            2,
             lines,
             Box::new(move |this, choice, window, cx| {
                 let side = match choice {
@@ -279,44 +277,6 @@ impl Workspace {
             window,
             cx,
         );
-    }
-
-    fn show_sync_dialog(
-        &mut self,
-        message: &str,
-        buttons: &[&str],
-        lines: Vec<(SharedString, Tone)>,
-        done: DialogDone,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let theme = self.theme;
-        // The last button cancels and starts highlighted, as Tabby's warnings.
-        let cancel = buttons.len().saturating_sub(1);
-        let dialog = cx.new(|cx| {
-            MessageBox::new(
-                message.to_owned(),
-                buttons,
-                cancel,
-                cancel,
-                theme,
-                window,
-                cx,
-            )
-            .with_lines(lines)
-        });
-        let mut done = Some(done);
-        let subscription = cx.subscribe_in(&dialog, window, move |this, _, event, window, cx| {
-            let MessageBoxEvent(choice) = *event;
-            this.sync.dialog = None;
-            this.after_change(window, cx);
-            if let Some(done) = done.take() {
-                done(this, choice, window, cx);
-            }
-            cx.notify();
-        });
-        self.sync.dialog = Some((dialog, subscription));
-        cx.notify();
     }
 
     /// The Config sync page's "Restore a snapshot": the snapshots, newest first.
@@ -364,9 +324,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let path = std::path::PathBuf::from(id);
-        self.show_sync_dialog(
+        self.show_dialog(
             "Replace the current settings with this snapshot?",
             &["Restore", "Cancel"],
+            1,
             Vec::new(),
             Box::new(move |this, choice, window, cx| {
                 if choice == 0 {
