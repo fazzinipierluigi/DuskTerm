@@ -10,16 +10,22 @@ pub const ACCENT_LIGHT: u32 = 0x11_3E_5D;
 /// Colors as `0xRRGGBB`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Theme {
+    /// Window and interface background. Under a fixed UI theme it differs from the terminal's.
     pub background: u32,
     pub panel: u32,
     /// Tab bar and title bar background, as Tabby's `--theme-bg-more-2`.
     pub chrome: u32,
     /// Inactive tab text and window control glyphs on `chrome`.
     pub chrome_text: u32,
+    /// Interface text. Under a fixed UI theme, the theme's `chrome_text`.
     pub foreground: u32,
     pub muted: u32,
     pub accent: u32,
     pub violet: u32,
+    /// Default cell background of the terminal, always from the color scheme.
+    pub terminal_background: u32,
+    /// Default cell text of the terminal, always from the color scheme.
+    pub terminal_foreground: u32,
     pub cursor: u32,
     pub cursor_text: u32,
     pub selection_bg: u32,
@@ -47,6 +53,8 @@ impl Theme {
             muted: 0xA3_A8_CF,
             accent: ACCENT_DARK,
             violet: 0xB3_9D_F5,
+            terminal_background: 0x12_14_2B,
+            terminal_foreground: 0xDD_DF_F5,
             cursor: ACCENT_DARK,
             cursor_text: 0x12_14_2B,
             selection_bg: 0x4A_3F_8C,
@@ -88,6 +96,8 @@ impl Theme {
             muted: mix(scheme.foreground, scheme.background, 0.3),
             accent: if dark { ACCENT_DARK } else { ACCENT_LIGHT },
             violet: self.violet,
+            terminal_background: scheme.background,
+            terminal_foreground: scheme.foreground,
             cursor: scheme.cursor,
             cursor_text: scheme.background,
             selection_bg: highlight,
@@ -104,8 +114,8 @@ impl Theme {
     pub fn with_generated_palette(mut self, harmonious: bool) -> Self {
         self.extended = Some(crate::palette256::interned(crate::palette256::generate(
             &self.ansi,
-            self.background,
-            self.foreground,
+            self.terminal_background,
+            self.terminal_foreground,
             harmonious,
         )));
         self
@@ -182,8 +192,16 @@ pub fn builtin_ui_themes() -> &'static [UiTheme] {
 
 /// Resolves the UI theme `name` over the terminal `scheme`, as Tabby's `appearance.theme`.
 /// [`FOLLOW_SCHEME`] derives the chrome from the scheme; a custom theme, then a built-in one,
-/// keeps its fixed chrome; an unknown name follows the scheme. `dark` is the appearance mode in
-/// effect (the dark or the light scheme slot); fixed themes do not depend on it yet.
+/// keeps its fixed chrome; an unknown name follows the scheme.
+///
+/// A fixed theme colors only the interface: its `background`, `panel`, `chrome`, `muted` and
+/// `accent`, with `chrome_text` as the interface text, so text is always read against the
+/// theme's own colors. The terminal keeps the scheme's background, foreground, palette, cursor
+/// and selection.
+///
+/// `dark` is the appearance mode in effect: true while the dark scheme slot is used. It is
+/// reserved: no theme varies with the mode yet, and it stays in the signature so theme sources
+/// that do (custom theme files) need no change at the call site.
 #[must_use]
 pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> Theme {
     let _ = dark;
@@ -203,6 +221,7 @@ pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> 
         panel: fixed.panel,
         chrome: fixed.chrome,
         chrome_text: fixed.chrome_text,
+        foreground: fixed.chrome_text,
         muted: fixed.muted,
         accent: fixed.accent,
         ..followed

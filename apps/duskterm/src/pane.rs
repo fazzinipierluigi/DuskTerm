@@ -1824,14 +1824,17 @@ impl Render for TerminalPane {
                 div()
                     .absolute()
                     .size_full()
-                    .bg(gpui::Hsla::from(rgb(self.theme.foreground)).opacity(0.15))
+                    .bg(gpui::Hsla::from(rgb(self.theme.terminal_foreground)).opacity(0.15))
             }))
             .children(hover_bar);
         div()
             .flex()
             .flex_col()
             .size_full()
-            .bg(crate::chrome::surface(self.theme.background, &self.theme))
+            .bg(crate::chrome::surface(
+                self.theme.terminal_background,
+                &self.theme,
+            ))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .children(pinned_bar)

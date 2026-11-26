@@ -142,7 +142,8 @@ fn fixed_theme_keeps_chrome_across_schemes() {
     assert_eq!(a.panel, b.panel);
     assert_ne!(a.ansi, b.ansi);
     // The terminal colors still come from the scheme.
-    assert_eq!(b.foreground, light.foreground);
+    assert_eq!(b.terminal_background, light.background);
+    assert_eq!(b.terminal_foreground, light.foreground);
     assert_eq!(b.cursor, light.cursor);
     let light_theme = ui_theme("Dusk Light", &[], dark, true);
     assert_ne!(light_theme.chrome, a.chrome);
@@ -235,4 +236,23 @@ fn builtin_themes_copy_todays_chrome() {
     assert_eq!(fixed(&themes[0]), chrome(&Theme::dusk()));
     let light = Theme::dusk().with_scheme(find_scheme("Tabby Default Light").unwrap());
     assert_eq!(fixed(&themes[1]), chrome(&light));
+}
+
+#[test]
+fn fixed_theme_text_is_readable_and_terminal_keeps_the_scheme() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::{builtin_ui_themes, ui_theme};
+    let scheme = find_scheme("Dusk").unwrap();
+    let light = &builtin_ui_themes()[1];
+    let theme = ui_theme("Dusk Light", &[], scheme, true);
+    // Interface text comes from the theme, readable on its own panel and background.
+    assert_eq!(theme.foreground, light.chrome_text);
+    assert!(contrast_ratio(theme.foreground, theme.panel) >= 3.0);
+    assert!(contrast_ratio(theme.foreground, theme.background) >= 4.5);
+    assert!(contrast_ratio(theme.muted, theme.background) >= 3.0);
+    // The terminal keeps the scheme's colors.
+    assert_eq!(theme.terminal_background, scheme.background);
+    assert_eq!(theme.terminal_foreground, scheme.foreground);
+    assert_eq!(theme.ansi, scheme.ansi);
+    assert_eq!(theme.cursor, scheme.cursor);
 }

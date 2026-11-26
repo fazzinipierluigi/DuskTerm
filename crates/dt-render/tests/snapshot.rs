@@ -52,7 +52,7 @@ fn minimum_contrast_lifts_dark_text() {
     let lifted = snapshot_with_contrast("\x1b[38;2;20;20;20mab", 4.0);
     let fg = lifted.segments[0].runs[0].fg;
     assert!(
-        dt_core::theme::contrast_ratio(fg, theme.background) >= 4.0,
+        dt_core::theme::contrast_ratio(fg, theme.terminal_background) >= 4.0,
         "{fg:06x}"
     );
 }
@@ -105,8 +105,8 @@ fn combining_mark_keeps_its_cell() {
 fn inverse_and_selection_colors() {
     let theme = Theme::dusk();
     let inverse = snapshot("\x1b[7mx", RowMarks::default());
-    assert_eq!(inverse.segments[0].runs[0].fg, theme.background);
-    assert_eq!(inverse.backgrounds[0].color, theme.foreground);
+    assert_eq!(inverse.segments[0].runs[0].fg, theme.terminal_background);
+    assert_eq!(inverse.backgrounds[0].color, theme.terminal_foreground);
     let selected = snapshot(
         "abcd",
         RowMarks {

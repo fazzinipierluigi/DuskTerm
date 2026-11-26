@@ -178,9 +178,9 @@ fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
         }));
     }
     let background = if reverse {
-        element.theme.foreground
+        element.theme.terminal_foreground
     } else {
-        element.theme.background
+        element.theme.terminal_background
     };
     Some(Frame {
         rows: snapshots,

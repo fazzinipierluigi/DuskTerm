@@ -73,9 +73,9 @@ fn cell_colors(
 ) -> (u32, Option<u32>) {
     let flags = cell.style_flags();
     let (default_fg, default_bg) = if reverse {
-        (theme.background, theme.foreground)
+        (theme.terminal_background, theme.terminal_foreground)
     } else {
-        (theme.foreground, theme.background)
+        (theme.terminal_foreground, theme.terminal_background)
     };
     let bright = flags & BOLD != 0
         && theme.bold_is_bright
@@ -106,7 +106,7 @@ fn cell_colors(
     {
         return (theme.selection_fg, Some(theme.selection_bg));
     }
-    (fg, (bg != theme.background).then_some(bg))
+    (fg, (bg != theme.terminal_background).then_some(bg))
 }
 
 fn push_text(segment: &mut Segment, text: &str, run: TextRun) {
@@ -177,7 +177,7 @@ impl RowSnapshot {
                     bg = paint_bg;
                 }
             }
-            let painted_bg = bg.unwrap_or(theme.background);
+            let painted_bg = bg.unwrap_or(theme.terminal_background);
             if contrast > 1.0 && adjustable {
                 fg = match memo {
                     Some((from, under, to)) if from == fg && under == painted_bg => to,

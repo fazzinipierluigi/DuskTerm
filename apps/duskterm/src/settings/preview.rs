@@ -109,7 +109,7 @@ impl Preview {
             .mb_4()
             .p(px(12.0))
             .rounded(px(4.0))
-            .bg(gpui::rgb(theme.background))
+            .bg(gpui::rgb(theme.terminal_background))
             .child(div().h(px(height)).child(element))
     }
 }
