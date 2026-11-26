@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
@@ -19,6 +20,9 @@ pub enum HttpError {
     Io(#[from] std::io::Error),
     #[error("the answer is larger than {0} bytes")]
     TooLarge(u64),
+    /// The client's cancel flag was set.
+    #[error("cancelled")]
+    Cancelled,
 }
 
 /// How long [`Client::get_once`] and [`Client::post_bytes`] wait for each single read.
@@ -58,6 +62,9 @@ pub fn loopback_http(url: &str) -> bool {
 #[derive(Clone)]
 pub struct Client {
     agent: ureq::Agent,
+    /// Set from another thread to stop [`Client::get_once`] and [`Client::post_bytes`] at
+    /// their next read.
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 /// A streamed answer, read line by line (server-sent events and JSON lines).
@@ -124,6 +131,32 @@ impl Client {
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),
+            cancel: None,
+        }
+    }
+
+    /// The same client, stopped by `cancel`: once it is set, [`Client::get_once`] and
+    /// [`Client::post_bytes`] fail with [`HttpError::Cancelled`] before a request and between
+    /// the reads of an answer. A read already waiting still waits up to [`READ_TIMEOUT`].
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    /// Whether the cancel flag given to [`Client::with_cancel`] is set.
+    #[must_use]
+    pub fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+    }
+
+    fn check_cancel(&self) -> Result<(), HttpError> {
+        if self.cancelled() {
+            Err(HttpError::Cancelled)
+        } else {
+            Ok(())
         }
     }
 
@@ -212,6 +245,7 @@ impl Client {
         headers: &[(&str, &str)],
         limit: u64,
     ) -> Result<Answer, HttpError> {
+        self.check_cancel()?;
         let mut request = self
             .agent
             .get(url)
@@ -231,7 +265,7 @@ impl Client {
         {
             return Ok(Answer::Redirect(location.to_owned()));
         }
-        read_limited(check(response)?, limit).map(Answer::Body)
+        self.read_limited(check(response)?, limit).map(Answer::Body)
     }
 
     /// POSTs a binary body and returns the answer, up to `limit` bytes. Redirects are not
@@ -246,6 +280,7 @@ impl Client {
         body: &[u8],
         limit: u64,
     ) -> Result<Vec<u8>, HttpError> {
+        self.check_cancel()?;
         let mut request = self
             .agent
             .post(url)
@@ -256,7 +291,7 @@ impl Client {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        read_limited(check(request.send(body)?)?, limit)
+        self.read_limited(check(request.send(body)?)?, limit)
     }
 
     /// GETs `url` as text, up to `limit` bytes.
@@ -340,27 +375,44 @@ impl Client {
     }
 }
 
-/// Reads a whole answer body, refusing one larger than `limit`.
-fn read_limited(
-    response: ureq::http::Response<ureq::Body>,
-    limit: u64,
-) -> Result<Vec<u8>, HttpError> {
-    let total = response.body().content_length();
-    if total.is_some_and(|total| total > limit) {
-        return Err(HttpError::TooLarge(limit));
+impl Client {
+    /// Reads a whole answer body, refusing one larger than `limit`, and stopping between reads
+    /// once the cancel flag is set.
+    fn read_limited(
+        &self,
+        response: ureq::http::Response<ureq::Body>,
+        limit: u64,
+    ) -> Result<Vec<u8>, HttpError> {
+        let total = response.body().content_length();
+        if total.is_some_and(|total| total > limit) {
+            return Err(HttpError::TooLarge(limit));
+        }
+        let mut reader = response
+            .into_body()
+            .into_with_config()
+            .limit(limit.saturating_add(1))
+            .reader()
+            .take(limit.saturating_add(1));
+        let mut data =
+            Vec::with_capacity(usize::try_from(total.unwrap_or(0).min(limit)).unwrap_or(0));
+        let mut chunk = vec![0; 64 * 1024];
+        loop {
+            self.check_cancel()?;
+            let read = match reader.read(&mut chunk) {
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if read == 0 {
+                break;
+            }
+            data.extend_from_slice(&chunk[..read]);
+            if data.len() as u64 > limit {
+                return Err(HttpError::TooLarge(limit));
+            }
+        }
+        Ok(data)
     }
-    let mut reader = response
-        .into_body()
-        .into_with_config()
-        .limit(limit.saturating_add(1))
-        .reader()
-        .take(limit.saturating_add(1));
-    let mut data = Vec::with_capacity(usize::try_from(total.unwrap_or(0).min(limit)).unwrap_or(0));
-    reader.read_to_end(&mut data)?;
-    if data.len() as u64 > limit {
-        return Err(HttpError::TooLarge(limit));
-    }
-    Ok(data)
 }
 
 /// Turns a non-success answer into an error with the start of its body.

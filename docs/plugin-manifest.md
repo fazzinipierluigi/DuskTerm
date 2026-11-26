@@ -28,9 +28,9 @@ repository is copied, built or run.
 | --- | --- | --- | --- |
 | `name` | yes | string | The name shown on the Plugins page. Not empty. |
 | `version` | yes | string | The plugin's version, shown beside its name. Not empty; `X.Y.Z` is recommended. |
-| `id` | no | string | The plugin's identity: 1 to 64 characters, each one of `a`-`z`, `0`-`9` or `-`. It names the install directory and the config key `plugin:<id>`, so two plugins with the same id cannot be installed together. Default: the value of `name`, which then must follow the same rule. |
+| `id` | no | string | The plugin's identity: 1 to 64 characters, each one of `a`-`z`, `0`-`9` or `-`, and not a Windows device name (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`). It names the install directory and the config key `plugin:<id>`, so two plugins with the same id cannot be installed together. Default: the value of `name`, which then must follow the same rule. |
 | `api` | no | integer | The plugin API version the component was built for. This build implements `1` (`PLUGIN_API`). A higher value is refused with "needs a newer DuskTerm". Default: `1`. |
-| `entry` | no | string | The component's path inside the repository and the plugin directory: `/`-separated segments, each made of `a`-`z`, `A`-`Z`, `0`-`9`, `.`, `_` and `-`, never empty, `.` or `..`, at most 255 characters in all. It cannot be `plugin.toml` or `install.toml`. Absolute paths, `\` and drive letters are refused. Default: `plugin.wasm`. |
+| `entry` | no | string | The component's path inside the repository and the plugin directory: `/`-separated segments, each made of `a`-`z`, `A`-`Z`, `0`-`9`, `.`, `_` and `-`, never empty, `.` or `..`, at most 255 characters in all. It cannot be `plugin.toml` or `install.toml` in any letter case. No segment may be a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, in any case and with any extension, such as `nul.wasm`) or end in `.`. Absolute paths, `\` and drive letters are refused. Default: `plugin.wasm`. |
 | `permissions` | no | array of strings | The permissions the plugin asks for, from the table below. The user sees them before installing and grants each one separately; a permission that is not granted does not apply. Default: none. |
 | `description` | no | string | One line shown on the Plugins page. Default: empty. |
 | `homepage` | no | string | A web page about the plugin. It must start with `https://`. |
@@ -120,9 +120,29 @@ granted = ["terminal-output"]
 3. Both are written, with `install.toml`, into `<plugins dir>/.staging-<random>/`. The staged
    plugin is loaded in the WASM sandbox to check that the component matches the plugin interface,
    then unloaded.
-4. After the user confirms, one rename moves the staging directory to `<plugins dir>/<id>/`. An id
-   that is already installed is refused.
+4. The Plugins page shows a card with the name, version, source URL, commit and one checkbox per
+   requested permission, all unchecked. After the user confirms, one rename moves the staging
+   directory to `<plugins dir>/<id>/` and only the ticked permissions are written to `granted`.
+   An id that is already installed is refused, even when its directory is empty.
 
-A failure at any step (network cut, damaged data, invalid manifest or component, rename error)
-removes the staging directory and leaves the plugins directory as it was. Directories whose
-names start with `.` are never listed as plugins.
+The fetch runs off the UI thread with a spinner; Cancel stops it between two reads (over SSH it
+stops `git`). A failure at any step (network cut, damaged data, invalid manifest or component,
+rename error, cancel) removes the staging directory and leaves the plugins directory as it was.
+Directories whose names start with `.` are never listed as plugins. A plugin whose `plugin.toml`
+does not read is still listed, with the reason, so it can be uninstalled; requested permissions
+that are not granted are named on its row.
+
+## Update and uninstall
+
+- Update fetches the URL in `install.toml` again: the same branch when a branch was installed,
+  else the highest `X.Y.Z` tag (or `HEAD`). It is staged and validated as an install; the card
+  shows the new version, the permissions that went away, and one unchecked box per new
+  permission. Grants of permissions the new version still asks for are kept. On confirm the
+  installed directory is renamed to `<plugins dir>/.old-<random>/`, the staged one into place,
+  then the old one is removed; if the second rename fails the old directory is renamed back. A
+  plugin copied by hand (no `install.toml`) has no Update.
+- Uninstall moves `<plugins dir>/<id>/` aside, removes it, and removes `[modules] "plugin:<id>"`
+  and `[module_settings."plugin:<id>"]` from the config. A plugin's own data,
+  `<data dir>/plugin-data/<id>/`, is removed only after a second confirmation.
+- `.staging-*` and `.old-*` entries left by a crash are removed by the next install or update
+  once they are an hour old; one still in use is never touched.

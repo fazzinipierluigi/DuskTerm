@@ -36,6 +36,9 @@ pub enum GitError {
     TooLarge,
     #[error("SSH URLs need git; use the repository's HTTPS URL")]
     SshUrl,
+    /// The client's cancel flag ([`dt_http::Client::with_cancel`]) was set.
+    #[error("the download was cancelled")]
+    Cancelled,
 }
 
 /// What to fetch.
@@ -89,7 +92,8 @@ impl Fetched {
 
 /// Fetches the commit `spec` names from the repository at the HTTPS `url`.
 ///
-/// `limit` caps each answer and the inflated size of the pack's objects.
+/// `limit` caps each answer and the inflated size of the pack's objects. A `client` made with
+/// [`dt_http::Client::with_cancel`] stops between requests and between the reads of an answer.
 ///
 /// # Errors
 /// [`GitError::SshUrl`] for SSH URLs, [`GitError::Protocol`] for other non-HTTPS URLs and
@@ -100,6 +104,9 @@ pub fn fetch(client: &Client, url: &str, spec: &RefSpec, limit: u64) -> Result<F
     let (base, capabilities) = discover(client, base, limit)?;
     let refs = ls_refs(client, &base, &capabilities, limit)?;
     let (reference, want) = resolve(spec, &refs)?;
+    if client.cancelled() {
+        return Err(GitError::Cancelled);
+    }
     let pack = fetch_pack(client, &base, &capabilities, &want, limit).map_err(|error| {
         match (&error, spec) {
             (GitError::Protocol(message), RefSpec::Named(name))
@@ -110,6 +117,9 @@ pub fn fetch(client: &Client, url: &str, spec: &RefSpec, limit: u64) -> Result<F
             _ => error,
         }
     })?;
+    if client.cancelled() {
+        return Err(GitError::Cancelled);
+    }
     let parsed = pack::parse(&pack, limit)?;
     let commit = parsed.store.peel_to_commit(want)?;
     tracing::debug!(objects = parsed.store.objects.len(), "git fetch done");
@@ -162,6 +172,7 @@ fn authority(url: &str) -> &str {
 fn http_error(error: HttpError) -> GitError {
     match error {
         HttpError::TooLarge(_) => GitError::TooLarge,
+        HttpError::Cancelled => GitError::Cancelled,
         HttpError::Status { status, body } => GitError::Http(format!(
             "the server answered {status}: {}",
             printable(body.as_bytes())

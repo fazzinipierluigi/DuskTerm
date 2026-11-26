@@ -265,9 +265,10 @@ impl Workspace {
                 buttons: &["Keep local", "Use remote", "Cancel"],
                 default: 2,
                 lines,
+                checks: Vec::new(),
                 owner: Some("sync"),
             },
-            Box::new(move |this, choice, window, cx| {
+            Box::new(move |this, choice, _, window, cx| {
                 let side = match choice {
                     0 => Resolution::KeepLocal,
                     1 => Resolution::KeepRemote,
@@ -333,9 +334,10 @@ impl Workspace {
                 buttons: &["Restore", "Cancel"],
                 default: 1,
                 lines: Vec::new(),
+                checks: Vec::new(),
                 owner: Some("sync"),
             },
-            Box::new(move |this, choice, window, cx| {
+            Box::new(move |this, choice, _, window, cx| {
                 if choice == 0 {
                     this.restore_sync_snapshot(&path, window, cx);
                 }

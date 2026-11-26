@@ -277,3 +277,200 @@ impl Settings {
         cx.notify();
     }
 }
+
+/// Plugins, Available: the repository URL and ref fields of the installer.
+pub(in crate::settings) struct InstallFields {
+    url: gpui::Entity<crate::text_field::TextField>,
+    reference: gpui::Entity<crate::text_field::TextField>,
+    _events: [gpui::Subscription; 2],
+}
+
+impl Settings {
+    /// Shows the Plugins page's installer with the URL field focused (the palette entry).
+    #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
+    pub(crate) fn show_plugin_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_section(Section::Plugins, cx);
+        self.plugins_tab = 0;
+        self.ensure_install_fields(window, cx);
+        self.install_focused = true;
+        if let Some(fields) = &self.plugin_install {
+            window.focus(&fields.url.read(cx).focus_handle());
+        }
+        cx.notify();
+    }
+
+    /// The URL field's focus while the installer holds the keyboard.
+    pub(in crate::settings) fn install_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
+        let fields = self.plugin_install.as_ref()?;
+        (self.install_focused && self.current() == Section::Plugins && self.plugins_tab == 0)
+            .then(|| fields.url.read(cx).focus_handle())
+    }
+
+    /// The installer's spinner and last notice, from the workspace.
+    #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
+    pub(crate) fn set_plugin_status(
+        &mut self,
+        status: crate::settings::PluginStatus,
+        cx: &mut Context<Self>,
+    ) {
+        if self.plugin_status != status {
+            self.plugin_status = status;
+            cx.notify();
+        }
+    }
+
+    /// Makes the URL and ref fields the first time the Available tab shows. Tab moves between
+    /// them, Enter in either starts the install.
+    pub(in crate::settings) fn ensure_install_fields(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::text_field::{TextField, TextFieldEvent};
+        if self.plugin_install.is_some() {
+            return;
+        }
+        let theme = self.theme;
+        let url = cx.new(|cx| TextField::new("", tr("Repository URL"), theme, cx));
+        let reference =
+            cx.new(|cx| TextField::new("", tr("Branch, tag or commit (optional)"), theme, cx));
+        let other = reference.clone();
+        let url_events = cx.subscribe_in(
+            &url,
+            window,
+            move |this, _, event, window, cx| match event {
+                TextFieldEvent::Submit => this.submit_plugin_install(cx),
+                TextFieldEvent::Next { .. } => window.focus(&other.read(cx).focus_handle()),
+                TextFieldEvent::Cancel => this.leave_install_fields(window),
+                TextFieldEvent::Changed => {}
+            },
+        );
+        let other = url.clone();
+        let reference_events = cx.subscribe_in(
+            &reference,
+            window,
+            move |this, _, event, window, cx| match event {
+                TextFieldEvent::Submit => this.submit_plugin_install(cx),
+                TextFieldEvent::Next { .. } => window.focus(&other.read(cx).focus_handle()),
+                TextFieldEvent::Cancel => this.leave_install_fields(window),
+                TextFieldEvent::Changed => {}
+            },
+        );
+        self.plugin_install = Some(InstallFields {
+            url,
+            reference,
+            _events: [url_events, reference_events],
+        });
+    }
+
+    /// Escape in a field: the page gets the keyboard back.
+    fn leave_install_fields(&mut self, window: &mut Window) {
+        self.install_focused = false;
+        window.focus(&self.focus);
+    }
+
+    /// "Get": asks the workspace to fetch the plugin, unless a fetch is already running.
+    pub(in crate::settings) fn submit_plugin_install(&mut self, cx: &mut Context<Self>) {
+        let Some(fields) = &self.plugin_install else {
+            return;
+        };
+        let url = fields.url.read(cx).text().trim().to_owned();
+        let reference = fields.reference.read(cx).text().trim().to_owned();
+        if url.is_empty() || self.plugin_status.busy.is_some() {
+            return;
+        }
+        cx.emit(SettingsEvent::InstallPlugin { url, reference });
+    }
+
+    /// The installer: URL and ref fields with "Get", then the fetch in progress with its spinner
+    /// and Cancel, or the last result.
+    pub(in crate::settings) fn render_plugin_install(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use gpui::{
+            Animation, AnimationExt as _, Hsla, InteractiveElement as _, ParentElement as _,
+            StatefulInteractiveElement as _, Styled as _, Transformation, div, percentage,
+            prelude::FluentBuilder as _, px, rgb,
+        };
+        let theme = self.theme;
+        let muted = Hsla::from(rgb(theme.foreground)).opacity(0.55);
+        let button = |id: &'static str, label: &str| {
+            div()
+                .id(id)
+                .flex_none()
+                .px_3()
+                .py(px(5.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .bg(Hsla::from(rgb(theme.foreground)).opacity(0.08))
+                .hover(|button| button.bg(Hsla::from(rgb(theme.foreground)).opacity(0.14)))
+                .child(tr(label).to_owned())
+        };
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .mt_3()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(tr("Install from a git repository").to_owned()),
+            )
+            .child(div().text_size(px(12.0)).text_color(muted).child(tr(
+                "Only the manifest and the component are downloaded; nothing from the repository is built or run.",
+            )));
+        let Some(fields) = &self.plugin_install else {
+            return page;
+        };
+        let busy = self.plugin_status.busy.clone();
+        page = page.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(fields.url.clone()))
+                .child(div().w(px(220.0)).child(fields.reference.clone()))
+                .when(busy.is_none(), |line| {
+                    line.child(
+                        button("plugin-get", "Get")
+                            .bg(rgb(theme.accent))
+                            .text_color(rgb(theme.background))
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_plugin_install(cx))),
+                    )
+                }),
+        );
+        if let Some(label) = busy {
+            page = page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        gpui::svg()
+                            .path(crate::icons::LOADER)
+                            .size(px(14.0))
+                            .text_color(rgb(theme.accent))
+                            .with_animation(
+                                "plugin-spinner",
+                                Animation::new(std::time::Duration::from_secs(1)).repeat(),
+                                |icon, delta| {
+                                    icon.with_transformation(Transformation::rotate(percentage(
+                                        delta,
+                                    )))
+                                },
+                            ),
+                    )
+                    .child(div().flex_1().min_w_0().child(label))
+                    .child(button("plugin-cancel", "Cancel").on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CancelPluginJob)),
+                    )),
+            );
+        } else if let Some(notice) = self.plugin_status.notice.clone() {
+            let color = if self.plugin_status.error {
+                rgb(theme.ansi[1]).into()
+            } else {
+                muted
+            };
+            page = page.child(div().text_color(color).child(notice));
+        }
+        page
+    }
+}

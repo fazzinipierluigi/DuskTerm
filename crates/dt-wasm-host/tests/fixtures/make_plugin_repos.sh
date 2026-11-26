@@ -28,21 +28,29 @@ publish() {
     git clone -q --bare "$out/work/$1" "$out/repos/$1.git"
 }
 
-# hello: the example plugin with every key, its component under dist/, tagged 0.1.0.
+# hello: the example plugin with every key, its component under dist/. Tag 0.1.0 asks for one
+# permission; tag 0.2.0 also asks for terminal-input (the update tests).
 repo hello
 mkdir -p dist
 cp "$wasm" dist/hello.wasm
-cat > plugin.toml <<'EOF'
+manifest() {
+    cat > plugin.toml <<EOF
 id = "hello"
 name = "Hello"
-version = "0.1.0"
+version = "$1"
 api = 1
 entry = "dist/hello.wasm"
 description = "Example plugin"
-permissions = ["terminal-input", "terminal-output"]
+permissions = [$2]
 homepage = "https://example.invalid/hello"
 EOF
-publish hello one 0.1.0
+}
+manifest 0.1.0 '"terminal-output"'
+git add -A
+git commit -q -m one
+git tag 0.1.0
+manifest 0.2.0 '"terminal-input", "terminal-output"'
+publish hello two 0.2.0
 
 # badmanifest: plugin.toml is not TOML.
 repo badmanifest

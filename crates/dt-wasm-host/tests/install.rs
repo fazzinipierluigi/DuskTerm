@@ -7,9 +7,12 @@
 
 use dt_git_fetch::{GitError, RefSpec};
 use dt_http::Client;
-use dt_wasm_host::install::{InstallError, commit, prepare, read_install_state};
+use dt_wasm_host::install::{
+    InstallError, commit, commit_update, forget, permission_changes, prepare, prepare_update,
+    read_install_state, sweep_stale, uninstall,
+};
 use dt_wasm_host::{LoadedPlugin, Permission, PluginError, PluginHost, read_manifest};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -125,6 +128,11 @@ fn serve(backend: &Path, repos: &Path, mut stream: TcpStream) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    // `/corrupt/<repo>` serves `<repo>` with one byte of every pack flipped.
+    let (path, corrupt) = match path.strip_prefix("/corrupt") {
+        Some(rest) => (rest, true),
+        None => (path, false),
+    };
 
     let mut command = Command::new(backend);
     command
@@ -176,7 +184,13 @@ fn serve(backend: &Path, repos: &Path, mut stream: TcpStream) {
             let _ = write!(head_lines, "{}: {}\r\n", name.trim(), value.trim());
         }
     }
-    let answer = &out[split + 4..];
+    let mut answer = out[split + 4..].to_vec();
+    if corrupt && let Some(at) = answer.windows(4).position(|window| window == b"PACK") {
+        // Inside the first object's data, past the pack header and the sideband framing.
+        let at = (at + 40).min(answer.len() - 8);
+        answer[at] ^= 0x55;
+    }
+    let answer = &answer[..];
     let head = format!(
         "HTTP/1.1 {status}\r\n{head_lines}content-length: {}\r\nconnection: close\r\n\r\n",
         answer.len()
@@ -231,8 +245,8 @@ fn installs_from_a_git_url() {
     );
     let state = read_install_state(&dir).unwrap();
     assert_eq!(state.url, url);
-    assert_eq!(state.reference, "refs/tags/0.1.0");
-    assert_eq!(state.commit, fixture.tag_commit("hello", "0.1.0"));
+    assert_eq!(state.reference, "refs/tags/0.2.0");
+    assert_eq!(state.commit, fixture.tag_commit("hello", "0.2.0"));
     assert!(state.installed_at > 0);
     // The installed plugin loads from its entry.
     let host = PluginHost::new().unwrap();
@@ -402,4 +416,287 @@ fn hello_plugin_manifest_parses() {
     let manifest = read_manifest(&dir).unwrap();
     assert_eq!(manifest.id, "hello");
     assert_eq!(manifest.entry, "plugin.wasm");
+}
+
+/// Names in `root` starting with `prefix`.
+fn leftovers(root: &Path, prefix: &str) -> Vec<String> {
+    std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(prefix))
+        .collect()
+}
+
+fn installed_version(root: &Path) -> String {
+    dt_wasm_host::read_manifest(&root.join("hello"))
+        .unwrap()
+        .version
+}
+
+#[test]
+fn update_shows_permission_changes() {
+    let fixture = fixture_or_skip!();
+    let root = root("update");
+    install(
+        &root,
+        &fixture.url("hello"),
+        &RefSpec::Named("0.1.0".into()),
+    )
+    .unwrap();
+    let old = dt_wasm_host::read_manifest(&root.join("hello")).unwrap();
+    let host = PluginHost::new().unwrap();
+    let candidate = prepare_update(&host, &Client::new(), &root, "hello").unwrap();
+    assert_eq!(candidate.manifest.version, "0.2.0");
+    assert_eq!(candidate.state.reference, "refs/tags/0.2.0");
+    let (added, removed) = permission_changes(&old, &candidate.manifest);
+    assert_eq!(added, [Permission::TerminalInput]);
+    assert_eq!(removed, []);
+    commit_update(candidate, &root).unwrap();
+    assert_eq!(installed_version(&root), "0.2.0");
+    assert_eq!(entries(&root), [root.join("hello")], "nothing else left");
+    let state = read_install_state(&root.join("hello")).unwrap();
+    assert_eq!(state.commit, fixture.tag_commit("hello", "0.2.0"));
+    // The other way round: a permission that went away.
+    let (added, removed) = permission_changes(
+        &dt_wasm_host::read_manifest(&root.join("hello")).unwrap(),
+        &old,
+    );
+    assert_eq!(added, []);
+    assert_eq!(removed, [Permission::TerminalInput]);
+}
+
+#[test]
+fn failed_update_keeps_old_version() {
+    let fixture = fixture_or_skip!();
+    let root = root("failed-update");
+    install(
+        &root,
+        &fixture.url("hello"),
+        &RefSpec::Named("0.1.0".into()),
+    )
+    .unwrap();
+    // The repository now answers with a damaged pack.
+    let file = root.join("hello/install.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let corrupt = format!("{}/corrupt/hello.git", fixture.base);
+    std::fs::write(&file, text.replace(&fixture.url("hello"), &corrupt)).unwrap();
+    let host = PluginHost::new().unwrap();
+    let Err(error) = prepare_update(&host, &Client::new(), &root, "hello") else {
+        panic!("a damaged pack must fail the update");
+    };
+    assert!(matches!(error, InstallError::Fetch(_)), "{error:?}");
+    assert_eq!(installed_version(&root), "0.1.0");
+    assert_eq!(leftovers(&root, ".staging-"), Vec::<String>::new());
+    assert_eq!(leftovers(&root, ".old-"), Vec::<String>::new());
+    assert_eq!(entries(&root), [root.join("hello")]);
+}
+
+#[test]
+fn update_whose_rename_fails_puts_the_old_version_back() {
+    let fixture = fixture_or_skip!();
+    let root = root("update-rename");
+    install(
+        &root,
+        &fixture.url("hello"),
+        &RefSpec::Named("0.1.0".into()),
+    )
+    .unwrap();
+    let host = PluginHost::new().unwrap();
+    let candidate = prepare_update(&host, &Client::new(), &root, "hello").unwrap();
+    // The staged copy vanishes before the rename (a cleaner, a full disk).
+    std::fs::remove_dir_all(candidate.staged_path()).unwrap();
+    assert!(matches!(
+        commit_update(candidate, &root),
+        Err(InstallError::Io(_))
+    ));
+    assert_eq!(installed_version(&root), "0.1.0");
+    assert_eq!(entries(&root), [root.join("hello")]);
+}
+
+#[test]
+fn update_of_a_hand_copied_plugin_is_refused() {
+    let root = root("update-hand");
+    let dir = local_plugin("update-hand-src", "name = \"hello\"\nversion = \"0.1.0\"\n");
+    std::fs::rename(&dir, root.join("hello")).unwrap();
+    let host = PluginHost::new().unwrap();
+    assert!(matches!(
+        prepare_update(&host, &Client::new(), &root, "hello"),
+        Err(InstallError::NoSource(id)) if id == "hello"
+    ));
+}
+
+#[test]
+fn uninstall_keeps_data_unless_asked() {
+    let fixture = fixture_or_skip!();
+    let base = root("uninstall");
+    let (plugins, data) = (base.join("plugins"), base.join("plugin-data"));
+    let mut modules = BTreeMap::from([
+        ("plugin:hello".to_owned(), true),
+        ("plugin:other".to_owned(), true),
+    ]);
+    let mut settings = BTreeMap::from([("plugin:hello".to_owned(), toml::Table::new())]);
+    for remove_data in [false, true] {
+        std::fs::create_dir_all(&plugins).unwrap();
+        install(&plugins, &fixture.url("hello"), &RefSpec::LatestTag).unwrap();
+        std::fs::create_dir_all(data.join("hello")).unwrap();
+        std::fs::write(data.join("hello/notes.txt"), "kept").unwrap();
+        modules.insert("plugin:hello".to_owned(), true);
+        settings.insert("plugin:hello".to_owned(), toml::Table::new());
+        uninstall(&plugins, &data, "hello", remove_data).unwrap();
+        forget(&mut modules, &mut settings, "hello");
+        assert_eq!(entries(&plugins), Vec::<PathBuf>::new(), "{remove_data}");
+        assert_eq!(data.join("hello").exists(), !remove_data);
+        assert!(!modules.contains_key("plugin:hello"));
+        assert!(modules.contains_key("plugin:other"));
+        assert!(!settings.contains_key("plugin:hello"));
+    }
+    assert!(matches!(
+        uninstall(&plugins, &data, "hello", false),
+        Err(InstallError::NotInstalled(_))
+    ));
+    for bad in ["", "..", ".staging-x", "a/b", "a\\b"] {
+        assert!(uninstall(&plugins, &data, bad, false).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn commit_refuses_an_existing_empty_directory() {
+    let fixture = fixture_or_skip!();
+    let root = root("commit-empty");
+    let host = PluginHost::new().unwrap();
+    let candidate = prepare(
+        &host,
+        &Client::new(),
+        &root,
+        &fixture.url("hello"),
+        &RefSpec::LatestTag,
+    )
+    .unwrap();
+    // Another install made the directory between the check and the rename.
+    std::fs::create_dir(root.join("hello")).unwrap();
+    assert!(matches!(commit(candidate, &root), Err(InstallError::Exists(id)) if id == "hello"));
+    assert_eq!(entries(&root), [root.join("hello")], "staging removed");
+    assert_eq!(
+        std::fs::read_dir(root.join("hello")).unwrap().count(),
+        0,
+        "left as it was"
+    );
+}
+
+#[test]
+fn commit_rename_error_leaves_nothing() {
+    let fixture = fixture_or_skip!();
+    let root = root("commit-error");
+    let host = PluginHost::new().unwrap();
+    let candidate = prepare(
+        &host,
+        &Client::new(),
+        &root,
+        &fixture.url("hello"),
+        &RefSpec::LatestTag,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(candidate.staged_path()).unwrap();
+    assert!(matches!(commit(candidate, &root), Err(InstallError::Io(_))));
+    assert_eq!(entries(&root), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn stale_leftovers_are_swept_but_live_ones_stay() {
+    let fixture = fixture_or_skip!();
+    let root = root("sweep");
+    for name in [".staging-dead", ".old-hello-dead", ".other"] {
+        std::fs::create_dir_all(root.join(name).join("x")).unwrap();
+    }
+    std::fs::write(root.join(".staging-file"), "x").unwrap();
+    let host = PluginHost::new().unwrap();
+    let live = prepare(
+        &host,
+        &Client::new(),
+        &root,
+        &fixture.url("hello"),
+        &RefSpec::LatestTag,
+    )
+    .unwrap();
+    let now = std::time::SystemTime::now();
+    // Nothing is an hour old yet.
+    sweep_stale(&root, now);
+    assert_eq!(leftovers(&root, ".staging-").len(), 3);
+    sweep_stale(&root, now + std::time::Duration::from_hours(2));
+    assert!(
+        live.staged_path().is_dir(),
+        "a live staging directory stays"
+    );
+    assert_eq!(leftovers(&root, ".staging-").len(), 1);
+    assert_eq!(leftovers(&root, ".old-"), Vec::<String>::new());
+    assert!(
+        root.join(".other").is_dir(),
+        "only installer leftovers are swept"
+    );
+    drop(live);
+}
+
+#[test]
+fn a_cancelled_install_leaves_nothing() {
+    let fixture = fixture_or_skip!();
+    let root = root("cancelled");
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let client = Client::new().with_cancel(cancel);
+    let host = PluginHost::new().unwrap();
+    let Err(error) = prepare(
+        &host,
+        &client,
+        &root,
+        &fixture.url("hello"),
+        &RefSpec::LatestTag,
+    ) else {
+        panic!("cancelled");
+    };
+    assert!(
+        matches!(error, InstallError::Fetch(GitError::Cancelled)),
+        "{error:?}"
+    );
+    assert_eq!(entries(&root), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn windows_reserved_names_are_refused() {
+    for id in ["con", "nul", "aux", "prn", "com1", "lpt9"] {
+        let dir = local_plugin(
+            "reserved-id",
+            &format!("id = \"{id}\"\nname = \"x\"\nversion = \"1\"\n"),
+        );
+        assert!(
+            matches!(read_manifest(&dir), Err(PluginError::Manifest(_))),
+            "{id}"
+        );
+    }
+    for entry in [
+        "CON",
+        "nul.wasm",
+        "dist/Aux.x.wasm",
+        "COM3",
+        "lpt1.wasm",
+        "dist./x.wasm",
+        "x.wasm.",
+        "PLUGIN.TOML",
+        "Install.Toml",
+    ] {
+        let dir = local_plugin(
+            "reserved-entry",
+            &format!("name = \"x\"\nversion = \"1\"\nentry = \"{entry}\"\n"),
+        );
+        assert!(
+            matches!(read_manifest(&dir), Err(PluginError::Manifest(_))),
+            "{entry}"
+        );
+    }
+    // Names that only start like a device are fine.
+    for entry in ["console.wasm", "com10.wasm", "dist/nullable.wasm"] {
+        let dir = local_plugin(
+            "fine-entry",
+            &format!("name = \"x\"\nversion = \"1\"\nentry = \"{entry}\"\n"),
+        );
+        assert!(read_manifest(&dir).is_ok(), "{entry}");
+    }
 }

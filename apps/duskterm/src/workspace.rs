@@ -639,6 +639,7 @@ impl Workspace {
                     description: status.manifest.description.to_owned(),
                     state: crate::modules::state_text(status),
                     enabled: status.enabled,
+                    plugin: None,
                 })
                 .collect()
         })
@@ -759,6 +760,17 @@ impl Workspace {
                 settings.set_ui_themes(names);
                 settings.sync(config, theme, rows, status, cx);
             });
+        }
+        #[cfg(feature = "wasm")]
+        self.sync_plugin_status(cx);
+    }
+
+    /// Shows the plugin installer's spinner or last notice on the Plugins page.
+    #[cfg(feature = "wasm")]
+    pub(crate) fn sync_plugin_status(&self, cx: &mut Context<Self>) {
+        if let Some((settings, _)) = &self.settings {
+            let status = self.plugin_status();
+            settings.update(cx, |settings, cx| settings.set_plugin_status(status, cx));
         }
     }
 
@@ -922,6 +934,21 @@ impl Workspace {
         }
     }
 
+    /// The palette's "Plugins: Install from repository": the Plugins page's installer.
+    #[cfg(feature = "wasm")]
+    pub(crate) fn open_settings_at_plugin_install(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(window, cx);
+        if let Some((settings, _)) = &self.settings {
+            settings.update(cx, |settings, cx| settings.show_plugin_install(window, cx));
+        }
+        #[cfg(feature = "wasm")]
+        self.sync_plugin_status(cx);
+    }
+
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_selected = true;
         if self.settings.is_some() {
@@ -1076,6 +1103,26 @@ impl Workspace {
             #[cfg(feature = "vault")]
             SettingsEvent::Vault(action) => self.on_vault_action(action, window, cx),
             SettingsEvent::SaveConfigText(text) => self.save_config_text(text, cx),
+            #[cfg(feature = "wasm")]
+            SettingsEvent::InstallPlugin { url, reference } => {
+                self.install_plugin(url.clone(), reference.clone(), window, cx);
+            }
+            #[cfg(feature = "wasm")]
+            SettingsEvent::UpdatePlugin(dir) => self.update_plugin(dir.clone(), window, cx),
+            #[cfg(feature = "wasm")]
+            SettingsEvent::UninstallPlugin(dir) => {
+                self.ask_uninstall_plugin(dir.clone(), window, cx);
+            }
+            #[cfg(feature = "wasm")]
+            SettingsEvent::PluginPermissions(dir) => self.edit_plugin_permissions(dir, window, cx),
+            #[cfg(feature = "wasm")]
+            SettingsEvent::CancelPluginJob => self.cancel_plugin_job(cx),
+            #[cfg(not(feature = "wasm"))]
+            SettingsEvent::InstallPlugin { .. }
+            | SettingsEvent::UpdatePlugin(_)
+            | SettingsEvent::UninstallPlugin(_)
+            | SettingsEvent::PluginPermissions(_)
+            | SettingsEvent::CancelPluginJob => {}
         }
     }
 

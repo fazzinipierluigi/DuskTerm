@@ -292,9 +292,10 @@ impl Workspace {
                 buttons: &["Update", "Cancel"],
                 default: 0,
                 lines: Vec::new(),
+                checks: Vec::new(),
                 owner: Some(ID),
             },
-            Box::new(move |this, choice, window, cx| {
+            Box::new(move |this, choice, _, window, cx| {
                 if choice == 0 {
                     this.install_update(version, artifact, plan, exe, window, cx);
                 }

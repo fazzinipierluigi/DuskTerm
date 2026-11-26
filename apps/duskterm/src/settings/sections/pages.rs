@@ -54,8 +54,15 @@ impl Settings {
                 self.plugins_tab == 0,
                 theme,
             )
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.plugins_tab = 0;
+                if cfg!(feature = "wasm") {
+                    this.ensure_install_fields(window, cx);
+                    this.install_focused = true;
+                    if let Some(focus) = this.install_focus(cx) {
+                        window.focus(&focus);
+                    }
+                }
                 cx.notify();
             })),
             nav_tab(
@@ -75,6 +82,9 @@ impl Settings {
             .text_color(rgb(theme.foreground))
             .child(tabs);
         if self.plugins_tab == 0 {
+            if cfg!(feature = "wasm") {
+                return page.child(self.render_plugin_install(cx));
+            }
             return page.child(div().mt_3().text_color(muted).child(tr(
                 "Installing plugins from the network is not supported yet.",
             )));
@@ -84,7 +94,6 @@ impl Settings {
             let Some(module) = self.modules.get(index) else {
                 continue;
             };
-            let id = module.id.clone();
             list = list.child(
                 div()
                     .id(("plugin-row", row))
@@ -120,22 +129,72 @@ impl Settings {
                                     .child(module.state.clone()),
                             ),
                     )
-                    .child(
-                        button(
-                            ("plugin-toggle", row),
-                            tr(if module.enabled { "Disable" } else { "Enable" }),
-                            theme,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.row = row;
-                            cx.emit(SettingsEvent::ToggleModule(id.clone()));
-                            cx.notify();
-                        })),
-                    ),
+                    .children(self.plugin_buttons(row, module, cx)),
             );
         }
         page.child(div().mt_3().mb_3().child(self.plugin_filter.clone()))
             .child(list)
+    }
+
+    /// A row's buttons: Enable or Disable, then for a third-party plugin Permissions, Update and
+    /// Uninstall, as Tabby's plugin list.
+    fn plugin_buttons(
+        &self,
+        row: usize,
+        module: &super::super::ModuleRow,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Stateful<Div>> {
+        let theme = self.theme;
+        let busy = self.plugin_status.busy.is_some();
+        let mut buttons = Vec::new();
+        let actions = module.plugin.clone();
+        if actions.as_ref().is_none_or(|actions| actions.loadable) {
+            let id = module.id.clone();
+            buttons.push(
+                button(
+                    ("plugin-toggle", row),
+                    tr(if module.enabled { "Disable" } else { "Enable" }),
+                    theme,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.row = row;
+                    cx.emit(SettingsEvent::ToggleModule(id.clone()));
+                    cx.notify();
+                })),
+            );
+        }
+        let Some(actions) = actions else {
+            return buttons;
+        };
+        let emit = |event: SettingsEvent| {
+            cx.listener(
+                move |this: &mut Self, _: &gpui::ClickEvent, _: &mut gpui::Window, cx| {
+                    this.row = row;
+                    cx.emit(event.clone());
+                    cx.notify();
+                },
+            )
+        };
+        if actions.loadable {
+            buttons.push(
+                button(("plugin-permissions", row), "Permissions", theme)
+                    .on_click(emit(SettingsEvent::PluginPermissions(actions.dir.clone()))),
+            );
+        }
+        if actions.updatable && !busy {
+            buttons.push(
+                button(("plugin-update", row), "Update", theme)
+                    .on_click(emit(SettingsEvent::UpdatePlugin(actions.dir.clone()))),
+            );
+        }
+        if !busy {
+            buttons.push(
+                button(("plugin-uninstall", row), "Uninstall", theme)
+                    .text_color(rgb(theme.ansi[1]))
+                    .on_click(emit(SettingsEvent::UninstallPlugin(actions.dir))),
+            );
+        }
+        buttons
     }
 
     /// Reads the config file into the editor. Edits not saved yet stay: the file replaces the

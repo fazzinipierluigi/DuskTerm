@@ -162,3 +162,41 @@ fn loopback_http_accepts_only_a_loopback_host() {
         assert!(!loopback_http(url), "{url}");
     }
 }
+
+#[test]
+fn cancel_stops_an_answer_between_reads() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (sent, wait) = std::sync::mpsc::channel::<()>();
+    let flag = cancel.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\n\r\n")
+            .unwrap();
+        stream.write_all(&[b'x'; 1000]).unwrap();
+        stream.flush().unwrap();
+        // The client has the first bytes; the user cancels, then more data arrives.
+        std::thread::sleep(Duration::from_millis(200));
+        flag.store(true, Ordering::Relaxed);
+        let _ = stream.write_all(&[b'x'; 1000]);
+        let _ = wait.recv_timeout(Duration::from_secs(10));
+    });
+    let client = Client::new().with_cancel(cancel.clone());
+    assert!(!client.cancelled());
+    let result = client.post_bytes(&url, &[], b"x", 10_000_000);
+    assert!(matches!(result, Err(HttpError::Cancelled)), "{result:?}");
+    assert!(client.cancelled());
+    // A cancelled client sends nothing more.
+    assert!(matches!(
+        client.get_once(&url, &[], 10),
+        Err(HttpError::Cancelled)
+    ));
+    sent.send(()).unwrap();
+    server.join().unwrap();
+}

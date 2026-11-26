@@ -52,6 +52,22 @@ pub enum SettingsEvent {
     SetAiKey,
     /// Opens a tab with this profile, as the Run button of Tabby's profile list.
     RunProfile(String),
+    /// Plugins, Available: fetch the plugin at this URL and ref (empty for the latest tag).
+    #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
+    InstallPlugin {
+        url: String,
+        reference: String,
+    },
+    /// Plugins, Installed: a row's Update, Uninstall and Permissions, by directory name.
+    #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
+    UpdatePlugin(String),
+    #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
+    UninstallPlugin(String),
+    #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
+    PluginPermissions(String),
+    /// Stops the plugin fetch in progress.
+    #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
+    CancelPluginJob,
     /// Groups collapsed in the profiles page, kept in the local state.
     Collapsed(Vec<String>),
     /// The profile editor's Set password and Forget.
@@ -71,6 +87,30 @@ pub struct ModuleRow {
     pub description: String,
     pub state: String,
     pub enabled: bool,
+    /// A third-party plugin's row: what its buttons act on. `None` for a built-in module.
+    pub plugin: Option<PluginActions>,
+}
+
+/// What the Plugins page offers on a third-party plugin's row.
+#[derive(Clone, Debug, Default)]
+pub struct PluginActions {
+    /// The plugin's directory name, what Update, Uninstall and Permissions act on.
+    pub dir: String,
+    /// Installed from a repository: Update is offered.
+    pub updatable: bool,
+    /// The manifest reads: Enable, Disable and Permissions are offered.
+    pub loadable: bool,
+}
+
+/// The plugin installer's state on the Plugins page: a fetch in progress, and the last result.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginStatus {
+    /// What is being fetched, shown beside the spinner with Cancel.
+    pub busy: Option<String>,
+    /// The last error or result, already translated.
+    pub notice: Option<String>,
+    /// The notice is an error.
+    pub error: bool,
 }
 
 /// The settings tab.
@@ -120,6 +160,12 @@ pub struct Settings {
     _hotkey_filter_events: Subscription,
     /// Plugins: Available (0) or Installed (1), and its search.
     plugins_tab: usize,
+    /// Plugins, Available: the repository URL and ref fields, made when the tab first shows.
+    plugin_install: Option<sections::InstallFields>,
+    plugin_status: PluginStatus,
+    /// The installer's URL field holds the keyboard: set when the Available tab opens, cleared
+    /// by Escape in the field.
+    install_focused: bool,
     plugin_filter: Entity<TextField>,
     _plugin_filter_events: Subscription,
     /// Config file: Tabby's editor, the text it last read from the file, and its check.
@@ -225,6 +271,9 @@ impl Settings {
             hotkey_filter,
             _hotkey_filter_events: hotkey_filter_events,
             plugins_tab: 1,
+            plugin_install: None,
+            plugin_status: PluginStatus::default(),
+            install_focused: false,
             plugin_filter,
             _plugin_filter_events: plugin_filter_events,
             config_editor,
@@ -274,6 +323,10 @@ impl Settings {
 
     /// The open editor keeps the focus when the settings tab gets it back.
     pub(crate) fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        // The plugin installer's URL field keeps the keyboard until Escape.
+        if let Some(focus) = self.install_focus(cx) {
+            return focus;
+        }
         self.editor.as_ref().map_or_else(
             || self.focus.clone(),
             |(editor, _)| editor.read(cx).focus_handle(),
@@ -407,6 +460,7 @@ impl Settings {
                 if let Some(module) = shown
                     .get(self.row)
                     .and_then(|index| self.modules.get(*index))
+                    .filter(|module| module.plugin.as_ref().is_none_or(|p| p.loadable))
                 {
                     cx.emit(SettingsEvent::ToggleModule(module.id.clone()));
                 }

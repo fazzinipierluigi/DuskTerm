@@ -1216,3 +1216,195 @@ msgstr "L'aggiornamento è stato annullato"
 
 msgid "The update failed and the binary was left at {path}; rename it back to start DuskTerm"
 msgstr "L'aggiornamento non è riuscito e il binario è rimasto in {path}; rinominalo com'era per avviare DuskTerm"
+
+msgid "A plugin with the id {id} is already installed"
+msgstr "Un plugin con l'id {id} è già installato"
+
+msgid "Allow the plugin to:"
+msgstr "Consenti al plugin di:"
+
+msgid "Allow {name} to:"
+msgstr "Consenti a {name} di:"
+
+msgid "Also delete the data {name} saved?"
+msgstr "Vuoi eliminare anche i dati salvati da {name}?"
+
+msgid "An object does not match its id"
+msgstr "Un oggetto non corrisponde al suo id"
+
+msgid "Branch, tag or commit (optional)"
+msgstr "Branch, tag o commit (facoltativo)"
+
+msgid "Checking {name} for updates…"
+msgstr "Ricerca di aggiornamenti per {name}…"
+
+msgid "Commit"
+msgstr "Commit"
+
+msgid "Fetching {url}…"
+msgstr "Download da {url}…"
+
+msgid "Install"
+msgstr "Installa"
+
+msgid "Install from a git repository"
+msgstr "Installa da un repository git"
+
+msgid "Install the plugin {name}?"
+msgstr "Vuoi installare il plugin {name}?"
+
+msgid "No longer asks to"
+msgstr "Non chiede più di"
+
+msgid "Not granted"
+msgstr "Non concesso"
+
+msgid "Only the manifest and the component are downloaded; nothing from the repository is built or run."
+msgstr "Vengono scaricati solo il manifest e il componente; nulla del repository viene compilato o eseguito."
+
+msgid "Permissions"
+msgstr "Permessi"
+
+msgid "Plugins: Install from repository"
+msgstr "Plugin: installa da repository"
+
+msgid "Plugins: Uninstall {name}"
+msgstr "Plugin: disinstalla {name}"
+
+msgid "Plugins: Update {name}"
+msgstr "Plugin: aggiorna {name}"
+
+msgid "Read the output of finished commands"
+msgstr "Leggere l'output dei comandi terminati"
+
+msgid "Repository URL"
+msgstr "URL del repository"
+
+msgid "SSH URLs need git; use the repository's HTTPS URL"
+msgstr "Gli URL SSH richiedono git; usa l'URL HTTPS del repository"
+
+msgid "Source"
+msgstr "Origine"
+
+msgid "The download was cancelled"
+msgstr "Il download è stato annullato"
+
+msgid "The new version also asks to:"
+msgstr "La nuova versione chiede anche di:"
+
+msgid "The plugin asks for no permissions."
+msgstr "Il plugin non chiede permessi."
+
+msgid "The plugin cannot be read: {detail}"
+msgstr "Il plugin non può essere letto: {detail}"
+
+msgid "The plugin cannot be written: {detail}"
+msgstr "Il plugin non può essere scritto: {detail}"
+
+msgid "The plugin is not a DuskTerm plugin component: {detail}"
+msgstr "Il plugin non è un componente plugin di DuskTerm: {detail}"
+
+msgid "The plugin is not allowed to {detail}"
+msgstr "Il plugin non ha il permesso di {detail}"
+
+msgid "The plugin stopped: {detail}"
+msgstr "Il plugin si è fermato: {detail}"
+
+msgid "The plugin was stopped after an earlier failure"
+msgstr "Il plugin è stato fermato dopo un errore precedente"
+
+msgid "The plugin {id} is not installed"
+msgstr "Il plugin {id} non è installato"
+
+msgid "The plugin {id} was not installed from a repository"
+msgstr "Il plugin {id} non è stato installato da un repository"
+
+msgid "The repository could not be reached: {detail}"
+msgstr "Il repository non è raggiungibile: {detail}"
+
+msgid "The repository data is damaged: {detail}"
+msgstr "I dati del repository sono danneggiati: {detail}"
+
+msgid "The repository is larger than the allowed size"
+msgstr "Il repository supera la dimensione consentita"
+
+msgid "The repository now holds the plugin {id}"
+msgstr "Il repository ora contiene il plugin {id}"
+
+msgid "The server answered something unexpected: {detail}"
+msgstr "Il server ha risposto in modo inatteso: {detail}"
+
+msgid "Type text into the active pane"
+msgstr "Scrivere testo nel riquadro attivo"
+
+msgid "Uninstall {name}?"
+msgstr "Vuoi disinstallare {name}?"
+
+msgid "Update {name} from {old} to {new}?"
+msgstr "Vuoi aggiornare {name} dalla {old} alla {new}?"
+
+msgid "Use the repository's HTTPS URL"
+msgstr "Usa l'URL HTTPS del repository"
+
+msgid "entry must be a relative path of a-z, A-Z, 0-9, ., _ and - segments, without .. or device names"
+msgstr "entry deve essere un percorso relativo di segmenti di a-z, A-Z, 0-9, ., _ e -, senza .. né nomi di dispositivo"
+
+msgid "git failed: {detail}"
+msgstr "git non è riuscito: {detail}"
+
+msgid "homepage must start with https://"
+msgstr "homepage deve iniziare con https://"
+
+msgid "id must be 1 to 64 characters among a-z, 0-9 and -, and not a device name"
+msgstr "id deve avere da 1 a 64 caratteri tra a-z, 0-9 e -, e non essere un nome di dispositivo"
+
+msgid "it crashed"
+msgstr "si è bloccato"
+
+msgid "it crashed, possibly out of memory"
+msgstr "si è bloccato, forse per memoria esaurita"
+
+msgid "it failed"
+msgstr "non è riuscito"
+
+msgid "it ran too long"
+msgstr "è durato troppo"
+
+msgid "min_duskterm must be X.Y.Z"
+msgstr "min_duskterm deve essere X.Y.Z"
+
+msgid "name and version must not be empty"
+msgstr "name e version non possono essere vuoti"
+
+msgid "needs a newer DuskTerm"
+msgstr "richiede una versione più recente di DuskTerm"
+
+msgid "plugin.toml is invalid: {detail}"
+msgstr "plugin.toml non è valido: {detail}"
+
+msgid "plugin.toml is not UTF-8"
+msgstr "plugin.toml non è UTF-8"
+
+msgid "read terminal output"
+msgstr "leggere l'output del terminale"
+
+msgid "type into the terminal"
+msgstr "scrivere nel terminale"
+
+msgid "{name} asks for no permissions"
+msgstr "{name} non chiede permessi"
+
+msgid "{name} is uninstalled"
+msgstr "{name} è stato disinstallato"
+
+msgid "{name} is up to date"
+msgstr "{name} è aggiornato"
+
+msgid "{name} is updated to {version}"
+msgstr "{name} è stato aggiornato alla {version}"
+
+msgid "{name} was not found in the repository"
+msgstr "{name} non è stato trovato nel repository"
+
+msgid "{name} {version} is installed"
+msgstr "{name} {version} è stato installato"

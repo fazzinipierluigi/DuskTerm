@@ -44,6 +44,7 @@ pub const EYE: &str = "icons/eye.svg";
 pub const DOTS: &str = "icons/dots-vertical.svg";
 pub const DOTS_HORIZONTAL: &str = "icons/dots.svg";
 pub const SEARCH: &str = "icons/search.svg";
+pub const LOADER: &str = "icons/loader-2.svg";
 
 /// Tabler icons (MIT), see `assets/icons/LICENSE`.
 const ICONS: &[(&str, &str)] = &[
@@ -93,6 +94,7 @@ const ICONS: &[(&str, &str)] = &[
     (DOTS, include_str!("../assets/icons/dots-vertical.svg")),
     (DOTS_HORIZONTAL, include_str!("../assets/icons/dots.svg")),
     (SEARCH, include_str!("../assets/icons/search.svg")),
+    (LOADER, include_str!("../assets/icons/loader-2.svg")),
 ];
 
 /// The Tabler icon for one of Tabby's Font Awesome names (`fas fa-history`); a terminal otherwise.

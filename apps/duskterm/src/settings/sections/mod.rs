@@ -8,5 +8,5 @@ mod module_pages;
 mod pages;
 mod profiles;
 
-pub(in crate::settings) use module_pages::AddChain;
+pub(in crate::settings) use module_pages::{AddChain, InstallFields};
 pub(in crate::settings) use profiles::PageMenu;

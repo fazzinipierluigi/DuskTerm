@@ -120,14 +120,16 @@ impl Manifest {
     /// Checks every key, and that a build of version `running` can run the plugin.
     fn check(&self, running: &str) -> Result<(), String> {
         if !valid_id(&self.id) {
-            return Err("id must be 1 to 64 characters among a-z, 0-9 and -".into());
+            return Err(
+                "id must be 1 to 64 characters among a-z, 0-9 and -, and not a device name".into(),
+            );
         }
         if self.name.trim().is_empty() || self.version.trim().is_empty() {
             return Err("name and version must not be empty".into());
         }
         if !valid_entry(&self.entry) {
             return Err(
-                "entry must be a relative path of a-z, A-Z, 0-9, ., _ and - segments, without .."
+                "entry must be a relative path of a-z, A-Z, 0-9, ., _ and - segments, without .. or device names"
                     .into(),
             );
         }
@@ -151,18 +153,37 @@ impl Manifest {
     }
 }
 
-/// `[a-z0-9-]{1,64}`.
+/// `[a-z0-9-]{1,64}`, never a Windows device name.
 fn valid_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !windows_reserved(id)
 }
 
-/// A relative `/`-separated path of portable segments, never `.`, `..`, or the files `DuskTerm`
-/// keeps beside it.
+/// A name Windows keeps for a device whatever its case and extension (`CON`, `nul.wasm`,
+/// `COM1`), or one it cannot keep as written (a trailing `.` or space).
+fn windows_reserved(segment: &str) -> bool {
+    if segment.ends_with(['.', ' ']) {
+        return true;
+    }
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or(segment)
+        .trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && matches!(upper.as_bytes()[3], b'1'..=b'9'))
+}
+
+/// A relative `/`-separated path of portable segments, never `.`, `..`, a Windows device name,
+/// or the files `DuskTerm` keeps beside it (in any case, for case-insensitive file systems).
 fn valid_entry(entry: &str) -> bool {
-    !matches!(entry, "plugin.toml" | "install.toml")
+    !(entry.eq_ignore_ascii_case("plugin.toml") || entry.eq_ignore_ascii_case("install.toml"))
         && entry.len() <= 255
         && entry.split('/').all(|segment| {
             !segment.is_empty()
@@ -171,6 +192,7 @@ fn valid_entry(entry: &str) -> bool {
                 && segment
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+                && !windows_reserved(segment)
         })
 }
 

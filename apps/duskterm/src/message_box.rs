@@ -1,5 +1,7 @@
 //! Tabby's warning message box (`platform.showMessageBox`): a message and a row of buttons.
 //! Enter picks the highlighted button, which starts on the default; Escape picks the cancel one.
+//! Optional checkboxes sit above the buttons, all unchecked: Up and Down move between them and
+//! the buttons, Space ticks the highlighted one.
 
 use crate::workspace::Workspace;
 use dt_core::i18n::tr;
@@ -30,6 +32,10 @@ pub(crate) struct MessageBox {
     buttons: Vec<SharedString>,
     selected: usize,
     cancel: usize,
+    /// Checkboxes, already translated, and whether each is ticked.
+    checks: Vec<(SharedString, bool)>,
+    /// The highlighted checkbox, or `checks.len()` for the buttons.
+    row: usize,
     theme: Theme,
     focus: FocusHandle,
 }
@@ -57,8 +63,28 @@ impl MessageBox {
                 .collect(),
             selected: default,
             cancel,
+            checks: Vec::new(),
+            row: 0,
             theme,
             focus,
+        }
+    }
+
+    /// Adds checkboxes, already translated, each ticked or not; the buttons stay highlighted.
+    pub(crate) fn with_checks(mut self, checks: Vec<(SharedString, bool)>) -> Self {
+        self.row = checks.len();
+        self.checks = checks;
+        self
+    }
+
+    /// Whether each checkbox is ticked, in order.
+    pub(crate) fn checked(&self) -> Vec<bool> {
+        self.checks.iter().map(|(_, on)| *on).collect()
+    }
+
+    fn toggle(&mut self, index: usize) {
+        if let Some((_, on)) = self.checks.get_mut(index) {
+            *on = !*on;
         }
     }
 
@@ -72,10 +98,65 @@ impl MessageBox {
         self.focus.clone()
     }
 
+    /// The checkboxes above the buttons; a click ticks one.
+    fn render_checks(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let theme = self.theme;
+        (!self.checks.is_empty()).then(|| {
+            let mut list = div().flex().flex_col().gap_1();
+            for (index, (label, on)) in self.checks.iter().enumerate() {
+                let highlighted = index == self.row;
+                list = list.child(
+                    div()
+                        .id(("message-check", index))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_1()
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .when(highlighted, |line| {
+                            line.bg(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.08))
+                        })
+                        .child(
+                            div()
+                                .size(px(14.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(3.0))
+                                .border_1()
+                                .border_color(if *on {
+                                    rgb(theme.accent).into()
+                                } else {
+                                    gpui::Hsla::from(rgb(theme.foreground)).opacity(0.4)
+                                })
+                                .when(*on, |box_| {
+                                    box_.bg(rgb(theme.accent))
+                                        .text_color(rgb(theme.background))
+                                        .text_size(px(11.0))
+                                        .child("\u{2713}")
+                                }),
+                        )
+                        .child(label.clone())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.row = index;
+                            this.toggle(index);
+                            cx.notify();
+                        })),
+                );
+            }
+            list
+        })
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let count = self.buttons.len().max(1);
+        let on_check = self.row < self.checks.len();
         match event.keystroke.key.as_str() {
+            "up" => self.row = self.row.saturating_sub(1),
+            "down" => self.row = (self.row + 1).min(self.checks.len()),
+            "space" if on_check && !event.is_held => self.toggle(self.row),
             "left" => self.selected = (self.selected + count - 1) % count,
             "right" | "tab" => self.selected = (self.selected + 1) % count,
             "enter" | "space" if !event.is_held => cx.emit(MessageBoxEvent(self.selected)),
@@ -144,7 +225,12 @@ impl Render for MessageBox {
             }
             list
         });
-        let width = if self.lines.is_empty() { 420.0 } else { 640.0 };
+        let checks = self.render_checks(cx);
+        let width = if self.lines.is_empty() && self.checks.is_empty() {
+            420.0
+        } else {
+            640.0
+        };
         div()
             .absolute()
             .inset_0()
@@ -171,14 +257,15 @@ impl Render for MessageBox {
                     .text_color(rgb(theme.foreground))
                     .child(self.message.clone())
                     .children(detail)
+                    .children(checks)
                     .child(buttons),
             )
     }
 }
 
-/// What to do with the button chosen in a workspace dialog.
+/// What to do with the button chosen in a workspace dialog, given which checkboxes were ticked.
 pub(crate) type DialogDone =
-    Box<dyn FnOnce(&mut Workspace, usize, &mut Window, &mut Context<Workspace>)>;
+    Box<dyn FnOnce(&mut Workspace, usize, &[bool], &mut Window, &mut Context<Workspace>)>;
 
 /// A workspace dialog: Tabby's message box, its buttons (the last one cancels), the button
 /// highlighted first, and the module that asked, so a module turned off can take its question
@@ -188,6 +275,8 @@ pub(crate) struct DialogSpec {
     pub(crate) buttons: &'static [&'static str],
     pub(crate) default: usize,
     pub(crate) lines: Vec<(SharedString, Tone)>,
+    /// Checkboxes under the lines, already translated, and whether each starts ticked.
+    pub(crate) checks: Vec<(SharedString, bool)>,
     pub(crate) owner: Option<&'static str>,
 }
 
@@ -243,8 +332,8 @@ impl<T> DialogQueue<T> {
 impl Workspace {
     /// Shows Tabby's message box over the workspace, or queues it behind the one on screen.
     #[cfg_attr(
-        not(any(feature = "sync", feature = "updater")),
-        allow(dead_code, reason = "used by sync and the updater")
+        not(any(feature = "sync", feature = "updater", feature = "wasm")),
+        allow(dead_code, reason = "used by sync, the updater and plugins")
     )]
     pub(crate) fn show_dialog(
         &mut self,
@@ -279,20 +368,23 @@ impl Workspace {
                 cx,
             )
             .with_lines(spec.lines)
+            .with_checks(spec.checks)
         });
         let mut done = Some(done);
-        let subscription = cx.subscribe_in(&dialog, window, move |this, _, event, window, cx| {
-            let MessageBoxEvent(choice) = *event;
-            this.dialog = None;
-            this.after_change(window, cx);
-            // The answer runs while the queue still counts this dialog as open, so a dialog it
-            // asks for waits behind the ones already queued.
-            if let Some(done) = done.take() {
-                done(this, choice, window, cx);
-            }
-            this.show_next_dialog(window, cx);
-            cx.notify();
-        });
+        let subscription =
+            cx.subscribe_in(&dialog, window, move |this, dialog, event, window, cx| {
+                let MessageBoxEvent(choice) = *event;
+                let checked = dialog.read(cx).checked();
+                this.dialog = None;
+                this.after_change(window, cx);
+                // The answer runs while the queue still counts this dialog as open, so a dialog it
+                // asks for waits behind the ones already queued.
+                if let Some(done) = done.take() {
+                    done(this, choice, &checked, window, cx);
+                }
+                this.show_next_dialog(window, cx);
+                cx.notify();
+            });
         self.dialog = Some((dialog, subscription));
         cx.notify();
     }

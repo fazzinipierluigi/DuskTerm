@@ -1,25 +1,39 @@
-//! Installing a plugin from a git repository: nothing from the repository is built or run.
+//! Installing, updating and removing a plugin from a git repository: nothing from the
+//! repository is built or run.
 //!
 //! [`prepare`] fetches one commit (HTTPS through `dt-git-fetch`, SSH through the system `git`
 //! when present), reads `plugin.toml` and the component its `entry` names, writes them with
 //! `install.toml` into `<root>/.staging-<random>/` and validates the result by loading it in the
-//! WASM host. [`commit`] then moves it into place with one rename. A failure at any point leaves
-//! `<root>` as it was: [`Candidate`] removes its staging directory when dropped.
+//! WASM host. [`commit`] then moves it into place with one rename. [`prepare_update`] and
+//! [`commit_update`] do the same for a plugin already installed, keeping the old directory aside
+//! as `<root>/.old-<random>` until the new one is in place. [`uninstall`] moves the directory
+//! aside, then removes it. A failure at any point leaves `<root>` as it was: [`Candidate`]
+//! removes its staging directory when dropped, and leftovers of a crash are swept an hour later
+//! by [`sweep_stale`].
 
-use crate::{LoadedPlugin, Manifest, PluginError, PluginHost, parse_manifest};
-use dt_git_fetch::{GitError, RefSpec, fetch};
+use crate::{LoadedPlugin, Manifest, Permission, PluginError, PluginHost, parse_manifest};
+use dt_git_fetch::fetch;
+pub use dt_git_fetch::{GitError, RefSpec};
 use dt_http::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The most a fetch may download, and the most a file read from the repository may hold.
 pub const FETCH_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// The file `DuskTerm` writes about an installed plugin.
 pub const INSTALL_FILE: &str = "install.toml";
+
+/// How old a `.staging-*` or `.old-*` entry must be before [`sweep_stale`] removes it.
+pub const STALE_AFTER: Duration = Duration::from_secs(3600);
+
+const STAGING_PREFIX: &str = ".staging-";
+const OLD_PREFIX: &str = ".old-";
 
 /// What the installer learned at install time, in `<root>/<id>/install.toml`. It is the only
 /// file `DuskTerm` writes about a plugin; a stable layout, a change needs a migration.
@@ -35,7 +49,8 @@ pub struct InstallState {
     pub installed_at: u64,
 }
 
-/// Why an install failed.
+/// Why an install, update or uninstall failed. The messages are English; the app translates
+/// each variant where it shows it.
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
     #[error(transparent)]
@@ -51,6 +66,15 @@ pub enum InstallError {
     Exists(String),
     #[error("the plugin cannot be written: {0}")]
     Io(String),
+    /// Update or uninstall of an id that has no directory under the plugins directory.
+    #[error("the plugin {0} is not installed")]
+    NotInstalled(String),
+    /// Update of a plugin without `install.toml`, such as one copied by hand.
+    #[error("the plugin {0} was not installed from a repository")]
+    NoSource(String),
+    /// The repository now holds a plugin with another id.
+    #[error("the repository now holds the plugin {0}")]
+    IdChanged(String),
 }
 
 fn io(error: &std::io::Error) -> InstallError {
@@ -64,17 +88,67 @@ pub fn read_install_state(dir: &Path) -> Option<InstallState> {
     toml::from_str(&text).ok()
 }
 
-/// A fetched and validated plugin waiting in its staging directory for [`commit`].
+/// The staging and `.old-` directories this process is using, which [`sweep_stale`] never
+/// touches however old they are.
+static LIVE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn set_live(path: &Path, live: bool) {
+    let mut paths = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if live {
+        paths.push(path.to_path_buf());
+    } else {
+        paths.retain(|other| other != path);
+    }
+}
+
+fn is_live(path: &Path) -> bool {
+    LIVE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|other| other == path)
+}
+
+/// A name unique to this process and call: `<pid>-<nanos>-<count>`, hexadecimal. The process id
+/// comes first so [`sweep_stale`] can tell whether its owner still runs.
+fn unique() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.subsec_nanos());
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{:x}-{nanos:x}-{count:x}", std::process::id())
+}
+
+/// A fetched and validated plugin waiting in its staging directory for [`commit`] or
+/// [`commit_update`].
 pub struct Candidate {
     pub manifest: Manifest,
     pub state: InstallState,
     staged: PathBuf,
 }
 
+impl Candidate {
+    /// The staging directory. For tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn staged_path(&self) -> &Path {
+        &self.staged
+    }
+
+    /// Hands the staging directory over: it is no longer removed when the candidate drops.
+    fn release(&mut self) {
+        set_live(&self.staged, false);
+        self.staged = PathBuf::new();
+    }
+}
+
 impl Drop for Candidate {
     fn drop(&mut self) {
         if !self.staged.as_os_str().is_empty() {
             remove_tree(&self.staged);
+            set_live(&self.staged, false);
         }
     }
 }
@@ -84,19 +158,16 @@ struct Staging(PathBuf);
 
 impl Staging {
     fn new(root: &Path) -> Result<Self, InstallError> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
         std::fs::create_dir_all(root).map_err(|error| io(&error))?;
         let mut last = None;
         for _ in 0..16 {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |time| time.subsec_nanos());
-            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let name = format!(".staging-{:x}-{nanos:x}-{count:x}", std::process::id());
-            let path = root.join(name);
+            let path = root.join(format!("{STAGING_PREFIX}{}", unique()));
             // `create_dir` fails on an existing name, so two installs never share one.
             match std::fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path)),
+                Ok(()) => {
+                    set_live(&path, true);
+                    return Ok(Self(path));
+                }
                 Err(error) => last = Some(error),
             }
         }
@@ -115,18 +186,24 @@ impl Drop for Staging {
     fn drop(&mut self) {
         if !self.0.as_os_str().is_empty() {
             remove_tree(&self.0);
+            set_live(&self.0, false);
         }
     }
 }
 
 /// Removes a directory tree, clearing read-only flags (git writes packs read-only) if needed.
-fn remove_tree(path: &Path) {
-    if std::fs::remove_dir_all(path).is_ok() || !path.exists() {
-        return;
+/// Returns whether the path is gone.
+fn remove_tree(path: &Path) -> bool {
+    if std::fs::remove_dir_all(path).is_ok() || std::fs::symlink_metadata(path).is_err() {
+        return true;
     }
     clear_read_only(path);
-    if let Err(error) = std::fs::remove_dir_all(path) {
-        tracing::warn!(%error, path = %path.display(), "a plugin staging directory stays behind");
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "a plugin directory stays behind");
+            false
+        }
     }
 }
 
@@ -152,6 +229,89 @@ fn clear_read_only(path: &Path) {
     }
 }
 
+/// Renames `from` to `to` only if `to` does not exist; an existing `to`, even an empty
+/// directory, fails with [`std::io::ErrorKind::AlreadyExists`] and is left as it was.
+///
+/// On Unix a rename replaces an empty directory, so `to` is first claimed with `create_dir`,
+/// which fails on any existing name, and the rename then replaces only that claim. Windows never
+/// replaces a directory on rename, so the existence check there only gives the clearer error.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(to)?;
+        std::fs::rename(from, to).inspect_err(|_| {
+            // Only the empty claim: something another process put there is never removed.
+            let _ = std::fs::remove_dir(to);
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        if std::fs::symlink_metadata(to).is_ok() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        std::fs::rename(from, to)
+    }
+}
+
+/// A plugin directory's name as the user may pass it: one plain path segment that is not
+/// hidden, so nothing outside `root` and no installer leftover is ever touched.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':', '\0'])
+        && Path::new(name).components().count() == 1
+}
+
+/// Removes `.staging-*` and `.old-*` entries of `root` last changed more than [`STALE_AFTER`]
+/// before `now`: what a crash or a power cut left. One this process still uses is never
+/// touched, nor (on Linux) one whose owning process still runs. Run at every install and update.
+pub fn sweep_stale(root: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name
+            .strip_prefix(STAGING_PREFIX)
+            .or_else(|| name.strip_prefix(OLD_PREFIX))
+        else {
+            continue;
+        };
+        let path = entry.path();
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > STALE_AFTER);
+        if !old || is_live(&path) || owner_runs(rest) {
+            continue;
+        }
+        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_tree(&path)
+        } else {
+            std::fs::remove_file(&path).is_ok()
+        };
+        if removed {
+            tracing::info!(entry = %name, "removed a stale plugin install leftover");
+        }
+    }
+}
+
+/// Whether the process whose id starts `rest` (`<pid hex>-...`) is another one that still runs.
+fn owner_runs(rest: &str) -> bool {
+    let Some(pid) = rest
+        .split('-')
+        .next()
+        .and_then(|pid| u32::from_str_radix(pid, 16).ok())
+    else {
+        return false;
+    };
+    pid != std::process::id()
+        && cfg!(target_os = "linux")
+        && Path::new(&format!("/proc/{pid}")).exists()
+}
+
 /// The two files read from the repository and where they came from.
 struct Files {
     manifest_text: String,
@@ -163,14 +323,16 @@ struct Files {
 
 /// Fetches the plugin at `url` and `spec`, stages it under `root` and validates it by loading it
 /// in `host`. Blocking: run it off the UI thread. The caller creates `host` for this and drops it
-/// afterwards, so nothing stays at idle.
+/// afterwards, so nothing stays at idle. A `client` made with [`Client::with_cancel`] stops the
+/// fetch, over HTTPS or SSH, once its flag is set.
 ///
 /// # Errors
-/// [`InstallError::Fetch`] when the repository cannot be fetched or a file is missing,
-/// [`InstallError::Plugin`] when the manifest or the component is not valid,
-/// [`InstallError::NeedsHttps`] for an SSH URL without `git`, [`InstallError::Git`] when `git`
-/// fails, [`InstallError::Exists`] when the id is already installed, [`InstallError::Io`] when
-/// the staging directory cannot be written. `root` is left as it was in every case.
+/// [`InstallError::Fetch`] when the repository cannot be fetched, a file is missing or the fetch
+/// was cancelled ([`GitError::Cancelled`]), [`InstallError::Plugin`] when the manifest or the
+/// component is not valid, [`InstallError::NeedsHttps`] for an SSH URL without `git`,
+/// [`InstallError::Git`] when `git` fails, [`InstallError::Exists`] when the id is already
+/// installed, [`InstallError::Io`] when the staging directory cannot be written. `root` is left
+/// as it was in every case.
 pub fn prepare(
     host: &PluginHost,
     client: &Client,
@@ -178,6 +340,57 @@ pub fn prepare(
     url: &str,
     spec: &RefSpec,
 ) -> Result<Candidate, InstallError> {
+    stage(host, client, root, url, spec, |manifest| {
+        if std::fs::symlink_metadata(root.join(&manifest.id)).is_ok() {
+            return Err(InstallError::Exists(manifest.id.clone()));
+        }
+        Ok(())
+    })
+}
+
+/// Fetches a newer version of the installed plugin `id` from the URL in its `install.toml`: the
+/// same branch when a branch was installed, else the latest `X.Y.Z` tag (or `HEAD`). The result
+/// may be the commit already installed; compare `state.commit`. Blocking, as [`prepare`].
+///
+/// # Errors
+/// [`InstallError::NotInstalled`] without `<root>/<id>`, [`InstallError::NoSource`] without a
+/// valid `install.toml`, [`InstallError::IdChanged`] when the repository now holds another id,
+/// and the errors of [`prepare`]. The installed version is never touched.
+pub fn prepare_update(
+    host: &PluginHost,
+    client: &Client,
+    root: &Path,
+    id: &str,
+) -> Result<Candidate, InstallError> {
+    let dir = root.join(id);
+    if !plain_name(id) || !dir.is_dir() {
+        return Err(InstallError::NotInstalled(id.to_owned()));
+    }
+    let state = read_install_state(&dir).ok_or_else(|| InstallError::NoSource(id.to_owned()))?;
+    let spec = state
+        .reference
+        .strip_prefix("refs/heads/")
+        .map_or(RefSpec::LatestTag, |branch| {
+            RefSpec::Named(branch.to_owned())
+        });
+    stage(host, client, root, &state.url, &spec, |manifest| {
+        if manifest.id == id {
+            Ok(())
+        } else {
+            Err(InstallError::IdChanged(manifest.id.clone()))
+        }
+    })
+}
+
+fn stage(
+    host: &PluginHost,
+    client: &Client,
+    root: &Path,
+    url: &str,
+    spec: &RefSpec,
+    check: impl FnOnce(&Manifest) -> Result<(), InstallError>,
+) -> Result<Candidate, InstallError> {
+    sweep_stale(root, SystemTime::now());
     let staging = Staging::new(root)?;
     let files = match fetch(client, url, spec, FETCH_LIMIT) {
         Ok(fetched) => {
@@ -194,13 +407,11 @@ pub fn prepare(
         }
         Err(GitError::SshUrl) => {
             let git = find_git(std::env::var_os("PATH")).ok_or(InstallError::NeedsHttps)?;
-            ssh::fetch_files(&git, url, spec, &staging.0, "ssh")?
+            ssh::fetch_files(&git, url, spec, &staging.0, "ssh", &|| client.cancelled())?
         }
         Err(error) => return Err(error.into()),
     };
-    if root.join(&files.manifest.id).exists() {
-        return Err(InstallError::Exists(files.manifest.id));
-    }
+    check(&files.manifest)?;
     let state = InstallState {
         url: url.to_owned(),
         reference: files.reference,
@@ -233,17 +444,134 @@ pub fn prepare(
 /// Moves a prepared plugin to `<root>/<id>` with one rename and returns that directory.
 ///
 /// # Errors
-/// [`InstallError::Exists`] when `<root>/<id>` exists, [`InstallError::Io`] when the rename
-/// fails. The staging directory is removed in both cases.
+/// [`InstallError::Exists`] when `<root>/<id>` exists, even as an empty directory made since
+/// [`prepare`] checked, [`InstallError::Io`] when the rename fails. The staging directory is
+/// removed in both cases and `<root>/<id>` is left as it was.
 pub fn commit(mut candidate: Candidate, root: &Path) -> Result<PathBuf, InstallError> {
     let target = root.join(&candidate.manifest.id);
-    if std::fs::symlink_metadata(&target).is_ok() {
-        return Err(InstallError::Exists(candidate.manifest.id.clone()));
+    match rename_new(&candidate.staged, &target) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(InstallError::Exists(candidate.manifest.id.clone()));
+        }
+        Err(error) => return Err(io(&error)),
     }
-    std::fs::rename(&candidate.staged, &target).map_err(|error| io(&error))?;
-    candidate.staged = PathBuf::new();
+    candidate.release();
     tracing::info!(plugin = %candidate.manifest.id, "plugin installed");
     Ok(target)
+}
+
+/// The permissions `new` asks for that `old` did not, and those it no longer asks for.
+#[must_use]
+pub fn permission_changes(old: &Manifest, new: &Manifest) -> (Vec<Permission>, Vec<Permission>) {
+    let added = new
+        .permissions
+        .iter()
+        .filter(|permission| !old.permissions.contains(permission))
+        .copied()
+        .collect();
+    let removed = old
+        .permissions
+        .iter()
+        .filter(|permission| !new.permissions.contains(permission))
+        .copied()
+        .collect();
+    (added, removed)
+}
+
+/// Replaces the installed `<root>/<id>` with a candidate from [`prepare_update`]: the old
+/// directory is renamed to `<root>/.old-<random>`, the staged one into place, then the old one
+/// is removed. When the second rename fails the old directory is renamed back.
+///
+/// # Errors
+/// [`InstallError::NotInstalled`] when `<root>/<id>` is gone, [`InstallError::Io`] when a rename
+/// fails. The installed version is then the old one, unless renaming it back also failed: the
+/// message then names the directory that holds it.
+pub fn commit_update(mut candidate: Candidate, root: &Path) -> Result<(), InstallError> {
+    let id = candidate.manifest.id.clone();
+    let target = root.join(&id);
+    if !target.is_dir() {
+        return Err(InstallError::NotInstalled(id));
+    }
+    let old = root.join(format!("{OLD_PREFIX}{}", unique()));
+    set_live(&old, true);
+    let result = replace(&candidate.staged, &target, &old);
+    match &result {
+        Ok(()) => {
+            candidate.release();
+            if !remove_tree(&old) {
+                tracing::warn!(plugin = %id, "the previous version stays until the next install");
+            }
+            tracing::info!(plugin = %id, version = %candidate.manifest.version, "plugin updated");
+        }
+        Err(error) => tracing::warn!(plugin = %id, %error, "plugin update failed"),
+    }
+    set_live(&old, false);
+    result
+}
+
+fn replace(staged: &Path, target: &Path, old: &Path) -> Result<(), InstallError> {
+    rename_new(target, old).map_err(|error| io(&error))?;
+    let Err(error) = rename_new(staged, target) else {
+        return Ok(());
+    };
+    match std::fs::rename(old, target) {
+        Ok(()) => Err(io(&error)),
+        Err(back) => {
+            tracing::error!(%back, old = %old.display(), "the previous plugin version could not be put back");
+            Err(InstallError::Io(format!(
+                "{error}; the previous version is in {}",
+                old.display()
+            )))
+        }
+    }
+}
+
+/// Removes the installed plugin `<root>/<id>`: renamed aside first, so the plugin is gone at
+/// once, then deleted. With `remove_data` also `<data_dir>/<id>`, the plugin's own data, which
+/// otherwise stays for a later install. The user's config entries go with [`forget`].
+///
+/// # Errors
+/// [`InstallError::NotInstalled`] when `id` is not one plain directory name under `root`,
+/// [`InstallError::Io`] when the directory cannot be moved (nothing changed) or the data cannot
+/// be removed (the plugin is already gone).
+pub fn uninstall(
+    root: &Path,
+    data_dir: &Path,
+    id: &str,
+    remove_data: bool,
+) -> Result<(), InstallError> {
+    let dir = root.join(id);
+    if !plain_name(id) || std::fs::symlink_metadata(&dir).is_err() {
+        return Err(InstallError::NotInstalled(id.to_owned()));
+    }
+    let old = root.join(format!("{OLD_PREFIX}{}", unique()));
+    set_live(&old, true);
+    let moved = rename_new(&dir, &old);
+    if moved.is_ok() && !remove_tree(&old) {
+        tracing::warn!(plugin = %id, "the removed plugin's files stay until the next install");
+    }
+    set_live(&old, false);
+    moved.map_err(|error| io(&error))?;
+    tracing::info!(plugin = %id, "plugin uninstalled");
+    let data = data_dir.join(id);
+    if remove_data && std::fs::symlink_metadata(&data).is_ok() {
+        clear_read_only(&data);
+        std::fs::remove_dir_all(&data).map_err(|error| io(&error))?;
+    }
+    Ok(())
+}
+
+/// Drops the user's config entries of the plugin `id`: `[modules] "plugin:<id>"` and
+/// `[module_settings."plugin:<id>"]`, with its granted permissions.
+pub fn forget(
+    modules: &mut BTreeMap<String, bool>,
+    module_settings: &mut BTreeMap<String, toml::Table>,
+    id: &str,
+) {
+    let key = format!("plugin:{id}");
+    modules.remove(&key);
+    module_settings.remove(&key);
 }
 
 fn text(bytes: Vec<u8>) -> Result<String, InstallError> {
@@ -279,8 +607,13 @@ mod ssh {
     use super::{Files, InstallError, text};
     use crate::parse_manifest;
     use dt_git_fetch::{GitError, RefSpec};
+    use std::io::Read;
     use std::path::Path;
     use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    /// Answers true once the user cancelled.
+    pub(super) type Cancelled<'a> = &'a dyn Fn() -> bool;
 
     const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
@@ -316,14 +649,59 @@ mod ssh {
         command
     }
 
-    fn run(mut command: Command) -> Result<Vec<u8>, InstallError> {
-        let output = command
-            .output()
-            .map_err(|error| InstallError::Git(error.to_string()))?;
-        if output.status.success() {
-            Ok(output.stdout)
+    /// Runs `command` and returns its output, or kills it as soon as `cancelled` answers true.
+    fn run(mut command: Command, cancelled: Cancelled) -> Result<Vec<u8>, InstallError> {
+        let failed = |error: std::io::Error| InstallError::Git(error.to_string());
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        // Both pipes are drained while git runs, so a large blob never blocks it.
+        let drain = |pipe: Option<Box<dyn Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let stdout = drain(
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        );
+        let stderr = drain(
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        );
+        let status = loop {
+            if cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                // The drain threads end when the pipes close; nothing waits for them.
+                return Err(GitError::Cancelled.into());
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(failed(error));
+                }
+            }
+        };
+        let out = stdout.join().unwrap_or_default();
+        let err = stderr.join().unwrap_or_default();
+        if status.success() {
+            Ok(out)
         } else {
-            Err(InstallError::Git(printable(&output.stderr)))
+            Err(InstallError::Git(printable(&err)))
         }
     }
 
@@ -342,16 +720,19 @@ mod ssh {
 
     /// Fetches `spec` from `url` at depth 1 into `<staging>/.clone`, reads the two files, then
     /// removes the clone. Nothing is checked out, so no filter or hook from the repository runs.
+    /// A clone that cannot be removed fails the install: the plugin directory holds only the
+    /// documented files.
     pub(super) fn fetch_files(
         exe: &Path,
         url: &str,
         spec: &RefSpec,
         staging: &Path,
         protocol: &str,
+        cancelled: Cancelled,
     ) -> Result<Files, InstallError> {
         let mut list = git(exe, protocol);
         list.args(["ls-remote", "--", url]);
-        let listed = String::from_utf8_lossy(&run(list)?).into_owned();
+        let listed = String::from_utf8_lossy(&run(list, cancelled)?).into_owned();
         let refs: Vec<&str> = listed
             .lines()
             .filter_map(|line| line.split_once('\t').map(|(_, name)| name))
@@ -363,7 +744,7 @@ mod ssh {
         let mut init = git(exe, protocol);
         init.args(["init", "-q", "--bare", "--template="])
             .arg(&clone);
-        run(init)?;
+        run(init, cancelled)?;
         let mut fetch = git(exe, protocol);
         fetch.arg("-C").arg(&clone).args([
             "fetch",
@@ -375,9 +756,13 @@ mod ssh {
             url,
             &reference,
         ]);
-        run(fetch)?;
-        let result = read_files(exe, protocol, &clone, reference);
-        super::remove_tree(&clone);
+        run(fetch, cancelled)?;
+        let result = read_files(exe, protocol, &clone, reference, cancelled);
+        if !super::remove_tree(&clone) {
+            return Err(InstallError::Io(
+                "the temporary clone cannot be removed".into(),
+            ));
+        }
         result
     }
 
@@ -386,11 +771,12 @@ mod ssh {
         protocol: &str,
         clone: &Path,
         reference: String,
+        cancelled: Cancelled,
     ) -> Result<Files, InstallError> {
         let in_clone = |args: &[&str]| {
             let mut command = git(exe, protocol);
             command.arg("-C").arg(clone).args(args);
-            run(command)
+            run(command, cancelled)
         };
         let commit = String::from_utf8_lossy(&in_clone(&[
             "rev-parse",
@@ -533,9 +919,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(&staging).unwrap();
         let url = format!("file://{}", base.join("fx/repos/hello.git").display());
-        let files = ssh::fetch_files(&exe, &url, &RefSpec::LatestTag, &staging, "file").unwrap();
+        let files =
+            ssh::fetch_files(&exe, &url, &RefSpec::LatestTag, &staging, "file", &|| false).unwrap();
         assert_eq!(files.manifest.id, "hello");
-        assert_eq!(files.reference, "refs/tags/0.1.0");
+        assert_eq!(files.reference, "refs/tags/0.2.0");
         assert_eq!(files.commit.len(), 40);
         assert_eq!(
             files.component,
@@ -548,8 +935,13 @@ mod tests {
         );
         // The same URL with only `ssh` allowed is refused by git itself.
         assert!(matches!(
-            ssh::fetch_files(&exe, &url, &RefSpec::LatestTag, &staging, "ssh"),
+            ssh::fetch_files(&exe, &url, &RefSpec::LatestTag, &staging, "ssh", &|| false),
             Err(InstallError::Git(_))
+        ));
+        // A cancelled fetch stops git and leaves no clone.
+        assert!(matches!(
+            ssh::fetch_files(&exe, &url, &RefSpec::LatestTag, &staging, "file", &|| true),
+            Err(InstallError::Fetch(GitError::Cancelled))
         ));
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -19,6 +19,7 @@
 //! | `DUSKTERM_TEST_UPDATER_KEY` | hex public key the update feed is checked with, instead of the embedded one |
 //! | `DUSKTERM_TEST_VERSION` | the version the updater reports, standing in for a newer binary after a restart |
 //! | `DUSKTERM_TEST_UPDATER_DUMP` | updater events: start, check results, notices, restart |
+//! | `DUSKTERM_TEST_PLUGINS_DUMP` | plugin installer events: fetches, confirmation cards, results |
 
 use std::ffi::OsString;
 
