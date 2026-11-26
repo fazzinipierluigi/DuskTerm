@@ -622,6 +622,6 @@ Owner screenshots `Rendering_zsh_Tabby.png` / `Rendering_zsh_DuskTerm.png`: powe
 
 ### Task 23: Rebuild the Windows kits
 
-- [ ] **Step 1: Build** the gnu kit: `cargo xtask win-kit --build gnu`. Expected: `dist/duskterm-bench-kit-windows.zip` from the current commit, with the updater state field in its schema.
-- [ ] **Step 2:** The controller (not the implementer) builds the msvc-xwin kit with the command in `bench/windows/README.md` and packages it with `--variant msvc-xwin`.
-- [ ] **Step 3: Check** both zips: sizes, commit id, `win-kit check` on a dry-run result file; record them in the owner's report (Italian). No commit of `dist/`.
+- [x] **Step 1: Build** the gnu kit: `cargo xtask win-kit --build gnu`. Expected: `dist/duskterm-bench-kit-windows.zip` from the current commit, with the updater state field in its schema.
+- [x] **Step 2:** The controller (not the implementer) builds the msvc-xwin kit with the command in `bench/windows/README.md` and packages it with `--variant msvc-xwin`.
+- [x] **Step 3: Check** both zips: sizes, commit id, `win-kit check` on a dry-run result file; record them in the owner's report (Italian). No commit of `dist/`.
