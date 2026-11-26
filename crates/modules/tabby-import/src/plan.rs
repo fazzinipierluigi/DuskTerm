@@ -2,7 +2,7 @@
 
 use crate::vault::{ImportError, StoredVault};
 use dt_config::{
-    Bell, Config, CursorStyle, ForwardKind, ForwardedPort, LinkModifier, LoginScript,
+    AgentType, Bell, Config, CursorStyle, ForwardKind, ForwardedPort, LinkModifier, LoginScript,
     ProfileConfig, ProfileGroup, RightClick, SchemeMode, SerialProfile, SessionEnd, SshAuth,
     SshProfile, TabsLocation, TelnetProfile, WindowFrame,
 };
@@ -523,6 +523,25 @@ fn set_flag(section: &Value, key: &str, target: &mut bool) {
     }
 }
 
+/// Tabby's `ssh` settings.
+fn import_ssh_settings(root: &Value, config: &mut Config) {
+    let Some(ssh) = root.get("ssh") else {
+        return;
+    };
+    set_flag(ssh, "warnOnClose", &mut config.ssh.warn_on_close);
+    set_flag(ssh, "verifyHostKeys", &mut config.ssh.verify_host_keys);
+    match ssh.get("agentType").and_then(Value::as_str) {
+        Some("auto") => config.ssh.agent_type = AgentType::Auto,
+        Some("pageant") => config.ssh.agent_type = AgentType::Pageant,
+        Some("pipe") => config.ssh.agent_type = AgentType::Pipe,
+        _ => {}
+    }
+    // Tabby's `null` and an empty path both mean OpenSSH's default pipe.
+    if ssh.get("agentPath").is_some() {
+        config.ssh.agent_path = owned(ssh, "agentPath");
+    }
+}
+
 /// Tabby's top-level `language`, `enableWelcomeTab` and `recoverTabs`.
 fn import_general(root: &Value, config: &mut Config) {
     if let Some(language) = owned(root, "language") {
@@ -781,10 +800,7 @@ fn import_window_settings(root: &Value, appearance: &Value, terminal: &Value, co
         set_flag(terminal, key, target);
     }
     import_link_modifier(root, config);
-    if let Some(ssh) = root.get("ssh") {
-        set_flag(ssh, "warnOnClose", &mut config.ssh.warn_on_close);
-        set_flag(ssh, "verifyHostKeys", &mut config.ssh.verify_host_keys);
-    }
+    import_ssh_settings(root, config);
     // Tabby's audible bell has no sound here; a desktop notification takes its place.
     match terminal.get("bell").and_then(Value::as_str) {
         Some("off") => config.terminal.bell = Bell::Off,

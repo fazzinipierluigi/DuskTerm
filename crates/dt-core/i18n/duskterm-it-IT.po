@@ -703,3 +703,12 @@ msgstr "Errore"
 
 msgid "Enabled"
 msgstr "Attivo"
+
+msgid "Named pipe"
+msgstr "Named pipe"
+
+msgid "Agent auth selected, but no running Agent process is found"
+msgstr "Autenticazione con agente selezionata, ma nessun processo agente è in esecuzione"
+
+msgid "Agent auth selected, but SSH_AUTH_SOCK is not set"
+msgstr "Autenticazione con agente selezionata, ma SSH_AUTH_SOCK non è impostato"

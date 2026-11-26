@@ -358,12 +358,12 @@ impl Workspace {
                 cx,
             );
         }
-        let socket = dt_mod_ssh::agent_socket();
-        match hop_step(ssh.auth, socket.is_some(), tried) {
+        let source = dt_mod_ssh::agent_source(&self.config.ssh);
+        match hop_step(ssh.auth, source.is_some(), tried) {
             HopStep::Agent { fixed } => {
-                if let Some(socket) = socket {
+                if let Some(source) = source {
                     let guess = (!fixed).then_some(tried);
-                    self.jump_host_ready(SshAuth::Agent { socket }, guess, window, cx);
+                    self.jump_host_ready(SshAuth::Agent { source }, guess, window, cx);
                 }
             }
             HopStep::Prompt => self.open_overlay(
@@ -499,7 +499,7 @@ mod tests {
         state.resolved.push(Resolved {
             profile: hop("bastion"),
             auth: SshAuth::Agent {
-                socket: "/agent".into(),
+                source: dt_mod_ssh::AgentSource::Socket("/agent".into()),
             },
             guess: Some(Tried {
                 saved: true,

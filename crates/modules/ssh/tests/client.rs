@@ -10,8 +10,9 @@
 )]
 
 use dt_mod_ssh::{
-    HostKey, HostKeyStatus, JumpHost, KnownHosts, LocalForward, PromptRequest, Prompter, SshAuth,
-    SshConfig, SshError, SshSession, SshTarget, X11Display, X11Target, probe_host_key_via,
+    AgentSource, HostKey, HostKeyStatus, JumpHost, KnownHosts, LocalForward, PromptRequest,
+    Prompter, SshAuth, SshConfig, SshError, SshSession, SshTarget, WINDOWS_OPENSSH_PIPE,
+    X11Display, X11Target, choose_agent, probe_host_key_via,
 };
 use dt_pty::PtySink;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
@@ -550,7 +551,12 @@ fn agent_auth_logs_in() {
     let socket = agent_with(&key);
     let sink = Arc::new(Recorder::default());
     let _session = SshSession::connect(
-        config(server.port, SshAuth::Agent { socket }),
+        config(
+            server.port,
+            SshAuth::Agent {
+                source: AgentSource::Socket(socket),
+            },
+        ),
         &trusted(&server),
         sink.clone(),
     )
@@ -617,7 +623,7 @@ fn forwarded_agent_answers_the_server() {
     server.shared.open_agent.store(true, Ordering::SeqCst);
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     let mut config = config(server.port, password("pw"));
-    config.agent_forward = Some(agent_with(&key));
+    config.agent_forward = Some(AgentSource::Socket(agent_with(&key)));
     let sink = Arc::new(Recorder::default());
     let _session = SshSession::connect(config, &trusted(&server), sink.clone()).unwrap();
     assert!(sink.wait("ready"));
@@ -800,11 +806,55 @@ fn unanswered_prompt_fails_the_login() {
 }
 
 #[test]
+fn agent_choice_follows_tabby() {
+    use dt_config::AgentType;
+    use std::path::PathBuf;
+    let env = PathBuf::from("/run/agent.sock");
+    for kind in [AgentType::Auto, AgentType::Pageant, AgentType::Pipe] {
+        assert_eq!(
+            choose_agent(kind, None, Some(env.clone()), true, true),
+            Some(AgentSource::Socket(env.clone())),
+            "{kind:?}"
+        );
+    }
+    let default_pipe = AgentSource::NamedPipe(PathBuf::from(WINDOWS_OPENSSH_PIPE));
+    assert_eq!(
+        choose_agent(AgentType::Auto, None, None, true, true),
+        Some(default_pipe.clone())
+    );
+    assert_eq!(
+        choose_agent(AgentType::Auto, None, None, false, true),
+        Some(AgentSource::Pageant)
+    );
+    assert_eq!(
+        choose_agent(AgentType::Auto, None, None, false, false),
+        None
+    );
+    assert_eq!(
+        choose_agent(AgentType::Pipe, Some(r"\\.\pipe\x"), None, false, false),
+        Some(AgentSource::NamedPipe(PathBuf::from(r"\\.\pipe\x")))
+    );
+    assert_eq!(
+        choose_agent(AgentType::Pipe, None, None, false, false),
+        Some(default_pipe)
+    );
+    assert_eq!(
+        choose_agent(AgentType::Pageant, None, None, false, false),
+        Some(AgentSource::Pageant)
+    );
+}
+
+#[test]
 fn dead_agent_socket_is_reported() {
     let server = server();
     let socket = std::env::temp_dir().join("dt-agent-missing.sock");
     let result = SshSession::connect(
-        config(server.port, SshAuth::Agent { socket }),
+        config(
+            server.port,
+            SshAuth::Agent {
+                source: AgentSource::Socket(socket),
+            },
+        ),
         &trusted(&server),
         Arc::new(Recorder::default()),
     );

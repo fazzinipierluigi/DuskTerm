@@ -522,3 +522,23 @@ fn docking_is_imported() {
     assert!((appearance.dock_fill - 0.4).abs() < 1e-6);
     assert!((appearance.dock_space - 0.8).abs() < 1e-6);
 }
+
+#[test]
+fn agent_type_is_imported() {
+    let config = plan_import(
+        "ssh:\n  agentType: pageant\n  agentPath: null\n",
+        &Config::default(),
+    )
+    .unwrap()
+    .config;
+    assert_eq!(config.ssh.agent_type, dt_config::AgentType::Pageant);
+    assert_eq!(config.ssh.agent_path, None);
+    let config = plan_import(
+        "ssh:\n  agentType: pipe\n  agentPath: '\\\\.\\pipe\\x'\n",
+        &Config::default(),
+    )
+    .unwrap()
+    .config;
+    assert_eq!(config.ssh.agent_type, dt_config::AgentType::Pipe);
+    assert_eq!(config.ssh.agent_path.as_deref(), Some(r"\\.\pipe\x"));
+}

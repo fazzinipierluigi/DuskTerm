@@ -1,6 +1,7 @@
 //! SSH connection on its own thread with a single-threaded runtime.
 
 use crate::known_hosts::{HostKey, HostKeyStatus, KnownHosts, key_family};
+use dt_config::{AgentType, SshSettings};
 use dt_pty::{PtySink, TerminalBackend};
 use russh::client::{self, Handle};
 use russh::keys::ssh_key::HashAlg;
@@ -65,7 +66,7 @@ pub enum SshAuth {
     },
     /// The keys of an SSH agent, as Tabby's "Agent" method.
     Agent {
-        socket: std::path::PathBuf,
+        source: AgentSource,
     },
     /// Tabby's "Interactive" method: every server prompt goes to the [`Prompter`].
     Interactive,
@@ -96,30 +97,158 @@ pub fn prompt_reply() -> (
 pub type Prompter =
     Arc<dyn Fn(PromptRequest) -> oneshot::Receiver<Option<Vec<Zeroizing<String>>>> + Send + Sync>;
 
-/// The running SSH agent's socket, from `SSH_AUTH_SOCK`.
+/// OpenSSH for Windows' agent pipe, Tabby's default for the "Named pipe" agent type.
+pub const WINDOWS_OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+/// Where the SSH agent listens.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AgentSource {
+    /// `SSH_AUTH_SOCK`: a Unix socket, or on Windows a named pipe path.
+    Socket(std::path::PathBuf),
+    /// A Windows named pipe, such as [`WINDOWS_OPENSSH_PIPE`].
+    NamedPipe(std::path::PathBuf),
+    /// `PuTTY`'s Pageant, on Windows.
+    Pageant,
+}
+
+/// Picks the agent as Tabby's `getAgentConnectionSpec`: a set `SSH_AUTH_SOCK` wins; then
+/// "Automatic" takes OpenSSH's pipe when it exists, else Pageant when it runs, else nothing.
 #[must_use]
-pub fn agent_socket() -> Option<std::path::PathBuf> {
+pub fn choose_agent(
+    kind: AgentType,
+    path: Option<&str>,
+    env_socket: Option<std::path::PathBuf>,
+    pipe_exists: bool,
+    pageant_running: bool,
+) -> Option<AgentSource> {
+    let default_pipe = || AgentSource::NamedPipe(WINDOWS_OPENSSH_PIPE.into());
+    if let Some(socket) = env_socket {
+        return Some(AgentSource::Socket(socket));
+    }
+    match kind {
+        AgentType::Auto if pipe_exists => Some(default_pipe()),
+        AgentType::Auto if pageant_running => Some(AgentSource::Pageant),
+        AgentType::Auto => None,
+        AgentType::Pageant => Some(AgentSource::Pageant),
+        AgentType::Pipe => Some(
+            path.map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map_or_else(default_pipe, |path| AgentSource::NamedPipe(path.into())),
+        ),
+    }
+}
+
+/// The running SSH agent's socket, from `SSH_AUTH_SOCK`.
+fn env_socket() -> Option<std::path::PathBuf> {
     std::env::var_os("SSH_AUTH_SOCK")
         .filter(|path| !path.is_empty())
         .map(std::path::PathBuf::from)
 }
 
-/// Tries every identity of the agent at `socket`. Returns whether one was accepted.
+/// The agent to use now, by the settings' agent type. Windows probes OpenSSH's pipe and
+/// Pageant only when needed; elsewhere only `SSH_AUTH_SOCK` counts.
+#[must_use]
+pub fn agent_source(settings: &SshSettings) -> Option<AgentSource> {
+    let env = env_socket();
+    #[cfg(windows)]
+    {
+        let auto = env.is_none() && settings.agent_type == AgentType::Auto;
+        let pipe_exists = auto && windows_pipe_exists(WINDOWS_OPENSSH_PIPE);
+        let pageant_running = auto && !pipe_exists && pageant_running();
+        choose_agent(
+            settings.agent_type,
+            settings.agent_path.as_deref(),
+            env,
+            pipe_exists,
+            pageant_running,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = settings;
+        env.map(AgentSource::Socket)
+    }
+}
+
+/// Whether the named pipe exists. A busy pipe exists too, as Tabby's `EBUSY`.
+#[cfg(windows)]
+fn windows_pipe_exists(pipe: &str) -> bool {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(pipe)
+    {
+        Ok(_) => true,
+        Err(error) => error.raw_os_error() == Some(ERROR_PIPE_BUSY),
+    }
+}
+
+/// Whether Pageant answers. Its window-message transport opens without Pageant running, so an
+/// identities request is what tells.
+#[cfg(windows)]
+fn pageant_running() -> bool {
+    use russh::keys::agent::client::AgentClient;
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    runtime.block_on(async {
+        let probe = async {
+            let mut agent = AgentClient::connect_pageant().await.ok()?;
+            agent.request_identities().await.ok()
+        };
+        matches!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), probe).await,
+            Ok(Some(_))
+        )
+    })
+}
+
+type AgentConnection = russh::keys::agent::client::AgentClient<
+    Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin>,
+>;
+
+/// Connects to the agent at `source`.
+async fn connect_agent(source: &AgentSource) -> Result<AgentConnection, SshError> {
+    use russh::keys::agent::client::AgentClient;
+    let agent_error = |error: &dyn std::fmt::Display| SshError::Agent(error.to_string());
+    match source {
+        #[cfg(unix)]
+        AgentSource::Socket(socket) => AgentClient::connect_uds(socket)
+            .await
+            .map(AgentClient::dynamic)
+            .map_err(|error| agent_error(&error)),
+        #[cfg(windows)]
+        AgentSource::Socket(pipe) | AgentSource::NamedPipe(pipe) => {
+            AgentClient::connect_named_pipe(pipe)
+                .await
+                .map(AgentClient::dynamic)
+                .map_err(|error| agent_error(&error))
+        }
+        #[cfg(windows)]
+        AgentSource::Pageant => AgentClient::connect_pageant()
+            .await
+            .map(AgentClient::dynamic)
+            .map_err(|error| agent_error(&error)),
+        #[cfg(not(windows))]
+        AgentSource::NamedPipe(_) | AgentSource::Pageant => Err(SshError::Agent(
+            "named pipes and Pageant exist only on Windows".to_owned(),
+        )),
+    }
+}
+
+/// Tries every identity of the agent at `source`. Returns whether one was accepted.
 async fn agent_login(
     handle: &mut Handle<Client>,
     user: &str,
-    socket: &std::path::Path,
+    source: &AgentSource,
 ) -> Result<bool, SshError> {
     use russh::keys::agent::AgentIdentity;
-    use russh::keys::agent::client::AgentClient;
     let agent_error = |error: &dyn std::fmt::Display| SshError::Agent(error.to_string());
-    // OpenSSH's agent: a Unix socket, or on Windows a named pipe such as
-    // `\\.\pipe\openssh-ssh-agent`.
-    #[cfg(unix)]
-    let connected = AgentClient::connect_uds(socket).await;
-    #[cfg(windows)]
-    let connected = AgentClient::connect_named_pipe(socket).await;
-    let mut agent = connected.map_err(|error| agent_error(&error))?;
+    let mut agent = connect_agent(source).await?;
     let identities = agent
         .request_identities()
         .await
@@ -221,7 +350,7 @@ pub struct SshConfig {
     pub forwards: Vec<LocalForward>,
     /// The local agent the server may use, as Tabby's `agentForward`. `None` refuses the
     /// server's agent channels.
-    pub agent_forward: Option<std::path::PathBuf>,
+    pub agent_forward: Option<AgentSource>,
     /// Tabby's jump host: the target is reached through this host's `direct-tcpip` channel.
     pub jump: Option<Box<JumpHost>>,
     /// Tabby's X11 forwarding: the local display the server's X clients reach. `None` refuses
@@ -320,8 +449,8 @@ struct Client {
     expected: Expected,
     rejection: Arc<Mutex<Option<SshError>>>,
     remote_targets: RemoteTargets,
-    /// The agent socket the server's agent channels reach, when forwarding is on.
-    agent: Option<std::path::PathBuf>,
+    /// The agent the server's agent channels reach, when forwarding is on.
+    agent: Option<AgentSource>,
     /// The jump host's connection, kept open while this one lives.
     hop: Option<Handle<Client>>,
     /// The display X11 channels reach, when forwarding is on.
@@ -340,18 +469,15 @@ impl client::Handler for Client {
         reply: client::ChannelOpenHandle,
         _: &mut client::Session,
     ) -> Result<(), Self::Error> {
-        let Some(socket) = self.agent.clone() else {
+        let Some(source) = self.agent.clone() else {
             drop(reply);
             return Ok(());
         };
-        #[cfg(unix)]
-        let connected = tokio::net::UnixStream::connect(&socket).await;
-        #[cfg(windows)]
-        let connected = tokio::net::windows::named_pipe::ClientOptions::new().open(&socket);
-        let Ok(mut agent) = connected else {
+        let Ok(agent) = connect_agent(&source).await else {
             drop(reply);
             return Ok(());
         };
+        let mut agent = agent.into_inner();
         reply.accept().await;
         tokio::spawn(async move {
             let mut stream = channel.into_stream();
@@ -526,8 +652,8 @@ async fn authenticate(
                 .await
                 .map_err(connect)?
         }
-        SshAuth::Agent { socket } => {
-            if agent_login(handle, user, socket).await? {
+        SshAuth::Agent { source } => {
+            if agent_login(handle, user, source).await? {
                 return Ok(());
             }
             return Err(SshError::AuthFailed);

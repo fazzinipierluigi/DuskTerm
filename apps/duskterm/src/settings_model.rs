@@ -249,6 +249,9 @@ pub enum Picker {
     TitlePrefix,
     TitleSuffix,
     BackgroundImage,
+    /// Tabby's `ssh.agentPath`, on Windows.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    AgentPipePath,
 }
 
 /// One `form-line` of a page.
@@ -263,6 +266,12 @@ const TABS: [TabsLocation; 4] = [
     TabsLocation::Bottom,
     TabsLocation::Left,
     TabsLocation::Right,
+];
+#[cfg(windows)]
+const AGENT_TYPES: [dt_config::AgentType; 3] = [
+    dt_config::AgentType::Auto,
+    dt_config::AgentType::Pageant,
+    dt_config::AgentType::Pipe,
 ];
 const RIGHT_CLICK: [RightClick; 3] = [RightClick::Menu, RightClick::Paste, RightClick::Off];
 
@@ -654,7 +663,40 @@ const SSH: &[Field] = &[
         |c, on| c.ssh.verify_host_keys = on,
     ),
     unsupported("WinSCP path", Some("Windows only")),
-    unsupported("Agent type", None),
+    #[cfg(windows)]
+    Field {
+        title: "Agent type",
+        description: Some("Forces a specific SSH agent connection type."),
+        kind: Kind::Choice {
+            options: &["Automatic", "Pageant", "Named pipe"],
+            get: |c| {
+                AGENT_TYPES
+                    .iter()
+                    .position(|v| *v == c.ssh.agent_type)
+                    .unwrap_or(0)
+            },
+            set: |c, index| c.ssh.agent_type = AGENT_TYPES[index.min(2)],
+        },
+    },
+    #[cfg(windows)]
+    Field {
+        title: "Agent pipe path",
+        description: Some("Sets the SSH agent's named pipe path."),
+        kind: Kind::Picker {
+            picker: Picker::AgentPipePath,
+            get: |c| {
+                c.ssh.agent_path.clone().unwrap_or_else(|| {
+                    format!(
+                        r"{}: \\.\pipe\openssh-ssh-agent",
+                        dt_core::i18n::tr("Default")
+                    )
+                })
+            },
+        },
+    },
+    #[cfg(not(windows))]
+    unsupported("Agent type", Some("Windows only")),
+    #[cfg(not(windows))]
     unsupported("Agent pipe path", Some("Windows only")),
     unsupported("Override X11 display", None),
 ];

@@ -82,6 +82,7 @@ impl Settings {
             }
             Picker::TitlePrefix | Picker::TitleSuffix => self.title_list_picker(picker, window, cx),
             Picker::BackgroundImage => self.background_picker(window, cx),
+            Picker::AgentPipePath => self.agent_pipe_picker(window, cx),
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -117,6 +118,31 @@ impl Settings {
                 .detach();
             }
         }
+    }
+
+    /// Tabby's agent pipe path: OpenSSH's default pipe, or a typed one.
+    fn agent_pipe_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = vec![
+            SelectorOption {
+                id: String::new(),
+                name: tr("Default").to_owned(),
+                description: Some(r"\\.\pipe\openssh-ssh-agent".to_owned()),
+                ..SelectorOption::default()
+            },
+            SelectorOption {
+                id: "free".to_owned(),
+                free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
+                weight: 10,
+                ..SelectorOption::default()
+            },
+        ];
+        self.show_picker(
+            "Agent pipe path",
+            options,
+            Picker::AgentPipePath,
+            window,
+            cx,
+        );
     }
 
     /// Title control's prefix or suffix list, typed comma-separated, or None to clear it.
@@ -274,6 +300,11 @@ impl Settings {
                             id.clone()
                         };
                         this.config.terminal.word_separator = value;
+                        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
+                    }
+                    Picker::AgentPipePath => {
+                        let value = if id == "free" { query.trim() } else { "" };
+                        this.config.ssh.agent_path = (!value.is_empty()).then(|| value.to_owned());
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
                     Picker::BackgroundImage | Picker::TitlePrefix | Picker::TitleSuffix => {

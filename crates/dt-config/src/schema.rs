@@ -272,6 +272,18 @@ pub enum Bell {
     Notify,
 }
 
+/// Which SSH agent Windows connects to, as Tabby's `ssh.agentType`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentType {
+    /// OpenSSH's agent pipe when it exists, else Pageant when it runs.
+    #[default]
+    Auto,
+    Pageant,
+    /// A named pipe, `agent_path` or OpenSSH's default one.
+    Pipe,
+}
+
 /// SSH behavior, as Tabby's `ssh` settings.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
@@ -281,6 +293,10 @@ pub struct SshSettings {
     /// Checks server keys against the trusted ones, as Tabby's `ssh.verifyHostKeys`. Off accepts
     /// every key without asking.
     pub verify_host_keys: bool,
+    /// The agent used on Windows, as Tabby's `ssh.agentType`.
+    pub agent_type: AgentType,
+    /// The agent's named pipe for [`AgentType::Pipe`], as Tabby's `ssh.agentPath`.
+    pub agent_path: Option<String>,
 }
 
 impl Default for SshSettings {
@@ -288,6 +304,8 @@ impl Default for SshSettings {
         Self {
             warn_on_close: false,
             verify_host_keys: true,
+            agent_type: AgentType::Auto,
+            agent_path: None,
         }
     }
 }

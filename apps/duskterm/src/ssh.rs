@@ -92,6 +92,15 @@ fn login_plan(
     }
 }
 
+/// Tabby's notice when the agent method finds no agent.
+fn no_agent() -> &'static str {
+    if cfg!(windows) {
+        dt_core::i18n::tr("Agent auth selected, but no running Agent process is found")
+    } else {
+        dt_core::i18n::tr("Agent auth selected, but SSH_AUTH_SOCK is not set")
+    }
+}
+
 /// The palette id of a trust answer: the key's algorithm, then its fingerprint.
 pub(crate) fn trust_id(prefix: &str, key: &HostKey) -> String {
     format!("{prefix}:{}:{}", key.algorithm, key.fingerprint)
@@ -122,7 +131,8 @@ enum PasswordSource {
 #[derive(Clone, Debug)]
 enum LoginMethod {
     KeyFile(String),
-    Agent(std::path::PathBuf),
+    /// The agent found when the pane opened; `None` is reported in the pane.
+    Agent(Option<dt_mod_ssh::AgentSource>),
     Password,
     /// Tabby's "Interactive": every server prompt is asked.
     Interactive,
@@ -220,7 +230,8 @@ fn connector(
     scripts: Vec<LoginScript>,
     link: SshLink,
     verify_host_keys: bool,
-    agent_forward: bool,
+    // The SSH settings that find the agent, when the profile forwards it.
+    agent_forward: Option<dt_config::SshSettings>,
     x11: bool,
     jump: Option<JumpHost>,
     prompter: dt_mod_ssh::Prompter,
@@ -242,9 +253,10 @@ fn connector(
                         passphrase: None,
                     }
                 }
-                LoginMethod::Agent(socket) => SshAuth::Agent {
-                    socket: socket.clone(),
+                LoginMethod::Agent(Some(source)) => SshAuth::Agent {
+                    source: source.clone(),
                 },
+                LoginMethod::Agent(None) => return Err(no_agent().to_owned()),
                 LoginMethod::Password => SshAuth::Password(password.clone().unwrap_or_default()),
                 LoginMethod::Interactive => SshAuth::Interactive,
             };
@@ -261,11 +273,7 @@ fn connector(
                 rows,
                 forwards: forwards.clone(),
                 // Tabby's agent forwarding reaches the agent running now, if any.
-                agent_forward: if agent_forward {
-                    dt_mod_ssh::agent_socket()
-                } else {
-                    None
-                },
+                agent_forward: agent_forward.as_ref().and_then(dt_mod_ssh::agent_source),
                 jump: jump.clone().map(Box::new),
                 prompter: Some(prompter.clone()),
                 // A fresh fake cookie each connection; no display means no X11, as OpenSSH.
@@ -528,7 +536,7 @@ impl Workspace {
         let plan = login_plan(
             ssh.auth,
             !ssh.private_keys.is_empty(),
-            dt_mod_ssh::agent_socket().is_some(),
+            dt_mod_ssh::agent_source(&self.config.ssh).is_some(),
             std::mem::take(&mut self.ssh_queue.retry),
         );
         let target = match plan {
@@ -774,9 +782,9 @@ impl Workspace {
             return;
         };
         let method = match (source, key_file) {
-            // A missing socket still goes to the agent, so the pane reports it.
+            // A missing agent still goes to the agent, so the pane reports it.
             (PasswordSource::Agent { .. }, _) => {
-                LoginMethod::Agent(dt_mod_ssh::agent_socket().unwrap_or_default())
+                LoginMethod::Agent(dt_mod_ssh::agent_source(&self.config.ssh))
             }
             _ if profile.ssh.as_ref().and_then(|ssh| ssh.auth)
                 == Some(dt_config::SshAuth::KeyboardInteractive) =>
@@ -800,6 +808,7 @@ impl Workspace {
         #[cfg(not(feature = "auto-sudo"))]
         let wrap: Option<SinkWrap> = None;
         let forwards = forwards_of(&profile);
+        let forwards_agent = profile.ssh.as_ref().is_some_and(|ssh| ssh.agent_forward);
         let jump = match self.jump_host() {
             Ok(jump) => jump,
             Err(error) => {
@@ -817,7 +826,7 @@ impl Workspace {
             scripts,
             link.clone(),
             self.config.ssh.verify_host_keys,
-            profile.ssh.as_ref().is_some_and(|ssh| ssh.agent_forward),
+            forwards_agent.then(|| self.config.ssh.clone()),
             profile.ssh.as_ref().is_some_and(|ssh| ssh.x11),
             jump,
             self.ssh_prompter(window, cx),
