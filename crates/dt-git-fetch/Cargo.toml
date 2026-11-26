@@ -1,0 +1,20 @@
+[package]
+name = "dt-git-fetch"
+description = "Minimal git smart-HTTP v2 fetch client for plugin installs: one commit, in memory."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dt-http = { path = "../dt-http" }
+# Same version and backend as dt-fonts (through zip); no second copy.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# Already in Cargo.lock through russh; no second copy.
+sha1 = { version = "0.11", default-features = false }
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

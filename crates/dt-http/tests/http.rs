@@ -1,7 +1,7 @@
 //! The client against a one-shot local server; no network.
 #![allow(clippy::unwrap_used)]
 
-use dt_http::{Client, HttpError};
+use dt_http::{Answer, Client, HttpError, loopback_http};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
@@ -92,4 +92,73 @@ fn post_streams_lines() {
     let request = server.join().unwrap();
     assert!(request.starts_with("POST / HTTP/1.1"));
     assert!(request.ends_with("{}"), "{request}");
+}
+
+#[test]
+fn post_bytes_sends_binary_and_reads_up_to_the_limit() {
+    let (url, server) =
+        serve("HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\n\0\x01\x02\x03");
+    let body = Client::new()
+        .post_bytes(&url, &[("git-protocol", "version=2")], b"\0bin\xff", 100)
+        .unwrap();
+    assert_eq!(body, b"\0\x01\x02\x03");
+    let request = server.join().unwrap().to_lowercase();
+    assert!(request.contains("git-protocol: version=2"), "{request}");
+    assert!(request.contains("content-length: 5"), "{request}");
+
+    // Without a length, a body over the limit is still refused.
+    let (url, _server) = serve("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n0123456789abcdef");
+    assert!(matches!(
+        Client::new().post_bytes(&url, &[], b"", 10),
+        Err(HttpError::TooLarge(10))
+    ));
+}
+
+#[test]
+fn post_bytes_does_not_follow_redirects() {
+    let (url, _server) = serve(
+        "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://127.0.0.1:9/\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+    );
+    assert!(matches!(
+        Client::new().post_bytes(&url, &[], b"x", 100),
+        Err(HttpError::Status { status: 307, .. })
+    ));
+}
+
+#[test]
+fn get_once_returns_the_redirect_target() {
+    let (url, _server) = serve(
+        "HTTP/1.1 301 Moved Permanently\r\nlocation: https://example.invalid/x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+    );
+    match Client::new().get_once(&url, &[], 100).unwrap() {
+        Answer::Redirect(location) => assert_eq!(location, "https://example.invalid/x"),
+        Answer::Body(body) => panic!("{body:?}"),
+    }
+    let (url, _server) =
+        serve("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+    assert!(matches!(
+        Client::new().get_once(&url, &[], 100).unwrap(),
+        Answer::Body(body) if body == b"ok"
+    ));
+}
+
+#[test]
+fn loopback_http_accepts_only_a_loopback_host() {
+    for url in [
+        "http://127.0.0.1",
+        "http://localhost:8080/x",
+        "http://[::1]/a",
+    ] {
+        assert!(loopback_http(url), "{url}");
+    }
+    for url in [
+        "https://127.0.0.1/",
+        "http://127.0.0.1.evil/",
+        "http://127.0.0.1@evil/",
+        "http://localhost:/x",
+        "http://localhost:80x/",
+        "http://example.com/",
+    ] {
+        assert!(!loopback_http(url), "{url}");
+    }
 }

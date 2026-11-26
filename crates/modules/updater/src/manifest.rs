@@ -136,33 +136,12 @@ struct RawArtifact {
     size: u64,
 }
 
-/// `http://` with a loopback host and nothing else in the authority: no userinfo, and after
-/// the host only an optional `:digits` port, then `/` or the end.
-fn loopback_http(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("http://") else {
-        return false;
-    };
-    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
-    let (authority, after) = rest.split_at(end);
-    if authority.contains('@') || !(after.is_empty() || after.starts_with('/')) {
-        return false;
-    }
-    ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| {
-        authority.strip_prefix(host).is_some_and(|port| {
-            port.is_empty()
-                || port.strip_prefix(':').is_some_and(|digits| {
-                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-                })
-        })
-    })
-}
-
 fn artifact(target: &str, raw: RawArtifact) -> Result<Artifact, UpdateError> {
     let bad = |what: &str| UpdateError::Manifest(format!("target {target:?}: {what}"));
     if target.is_empty() {
         return Err(bad("empty target name"));
     }
-    if !(raw.url.starts_with("https://") || loopback_http(&raw.url))
+    if !(raw.url.starts_with("https://") || dt_http::loopback_http(&raw.url))
         || raw.url.len() <= "https://".len()
     {
         return Err(bad(

@@ -21,6 +21,39 @@ pub enum HttpError {
     TooLarge(u64),
 }
 
+/// How long [`Client::get_once`] and [`Client::post_bytes`] wait for each single read.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The answer of [`Client::get_once`], which never follows redirects itself.
+#[derive(Debug)]
+pub enum Answer {
+    Body(Vec<u8>),
+    /// A `3xx` answer with the `Location` it names, as sent.
+    Redirect(String),
+}
+
+/// `http://` with a loopback host and nothing else in the authority: no userinfo, and after
+/// the host only an optional `:digits` port, then `/` or the end.
+#[must_use]
+pub fn loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+    let (authority, after) = rest.split_at(end);
+    if authority.contains('@') || !(after.is_empty() || after.starts_with('/')) {
+        return false;
+    }
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| {
+        authority.strip_prefix(host).is_some_and(|port| {
+            port.is_empty()
+                || port.strip_prefix(':').is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+    })
+}
+
 /// One HTTP agent with connection reuse and the system's certificate store.
 #[derive(Clone)]
 pub struct Client {
@@ -167,6 +200,65 @@ impl Client {
         })
     }
 
+    /// GETs `url` once, without following redirects, and returns the body up to `limit` bytes
+    /// or the redirect's target. Every read waits at most [`READ_TIMEOUT`].
+    ///
+    /// # Errors
+    /// Network failures, a non-success status other than a redirect, or a body larger than
+    /// `limit`.
+    pub fn get_once(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        limit: u64,
+    ) -> Result<Answer, HttpError> {
+        let mut request = self
+            .agent
+            .get(url)
+            .config()
+            .max_redirects(0)
+            .timeout_per_read(Some(READ_TIMEOUT))
+            .build();
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request.call()?;
+        if response.status().is_redirection()
+            && let Some(location) = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+        {
+            return Ok(Answer::Redirect(location.to_owned()));
+        }
+        read_limited(check(response)?, limit).map(Answer::Body)
+    }
+
+    /// POSTs a binary body and returns the answer, up to `limit` bytes. Redirects are not
+    /// followed (a `3xx` is an error) and every read waits at most [`READ_TIMEOUT`].
+    ///
+    /// # Errors
+    /// Network failures, a non-success status, or an answer larger than `limit`.
+    pub fn post_bytes(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        limit: u64,
+    ) -> Result<Vec<u8>, HttpError> {
+        let mut request = self
+            .agent
+            .post(url)
+            .config()
+            .max_redirects(0)
+            .timeout_per_read(Some(READ_TIMEOUT))
+            .build();
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        read_limited(check(request.send(body)?)?, limit)
+    }
+
     /// GETs `url` as text, up to `limit` bytes.
     ///
     /// # Errors
@@ -246,6 +338,29 @@ impl Client {
             reader: BufReader::new(response.into_body().into_reader()),
         })
     }
+}
+
+/// Reads a whole answer body, refusing one larger than `limit`.
+fn read_limited(
+    response: ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> Result<Vec<u8>, HttpError> {
+    let total = response.body().content_length();
+    if total.is_some_and(|total| total > limit) {
+        return Err(HttpError::TooLarge(limit));
+    }
+    let mut reader = response
+        .into_body()
+        .into_with_config()
+        .limit(limit.saturating_add(1))
+        .reader()
+        .take(limit.saturating_add(1));
+    let mut data = Vec::with_capacity(usize::try_from(total.unwrap_or(0).min(limit)).unwrap_or(0));
+    reader.read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err(HttpError::TooLarge(limit));
+    }
+    Ok(data)
 }
 
 /// Turns a non-success answer into an error with the start of its body.
