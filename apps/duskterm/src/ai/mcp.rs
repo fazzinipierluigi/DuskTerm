@@ -165,7 +165,10 @@ fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>, sto
                 host: None,
                 production: false,
                 text: String::new(),
-                display: format!("Let the MCP client read pane {pane}"),
+                display: dt_core::i18n::tr_with(
+                    "Let the MCP client read pane {pane}",
+                    &[("pane", &pane)],
+                ),
                 rationale: String::new(),
                 policy_reason: String::new(),
             };

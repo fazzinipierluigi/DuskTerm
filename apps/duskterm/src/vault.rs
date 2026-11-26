@@ -4,7 +4,7 @@
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
 use dt_config::config_dir;
-use dt_core::i18n::tr;
+use dt_core::i18n::{tr, tr_with};
 use dt_secrets::{KdfParams, Vault, VaultError};
 use gpui::{Context, Window};
 use std::path::PathBuf;
@@ -75,20 +75,20 @@ impl VaultSession {
 pub(crate) fn remember_label(index: usize) -> String {
     let minutes = REMEMBER_MINUTES.get(index).copied().unwrap_or(0);
     let time = match minutes {
-        0 => return "Do not remember".to_owned(),
-        1440.. => plural(minutes / 1440, "day"),
-        60.. => plural(minutes / 60, "hour"),
+        0 => return tr("Do not remember").to_owned(),
+        1440.. => plural(minutes / 1440, ("day", "days")),
+        60.. => plural(minutes / 60, ("hour", "hours")),
         _ => format!("{minutes} min"),
     };
-    format!("Remember for {time} while DuskTerm is open")
+    tr_with(
+        "Remember for {time} while DuskTerm is open",
+        &[("time", &time)],
+    )
 }
 
-fn plural(count: u32, unit: &str) -> String {
-    if count == 1 {
-        format!("1 {unit}")
-    } else {
-        format!("{count} {unit}s")
-    }
+fn plural(count: u32, (one, many): (&str, &str)) -> String {
+    let unit = if count == 1 { one } else { many };
+    format!("{count} {}", tr(unit))
 }
 
 /// Vault entry of an SSH password, the name the Tabby import uses too.
@@ -102,13 +102,13 @@ pub(crate) fn ssh_password_key(user: &str, host: &str, port: u16) -> String {
 #[must_use]
 pub(crate) fn secret_label(key: &str) -> String {
     if let Some(login) = key.strip_prefix("ssh/") {
-        return format!("SSH password for {login}");
+        return tr_with("SSH password for {login}", &[("login", login)]);
     }
     if let Some(rest) = key.strip_prefix("tabby/") {
         let kind = rest.split('/').next().unwrap_or(rest);
-        return format!("Imported secret of type {kind}");
+        return tr_with("Imported secret of type {kind}", &[("kind", kind)]);
     }
-    format!("Secret {key}")
+    tr_with("Secret {key}", &[("key", key)])
 }
 
 fn remember_for(index: usize) -> Duration {
@@ -307,7 +307,7 @@ impl Workspace {
                     PaletteItem {
                         id: "keep".to_owned(),
                         title: "Keep".to_owned(),
-                        detail: Some("Delete vault contents?".to_owned()),
+                        detail: Some(tr("Delete vault contents?").to_owned()),
                     },
                     PaletteItem {
                         id: "delete".to_owned(),
@@ -449,7 +449,7 @@ impl Workspace {
         }
         rows.extend(keys.into_iter().map(|key| VaultRow {
             label: secret_label(key),
-            value: "Show or delete".to_owned(),
+            value: tr("Show or delete").to_owned(),
             action: Some(VaultAction::Secret(key.to_owned())),
         }));
         rows

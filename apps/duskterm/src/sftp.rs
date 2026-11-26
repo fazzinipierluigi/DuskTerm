@@ -55,9 +55,10 @@ impl TransferItem {
             Some(Err(error)) => tr_with("Failed: {error}", &[("error", error)]),
             None => {
                 let (done, total) = self.transfer.progress();
-                done.saturating_mul(100)
-                    .checked_div(total)
-                    .map_or_else(|| "Starting".to_owned(), |percent| format!("{percent}%"))
+                done.saturating_mul(100).checked_div(total).map_or_else(
+                    || tr("Starting").to_owned(),
+                    |percent| format!("{percent}%"),
+                )
             }
         }
     }
@@ -189,7 +190,7 @@ impl Workspace {
                 self.sftp_prompt = Some(SftpPrompt::Menu(entry.clone()));
                 let mut items = vec![PaletteItem {
                     id: "mkdir".to_owned(),
-                    title: "Create directory".to_owned(),
+                    title: tr("Create directory").to_owned(),
                     detail: None,
                 }];
                 if let Some((_, false)) = entry {
@@ -360,7 +361,7 @@ impl Workspace {
                         files: false,
                         directories: true,
                         multiple: false,
-                        prompt: Some("Download here".into()),
+                        prompt: Some(tr("Download here").into()),
                     })
                 });
                 match picked {

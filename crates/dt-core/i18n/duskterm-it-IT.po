@@ -994,3 +994,48 @@ msgstr "Ricezione"
 
 msgid "Sending"
 msgstr "Invio"
+
+msgid "Could not read the known hosts file: {detail}"
+msgstr "Impossibile leggere il file degli host noti: {detail}"
+
+msgid "This server already has a different trusted key"
+msgstr "Questo server ha già una chiave attendibile diversa"
+
+msgid "Could not save the known hosts file: {detail}"
+msgstr "Impossibile salvare il file degli host noti: {detail}"
+
+msgid "Starting"
+msgstr "Avvio"
+
+msgid "Download here"
+msgstr "Scarica qui"
+
+msgid "Show or delete"
+msgstr "Mostra o elimina"
+
+msgid "Remember for {time} while DuskTerm is open"
+msgstr "Ricorda per {time} mentre DuskTerm è aperto"
+
+msgid "day"
+msgstr "giorno"
+
+msgid "days"
+msgstr "giorni"
+
+msgid "hour"
+msgstr "ora"
+
+msgid "hours"
+msgstr "ore"
+
+msgid "SSH password for {login}"
+msgstr "Password SSH per {login}"
+
+msgid "Imported secret of type {kind}"
+msgstr "Segreto importato di tipo {kind}"
+
+msgid "Secret {key}"
+msgstr "Segreto {key}"
+
+msgid "Let the MCP client read pane {pane}"
+msgstr "Consenti al client MCP di leggere il pannello {pane}"

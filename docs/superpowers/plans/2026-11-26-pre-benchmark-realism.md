@@ -51,11 +51,11 @@
 - Produces: `pub fn choose_agent(kind: AgentType, path: Option<&str>, env_socket: Option<PathBuf>, pipe_exists: bool, pageant_running: bool) -> Option<AgentSource>`; `pub fn agent_source(settings: &SshSettings) -> Option<AgentSource>` (probes, replaces `agent_socket()` at its call sites).
 - Produces: `SshAuth::Agent { source: AgentSource }`; `SshConfig.agent_forward: Option<AgentSource>`.
 
-- [ ] **Step 1: Write the failing test** `agent_choice_follows_tabby`: env socket set wins for every kind (`Some(Socket(p))`); `Auto` with pipe → `NamedPipe(WINDOWS_OPENSSH_PIPE)`; `Auto`, no pipe, Pageant running → `Pageant`; `Auto`, nothing → `None`; `Pipe` with `Some("\\\\.\\pipe\\x")` → `NamedPipe` of that path; `Pipe` with `None` → default pipe; `Pageant` → `Pageant`. Plus `agent_type_is_imported`: Tabby `ssh: {agentType: pageant, agentPath: null}` → `AgentType::Pageant`, `agent_path == None`.
-- [ ] **Step 2: Run** `cargo test -p dt-mod-ssh agent_choice_follows_tabby` and `cargo test -p dt-mod-tabby-import agent_type_is_imported`. Expected: FAIL, `choose_agent` and `AgentType` not found.
-- [ ] **Step 3: Implement** the config fields, `choose_agent`, `agent_source` (on Windows: pipe probe by opening it, `EBUSY`-equivalent counts as present, Pageant probe through `PageantStream::new()`; elsewhere: env socket only), `agent_login` connecting per source (`connect_uds`, `connect_named_pipe`, `connect_pageant`), agent forwarding through the same source, the two SSH page rows and the import. Under Auto with no agent, the notice is Tabby's "Agent auth selected, but no running Agent process is found".
-- [ ] **Step 4: Run** the two tests, the existing `dead_agent_socket_is_reported` and `agent_auth_logs_in`. Expected: PASS. Run the Windows check. Expected: no errors.
-- [ ] **Step 5: Commit** `feat(ssh): Pageant and Tabby's agent type on Windows` after `verify: ok`.
+- [x] **Step 1: Write the failing test** `agent_choice_follows_tabby`: env socket set wins for every kind (`Some(Socket(p))`); `Auto` with pipe → `NamedPipe(WINDOWS_OPENSSH_PIPE)`; `Auto`, no pipe, Pageant running → `Pageant`; `Auto`, nothing → `None`; `Pipe` with `Some("\\\\.\\pipe\\x")` → `NamedPipe` of that path; `Pipe` with `None` → default pipe; `Pageant` → `Pageant`. Plus `agent_type_is_imported`: Tabby `ssh: {agentType: pageant, agentPath: null}` → `AgentType::Pageant`, `agent_path == None`.
+- [x] **Step 2: Run** `cargo test -p dt-mod-ssh agent_choice_follows_tabby` and `cargo test -p dt-mod-tabby-import agent_type_is_imported`. Expected: FAIL, `choose_agent` and `AgentType` not found.
+- [x] **Step 3: Implement** the config fields, `choose_agent`, `agent_source` (on Windows: pipe probe by opening it, `EBUSY`-equivalent counts as present, Pageant probe through `PageantStream::new()`; elsewhere: env socket only), `agent_login` connecting per source (`connect_uds`, `connect_named_pipe`, `connect_pageant`), agent forwarding through the same source, the two SSH page rows and the import. Under Auto with no agent, the notice is Tabby's "Agent auth selected, but no running Agent process is found".
+- [x] **Step 4: Run** the two tests, the existing `dead_agent_socket_is_reported` and `agent_auth_logs_in`. Expected: PASS. Run the Windows check. Expected: no errors.
+- [x] **Step 5: Commit** `feat(ssh): Pageant and Tabby's agent type on Windows` after `verify: ok`.
 
 ### Task 2: Serial input and output modes
 
@@ -70,11 +70,11 @@
 - Produces: `pub struct LineEditor`; `LineEditor::new(mode: InputMode) -> Self`; `fn feed_terminal(&mut self, bytes: &[u8]) -> Fed` where `pub struct Fed { pub to_port: Vec<u8>, pub to_screen: Vec<u8> }`; `fn before_output(&mut self) -> Vec<u8>` (clears the prompt line) and `fn after_output(&mut self) -> Vec<u8>` (redraws `> ` or `hex> ` plus the pending text); `pub fn parse_hex_line(line: &str) -> Result<Vec<u8>, SerialError>`.
 - Produces: `SerialConfig.input: InputMode`, `input_newlines`, `output_newlines`; `SerialProfile.input_mode`, `output_mode`, `input_newlines`, `output_newlines` (all `#[serde(default)]`).
 
-- [ ] **Step 1: Write the failing tests** `readline_sends_whole_lines` (feed `b"ab\x7fc\r"` → `to_port == b"ac\n"`, nothing sent before `\r`, `to_screen` echoes); `readline_hex_parses_tokens` (`parse_hex_line("0x41 42  4344") == Ok(vec![0x41,0x42,0x43,0x44])`, `parse_hex_line("zz")` is `Err`); `local_echo_echoes_with_crlf` (`b"a\r"` → `to_screen == b"a\r\n"`, `to_port == b"a\r"`); `prompt_moves_below_output` (`before_output()` starts with `\r` and clears the line, `after_output()` ends with `"> ac"` when `ac` is pending); `serial_modes_are_imported` (Tabby `inputMode: readline-hex`, `outputMode: hex`, `inputNewlines: implicit_cr` map to the new enums).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-serial` and the import test. Expected: FAIL, types not found.
-- [ ] **Step 3: Implement** the editor (backspace, Ctrl-U, Enter; Tabby's prompts `> ` and `hex> `), newline conversion on both sides as Tabby's `replaceNewlines`, `SerialSession` using the editor and conversions, the profile fields, editor rows with Tabby's labels, the import. Invalid hex shows a red service line and sends nothing.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Add a `connections.sh` step: a pty-backed serial profile in `readline-hex` sends `41 42` and the peer reads `AB`.
-- [ ] **Step 5: Commit** `feat(serial): Tabby's input modes and newline conversion` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `readline_sends_whole_lines` (feed `b"ab\x7fc\r"` → `to_port == b"ac\n"`, nothing sent before `\r`, `to_screen` echoes); `readline_hex_parses_tokens` (`parse_hex_line("0x41 42  4344") == Ok(vec![0x41,0x42,0x43,0x44])`, `parse_hex_line("zz")` is `Err`); `local_echo_echoes_with_crlf` (`b"a\r"` → `to_screen == b"a\r\n"`, `to_port == b"a\r"`); `prompt_moves_below_output` (`before_output()` starts with `\r` and clears the line, `after_output()` ends with `"> ac"` when `ac` is pending); `serial_modes_are_imported` (Tabby `inputMode: readline-hex`, `outputMode: hex`, `inputNewlines: implicit_cr` map to the new enums).
+- [x] **Step 2: Run** `cargo test -p dt-mod-serial` and the import test. Expected: FAIL, types not found.
+- [x] **Step 3: Implement** the editor (backspace, Ctrl-U, Enter; Tabby's prompts `> ` and `hex> `), newline conversion on both sides as Tabby's `replaceNewlines`, `SerialSession` using the editor and conversions, the profile fields, editor rows with Tabby's labels, the import. Invalid hex shows a red service line and sends nothing.
+- [x] **Step 4: Run** the tests. Expected: PASS. Add a `connections.sh` step: a pty-backed serial profile in `readline-hex` sends `41 42` and the peer reads `AB`.
+- [x] **Step 5: Commit** `feat(serial): Tabby's input modes and newline conversion` after `verify: ok`.
 
 ### Task 3: Serial automatic reconnect
 
@@ -86,11 +86,11 @@
 - Consumes: `SerialSession::open`, `LineEditor` (Task 2).
 - Produces: `pub struct Backoff`; `Backoff::new() -> Self`; `fn next_delay(&mut self) -> Duration` (1 s, 2 s, 4 s, 8 s, then 10 s); `fn reset(&mut self)`. The pane shows Tabby's "Port opened" on success and a "Reconnecting in N s" service line while waiting; the retry is a GPUI timer, not a thread, and stops when the tab closes.
 
-- [ ] **Step 1: Write the failing tests** `backoff_doubles_to_ten_seconds` (delays `[1,2,4,8,10,10]` s; `reset()` returns to 1 s) and `reconnects_when_port_returns` (open on a pty symlink, remove it, the sink gets `exited`; recreate the symlink to a new pty; a reopen through the same `SerialConfig` succeeds and bytes flow; the pending readline text is not sent twice).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-serial`. Expected: FAIL, `Backoff` not found.
-- [ ] **Step 3: Implement** `Backoff` and the app's retry loop on session end for serial panes (manual "Reconnect" stays). The PARITY row "Serial auto-reconnect" becomes `done`; "Serial readline and hex input" too.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `connections.sh`: unplug (remove the socat pty), plug back within 5 s, assert "Port opened" twice on screen.
-- [ ] **Step 5: Commit** `feat(serial): automatic reconnect with backoff` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `backoff_doubles_to_ten_seconds` (delays `[1,2,4,8,10,10]` s; `reset()` returns to 1 s) and `reconnects_when_port_returns` (open on a pty symlink, remove it, the sink gets `exited`; recreate the symlink to a new pty; a reopen through the same `SerialConfig` succeeds and bytes flow; the pending readline text is not sent twice).
+- [x] **Step 2: Run** `cargo test -p dt-mod-serial`. Expected: FAIL, `Backoff` not found.
+- [x] **Step 3: Implement** `Backoff` and the app's retry loop on session end for serial panes (manual "Reconnect" stays). The PARITY row "Serial auto-reconnect" becomes `done`; "Serial readline and hex input" too.
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow step in `connections.sh`: unplug (remove the socat pty), plug back within 5 s, assert "Port opened" twice on screen.
+- [x] **Step 5: Commit** `feat(serial): automatic reconnect with backoff` after `verify: ok`.
 
 ### Task 3b: Reconnect toolbar, menu and hotkeys (owner, 2026-11-26)
 
@@ -106,11 +106,11 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 - Produces: `pub(crate) enum ConnState { Open, Closed, Connecting }`; `pub(crate) fn bar_label(profile: &Profile) -> Option<String>` (`user@host:port` for SSH, `host:port` for Telnet, `port (baud)` for serial, `None` for local shells); `pub(crate) fn bar_buttons(kind: ConnKind, state: ConnState) -> Vec<BarButton>` with `pub(crate) enum BarButton { Reconnect, Disconnect, Connect, Sftp, Ports }`; `TerminalPane::disconnect(&mut self, cx)` (closes the session by hand: no automatic reconnect afterwards, as Tabby's `isDisconnectedByHand`).
 - Produces: actions `restart-ssh-session`, `restart-telnet-session`, `restart-serial-session` (Tabby's ids and labels; no default chord).
 
-- [ ] **Step 1: Write the failing tests** `bar_follows_tabby` (SSH open → `[Reconnect, Sftp, Ports]`; Telnet → `[Reconnect]`; serial open → `[Disconnect, Reconnect]`; serial closed → `[Connect]`; local shell → no bar); `labels_follow_tabby` (`bar_label` exact strings for the three kinds); `disconnect_by_hand_does_not_auto_reconnect` (a pane with `SessionEnd::Reconnect` closed through `disconnect` stays closed); `restart_hotkeys_exist_unbound` (the three ids are in the commands list with no default chord) and `restart_hotkeys_are_imported`.
-- [ ] **Step 2: Run** `cargo test -p duskterm connection_bar` and the hotkey tests. Expected: FAIL.
-- [ ] **Step 3: Implement** the bar (status dot green or red, label, buttons; revealed on hover at the top edge, "Pin" keeps it shown, stored per window as Tabby's `pinTerminalToolbar`), the tab menu entries with Tabby's "Disconnect" and "Reconnect" notices, the hotkey actions acting on the focused pane only when it is that kind. Every entry calls the existing reconnect path; no new connection code.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow steps: in `phase4_ssh.sh` kill the server side, click "Reconnect" on the bar, assert a new prompt; in `connections.sh` use the tab menu "Reconnect" on a Telnet tab and "Disconnect" then "Connect" on a serial tab.
-- [ ] **Step 5: Commit** `feat(connections): Tabby's reconnect bar, menu and hotkeys` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `bar_follows_tabby` (SSH open → `[Reconnect, Sftp, Ports]`; Telnet → `[Reconnect]`; serial open → `[Disconnect, Reconnect]`; serial closed → `[Connect]`; local shell → no bar); `labels_follow_tabby` (`bar_label` exact strings for the three kinds); `disconnect_by_hand_does_not_auto_reconnect` (a pane with `SessionEnd::Reconnect` closed through `disconnect` stays closed); `restart_hotkeys_exist_unbound` (the three ids are in the commands list with no default chord) and `restart_hotkeys_are_imported`.
+- [x] **Step 2: Run** `cargo test -p duskterm connection_bar` and the hotkey tests. Expected: FAIL.
+- [x] **Step 3: Implement** the bar (status dot green or red, label, buttons; revealed on hover at the top edge, "Pin" keeps it shown, stored per window as Tabby's `pinTerminalToolbar`), the tab menu entries with Tabby's "Disconnect" and "Reconnect" notices, the hotkey actions acting on the focused pane only when it is that kind. Every entry calls the existing reconnect path; no new connection code.
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow steps: in `phase4_ssh.sh` kill the server side, click "Reconnect" on the bar, assert a new prompt; in `connections.sh` use the tab menu "Reconnect" on a Telnet tab and "Disconnect" then "Connect" on a serial tab.
+- [x] **Step 5: Commit** `feat(connections): Tabby's reconnect bar, menu and hotkeys` after `verify: ok`.
 
 ## Block B: Partial features
 
@@ -125,11 +125,11 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 - Produces: `pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> Theme` — `FOLLOW_SCHEME` returns `Theme::dusk().with_scheme(scheme)` as today; a built-in or custom name returns its fixed chrome with the terminal colors (`ansi`, `foreground`, `cursor`, selection) still from `scheme`; custom names are found before built-ins; unknown names fall back to `FOLLOW_SCHEME`. Task 4 passes `custom = &[]`; Task 4b fills it.
 - Produces: `Appearance.theme: String` (default `FOLLOW_SCHEME`).
 
-- [ ] **Step 1: Write the failing tests** `fixed_theme_keeps_chrome_across_schemes` (two different schemes give equal `chrome` and `panel` under `"Dusk"`, different `ansi`); `follow_scheme_is_todays_theme` (equals `Theme::dusk().with_scheme(s)`); `unknown_theme_falls_back`; `theme_is_imported` (Tabby `appearance.theme: Follow the color scheme` → same; an unknown plugin theme name → `FOLLOW_SCHEME` with a skipped-item note).
-- [ ] **Step 2: Run** the tests. Expected: FAIL, `ui_theme` not found.
-- [ ] **Step 3: Implement** the function, the field, the Theme dropdown on the Appearance page in Tabby's position, the import. `appearance.css` is recorded as won't-do in PARITY (no CSS in GPUI).
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: pick "Dusk Light", screenshot the tab bar pixel, assert it differs from the scheme background.
-- [ ] **Step 5: Commit** `feat(appearance): Tabby's theme picker with fixed themes` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `fixed_theme_keeps_chrome_across_schemes` (two different schemes give equal `chrome` and `panel` under `"Dusk"`, different `ansi`); `follow_scheme_is_todays_theme` (equals `Theme::dusk().with_scheme(s)`); `unknown_theme_falls_back`; `theme_is_imported` (Tabby `appearance.theme: Follow the color scheme` → same; an unknown plugin theme name → `FOLLOW_SCHEME` with a skipped-item note).
+- [x] **Step 2: Run** the tests. Expected: FAIL, `ui_theme` not found.
+- [x] **Step 3: Implement** the function, the field, the Theme dropdown on the Appearance page in Tabby's position, the import. `appearance.css` is recorded as won't-do in PARITY (no CSS in GPUI).
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: pick "Dusk Light", screenshot the tab bar pixel, assert it differs from the scheme background.
+- [x] **Step 5: Commit** `feat(appearance): Tabby's theme picker with fixed themes` after `verify: ok`.
 
 ### Task 4b: Custom UI themes from files (owner, 2026-11-26)
 
@@ -143,11 +143,11 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 - Produces: `pub fn themes_dir() -> PathBuf` (`<config dir>/themes`); `pub fn load_ui_themes(dir: &Path) -> (Vec<UiTheme>, Vec<ThemeFileError>)` (one `*.toml` per theme, sorted by name; a missing directory gives two empty lists); `pub struct ThemeFileError { pub file: PathBuf, pub message: String }`.
 - File keys: `version = 1`, `name`, and the six tokens as `"#RRGGBB"`; a missing token takes the "Dusk" value (dark) or "Dusk Light" value (light, chosen by `base = "light"`). Documented in `docs/ui-themes.md`.
 
-- [ ] **Step 1: Write the failing tests** `theme_file_loads` (fixture file → exact `UiTheme`); `broken_file_is_reported_and_others_load` (one bad color and one bad TOML next to a good file → one theme, two errors naming the files); `missing_tokens_take_the_base` (`base = "light"` with only `accent` set); `unknown_version_is_refused`; `custom_name_wins_over_builtin`.
-- [ ] **Step 2: Run** `cargo test -p dt-core --test ui_themes`. Expected: FAIL.
-- [ ] **Step 3: Implement** loading, the dropdown listing custom themes after the built-ins, a notice per broken file (through the catalog), live reload: a change in the directory reloads the themes and repaints, with no reload loop.
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: write a theme file into the container's themes directory, assert it appears in the dropdown; select it; edit its `chrome` color and assert the tab bar pixel changes without a restart.
-- [ ] **Step 5: Commit** `feat(appearance): custom UI themes from files` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `theme_file_loads` (fixture file → exact `UiTheme`); `broken_file_is_reported_and_others_load` (one bad color and one bad TOML next to a good file → one theme, two errors naming the files); `missing_tokens_take_the_base` (`base = "light"` with only `accent` set); `unknown_version_is_refused`; `custom_name_wins_over_builtin`.
+- [x] **Step 2: Run** `cargo test -p dt-core --test ui_themes`. Expected: FAIL.
+- [x] **Step 3: Implement** loading, the dropdown listing custom themes after the built-ins, a notice per broken file (through the catalog), live reload: a change in the directory reloads the themes and repaints, with no reload loop.
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: write a theme file into the container's themes directory, assert it appears in the dropdown; select it; edit its `chrome` color and assert the tab bar pixel changes without a restart.
+- [x] **Step 5: Commit** `feat(appearance): custom UI themes from files` after `verify: ok`.
 
 ### Task 5: In-app config file editor
 
@@ -160,11 +160,11 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 - Produces: `pub fn validate_text(text: &str) -> Result<Config, ConfigError>` in `dt-config` (TOML parse, then `Config` deserialize, then version check; error message carries line and column); `pub fn save_text(path: &Path, text: &str) -> Result<(), ConfigError>` (validates, writes a temp file, renames).
 - Produces: `pub(crate) struct TextArea` with `new(text: &str, cx)`, `text() -> String`, `set_text`, and a `TextAreaEvent::Changed` event; supports typing, Enter, Backspace/Delete, arrows, Home/End, PageUp/PageDown, selection with Shift, copy, cut, paste, scrolling.
 
-- [ ] **Step 1: Write the failing tests** `valid_text_saves_and_reloads` (round trip of `toml::to_string(&Config::default())`); `schema_errors_are_refused` (`version = 99`, `[appearance]\nopacity = "x"` and a broken quote all give `Err`, and `save_text` leaves the file's previous bytes unchanged); text area unit tests `enter_splits_line`, `backspace_joins_lines`, `paste_multiline_moves_cursor_to_end`.
-- [ ] **Step 2: Run** `cargo test -p dt-config` and `cargo test -p duskterm text_area`. Expected: FAIL.
-- [ ] **Step 3: Implement** the page as Tabby's `settingsTab.component.pug:141-175`: the text area, "Save and apply" enabled only while `validate_text` passes, a disabled "Invalid syntax" button with the error line otherwise, "Show defaults" showing the read-only defaults beside it, "Show config file". The file watcher's reload after our own save must not loop (reuse the existing self-write guard in `file_watch.rs`).
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: edit `opacity` on the Config file page, save, assert `config.toml` changed and the window applied it; type an invalid line, assert the button reads "Invalid syntax".
-- [ ] **Step 5: Commit** `feat(settings): edit the config file in the app` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `valid_text_saves_and_reloads` (round trip of `toml::to_string(&Config::default())`); `schema_errors_are_refused` (`version = 99`, `[appearance]\nopacity = "x"` and a broken quote all give `Err`, and `save_text` leaves the file's previous bytes unchanged); text area unit tests `enter_splits_line`, `backspace_joins_lines`, `paste_multiline_moves_cursor_to_end`.
+- [x] **Step 2: Run** `cargo test -p dt-config` and `cargo test -p duskterm text_area`. Expected: FAIL.
+- [x] **Step 3: Implement** the page as Tabby's `settingsTab.component.pug:141-175`: the text area, "Save and apply" enabled only while `validate_text` passes, a disabled "Invalid syntax" button with the error line otherwise, "Show defaults" showing the read-only defaults beside it, "Show config file". The file watcher's reload after our own save must not loop (reuse the existing self-write guard in `file_watch.rs`).
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: edit `opacity` on the Config file page, save, assert `config.toml` changed and the window applied it; type an invalid line, assert the button reads "Invalid syntax".
+- [x] **Step 5: Commit** `feat(settings): edit the config file in the app` after `verify: ok`.
 
 ### Task 6: Italian for the remaining notices
 
@@ -175,11 +175,11 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 **Interfaces:**
 - Consumes: `dt_core::i18n::{tr, tr_with}`.
 
-- [ ] **Step 1: Write the failing test** `notices_go_through_the_catalog`: scans `apps/duskterm/src/**/*.rs` for string literals passed directly to `notice(`, `service_line(`, `MessageBox::new(` and `.notice(` (a small regex over source text), and asserts the list of literals not wrapped in `tr(`/`tr_with(` is empty, printing each offender as `file:line`.
-- [ ] **Step 2: Run** `cargo test -p duskterm --test i18n_sources`. Expected: FAIL listing the English notices.
-- [ ] **Step 3: Implement**: wrap each, take Tabby's msgid and Italian where Tabby has the string, else add it to `duskterm-it-IT.po`; `every_duskterm_entry_is_translated` stays green.
-- [ ] **Step 4: Run** the test and `cargo test -p dt-core --test i18n`. Expected: PASS. `i18n_ui.sh` gains a step that triggers one SSH notice with `language = "it-IT"` and checks the Italian text.
-- [ ] **Step 5: Commit** `fix(i18n): every notice in Italian` after `verify: ok`. PARITY row "Interface languages" becomes `done`.
+- [x] **Step 1: Write the failing test** `notices_go_through_the_catalog`: scans `apps/duskterm/src/**/*.rs` for string literals passed directly to `notice(`, `service_line(`, `MessageBox::new(` and `.notice(` (a small regex over source text), and asserts the list of literals not wrapped in `tr(`/`tr_with(` is empty, printing each offender as `file:line`.
+- [x] **Step 2: Run** `cargo test -p duskterm --test i18n_sources`. Expected: FAIL listing the English notices.
+- [x] **Step 3: Implement**: wrap each, take Tabby's msgid and Italian where Tabby has the string, else add it to `duskterm-it-IT.po`; `every_duskterm_entry_is_translated` stays green.
+- [x] **Step 4: Run** the test and `cargo test -p dt-core --test i18n`. Expected: PASS. `i18n_ui.sh` gains a step that triggers one SSH notice with `language = "it-IT"` and checks the Italian text.
+- [x] **Step 5: Commit** `fix(i18n): every notice in Italian` after `verify: ok`. PARITY row "Interface languages" becomes `done`.
 
 ### Task 7: Continuous output logging (`save-output`)
 
@@ -230,6 +230,60 @@ Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-tel
 - [ ] **Step 3: Implement** the UI step after the preview: a passphrase field when Tabby's config holds a vault, an "Import keychain passwords" button when lookups exist, the report in Tabby's wording; the DuskTerm vault must be unlocked first (reuse the vault prompt).
 - [ ] **Step 4: Run** the tests. Expected: PASS. `import_ui.sh` step: fixture Tabby vault, enter passphrase, assert the DuskTerm vault holds the secret (through `duskterm vault list` in the container).
 - [ ] **Step 5: Commit** `feat(import): Tabby vault and keychain passwords from the UI` after `verify: ok`.
+
+### Task 9b: Remove settings that cannot apply (owner, 2026-11-26)
+
+Owner: "Rimuovi le opzioni inutili nelle impostazioni come il css personalizzato, non usando tecnologie web per svilupparlo non ha senso". Today `apps/duskterm/src/settings_model.rs` lists 24 `unsupported(...)` rows shown disabled.
+
+**Files:**
+- Modify: `apps/duskterm/src/settings_model.rs` (the `unsupported` rows), `apps/duskterm/src/settings/sections/*.rs` if they reference removed rows, `docs/PARITY.md` (rows marked won't-do say "not shown in settings")
+- Test: `settings_model` unit tests, `spikes/baseline/settings_ui.sh`
+
+**Interfaces:**
+- Produces: `pub(crate) enum Unsupported { Never, OtherPlatform(Platform), NotYet }` classifying each row; `pub(crate) fn shown(row: &Field, platform: Platform) -> bool`.
+- Controller rule: `Never` (no meaning in DuskTerm: web technology, Electron, devtools, a second renderer — e.g. "Custom CSS", "Frontend", "Debugging") is removed from the pages entirely; `OtherPlatform` rows are shown only on that platform (e.g. "WinSCP path" only on Windows; rows Task 1 made real are no longer `unsupported`); `NotYet` (a feature that is planned or in this plan) stays disabled with its note. The report lists every one of the 24 rows with its class.
+
+- [ ] **Step 1: Write the failing tests** `no_web_only_rows` (no page lists "Custom CSS", "Frontend", "Debugging"); `windows_rows_only_on_windows` (`shown` false for "WinSCP path" on Linux, true on Windows); `every_unsupported_row_is_classified` (each remaining `unsupported` row has a class).
+- [ ] **Step 2: Run** `cargo test -p duskterm settings_model`. Expected: FAIL.
+- [ ] **Step 3: Implement** the classification and the filtering; the settings search and Tab navigation skip removed rows; no catalog entries are deleted if other code still uses them.
+- [ ] **Step 4: Run** the tests and `settings_ui.sh`. Expected: PASS; the Appearance page no longer shows "Custom CSS".
+- [ ] **Step 5: Commit** `fix(settings): drop rows that cannot apply to DuskTerm` after `verify: ok`.
+
+### Task 9c: Window and tab spacing (owner, 2026-11-26)
+
+Owner: "Gestiamo meglio gli spazi della finestra, il prompt è attaccato al bordo della finestra e rischia di essere illeggibile, idem per i tab". Check Tabby's spacing (`reference/tabby`: terminal container padding in the terminal styles, tab sizes in `tabby-core` theme SCSS) and match it.
+
+**Files:**
+- Modify: `crates/dt-config/src/schema.rs` (`TerminalSettings.padding`), `apps/duskterm/src/pane.rs` and the terminal element (inset the grid, keep cell math and mouse hit-testing correct), the tab bar in `apps/duskterm/src/chrome.rs`/`workspace.rs` (horizontal padding of tab titles, gap from the window edge and the window buttons), Appearance/Terminal settings page (a "Padding" row), `tabby-import` if Tabby has a matching key
+- Test: unit tests for the grid size from the pane size with padding, mouse cell mapping with padding; `spikes/baseline/settings_ui.sh` (screenshot pixel checks: the first text column starts at least `padding` px from the pane edge; tab title text starts inside its tab with Tabby's inset)
+
+**Interfaces:**
+- Produces: `TerminalSettings.padding: f32` (pixels on each side, `#[serde(default)]`, default = Tabby's visual inset, clamped 0–40); `pub fn grid_size(pane: Size<Pixels>, cell: Size<Pixels>, padding: f32) -> (u16, u16)` in the module that computes rows and columns today; mouse-to-cell mapping subtracts the padding.
+
+- [ ] **Step 1: Write the failing tests** `padding_shrinks_the_grid` (a 800×600 pane with 10×20 cells and padding 8 gives `(78, 29)`); `mouse_maps_inside_padding` (a click at x = padding + 15 maps to column 1; a click inside the padding maps to column 0, never negative); `padding_is_clamped_and_defaults`.
+- [ ] **Step 2: Run** the tests. Expected: FAIL.
+- [ ] **Step 3: Implement** the padding (background still fills the whole pane, selection and cursor drawn inside), the tab bar spacing, the settings row; PTY resize uses the padded grid.
+- [ ] **Step 4: Run** the tests and the flow. Expected: PASS. Take before/after screenshots into the flow output for the owner.
+- [ ] **Step 5: Commit** `feat(appearance): terminal padding and tab spacing as Tabby` after `verify: ok`.
+
+### Task 9d: Custom tab color with a color picker (owner, 2026-11-26)
+
+Owner: "per i tab mettiamo un set di colori e un'opzione per sceglierlo personalizzato con un color picker". Today the tab menu "Color" opens a palette with Tabby's 7 `TAB_COLORS` (`apps/duskterm/src/tab_menu.rs`).
+
+**Files:**
+- Create: `apps/duskterm/src/color_picker.rs` (a small GPUI view: saturation/value square, hue strip, a hex field, a preview swatch, "Apply" and "Cancel")
+- Modify: `apps/duskterm/src/tab_menu.rs` (keep the preset set, add "Custom…" as the last entry; the current custom color shows as selected), the palette/overlay wiring in `workspace.rs`, the profile editor's tab color field if it exists (same picker), catalog entries
+- Test: unit tests in `color_picker.rs`, `spikes/baseline/settings_ui.sh` or a tab-menu flow
+
+**Interfaces:**
+- Produces: `pub(crate) fn hsv_to_rgb(h: f32, s: f32, v: f32) -> u32` and `pub(crate) fn rgb_to_hsv(rgb: u32) -> (f32, f32, f32)`; `pub(crate) fn parse_hex(text: &str) -> Option<u32>` (`#RRGGBB` or `RRGGBB`, case-insensitive); `pub(crate) struct ColorPicker` emitting `ColorPickerEvent::{Picked(u32), Cancelled}`.
+- Tab colors stay the strings stored today (`#RRGGBB`), so saved sessions and Tabby import keep working; a custom color is any valid `#RRGGBB`. The picker opens on the tab's current color, or on the accent color when the tab has none. Keyboard: arrows move in the square, Shift+arrows move the hue, Enter applies, Escape cancels.
+
+- [ ] **Step 1: Write the failing tests** `hsv_round_trip` (pure red, green, blue, white, black and `#3A7BD5` survive `rgb_to_hsv` then `hsv_to_rgb` within 1 per channel); `hex_parsing` (`"#3a7bd5"`, `"3A7BD5"` ok; `"#3a7bd"`, `"zzzzzz"`, `""` → `None`); `custom_entry_is_last` (the tab color items are the 7 presets then "Custom…").
+- [ ] **Step 2: Run** `cargo test -p duskterm color_picker`. Expected: FAIL.
+- [ ] **Step 3: Implement** the picker (drawn with GPUI quads/gradients; no new dependency), the "Custom…" entry, applying the color to the tab and saving it as today.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step: open the tab menu, "Color", "Custom…", type `#3A7BD5` in the hex field, Enter, assert the tab's color pixel.
+- [ ] **Step 5: Commit** `feat(tabs): custom tab color with a color picker` after `verify: ok`.
 
 ### Task 10: Removed (owner, 2026-11-26)
 

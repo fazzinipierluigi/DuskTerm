@@ -214,6 +214,35 @@ pub(crate) fn error_text(error: &SshError) -> String {
     }
 }
 
+/// The known hosts file could not be read. The system's message stays as it is.
+pub(crate) fn known_hosts_error_text(error: &std::io::Error) -> String {
+    dt_core::i18n::tr_with(
+        "Could not read the known hosts file: {detail}",
+        &[("detail", &error.to_string())],
+    )
+}
+
+/// A host key could not be stored.
+pub(crate) fn trust_error_text(error: &dt_config::ConfigError) -> String {
+    use dt_config::ConfigError;
+    use dt_core::i18n::{tr, tr_with};
+    match error {
+        ConfigError::ReadOnly(detail)
+            if detail == "this server already has a different trusted key" =>
+        {
+            tr("This server already has a different trusted key").to_owned()
+        }
+        ConfigError::Io(error) => tr_with(
+            "Could not save the known hosts file: {detail}",
+            &[("detail", &error.to_string())],
+        ),
+        other => tr_with(
+            "Could not save the known hosts file: {detail}",
+            &[("detail", &other.to_string())],
+        ),
+    }
+}
+
 pub(crate) fn notice(
     workspace: &mut Workspace,
     message: String,
@@ -292,7 +321,8 @@ fn connector(
             };
             // The store is read again here, so a key changed since the first check is still refused.
             let known = if verify_host_keys {
-                KnownHosts::load(&known_hosts_path()).map_err(|error| error.to_string())?
+                KnownHosts::load(&known_hosts_path())
+                    .map_err(|error| known_hosts_error_text(&error))?
             } else {
                 KnownHosts::accept_any()
             };
@@ -551,11 +581,11 @@ impl Workspace {
             return;
         };
         let trusted = KnownHosts::load(&known_hosts_path())
-            .map_err(|error| error.to_string())
+            .map_err(|error| known_hosts_error_text(&error))
             .and_then(|mut known| {
                 known
                     .trust_key(&ssh.host, ssh.port, &key)
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| trust_error_text(&error))
             });
         match trusted {
             Ok(()) => self.ask_ssh_credentials(window, cx),

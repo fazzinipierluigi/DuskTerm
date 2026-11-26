@@ -1,6 +1,7 @@
 //! Tabby's warning message box (`platform.showMessageBox`): a message and a row of buttons.
 //! Enter picks the highlighted button, which starts on the default; Escape picks the cancel one.
 
+use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 use dt_render::FONT_FAMILY;
 use gpui::{
@@ -35,10 +36,10 @@ impl MessageBox {
         let focus = cx.focus_handle();
         window.focus(&focus);
         Self {
-            message: message.into(),
+            message: SharedString::from(tr(&message.into()).to_owned()),
             buttons: buttons
                 .iter()
-                .map(|label| SharedString::from((*label).to_owned()))
+                .map(|label| SharedString::from(tr(label).to_owned()))
                 .collect(),
             selected: default,
             cancel,

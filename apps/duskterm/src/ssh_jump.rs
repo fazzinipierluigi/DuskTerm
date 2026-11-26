@@ -151,7 +151,8 @@ impl Workspace {
             return Ok(None);
         };
         let known = if self.config.ssh.verify_host_keys {
-            KnownHosts::load(&known_hosts_path()).map_err(|error| error.to_string())?
+            KnownHosts::load(&known_hosts_path())
+                .map_err(|error| crate::ssh::known_hosts_error_text(&error))?
         } else {
             KnownHosts::accept_any()
         };
@@ -320,11 +321,11 @@ impl Workspace {
             return;
         };
         let trusted = KnownHosts::load(&known_hosts_path())
-            .map_err(|error| error.to_string())
+            .map_err(|error| crate::ssh::known_hosts_error_text(&error))
             .and_then(|mut known| {
                 known
                     .trust_key(&target.host, target.port, key)
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| crate::ssh::trust_error_text(&error))
             });
         match trusted {
             Ok(()) => self.resolve_jump_credentials(window, cx),

@@ -1181,7 +1181,7 @@ impl TerminalPane {
                     Bell::Notify if !window.is_window_active() => {
                         notes.push(Notification {
                             title: "DuskTerm".to_owned(),
-                            body: "Terminal bell".to_owned(),
+                            body: tr("Terminal bell").to_owned(),
                         });
                     }
                     Bell::Off | Bell::Notify => {}

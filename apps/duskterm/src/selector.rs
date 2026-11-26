@@ -424,8 +424,8 @@ mod tests {
     fn quick() -> SelectorOption {
         SelectorOption {
             id: "quick".to_owned(),
-            name: "Quick connect".to_owned(),
-            free_input_pattern: Some("Connect to \"%s\"...".to_owned()),
+            name: tr("Quick connect").to_owned(),
+            free_input_pattern: Some(tr("Connect to \"%s\"...").to_owned()),
             ..SelectorOption::default()
         }
     }
