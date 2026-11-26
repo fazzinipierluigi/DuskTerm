@@ -3,6 +3,8 @@
 //! A module is compiled in but holds no runtime state until an enabled module receives one of its
 //! activation events. Reading a manifest allocates nothing.
 
+pub mod shell;
+
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 use toml::Table;

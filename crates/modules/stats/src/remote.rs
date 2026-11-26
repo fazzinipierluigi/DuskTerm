@@ -69,15 +69,9 @@ pub fn remote_command(interval_s: u32) -> String {
 #[must_use]
 pub fn remote_command_with(interval_s: u32, needs: Needs) -> String {
     let mut command = String::with_capacity(REMOTE_SCRIPT.len() + 64);
-    command.push_str("exec sh -c '");
-    for c in REMOTE_SCRIPT.chars() {
-        if c == '\'' {
-            command.push_str("'\\''");
-        } else {
-            command.push(c);
-        }
-    }
-    command.push_str("' dt-stats ");
+    command.push_str("exec sh -c ");
+    command.push_str(&dt_module_api::shell::quote_always(REMOTE_SCRIPT));
+    command.push_str(" dt-stats ");
     command.push_str(&interval_s.to_string());
     // The script's default is the base set, so its line stays as it was.
     if !needs.is_empty() && needs != Needs::BASE {

@@ -26,6 +26,17 @@ fn dump(selector: &Selector) {
     let _ = std::fs::write(path, lines.join("\n"));
 }
 
+/// Adds rows to the open `selector` and writes the test dump again.
+#[cfg_attr(not(feature = "tmux"), allow(dead_code))]
+pub(crate) fn add_options(
+    selector: &Entity<Selector>,
+    options: Vec<dt_core::selector::SelectorOption>,
+    cx: &mut gpui::App,
+) {
+    selector.update(cx, |selector, cx| selector.add_options(options, cx));
+    dump(selector.read(cx));
+}
+
 impl Workspace {
     /// Opens Tabby's profile selector.
     pub(crate) fn open_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -42,6 +53,8 @@ impl Workspace {
             window,
             cx,
         );
+        #[cfg(feature = "tmux")]
+        self.add_tmux_profiles(window, cx);
     }
 
     pub(crate) fn open_selector(
@@ -95,6 +108,11 @@ impl Workspace {
         {
             self.remember_recent(profile);
             self.open_profile(profile, window, cx);
+            return;
+        }
+        #[cfg(feature = "tmux")]
+        if id.starts_with(crate::tmux::SELECTOR) {
+            self.attach_tmux(id, window, cx);
             return;
         }
         match id {

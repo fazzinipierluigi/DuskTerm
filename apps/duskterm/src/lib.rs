@@ -67,6 +67,8 @@ mod sftp_format;
 mod sftp_panel;
 #[cfg(feature = "ssh")]
 mod ssh;
+#[cfg(all(feature = "ssh", any(feature = "stats", feature = "tmux")))]
+mod ssh_exec;
 #[cfg(feature = "ssh")]
 mod ssh_jump;
 #[cfg(feature = "ssh")]
@@ -88,6 +90,8 @@ mod telnet;
 mod test_hooks;
 mod text_area;
 mod text_field;
+#[cfg(feature = "tmux")]
+mod tmux;
 #[cfg(feature = "updater")]
 mod updater_ui;
 #[cfg(feature = "vault")]

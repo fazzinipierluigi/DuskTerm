@@ -519,6 +519,7 @@ fn config(port: u16) -> SshConfig {
         agent_forward: None,
         x11: None,
         prompter: None,
+        command: None,
         jump: None,
     }
 }

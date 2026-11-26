@@ -212,6 +212,11 @@ pub struct PaneOptions {
     pub serial_editor: Option<dt_mod_serial::SharedEditor>,
     /// A connection pane's toolbar, as Tabby's: `None` for local shells.
     pub connection: Option<Connection>,
+    /// An SSH pane runs this command instead of the login shell, such as `tmux attach -t x`.
+    /// Runtime only: the session file keeps the profile, so a restored tab opens the plain
+    /// profile. A reconnect runs it again.
+    #[cfg(feature = "ssh")]
+    pub remote_command: Option<String>,
 }
 
 /// What a pane reports to its container.
@@ -306,6 +311,9 @@ pub struct TerminalPane {
     /// The SSH session behind this pane, for the SFTP panel.
     #[cfg(feature = "ssh")]
     pub(crate) ssh_link: Option<crate::ssh::SshLink>,
+    /// [`PaneOptions::remote_command`], kept for reconnects.
+    #[cfg(feature = "ssh")]
+    remote_command: Option<String>,
     #[cfg(feature = "serial")]
     serial: SerialState,
     /// The connection toolbar, its window-wide pin, and whether hovering revealed it.
@@ -719,6 +727,8 @@ impl TerminalPane {
             sudo: None,
             #[cfg(feature = "ssh")]
             ssh_link: None,
+            #[cfg(feature = "ssh")]
+            remote_command: options.remote_command,
             #[cfg(feature = "serial")]
             serial: SerialState {
                 editor: options.serial_editor,
@@ -1057,6 +1067,12 @@ impl TerminalPane {
     #[must_use]
     pub fn profile_id(&self) -> Option<&str> {
         self.profile_id.as_deref()
+    }
+
+    /// The command this SSH pane runs instead of the login shell, if any.
+    #[cfg(feature = "ssh")]
+    pub(crate) fn remote_command(&self) -> Option<&str> {
+        self.remote_command.as_deref()
     }
 
     /// Whether an IME composition is in progress.

@@ -59,6 +59,11 @@ pub enum PaletteKind {
     /// Running Docker containers to open.
     #[cfg_attr(not(feature = "docker"), allow(dead_code))]
     DockerPick,
+    /// tmux: the sessions to attach, and the name of a new one.
+    #[cfg_attr(not(feature = "tmux"), allow(dead_code))]
+    TmuxPick,
+    #[cfg_attr(not(feature = "tmux"), allow(dead_code))]
+    TmuxName,
     /// Workspaces: the name to save under, and the saved ones to open or delete.
     #[cfg_attr(not(feature = "workspaces"), allow(dead_code))]
     WorkspaceName,
@@ -134,6 +139,7 @@ impl PaletteKind {
                     | Self::SftpNewDirectory
                     | Self::SshUser
                     | Self::WorkspaceName
+                    | Self::TmuxName
                     | Self::SshPromptShown
             )
     }
@@ -292,6 +298,8 @@ impl Palette {
             PaletteKind::SyncRestore => "Restore a snapshot",
             PaletteKind::DockerPick => "Choose a container",
             PaletteKind::WorkspaceName => "Workspace name",
+            PaletteKind::TmuxPick => "Choose a tmux session",
+            PaletteKind::TmuxName => "Session name, empty for a number",
             PaletteKind::WorkspaceOpen => "Open a workspace",
             PaletteKind::WorkspaceDelete => "Delete a workspace",
             PaletteKind::TabbyImport => "Import from Tabby",

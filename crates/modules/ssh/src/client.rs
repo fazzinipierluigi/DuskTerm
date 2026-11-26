@@ -358,6 +358,11 @@ pub struct SshConfig {
     pub x11: Option<crate::x11::X11Display>,
     /// Answers keyboard-interactive prompts the saved password cannot, as Tabby's prompt panel.
     pub prompter: Option<Prompter>,
+    /// A command run instead of the login shell, on a terminal of `cols` x `rows`, as
+    /// `ssh -t host <command>`: the server hands it to the user's shell as `$SHELL -c`, so it
+    /// must be quoted for a POSIX shell (`dt_module_api::shell`). The session ends with it.
+    /// `None` starts the login shell.
+    pub command: Option<String>,
 }
 
 /// A host the connection goes through, with the keys trusted for it.
@@ -923,7 +928,11 @@ async fn establish(
             )
             .await;
     }
-    channel.request_shell(true).await.map_err(connect)?;
+    match &config.command {
+        Some(command) => channel.exec(true, command.as_bytes()).await,
+        None => channel.request_shell(true).await,
+    }
+    .map_err(connect)?;
     Ok((handle, channel))
 }
 
@@ -1154,6 +1163,7 @@ pub fn probe_host_key_via(
             agent_forward: None,
             x11: None,
             prompter: None,
+            command: None,
             jump: jump.map(|jump| {
                 Box::new(JumpHost {
                     config: jump.config.clone(),
@@ -1409,6 +1419,7 @@ mod tests {
                 jump: None,
                 x11: None,
                 prompter: Some(prompter),
+                command: None,
             };
             let clock = PromptClock::default();
             clock.watch(&mut config);

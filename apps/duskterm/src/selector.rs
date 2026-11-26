@@ -59,6 +59,18 @@ impl SelectorState {
         &self.query
     }
 
+    /// Adds rows that arrived after the selector opened; the typed text filters them too and
+    /// the selected row stays the same.
+    #[cfg_attr(not(feature = "tmux"), allow(dead_code))]
+    pub(crate) fn add_options(&mut self, options: Vec<SelectorOption>) {
+        let selected = self.shown.get(self.selected).copied();
+        self.options.extend(options);
+        self.shown = filter(&self.options, &self.query);
+        self.selected = selected
+            .and_then(|index| self.shown.iter().position(|&shown| shown == index))
+            .unwrap_or(0);
+    }
+
     /// Replaces the typed text and filters again; the selected row stays in range, as Tabby.
     pub(crate) fn set_query(&mut self, query: &str) {
         query.clone_into(&mut self.query);
@@ -157,6 +169,13 @@ impl Selector {
             theme,
             focus,
         }
+    }
+
+    /// See [`SelectorState::add_options`].
+    #[cfg_attr(not(feature = "tmux"), allow(dead_code))]
+    pub(crate) fn add_options(&mut self, options: Vec<SelectorOption>, cx: &mut Context<Self>) {
+        self.state.add_options(options);
+        cx.notify();
     }
 
     /// Group and name of each shown row, for the test dump.
@@ -434,6 +453,19 @@ mod tests {
         (0..count)
             .map(|i| option(&format!("o{i:02}"), None))
             .collect()
+    }
+
+    #[test]
+    fn late_rows_keep_the_selection_and_the_filter() {
+        let mut state = SelectorState::new(many(3));
+        state.key(Key::Down);
+        state.add_options(vec![option("tmux: work", None)]);
+        assert_eq!(state.selected_id(), Some("o01"));
+        assert_eq!(state.shown().len(), 4);
+        state.set_query("work");
+        state.add_options(vec![option("tmux: play", None)]);
+        assert_eq!(state.selected_id(), Some("tmux: work"));
+        assert_eq!(state.shown().len(), 1);
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //! | `DUSKTERM_TEST_TABS` | number of tabs after every change |
 //! | `DUSKTERM_TEST_SCREEN` | the active pane's text |
 //! | `DUSKTERM_TEST_BAR` | centers of the connection bar's buttons |
-//! | `DUSKTERM_TEST_NOTICE` | SSH notices |
+//! | `DUSKTERM_TEST_NOTICE` | SSH and tmux notices |
 //! | `DUSKTERM_TEST_AI_DUMP` | the AI conversation |
 //! | `DUSKTERM_TEST_SYNC_DUMP` | config sync notices and the conflict diff |
 //! | `DUSKTERM_TEST_GIST_API` | Gist API base URL, for the local `fake_gist` server |

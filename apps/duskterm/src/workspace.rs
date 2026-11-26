@@ -129,6 +129,9 @@ pub struct Workspace {
     /// The SSH profile waiting for its username ("Ask every time").
     #[cfg(feature = "ssh")]
     pub(crate) user_for: Option<Profile>,
+    /// The SSH profile whose host the open tmux overlay acts on; `None` is this machine.
+    #[cfg(feature = "tmux")]
+    pub(crate) tmux_host: Option<String>,
     /// Tabby's selector modal, for profiles.
     pub(crate) selector: Option<(Entity<crate::selector::Selector>, Subscription)>,
     /// `None` when a one-off command runs, so it never replaces the saved session.
@@ -439,6 +442,8 @@ impl Workspace {
             background_applied: None,
             #[cfg(feature = "ssh")]
             user_for: None,
+            #[cfg(feature = "tmux")]
+            tmux_host: None,
             session_path,
             session_lock,
             save_task: None,
@@ -2201,6 +2206,14 @@ impl Workspace {
             (PaletteEvent::Chosen(id), PaletteKind::WorkspaceDelete) => {
                 let _ = std::fs::remove_file(id);
             }
+            #[cfg(feature = "tmux")]
+            (PaletteEvent::Chosen(id), PaletteKind::TmuxPick) => {
+                self.attach_tmux(id, window, cx);
+            }
+            #[cfg(feature = "tmux")]
+            (PaletteEvent::Text(name), PaletteKind::TmuxName) => {
+                self.new_tmux(name, window, cx);
+            }
             #[cfg(feature = "docker")]
             (PaletteEvent::Chosen(id), PaletteKind::DockerPick) => {
                 self.open_container(id, window, cx);
@@ -2216,7 +2229,10 @@ impl Workspace {
             #[cfg(feature = "ssh")]
             (PaletteEvent::Text(text), PaletteKind::SshUser) => self.on_ssh_user(text, window, cx),
             #[cfg(feature = "ssh")]
-            (PaletteEvent::Dismissed, PaletteKind::SshUser) => self.user_for = None,
+            (PaletteEvent::Dismissed, PaletteKind::SshUser) => {
+                self.user_for = None;
+                self.ssh_queue.user_command = None;
+            }
             #[cfg(feature = "ssh")]
             (PaletteEvent::Text(text), PaletteKind::Password) => {
                 let remember = palette.read(cx).remember;

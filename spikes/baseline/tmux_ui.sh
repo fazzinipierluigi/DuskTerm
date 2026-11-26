@@ -1,0 +1,102 @@
+#!/bin/bash
+# tmux module with real X11 input: a local session made from the palette, detached, attached
+# again from the profile selector; then a session on an SSH host (the test server, which runs
+# tmux commands for real, on a terminal when one is asked), detached and attached again from the
+# palette's list of that host's sessions; last, "tmux is not installed" without tmux on PATH.
+# tmux is in the smoke image (spikes/baseline/smoke-image/Dockerfile), nothing is mounted. The
+# app's tmux and the server's use separate sockets (TMUX_TMPDIR), so "local" and "remote" are
+# two servers. Waits poll the screen dump and the server log.
+T=/tmp
+export DISPLAY=:99 LANG=C.UTF-8 HOME=/root SHELL=/bin/bash XDG_RUNTIME_DIR=$T/run
+export DT_PROBE_WINDOW=1100x750 DUSKTERM_CONFIG_DIR=$T/dt-tmux DUSKTERM_NO_SHELL_INTEGRATION=1
+export DUSKTERM_TEST_SCREEN=$T/screen.txt DUSKTERM_TEST_DUMP=$T/dump.txt DUSKTERM_TEST_NOTICE=$T/notice.txt DUSKTERM_TEST_TABS=$T/tabs.txt
+mkdir -p "$XDG_RUNTIME_DIR" "$DUSKTERM_CONFIG_DIR" $T/local-tmux $T/remote-tmux; chmod 700 "$XDG_RUNTIME_DIR"
+Xvfb :99 -screen 0 1200x900x24 >/dev/null 2>&1 & sleep 1
+echo '<openbox_config xmlns="http://openbox.org/3.4/rc"/>' > /tmp/o.xml; openbox --config-file /tmp/o.xml >/dev/null 2>&1 & sleep 1
+FAILED=0
+check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got '$2', want '$3')"; FAILED=1; fi; }
+window() { for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done; xdotool windowfocus "$W" 2>/dev/null; sleep 0.5; }
+key() { xdotool key --clearmodifiers "$1"; sleep 0.6; }
+palette() { key ctrl+shift+p; xdotool type --delay 20 "$1"; sleep 0.4; key Return; sleep 0.8; }
+# Waits up to 20 s for `file` to hold `pattern`; 0 when it does.
+wait_in() { for _ in $(seq 1 100); do grep -qF -- "$2" "$1" 2>/dev/null && return 0; sleep 0.2; done; return 1; }
+lsl() { TMUX_TMPDIR=$T/local-tmux tmux ls -F '#{session_name}' 2>/dev/null | paste -sd,; }
+lsr() { TMUX_TMPDIR=$T/remote-tmux tmux ls -F '#{session_name}' 2>/dev/null | paste -sd,; }
+# Waits up to 20 s for the clients attached to the sessions of socket dir `$1` to be `$2`.
+clients() { for _ in $(seq 1 100); do n=$(TMUX_TMPDIR=$1 tmux ls -F '#{session_attached}' 2>/dev/null | paste -sd,); [ "$n" = "$2" ] && break; sleep 0.2; done; echo "$n"; }
+printf 'version = 1\n[ssh]\nverify_host_keys = false\n[terminal]\ncursor_blink = false\n[modules]\ntmux = true\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2242\nuser = "dusk"\n' > $DUSKTERM_CONFIG_DIR/config.toml
+TMUX_TMPDIR=$T/remote-tmux test_server 2242 $T/ssh.log $T/hostkey & SRV=$!; sleep 0.5
+TMUX_TMPDIR=$T/local-tmux duskterm >$T/app.log 2>&1 & APP=$!; window
+
+# --- Local: new session from the palette, detach, attach from the profile selector ---
+palette 'tmux: New session'
+xdotool type --delay 20 'work'; key Return
+wait_in $T/screen.txt '[work]'; check local_session_opened "$?" 0
+xdotool type --delay 20 'echo MARK-LOCAL-$((6*7))'; key Return
+wait_in $T/screen.txt 'MARK-LOCAL-42'; check local_marker_shown "$?" 0
+check local_session_exists "$(lsl)" work
+key ctrl+b; key d
+check local_detached "$(clients $T/local-tmux 0)" 0
+rm -f $T/screen.txt
+key ctrl+shift+e; xdotool type --delay 20 'tmux: work'; sleep 0.5
+wait_in $T/dump.txt 'tmux|tmux: work'; check selector_lists_session "$?" 0
+key Return
+wait_in $T/screen.txt 'MARK-LOCAL-42'; check selector_attach_shows_marker "$?" 0
+sleep 0.5; [ -d /out ] && import -window root /out/tmux_local.png
+check local_still_one_session "$(lsl)" work
+check local_attached_again "$(clients $T/local-tmux 1)" 1
+key ctrl+b; key d
+check local_detached_again "$(clients $T/local-tmux 0)" 0
+
+# --- SSH: a session on the host, quoted, detached, attached from the palette ---
+key ctrl+shift+e; xdotool type --delay 15 'lab'; sleep 0.3; key Return; sleep 1.5
+xdotool type --delay 15 'pw'; key Return
+wait_in $T/screen.txt 'ssh-ok$'; check ssh_shell "$?" 0
+SSH_TAB=$(cat $T/tabs.txt)
+palette 'tmux: New session'
+xdotool type --delay 20 "far x'y"; key Return; sleep 1.5
+xdotool type --delay 15 'pw'; key Return
+wait_in $T/ssh.log "exec-pty:tmux new -s 'far x'\\''y'"; check host_new_is_quoted "$?" 0
+wait_in $T/screen.txt "[far x'y]"; check host_session_opened "$?" 0
+xdotool type --delay 20 'echo MARK-FAR-$((6*7))'; key Return
+wait_in $T/screen.txt 'MARK-FAR-42'; check host_marker_shown "$?" 0
+check host_session_exists "$(lsr)" "far x'y"
+check host_is_not_local "$(lsl)" work
+key ctrl+b; key d
+check host_detached "$(clients $T/remote-tmux 0)" 0
+wait_in $T/ssh.log 'exec-closed'; check host_detach_closes_channel "$?" 0
+rm -f $T/screen.txt
+key "alt+$SSH_TAB"
+palette 'tmux: Attach session'
+xdotool type --delay 20 'far'; sleep 0.3; key Return; sleep 1.5
+xdotool type --delay 15 'pw'; key Return
+wait_in $T/ssh.log 'exec:tmux ls -F'; check host_listed_without_terminal "$?" 0
+wait_in $T/ssh.log "exec-pty:tmux attach -t 'far x'\\''y'"; check host_attach_is_quoted "$?" 0
+wait_in $T/screen.txt 'MARK-FAR-42'; check host_attach_shows_marker "$?" 0
+sleep 0.5; [ -d /out ] && import -window root /out/tmux_ssh.png
+check host_attached_again "$(clients $T/remote-tmux 1)" 1
+key ctrl+b; key d
+check host_detached_again "$(clients $T/remote-tmux 0)" 0
+check host_still_one_session "$(lsr)" "far x'y"
+kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null
+
+# --- Restored tabs open the plain profile: the SSH tabs come back with the login shell ---
+EXECS=$(grep -c '^exec-pty:' $T/ssh.log); rm -f $T/screen.txt
+TMUX_TMPDIR=$T/local-tmux duskterm >$T/app2.log 2>&1 & APP=$!; window
+for _ in 1 2 3 4; do grep -qF 'ssh-ok$' $T/screen.txt 2>/dev/null && break; sleep 2; xdotool type --delay 15 'pw'; key Return; done
+wait_in $T/screen.txt 'ssh-ok$'; check restored_tab_is_the_shell "$?" 0
+sleep 2; check restored_tab_runs_no_tmux "$(grep -c '^exec-pty:' $T/ssh.log)" "$EXECS"
+kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null
+
+# --- No tmux on PATH: the notice, and no tab (a fresh config, so no SSH tab is restored) ---
+mkdir -p $T/no-tmux $T/dt-tmux-2; rm -f $T/notice.txt
+cp $DUSKTERM_CONFIG_DIR/config.toml $T/dt-tmux-2/
+DUSKTERM_CONFIG_DIR=$T/dt-tmux-2 PATH=$T/no-tmux /usr/local/bin/duskterm >$T/app3.log 2>&1 & APP=$!; window
+TABS=$(cat $T/tabs.txt)
+palette 'tmux: New session'
+wait_in $T/notice.txt 'tmux is not installed'; check not_installed_notice "$?" 0
+check no_tab_without_tmux "$(cat $T/tabs.txt)" "$TABS"
+[ "$FAILED" -ne 0 ] && { tail -5 $T/app.log; tail -5 $T/app2.log; tail -5 $T/app3.log; tail -20 $T/ssh.log; tail -20 $T/screen.txt; }
+kill "$APP" "$SRV" 2>/dev/null; wait "$APP" "$SRV" 2>/dev/null
+TMUX_TMPDIR=$T/local-tmux tmux kill-server 2>/dev/null; TMUX_TMPDIR=$T/remote-tmux tmux kill-server 2>/dev/null
+exit $FAILED

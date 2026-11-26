@@ -99,6 +99,19 @@ fn every_disabled_module_is_inert() {
             .default_enabled,
         "the stats bar is off by default"
     );
+    // tmux runs processes and SSH exec channels only when one of its commands is chosen.
+    #[cfg(feature = "tmux")]
+    assert!(manifests.contains(&"tmux"), "{manifests:?}");
+    #[cfg(feature = "tmux")]
+    assert!(
+        !builtin()
+            .iter()
+            .find(|module| module.manifest().id == "tmux")
+            .unwrap()
+            .manifest()
+            .default_enabled,
+        "tmux is off by default"
+    );
     for module in builtin() {
         for event in module.manifest().activation {
             registry.dispatch(*event).unwrap();

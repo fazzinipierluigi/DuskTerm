@@ -25,6 +25,7 @@ impl Workspace {
             feature = "search-web",
             feature = "save-output",
             feature = "docker",
+            feature = "tmux",
             feature = "workspaces",
             feature = "tabby-import"
         )),
@@ -66,6 +67,16 @@ impl Workspace {
             #[cfg(feature = "stats")]
             dt_mod_stats::TOGGLE => {
                 self.toggle_stats(cx);
+                true
+            }
+            #[cfg(feature = "tmux")]
+            dt_mod_tmux::ATTACH => {
+                self.list_tmux(window, cx);
+                true
+            }
+            #[cfg(feature = "tmux")]
+            dt_mod_tmux::NEW => {
+                self.ask_tmux_name(window, cx);
                 true
             }
             #[cfg(feature = "docker")]

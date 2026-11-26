@@ -2189,6 +2189,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dt-mod-tmux"
+version = "0.0.0"
+dependencies = [
+ "dt-module-api",
+]
+
+[[package]]
 name = "dt-mod-updater"
 version = "0.0.0"
 dependencies = [
@@ -2352,6 +2359,7 @@ dependencies = [
  "dt-mod-tabby-import",
  "dt-mod-telnet",
  "dt-mod-title-control",
+ "dt-mod-tmux",
  "dt-mod-updater",
  "dt-mod-workspaces",
  "dt-mod-zmodem",

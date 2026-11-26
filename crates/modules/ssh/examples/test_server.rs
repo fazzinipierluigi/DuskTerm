@@ -24,6 +24,8 @@ struct Server(
     Arc<Mutex<HashMap<ChannelId, Channel<Msg>>>>,
     /// Shell channels: only these echo and log their input.
     Arc<Mutex<HashSet<ChannelId>>>,
+    /// Channels that asked for a terminal: their `exec` runs on one.
+    Arc<Mutex<HashSet<ChannelId>>>,
 );
 
 /// The fake cookie of the last `x11-req`, in hex.
@@ -166,9 +168,20 @@ impl russh::server::Handler for Server {
         };
         session.channel_success(id)?;
         let log = self.clone();
+        let terminal = self.4.lock().unwrap().remove(&id);
         tokio::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let mut stream = channel.into_stream();
+            // tmux, as the user's login shell would run it: on a terminal when one was asked.
+            if command.starts_with("tmux ") {
+                log.log(&format!(
+                    "exec{}:{command}",
+                    if terminal { "-pty" } else { "" }
+                ));
+                run_exec(&command, terminal, stream).await;
+                log.log("exec-closed");
+                return;
+            }
             // The stats bar's sampler: run it with the local `sh` as a login shell would, and log
             // when the client closes the channel.
             if command.contains("@@dt-stats@@") {
@@ -240,6 +253,7 @@ impl russh::server::Handler for Server {
         _: &[(Pty, u32)],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.4.lock().unwrap().insert(channel);
         session.channel_success(channel)?;
         Ok(())
     }
@@ -326,16 +340,45 @@ impl russh::server::Handler for Server {
 
 /// Pipes `sh -c <command>` to the channel until the client closes it, then stops the script.
 async fn stats_exec(command: &str, stream: russh::ChannelStream<Msg>) {
-    use std::io::Read;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let Ok(mut child) = std::process::Command::new("sh")
+    let mut child = std::process::Command::new("sh");
+    child
         .args(["-c", command])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-    else {
+        .stdin(std::process::Stdio::null());
+    pipe(child, stream, false).await;
+}
+
+/// Runs `sh -c <command>` and relays its output, and its input when it is on a terminal
+/// (through util-linux `script`, 100x30), until it ends or the client closes the channel.
+async fn run_exec(command: &str, terminal: bool, stream: russh::ChannelStream<Msg>) {
+    let mut child = if terminal {
+        let mut child = std::process::Command::new("script");
+        child.args([
+            "-qfec",
+            &format!("stty cols 100 rows 30; {command}"),
+            "/dev/null",
+        ]);
+        child.env("TERM", "xterm-256color");
+        child
+    } else {
+        let mut child = std::process::Command::new("sh");
+        child.args(["-c", command]);
+        child
+    };
+    child.stdin(if terminal {
+        std::process::Stdio::piped()
+    } else {
+        std::process::Stdio::null()
+    });
+    pipe(child, stream, terminal).await;
+}
+
+async fn pipe(mut command: std::process::Command, stream: russh::ChannelStream<Msg>, input: bool) {
+    use std::io::{Read, Write};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Ok(mut child) = command.stdout(std::process::Stdio::piped()).spawn() else {
         return;
     };
+    let mut stdin = child.stdin.take().filter(|_| input);
     let mut stdout = child.stdout.take().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
     std::thread::spawn(move || {
@@ -354,9 +397,20 @@ async fn stats_exec(command: &str, stream: russh::ChannelStream<Msg>) {
                 Some(chunk) if write.write_all(&chunk).await.is_ok() => {}
                 _ => break,
             },
-            n = read.read(&mut buf) => if !matches!(n, Ok(n) if n > 0) { break },
+            n = read.read(&mut buf) => match n {
+                Ok(n) if n > 0 => {
+                    if let Some(stdin) = stdin.as_mut() {
+                        let _ = stdin.write_all(&buf[..n]);
+                        let _ = stdin.flush();
+                    }
+                }
+                _ => break,
+            },
         }
     }
+    drop(stdin);
+    // The end of the output is the end of the command for the client.
+    let _ = write.shutdown().await;
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -398,7 +452,13 @@ async fn main() {
         let (stream, _) = listener.accept().await.unwrap();
         let (config, handler) = (
             config.clone(),
-            Server(state.clone(), Vec::new(), Arc::default(), Arc::default()),
+            Server(
+                state.clone(),
+                Vec::new(),
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+            ),
         );
         tokio::spawn(async move {
             if let Ok(session) = russh::server::run_stream(config, stream, handler).await {

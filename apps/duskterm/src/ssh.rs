@@ -34,6 +34,10 @@ pub(crate) struct SshQueue {
     retry: Retry,
     /// The jump hosts of the current connection, while they are checked.
     pub(crate) jump: Option<crate::ssh_jump::JumpState>,
+    /// The command the current connection runs instead of the login shell.
+    remote_command: Option<String>,
+    /// The command of the profile waiting for its username ("Ask every time").
+    pub(crate) user_command: Option<String>,
 }
 
 struct SshRequest {
@@ -42,6 +46,8 @@ struct SshRequest {
     retry: Retry,
     /// The jump hosts a retry goes through again, so their passwords are not asked twice.
     jump: Option<crate::ssh_jump::JumpState>,
+    /// [`crate::pane::PaneOptions::remote_command`] of the tab.
+    remote_command: Option<String>,
 }
 
 /// What the server refused on an earlier try of the same connection.
@@ -255,6 +261,7 @@ pub(crate) fn notice(
     }
     workspace.pending_ssh = None;
     workspace.ssh_queue.jump = None;
+    workspace.ssh_queue.remote_command = None;
     // A restored or reconnecting tab shows the reason itself, as Tabby does.
     if let Some(pane) = workspace
         .ssh_queue
@@ -293,6 +300,7 @@ fn connector(
     x11: bool,
     jump: Option<JumpHost>,
     prompter: dt_mod_ssh::Prompter,
+    command: Option<String>,
 ) -> Connector {
     Arc::new(
         move |cols, rows, sink: Arc<dyn PtySink>, cancelled: CancelCheck| {
@@ -336,6 +344,7 @@ fn connector(
                 agent_forward: agent_forward.as_ref().and_then(dt_mod_ssh::agent_source),
                 jump: jump.clone().map(Box::new),
                 prompter: Some(prompter.clone()),
+                command: command.clone(),
                 // A fresh fake cookie each connection; no display means no X11, as OpenSSH.
                 x11: if x11 {
                     dt_mod_ssh::X11Display::local()
@@ -380,6 +389,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.begin_ssh_command(profile, None, window, cx);
+    }
+
+    /// Opens an SSH profile in a new tab that runs `command` instead of the login shell.
+    pub(crate) fn begin_ssh_command(
+        &mut self,
+        profile: Profile,
+        command: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // An empty username is Tabby's "Ask every time".
         if profile
             .ssh
@@ -387,10 +407,11 @@ impl Workspace {
             .is_some_and(|ssh| ssh.user.trim().is_empty())
         {
             self.user_for = Some(profile);
+            self.ssh_queue.user_command = command;
             self.open_overlay(PaletteKind::SshUser, Vec::new(), String::new(), window, cx);
             return;
         }
-        self.queue_ssh(profile, None, window, cx);
+        self.queue_ssh_command(profile, None, command, window, cx);
     }
 
     /// The username typed for an "Ask every time" profile.
@@ -398,13 +419,14 @@ impl Workspace {
         let Some(mut profile) = self.user_for.take() else {
             return;
         };
+        let command = self.ssh_queue.user_command.take();
         if user.trim().is_empty() {
             return;
         }
         if let Some(ssh) = profile.ssh.as_mut() {
             user.trim().clone_into(&mut ssh.user);
         }
-        self.queue_ssh(profile, None, window, cx);
+        self.queue_ssh_command(profile, None, command, window, cx);
     }
 
     /// Queues a connection, into `pane` when it reuses a restored or closed tab.
@@ -415,11 +437,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.queue_ssh_command(profile, pane, None, window, cx);
+    }
+
+    /// Queues a connection that runs `command` instead of the login shell.
+    fn queue_ssh_command(
+        &mut self,
+        profile: Profile,
+        pane: Option<WeakEntity<TerminalPane>>,
+        command: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.ssh_queue.waiting.push_back(SshRequest {
             profile,
             pane,
             retry: Retry::First,
             jump: None,
+            remote_command: command,
         });
         if self.pending_ssh.is_none() {
             self.next_ssh(window, cx);
@@ -439,6 +474,7 @@ impl Workspace {
             self.ssh_queue.target = request.pane;
             self.ssh_queue.retry = request.retry;
             self.ssh_queue.jump = request.jump;
+            self.ssh_queue.remote_command = request.remote_command;
             self.check_host_key(request.profile, window, cx);
             return;
         }
@@ -448,6 +484,7 @@ impl Workspace {
     pub(crate) fn cancel_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pending_ssh = None;
         self.ssh_queue.jump = None;
+        self.ssh_queue.remote_command = None;
         self.ssh_probes.cancel();
         if let Some(pane) = self.ssh_queue.target.take().and_then(|pane| pane.upgrade()) {
             pane.update(cx, |pane, _| {
@@ -894,6 +931,7 @@ impl Workspace {
             profile.ssh.as_ref().is_some_and(|ssh| ssh.x11),
             jump,
             self.ssh_prompter(window, cx),
+            self.ssh_queue.remote_command.clone(),
         );
         // The jump hosts' credentials now live only in this pane's connector, and in a retry
         // after a refused guess.
@@ -902,17 +940,8 @@ impl Workspace {
             pane.update(cx, |pane, cx| pane.connect(connector, cx));
             Some(pane)
         } else {
-            let options = PaneOptions {
-                connector: Some(connector),
-                profile_id: Some(profile.id.clone()),
-                title: Some(profile.name.clone()),
-                fixed_title: profile.disable_dynamic_title,
-                clear_on_connect: profile.clear_on_connect,
-                reconnectable: true,
-                connection: crate::connection_bar::connection(&profile),
-                ..PaneOptions::default()
-            };
-            self.open_tab(options, window, cx);
+            let command = self.ssh_queue.remote_command.clone();
+            self.open_tab(pane_options(&profile, connector, command), window, cx);
             self.active_pane()
         };
         if let Some(pane) = &pane {
@@ -980,14 +1009,18 @@ impl Workspace {
                                 Retry::AgentRejected,
                             )
                         };
-                        if let Some(pane) = pane.upgrade() {
-                            pane.update(cx, |pane, _| pane.show_line(line));
-                        }
+                        let remote_command = pane.upgrade().and_then(|pane| {
+                            pane.update(cx, |pane, _| {
+                                pane.show_line(line);
+                                pane.remote_command().map(str::to_owned)
+                            })
+                        });
                         this.ssh_queue.waiting.push_back(SshRequest {
                             profile,
                             pane: Some(pane),
                             retry,
                             jump,
+                            remote_command,
                         });
                         if this.pending_ssh.is_none() {
                             this.next_ssh(window, cx);
@@ -1028,8 +1061,29 @@ impl Workspace {
             pane.update(cx, |pane, _| {
                 pane.show_line(dt_core::i18n::tr("Reconnecting..."));
             });
-            self.queue_ssh(profile, Some(target), window, cx);
+            // A tmux tab attaches again, instead of opening the login shell.
+            let command = pane.read(cx).remote_command().map(str::to_owned);
+            self.queue_ssh_command(profile, Some(target), command, window, cx);
         }
+    }
+}
+
+/// A new SSH tab of `profile`, running `remote_command` instead of the login shell if set.
+fn pane_options(
+    profile: &Profile,
+    connector: Connector,
+    remote_command: Option<String>,
+) -> PaneOptions {
+    PaneOptions {
+        connector: Some(connector),
+        profile_id: Some(profile.id.clone()),
+        title: Some(profile.name.clone()),
+        fixed_title: profile.disable_dynamic_title,
+        clear_on_connect: profile.clear_on_connect,
+        reconnectable: true,
+        connection: crate::connection_bar::connection(profile),
+        remote_command,
+        ..PaneOptions::default()
     }
 }
 

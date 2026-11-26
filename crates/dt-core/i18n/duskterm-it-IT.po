@@ -1558,3 +1558,27 @@ msgstr "Sinistra e Destra: stile · C: colore · A: accento · L: etichetta · C
 
 msgid "Arrows: move · Enter: edit · Delete: remove · Tab: next · Escape: done"
 msgstr "Frecce: sposta · Invio: modifica · Canc: rimuovi · Tab: successivo · Esc: fine"
+
+msgid "Attach and create tmux sessions, on this machine or over SSH"
+msgstr "Collegati a sessioni tmux e creane di nuove, su questo computer o via SSH"
+
+msgid "tmux: Attach session"
+msgstr "tmux: Collegati a una sessione"
+
+msgid "tmux: New session"
+msgstr "tmux: Nuova sessione"
+
+msgid "tmux is not installed"
+msgstr "tmux non è installato"
+
+msgid "No tmux sessions."
+msgstr "Nessuna sessione tmux."
+
+msgid "Choose a tmux session"
+msgstr "Scegli una sessione tmux"
+
+msgid "Session name, empty for a number"
+msgstr "Nome della sessione, vuoto per un numero"
+
+msgid "attached"
+msgstr "collegata"

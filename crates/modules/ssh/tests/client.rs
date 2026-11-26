@@ -43,6 +43,9 @@ struct Shared {
     /// What came back through the X11 channel, or "refused".
     x11_reply: Mutex<Option<String>>,
     otp_round: AtomicUsize,
+    /// Commands of `exec` requests, and whether a shell was asked for.
+    execs: Mutex<Vec<String>>,
+    shell_requested: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone)]
@@ -217,6 +220,7 @@ impl russh::server::Handler for Server {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.0.shell_requested.store(true, Ordering::SeqCst);
         session.channel_success(channel)?;
         session.data(channel, b"ready".to_vec())?;
         if self.0.open_x11.load(Ordering::SeqCst) {
@@ -269,6 +273,25 @@ impl russh::server::Handler for Server {
                 };
                 *shared.agent_answer.lock().unwrap() = Some(answer);
             });
+        }
+        Ok(())
+    }
+
+    /// `echo hi` prints `hi` on the terminal and exits with status 0, as a shell would.
+    async fn exec_request(
+        &mut self,
+        channel: ChannelId,
+        command: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let command = String::from_utf8_lossy(command).into_owned();
+        self.0.execs.lock().unwrap().push(command.clone());
+        session.channel_success(channel)?;
+        if command == "echo hi" {
+            session.data(channel, b"hi\r\n".to_vec())?;
+            session.exit_status_request(channel, 0)?;
+            session.eof(channel)?;
+            session.close(channel)?;
         }
         Ok(())
     }
@@ -437,6 +460,7 @@ fn config(port: u16, auth: SshAuth) -> SshConfig {
         x11: None,
         jump: None,
         prompter: None,
+        command: None,
     }
 }
 
@@ -882,6 +906,26 @@ fn resize_reaches_server() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(*server.shared.sizes.lock().unwrap(), [(80, 24), (132, 50)]);
+}
+
+#[test]
+fn exec_with_pty_runs_command() {
+    let server = server();
+    let sink = Arc::new(Recorder::default());
+    let mut config = config(server.port, password("pw"));
+    config.command = Some("echo hi".to_owned());
+    let _session = SshSession::connect(config, &trusted(&server), sink.clone()).unwrap();
+    assert!(sink.wait("hi"));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while sink.exit.lock().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(*sink.exit.lock().unwrap(), Some(Some(0)));
+    assert_eq!(*server.shared.execs.lock().unwrap(), ["echo hi"]);
+    // The command runs on a terminal of the session's size, instead of the login shell.
+    assert_eq!(*server.shared.sizes.lock().unwrap(), [(80, 24)]);
+    assert!(!server.shared.shell_requested.load(Ordering::SeqCst));
+    assert!(!String::from_utf8_lossy(&sink.output.lock().unwrap()).contains("ready"));
 }
 
 #[test]

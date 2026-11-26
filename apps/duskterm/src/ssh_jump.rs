@@ -174,6 +174,7 @@ impl Workspace {
                     agent_forward: None,
                     x11: None,
                     prompter: None,
+                    command: None,
                     jump: chain.map(Box::new),
                 },
                 known: known.clone(),

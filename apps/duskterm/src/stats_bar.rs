@@ -1216,9 +1216,6 @@ mod remote {
         _task: Task<()>,
     }
 
-    /// How long closing the channel may take.
-    const CLOSE_WAIT: Duration = Duration::from_secs(2);
-
     /// How long a sample may take: the first one or the next one.
     fn patience(interval_s: u32) -> Duration {
         Duration::from_secs(u64::from(interval_s) * 3 + 10)
@@ -1303,7 +1300,7 @@ mod remote {
         mut stopped: tokio::sync::oneshot::Receiver<()>,
         events: &futures::channel::mpsc::UnboundedSender<Event>,
     ) {
-        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::io::AsyncReadExt as _;
 
         let failed = || {
             let _ = events.unbounded_send(Event::Failed);
@@ -1367,19 +1364,7 @@ mod remote {
                     }
                 }
             }
-            // Closing: EOF first, then the drop, which queues the channel close from a task it
-            // spawns on this runtime. That task is awaited (2 s at most) before the runtime goes,
-            // or the channel and the remote script would stay open until the connection ends.
-            let _ = tokio::time::timeout(CLOSE_WAIT, stream.shutdown()).await;
-            drop(stream);
-            let metrics = tokio::runtime::Handle::current().metrics();
-            let until = tokio::time::Instant::now() + CLOSE_WAIT;
-            while metrics.num_alive_tasks() > 0 && tokio::time::Instant::now() < until {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-            if metrics.num_alive_tasks() > 0 {
-                tracing::debug!("the stats channel close is still pending");
-            }
+            crate::ssh_exec::close(stream).await;
         });
     }
 }
