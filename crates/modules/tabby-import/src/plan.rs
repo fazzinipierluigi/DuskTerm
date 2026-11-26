@@ -10,6 +10,7 @@ use dt_config::{
 use dt_core::commands::action;
 use dt_core::hotkeys::parse_sequence;
 use dt_core::schemes::find_scheme;
+use dt_core::theme::{FOLLOW_SCHEME, builtin_ui_themes};
 use serde_json::Value;
 
 const MAX_CONFIG: usize = 16 * 1024 * 1024;
@@ -686,8 +687,25 @@ fn import_settings(root: &Value, config: &mut Config, report: &mut Report) {
             }
         }
     }
-    import_window_settings(root, appearance, terminal, config);
+    import_window_settings(root, appearance, terminal, config, report);
     config.sanitize();
+}
+
+/// Tabby's `appearance.theme`: "Follow the color scheme" or a `DuskTerm` built-in theme is kept;
+/// a theme from a Tabby plugin has no counterpart and falls back to following the scheme.
+fn import_ui_theme(appearance: &Value, config: &mut Config, report: &mut Report) {
+    let Some(name) = text(appearance, "theme") else {
+        return;
+    };
+    let known = name == FOLLOW_SCHEME || builtin_ui_themes().iter().any(|t| t.name == name);
+    if known {
+        name.clone_into(&mut config.appearance.theme);
+    } else {
+        FOLLOW_SCHEME.clone_into(&mut config.appearance.theme);
+        report.skipped.push(format!(
+            "Theme {name}: plugin themes are not supported, the theme follows the color scheme"
+        ));
+    }
 }
 
 /// Window, Appearance and Color scheme pages: frame, tab bar, cursor, fonts and palette.
@@ -738,7 +756,14 @@ fn import_docking(appearance: &Value, config: &mut Config) {
     clippy::cast_sign_loss,
     reason = "values are small and clamped afterwards"
 )]
-fn import_window_settings(root: &Value, appearance: &Value, terminal: &Value, config: &mut Config) {
+fn import_window_settings(
+    root: &Value,
+    appearance: &Value,
+    terminal: &Value,
+    config: &mut Config,
+    report: &mut Report,
+) {
+    import_ui_theme(appearance, config, report);
     if let Some(accessibility) = root.get("accessibility") {
         set_flag(
             accessibility,

@@ -76,6 +76,22 @@ check window_frame_saved "$(wait_for 1 count 'frame = "native"')" 1
 goto 'Spaciness'
 key Right
 check spaciness_steps_by_tenth "$(wait_for 1 count 'spaciness = 1.1')" 1
+# Tabby's Theme dropdown: "Dusk Light" keeps its own chrome over the dark Dusk scheme, so the
+# tab bar is no longer the color the scheme gives it.
+tab_bar_pixel() {
+  eval "$(xdotool getwindowgeometry --shell "$W")"
+  import -window root -crop "1x1+$((X + 520))+$((Y + 8))" txt:- | sed -n 's/.*#\([0-9A-Fa-f]\{6\}\).*/\1/p' | head -1
+}
+FOLLOW_PIXEL=$(tab_bar_pixel)
+goto 'Theme'
+key Right; key Right
+check theme_choice_saved "$(wait_for 1 count 'theme = "Dusk Light"')" 1
+sleep 1
+LIGHT_PIXEL=$(tab_bar_pixel)
+[ -d /out ] && import -window root /out/theme-dusk-light.png
+check theme_changes_tab_bar "$([ -n "$LIGHT_PIXEL" ] && [ "$LIGHT_PIXEL" != "$FOLLOW_PIXEL" ] && [ "${LIGHT_PIXEL^^}" != 12142B ] && echo yes || echo "no:$FOLLOW_PIXEL>$LIGHT_PIXEL")" yes
+key Left; key Left
+check theme_back_to_follow "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
 key Escape
 # Color scheme: Tabby's mode switch and palette toggles, then a screenshot of the lists.
 key ctrl+comma

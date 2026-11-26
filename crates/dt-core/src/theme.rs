@@ -134,6 +134,81 @@ impl Theme {
     }
 }
 
+pub use dt_config::FOLLOW_SCHEME;
+
+/// A UI theme with fixed chrome colors that do not follow the terminal color scheme.
+/// Only the interface tokens: the terminal colors always come from the scheme.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UiTheme {
+    pub name: String,
+    pub background: u32,
+    pub panel: u32,
+    pub chrome: u32,
+    pub chrome_text: u32,
+    pub muted: u32,
+    pub accent: u32,
+}
+
+/// The fixed themes `DuskTerm` ships, after Tabby's "Follow the color scheme".
+/// Provisional colors: today's dusk chrome and its light counterpart, to be reviewed by the owner.
+#[must_use]
+pub fn builtin_ui_themes() -> &'static [UiTheme] {
+    static THEMES: std::sync::LazyLock<[UiTheme; 2]> = std::sync::LazyLock::new(|| {
+        let dusk = Theme::dusk();
+        [
+            UiTheme {
+                name: "Dusk".to_owned(),
+                background: dusk.background,
+                panel: dusk.panel,
+                chrome: dusk.chrome,
+                chrome_text: dusk.chrome_text,
+                muted: dusk.muted,
+                accent: dusk.accent,
+            },
+            // Dusk's chrome over Tabby Default Light, as `with_scheme` derives it today.
+            UiTheme {
+                name: "Dusk Light".to_owned(),
+                background: 0xFF_FF_FF,
+                panel: 0xED_ED_ED,
+                chrome: 0xFF_FF_FF,
+                chrome_text: 0x71_71_70,
+                muted: 0x82_82_82,
+                accent: ACCENT_LIGHT,
+            },
+        ]
+    });
+    &*THEMES
+}
+
+/// Resolves the UI theme `name` over the terminal `scheme`, as Tabby's `appearance.theme`.
+/// [`FOLLOW_SCHEME`] derives the chrome from the scheme; a custom theme, then a built-in one,
+/// keeps its fixed chrome; an unknown name follows the scheme. `dark` is the appearance mode in
+/// effect (the dark or the light scheme slot); fixed themes do not depend on it yet.
+#[must_use]
+pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> Theme {
+    let _ = dark;
+    let followed = Theme::dusk().with_scheme(scheme);
+    if name == FOLLOW_SCHEME {
+        return followed;
+    }
+    let Some(fixed) = custom
+        .iter()
+        .chain(builtin_ui_themes())
+        .find(|theme| theme.name == name)
+    else {
+        return followed;
+    };
+    Theme {
+        background: fixed.background,
+        panel: fixed.panel,
+        chrome: fixed.chrome,
+        chrome_text: fixed.chrome_text,
+        muted: fixed.muted,
+        accent: fixed.accent,
+        ..followed
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Self::dusk()

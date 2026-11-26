@@ -207,8 +207,12 @@ fn theme_for(config: &Config, system_dark: bool) -> Theme {
     } else {
         &config.appearance.color_scheme
     };
-    let mut theme = find_scheme_in(config, name)
-        .map_or_else(Theme::dusk, |scheme| Theme::dusk().with_scheme(scheme));
+    // Tabby's `appearance.theme`: fixed chrome, or chrome derived from the scheme.
+    // A scheme that is gone falls back to Dusk, still under the chosen UI theme.
+    let scheme = find_scheme_in(config, name).or_else(|| dt_core::schemes::find_scheme("Dusk"));
+    let mut theme = scheme.map_or_else(Theme::dusk, |scheme| {
+        dt_core::theme::ui_theme(&config.appearance.theme, &[], scheme, !light)
+    });
     theme.bold_is_bright = config.terminal.bold_is_bright;
     // Tabby's window opacity: 0.1 to 1.0, as an alpha on the window's backgrounds.
     #[allow(

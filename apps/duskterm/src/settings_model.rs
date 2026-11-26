@@ -867,11 +867,26 @@ const SHELL: &[Field] = &[unsupported(
 
 const FRAMES: [WindowFrame; 3] = [WindowFrame::Native, WindowFrame::Thin, WindowFrame::Full];
 
+/// Tabby's Theme dropdown: its one theme first, then `DuskTerm`'s fixed themes.
+const THEMES: [&str; 3] = [dt_config::FOLLOW_SCHEME, "Dusk", "Dusk Light"];
+
 const WINDOW: &[Field] = &[
-    unsupported(
-        "Theme",
-        Some("DuskTerm derives its interface colors from the color scheme"),
-    ),
+    Field {
+        title: "Theme",
+        description: None,
+        kind: Kind::Choice {
+            options: &THEMES,
+            get: |c| {
+                THEMES
+                    .iter()
+                    .position(|name| *name == c.appearance.theme)
+                    .unwrap_or(0)
+            },
+            set: |c, index| {
+                THEMES[index.min(THEMES.len() - 1)].clone_into(&mut c.appearance.theme);
+            },
+        },
+    },
     Field {
         title: "Spaciness",
         description: Some("Controls the amount of space between elements"),
@@ -1471,6 +1486,24 @@ mod tests {
         assert_eq!(get(&config), 1);
         set(&mut config, 0);
         assert_eq!(config.appearance.frame, dt_config::WindowFrame::Native);
+    }
+
+    #[test]
+    fn theme_dropdown_lists_tabbys_theme_and_the_fixed_ones() {
+        let mut config = Config::default();
+        let Kind::Choice { get, set, options } = &field(Section::Window, "Theme").kind else {
+            panic!("not a choice");
+        };
+        assert_eq!(options, &["Follow the color scheme", "Dusk", "Dusk Light"]);
+        let builtin: Vec<&str> = dt_core::theme::builtin_ui_themes()
+            .iter()
+            .map(|theme| theme.name.as_str())
+            .collect();
+        assert_eq!(options[1..], builtin[..]);
+        assert_eq!(get(&config), 0);
+        set(&mut config, 2);
+        assert_eq!(config.appearance.theme, "Dusk Light");
+        assert_eq!(get(&config), 2);
     }
 
     #[test]

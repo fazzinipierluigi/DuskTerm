@@ -129,3 +129,110 @@ fn tabby_default_schemes_are_built_in() {
     let names: Vec<&str> = builtin_schemes().iter().take(3).map(|s| s.name).collect();
     assert_eq!(names, ["Dusk", "Tabby Default", "Tabby Default Light"]);
 }
+
+#[test]
+fn fixed_theme_keeps_chrome_across_schemes() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::ui_theme;
+    let dark = find_scheme("Tabby Default").unwrap();
+    let light = find_scheme("Tabby Default Light").unwrap();
+    let a = ui_theme("Dusk", &[], dark, true);
+    let b = ui_theme("Dusk", &[], light, false);
+    assert_eq!(a.chrome, b.chrome);
+    assert_eq!(a.panel, b.panel);
+    assert_ne!(a.ansi, b.ansi);
+    // The terminal colors still come from the scheme.
+    assert_eq!(b.foreground, light.foreground);
+    assert_eq!(b.cursor, light.cursor);
+    let light_theme = ui_theme("Dusk Light", &[], dark, true);
+    assert_ne!(light_theme.chrome, a.chrome);
+    assert_ne!(light_theme.chrome, Theme::dusk().with_scheme(dark).chrome);
+}
+
+#[test]
+fn follow_scheme_is_todays_theme() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::{FOLLOW_SCHEME, ui_theme};
+    for name in ["Dusk", "Tabby Default", "Tabby Default Light", "Dracula"] {
+        let scheme = find_scheme(name).unwrap();
+        assert_eq!(
+            ui_theme(FOLLOW_SCHEME, &[], scheme, true),
+            Theme::dusk().with_scheme(scheme),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn unknown_theme_falls_back() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::ui_theme;
+    let scheme = find_scheme("Tabby Default").unwrap();
+    assert_eq!(
+        ui_theme("Some plugin theme", &[], scheme, true),
+        Theme::dusk().with_scheme(scheme)
+    );
+}
+
+#[test]
+fn custom_theme_is_found_before_builtins() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::{UiTheme, builtin_ui_themes, ui_theme};
+    let names: Vec<&str> = builtin_ui_themes()
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(names, ["Dusk", "Dusk Light"]);
+    let custom = UiTheme {
+        name: "Dusk".to_owned(),
+        background: 0x010101,
+        panel: 0x020202,
+        chrome: 0x030303,
+        chrome_text: 0xf0f0f0,
+        muted: 0x808080,
+        accent: 0xff0000,
+    };
+    let scheme = find_scheme("Tabby Default").unwrap();
+    let theme = ui_theme("Dusk", std::slice::from_ref(&custom), scheme, true);
+    assert_eq!(
+        (
+            theme.background,
+            theme.panel,
+            theme.chrome,
+            theme.chrome_text,
+            theme.muted,
+            theme.accent
+        ),
+        (0x010101, 0x020202, 0x030303, 0xf0f0f0, 0x808080, 0xff0000)
+    );
+}
+
+#[test]
+fn builtin_themes_copy_todays_chrome() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::builtin_ui_themes;
+    let chrome = |t: &Theme| {
+        (
+            t.background,
+            t.panel,
+            t.chrome,
+            t.chrome_text,
+            t.muted,
+            t.accent,
+        )
+    };
+    let fixed = |t: &dt_core::theme::UiTheme| {
+        (
+            t.background,
+            t.panel,
+            t.chrome,
+            t.chrome_text,
+            t.muted,
+            t.accent,
+        )
+    };
+    let themes = builtin_ui_themes();
+    assert_eq!(fixed(&themes[0]), chrome(&Theme::dusk()));
+    let light = Theme::dusk().with_scheme(find_scheme("Tabby Default Light").unwrap());
+    assert_eq!(fixed(&themes[1]), chrome(&light));
+}

@@ -573,3 +573,30 @@ fn restart_hotkeys_are_imported() {
         ["Ctrl-Alt-L"]
     );
 }
+
+#[test]
+fn theme_is_imported() {
+    use dt_core::theme::FOLLOW_SCHEME;
+    let yaml = "appearance:\n  theme: Follow the color scheme\n";
+    let plan = plan_import(yaml, &Config::default()).unwrap();
+    assert_eq!(plan.config.appearance.theme, FOLLOW_SCHEME);
+    assert!(
+        plan.report
+            .skipped
+            .iter()
+            .all(|line| !line.contains("theme"))
+    );
+    let mut current = Config::default();
+    current.appearance.theme = "Dusk Light".to_owned();
+    let yaml = "appearance:\n  theme: Paper Plugin Theme\n";
+    let plan = plan_import(yaml, &current).unwrap();
+    assert_eq!(plan.config.appearance.theme, FOLLOW_SCHEME);
+    assert!(
+        plan.report
+            .skipped
+            .iter()
+            .any(|line| line.contains("Paper Plugin Theme")),
+        "{:?}",
+        plan.report.skipped
+    );
+}

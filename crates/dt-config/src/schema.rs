@@ -168,11 +168,16 @@ pub enum SchemeMode {
     Light,
 }
 
+/// Tabby's only built-in UI theme: the interface colors follow the terminal color scheme.
+pub const FOLLOW_SCHEME: &str = "Follow the color scheme";
+
 /// Window and tab appearance.
 #[allow(clippy::struct_excessive_bools, reason = "independent user settings")]
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Appearance {
+    /// The UI theme by name, as Tabby's `appearance.theme`.
+    pub theme: String,
     pub tabs_location: TabsLocation,
     pub flex_tabs: bool,
     pub cycle_tabs: bool,
@@ -207,6 +212,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            theme: FOLLOW_SCHEME.to_owned(),
             tabs_location: TabsLocation::Top,
             flex_tabs: false,
             cycle_tabs: true,

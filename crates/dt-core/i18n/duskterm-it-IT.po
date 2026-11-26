@@ -100,8 +100,11 @@ msgstr "Sempre attiva: le chiavi host sconosciute o cambiate vengono sempre most
 msgid "Displays a full tree of profiles in the sidebar."
 msgstr "Mostra l'albero completo dei profili nella barra laterale."
 
-msgid "DuskTerm derives its interface colors from the color scheme"
-msgstr "DuskTerm ricava i colori dell'interfaccia dallo schema di colori"
+msgid "Dusk"
+msgstr "Dusk"
+
+msgid "Dusk Light"
+msgstr "Dusk Light"
 
 msgid "DuskTerm has one GPU renderer"
 msgstr "DuskTerm ha un solo renderer GPU"
