@@ -21,14 +21,54 @@ pub type SharedTerminal = Arc<Mutex<Terminal>>;
 /// Last painted geometry, used for mouse hit testing.
 #[derive(Clone, Copy, Debug)]
 pub struct Geometry {
+    /// The grid's area: the pane less the padding on each side.
     pub bounds: Bounds<Pixels>,
     pub metrics: CellMetrics,
     pub cols: u16,
     pub rows: u16,
+    /// Space between the pane edges and the grid.
+    pub padding: f32,
 }
 
 impl Geometry {
-    /// Converts a window position to a clamped view cell.
+    /// The grid that fits in `pane` with `padding` on each side.
+    #[must_use]
+    pub fn new(pane: Bounds<Pixels>, metrics: CellMetrics, padding: f32) -> Self {
+        let padding = if padding.is_finite() {
+            padding.max(0.0)
+        } else {
+            0.0
+        };
+        let (cols, rows) = grid_size(
+            pane.size,
+            size(px(metrics.width), px(metrics.height)),
+            padding,
+        );
+        let inset = px(padding);
+        let bounds = Bounds::new(
+            pane.origin + point(inset, inset),
+            size(
+                (pane.size.width - inset * 2.0).max(px(0.0)),
+                (pane.size.height - inset * 2.0).max(px(0.0)),
+            ),
+        );
+        Self {
+            bounds,
+            metrics,
+            cols,
+            rows,
+            padding,
+        }
+    }
+
+    /// The top edge of the pane, above the padding.
+    #[must_use]
+    pub fn pane_top(&self) -> Pixels {
+        self.bounds.origin.y - px(self.padding)
+    }
+
+    /// Converts a window position to a clamped view cell; the padding maps to the nearest edge
+    /// cell.
     #[must_use]
     pub fn cell_at(&self, position: gpui::Point<Pixels>) -> (u16, u16) {
         let x = f32::from(position.x - self.bounds.origin.x) / self.metrics.width;
@@ -351,17 +391,9 @@ fn paint_cursor(
 #[hotpath::measure]
 fn paint(element: &TerminalElement, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let metrics = CellMetrics::measure(window, element.text);
-    let (cols, rows) = grid_size(
-        f32::from(bounds.size.width),
-        f32::from(bounds.size.height),
-        &metrics,
-    );
-    element.geometry.set(Some(Geometry {
-        bounds,
-        metrics,
-        cols,
-        rows,
-    }));
+    let geometry = Geometry::new(bounds, metrics, element.text.padding);
+    let (cols, rows) = (geometry.cols, geometry.rows);
+    element.geometry.set(Some(geometry));
     (element.on_grid)(cols, rows);
     (element.on_painted)();
     let Some(frame) = capture(element, cols, rows) else {
@@ -371,10 +403,12 @@ fn paint(element: &TerminalElement, bounds: Bounds<Pixels>, window: &mut Window,
         bounds,
         color(frame.background).opacity(f32::from(element.theme.alpha) / 255.0),
     ));
+    // The background fills the whole pane; rows, selection and cursor start inside the padding.
+    let grid = geometry.bounds;
     for (y, row) in frame.rows.iter().enumerate() {
         let top = y as f32 * metrics.height;
         for run in &row.backgrounds {
-            let at = bounds.origin + point(px(f32::from(run.col) * metrics.width), px(top));
+            let at = grid.origin + point(px(f32::from(run.col) * metrics.width), px(top));
             let area = size(px(f32::from(run.cols) * metrics.width), px(metrics.height));
             window.paint_quad(fill(Bounds::new(at, area), color(run.color)));
         }
@@ -384,11 +418,11 @@ fn paint(element: &TerminalElement, bounds: Bounds<Pixels>, window: &mut Window,
     for (y, row) in frame.rows.iter().enumerate() {
         let top = y as f32 * metrics.height;
         for segment in &row.segments {
-            let at = bounds.origin + point(px(f32::from(segment.col) * metrics.width), px(top));
+            let at = grid.origin + point(px(f32::from(segment.col) * metrics.width), px(top));
             paint_segment(segment, at, metrics, &element.text, &mut shaper, window, cx);
         }
     }
-    paint_cursor(&frame, element, bounds, metrics, window);
+    paint_cursor(&frame, element, grid, metrics, window);
 }
 
 impl RenderOnce for TerminalElement {

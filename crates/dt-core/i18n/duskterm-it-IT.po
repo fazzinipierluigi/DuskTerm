@@ -1129,3 +1129,9 @@ msgstr "Scrive l'output di un pannello in un file di testo mentre arriva. Avvial
 
 msgid "Logging stopped: {error} ({path})"
 msgstr "Registrazione interrotta: {error} ({path})"
+
+msgid "Padding"
+msgstr "Riempimento"
+
+msgid "Space between the terminal text and the edges of the pane"
+msgstr "Spazio tra il testo del terminale e i bordi del pannello"

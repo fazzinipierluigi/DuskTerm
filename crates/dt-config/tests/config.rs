@@ -291,6 +291,33 @@ fn terminal_text_defaults_match_tabby() {
 }
 
 #[test]
+fn padding_is_clamped_and_defaults() {
+    // Tabby's terminal margin at spaciness 1: max(0, 30 px × 1 − 15 px).
+    assert!((Config::default().terminal.padding - 15.0).abs() < f32::EPSILON);
+    let path = dir();
+    for (text, want) in [("80.0", 40.0), ("-2.0", 0.0), ("nan", 15.0), ("6.5", 6.5)] {
+        fs::write(
+            path.join("config.toml"),
+            format!("version = 1\n[terminal]\npadding = {text}\n"),
+        )
+        .unwrap();
+        let (store, _) = ConfigStore::open(&path).unwrap();
+        assert!(
+            (store.config().terminal.padding - want).abs() < f32::EPSILON,
+            "{text}"
+        );
+    }
+    // Older configs without the key take the default.
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[terminal]\nfont_size = 13.0\n",
+    )
+    .unwrap();
+    let (store, _) = ConfigStore::open(&path).unwrap();
+    assert!((store.config().terminal.padding - 15.0).abs() < f32::EPSILON);
+}
+
+#[test]
 fn line_padding_is_bounded() {
     let path = dir();
     for (text, want) in [("40.0", 20.0), ("-2.0", 0.0), ("nan", 0.0), ("2.5", 2.5)] {

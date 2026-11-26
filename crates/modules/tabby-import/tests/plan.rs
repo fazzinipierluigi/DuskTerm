@@ -209,6 +209,8 @@ fn maps_window_appearance_and_color_scheme_keys() {
     assert!(!config.appearance.animations);
     assert_eq!(config.appearance.frame, dt_config::WindowFrame::Native);
     assert!((config.appearance.spaciness - 1.2).abs() < 1e-6);
+    // Tabby's terminal margin, max(0, 30 px × spaciness − 15 px).
+    assert!((config.terminal.padding - 21.0).abs() < 1e-4);
     assert!(config.appearance.tabs_in_fullscreen);
     assert_eq!(
         config.appearance.color_scheme_mode,

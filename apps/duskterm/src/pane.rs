@@ -52,6 +52,8 @@ pub struct PaneSettings {
     pub theme: Theme,
     pub font_size: f32,
     pub line_padding: f32,
+    /// Space between the grid and the pane edges, in pixels.
+    pub padding: f32,
     pub ligatures: bool,
     pub scrollback: usize,
     pub copy_on_select: bool,
@@ -92,6 +94,7 @@ impl PaneSettings {
             theme,
             font_size,
             line_padding: config.line_padding,
+            padding: config.padding,
             ligatures: config.ligatures,
             scrollback: config.scrollback,
             copy_on_select: config.copy_on_select,
@@ -897,8 +900,8 @@ impl TerminalPane {
         let Some(geometry) = self.geometry.get() else {
             return;
         };
-        let over =
-            f32::from(event.position.y - geometry.bounds.origin.y) < connection_bar::BAR_HEIGHT;
+        // Measured from the pane's top edge, not the padded grid.
+        let over = f32::from(event.position.y - geometry.pane_top()) < connection_bar::BAR_HEIGHT;
         if over {
             self.bar_hide = None;
             if !self.bar_revealed {
@@ -1809,6 +1812,18 @@ impl TerminalPane {
         })
     }
 
+    /// The text settings the renderer measures and paints with.
+    const fn text_style(&self) -> dt_render::TextStyle {
+        dt_render::TextStyle {
+            font_size: self.settings.font_size,
+            line_padding: self.settings.line_padding,
+            padding: self.settings.padding,
+            minimum_contrast: self.settings.minimum_contrast,
+            weight: self.settings.font_weight,
+            bold_weight: self.settings.font_weight_bold,
+        }
+    }
+
     fn preedit_overlay(&self) -> Option<impl IntoElement> {
         let text = self.preedit.clone()?;
         let geometry = self.geometry.get()?;
@@ -1817,8 +1832,8 @@ impl TerminalPane {
         Some(
             div()
                 .absolute()
-                .left(px(f32::from(cursor.x) * metrics.width))
-                .top(px(f32::from(cursor.y) * metrics.height))
+                .left(px(f32::from(cursor.x) * metrics.width + geometry.padding))
+                .top(px(f32::from(cursor.y) * metrics.height + geometry.padding))
                 .h(px(metrics.height))
                 .bg(rgb(self.theme.panel))
                 .text_color(rgb(self.theme.accent))
@@ -1851,13 +1866,7 @@ impl Render for TerminalPane {
             self.selection,
             focused,
             self.cursor_on,
-            dt_render::TextStyle {
-                font_size: self.settings.font_size,
-                line_padding: self.settings.line_padding,
-                minimum_contrast: self.settings.minimum_contrast,
-                weight: self.settings.font_weight,
-                bold_weight: self.settings.font_weight_bold,
-            },
+            self.text_style(),
             self.geometry.clone(),
             self.on_grid.clone(),
             self.on_painted.clone(),

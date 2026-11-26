@@ -44,6 +44,28 @@ goto_section() {
 printf 'version = 1\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
 
+# Terminal padding and tab spacing as Tabby: the terminal is inset by 15 px on each side
+# (`baseTerminalTab.component.scss`, margin max(0, 30 px x spaciness - 15 px)), and the tab title
+# sits after a centered 22 px index column and 10 px (`tabHeader.component.scss`).
+# bright X0 Y0 W H prints the first column and first row, relative to the window, of the pixels
+# brighter than half white inside that area (text on the dark default scheme), or "none".
+bright() {
+  eval "$(xdotool getwindowgeometry --shell "$W")"
+  import -window root png:- | convert png:- -crop "${3}x${4}+$((X + $1))+$((Y + $2))" txt:- 2>/dev/null |
+    awk -F'[ ,:()]+' -v x0="$1" -v y0="$2" 'NR > 1 && 0.299 * $3 + 0.587 * $4 + 0.114 * $5 > 128 {
+      if (mx == "" || $1 < mx) mx = $1; if (my == "" || $2 < my) my = $2 }
+      END { if (mx == "") print "none"; else print mx + x0, my + y0 }'
+}
+# The prompt: the first text pixel in the pane, below the 38 px tab bar.
+prompt_at() { bright 0 38 300 120; }
+for _ in $(seq 1 100); do P=$(prompt_at); [ "$P" != none ] && break; sleep 0.2; done
+read -r PX PY <<< "$P"
+check prompt_inside_padding "$([ "$P" != none ] && [ "$PX" -ge 15 ] && [ "$((PY - 38))" -ge 15 ] && echo yes || echo "no:$P")" yes
+# The first tab's title: the index "1" is dimmed below the threshold, the title is not.
+T1=$(bright 0 4 200 30); read -r TX _ <<< "$T1"
+check tab_title_after_index "$([ "$T1" != none ] && [ "$TX" -ge 42 ] && echo yes || echo "no:$T1")" yes
+[ -d /out ] && import -window root /out/padding.png
+
 key ctrl+comma; sleep 0.3
 # Module pages follow, only for the modules that are on: Quick commands and Save output by default, after the built-in pages as Tabby plugin pages.
 check sidebar_order_matches_tabby "$(grep -v '=' $T/dump.txt | tr '\n' ',')" "Application,Appearance,Profiles & connections,Terminal,|,Color scheme,Config sync,Hotkeys,Plugins,SSH,Vault,Window,Config file,Quick commands,Save output,"
@@ -127,6 +149,14 @@ check scheme_mode_saved "$(wait_for 1 count 'color_scheme_mode = "light"')" 1
 key Down; key space
 check palette_generate_saved "$(wait_for 1 count 'palette_generate = true')" 1
 [ -d /out ] && import -window root /out/color-scheme.png
+key Escape
+# Appearance: the Padding row steps by one pixel and saves.
+key ctrl+comma; key Tab
+check padding_page "$(wait_for Font row)" "Font"
+move_to Down "Padding"
+check padding_row_reached "$(row)" "Padding"
+key Right
+check padding_row_saves "$(wait_for 1 count '^padding = 16')" 1
 key Escape
 # Appearance: the font picker lists installed families; choosing one saves it. Run this flow
 # with --network none: the Nerd Fonts list is then empty and nothing is downloaded.

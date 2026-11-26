@@ -6,8 +6,9 @@
 )]
 
 use dt_core::theme::Theme;
-use dt_render::{CellMetrics, RowMarks, RowSnapshot, grid_size};
+use dt_render::{CellMetrics, Geometry, RowMarks, RowSnapshot, grid_size};
 use dt_term::{Terminal, TerminalConfig};
+use gpui::{Bounds, point, px, size};
 
 fn snapshot(text: &str, marks: RowMarks) -> RowSnapshot {
     let mut t = Terminal::new(TerminalConfig {
@@ -139,9 +140,41 @@ fn grid_size_never_zero() {
         height: 20.0,
         font_size: 16.0,
     };
-    assert_eq!(grid_size(805.0, 410.0, &metrics), (80, 20));
-    assert_eq!(grid_size(0.0, 0.0, &metrics), (1, 1));
-    assert_eq!(grid_size(-5.0, f32::NAN, &metrics), (1, 1));
+    let cell = size(px(metrics.width), px(metrics.height));
+    assert_eq!(grid_size(size(px(805.0), px(410.0)), cell, 0.0), (80, 20));
+    assert_eq!(grid_size(size(px(0.0), px(0.0)), cell, 0.0), (1, 1));
+    assert_eq!(grid_size(size(px(-5.0), px(f32::NAN)), cell, 0.0), (1, 1));
+    // Padding wider than the pane still leaves one cell.
+    assert_eq!(grid_size(size(px(10.0), px(10.0)), cell, 30.0), (1, 1));
+}
+
+#[test]
+fn padding_shrinks_the_grid() {
+    let cell = size(px(10.0), px(20.0));
+    assert_eq!(grid_size(size(px(800.0), px(600.0)), cell, 8.0), (78, 29));
+    assert_eq!(grid_size(size(px(800.0), px(600.0)), cell, 0.0), (80, 30));
+}
+
+#[test]
+fn mouse_maps_inside_padding() {
+    let metrics = CellMetrics {
+        width: 10.0,
+        height: 20.0,
+        font_size: 16.0,
+    };
+    let pane = Bounds::new(point(px(100.0), px(50.0)), size(px(800.0), px(600.0)));
+    let geometry = Geometry::new(pane, metrics, 8.0);
+    assert_eq!((geometry.cols, geometry.rows), (78, 29));
+    // The grid starts `padding` pixels inside the pane.
+    assert_eq!(geometry.bounds.origin, point(px(108.0), px(58.0)));
+    assert_eq!(
+        geometry.cell_at(point(px(100.0 + 8.0 + 15.0), px(50.0 + 8.0 + 1.0))),
+        (1, 0)
+    );
+    // Inside the padding: column and row 0, never negative.
+    assert_eq!(geometry.cell_at(point(px(102.0), px(51.0))), (0, 0));
+    // Inside the far padding: the last cell.
+    assert_eq!(geometry.cell_at(point(px(898.0), px(648.0))), (77, 28));
 }
 
 #[test]
@@ -178,6 +211,7 @@ fn weights_pick_the_nearest_embedded_face() {
     let style = |weight, bold_weight| TextStyle {
         font_size: 14.0,
         line_padding: 0.0,
+        padding: 0.0,
         minimum_contrast: 1.0,
         weight,
         bold_weight,

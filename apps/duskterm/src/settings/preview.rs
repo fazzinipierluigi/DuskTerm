@@ -86,13 +86,15 @@ impl Preview {
         let text = TextStyle {
             font_size: settings.font_size,
             line_padding: settings.line_padding,
+            padding: settings.padding,
             minimum_contrast: settings.minimum_contrast_ratio,
             weight: settings.font_weight,
             bold_weight: settings.font_weight_bold,
         };
         // A little taller than the rows need: the renderer measures the real cell height and
         // leaves the rest blank, as the terminal keeps its own row count.
-        let height = (settings.font_size * 1.3 + 2.0 * settings.line_padding) * f32::from(ROWS);
+        let height = (settings.font_size * 1.3 + 2.0 * settings.line_padding) * f32::from(ROWS)
+            + 2.0 * settings.padding;
         let element = TerminalElement::new(
             self.terminal.clone(),
             theme,

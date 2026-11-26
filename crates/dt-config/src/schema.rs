@@ -66,6 +66,7 @@ impl Config {
             0.0,
             20.0,
         );
+        terminal.padding = bounded(terminal.padding, defaults.terminal.padding, 0.0, 40.0);
         terminal.pane_resize_step = bounded(
             terminal.pane_resize_step,
             defaults.terminal.pane_resize_step,
@@ -324,6 +325,9 @@ pub struct TerminalSettings {
     pub font_size: f32,
     /// Extra space above and below each line, in pixels, as Tabby's `terminal.linePadding`.
     pub line_padding: f32,
+    /// Space between the text and each edge of the pane, in pixels. Tabby insets the terminal
+    /// by `max(0, 30 px × spaciness − 15 px)`, 15 px at its default spaciness.
+    pub padding: f32,
     pub ligatures: bool,
     pub cursor: CursorStyle,
     pub cursor_blink: bool,
@@ -384,6 +388,7 @@ impl Default for TerminalSettings {
             // Tabby's defaults: 14 px, no line padding, ligatures off.
             font_size: 14.0,
             line_padding: 0.0,
+            padding: 15.0,
             ligatures: false,
             cursor: CursorStyle::Block,
             cursor_blink: true,

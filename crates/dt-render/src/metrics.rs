@@ -1,6 +1,6 @@
 //! Cell measurement.
 
-use gpui::{Window, px};
+use gpui::{Pixels, Size, Window, px};
 
 /// Cell height as xterm.js computes it in Tabby: the font's ascent plus descent, rounded up,
 /// times Tabby's line height of max(1, (size + 2 × padding) / size), rounded down.
@@ -21,6 +21,8 @@ pub struct TextStyle {
     pub font_size: f32,
     /// Extra space above and below each line, in pixels, as Tabby's `terminal.linePadding`.
     pub line_padding: f32,
+    /// Space between the grid and each edge of the pane, in pixels.
+    pub padding: f32,
     /// Tabby's minimum contrast ratio for text; 1 keeps colors as they are.
     pub minimum_contrast: f32,
     /// CSS-style weights of normal and bold text.
@@ -83,8 +85,13 @@ fn cells(available: f32, cell: f32) -> u16 {
     (available / cell).floor().clamp(1.0, f32::from(u16::MAX)) as u16
 }
 
-/// Columns and rows that fit, never less than one.
+/// Columns and rows that fit in `pane` once `padding` is taken from each side, never less than
+/// one.
 #[must_use]
-pub fn grid_size(width: f32, height: f32, metrics: &CellMetrics) -> (u16, u16) {
-    (cells(width, metrics.width), cells(height, metrics.height))
+pub fn grid_size(pane: Size<Pixels>, cell: Size<Pixels>, padding: f32) -> (u16, u16) {
+    let inset = 2.0 * padding.max(0.0);
+    (
+        cells(f32::from(pane.width) - inset, f32::from(cell.width)),
+        cells(f32::from(pane.height) - inset, f32::from(cell.height)),
+    )
 }

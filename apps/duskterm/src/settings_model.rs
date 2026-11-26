@@ -550,6 +550,15 @@ const APPEARANCE: &[Field] = &[
             },
         },
     },
+    // Tabby sets this margin through Spaciness; DuskTerm gives it its own row, in pixels.
+    Field {
+        title: "Padding",
+        description: Some("Space between the terminal text and the edges of the pane"),
+        kind: Kind::Number {
+            get: |c| decimal(c.terminal.padding),
+            step: |c, step| c.terminal.padding = stepped(c.terminal.padding, step, 1.0, 0.0, 40.0),
+        },
+    },
     unsupported("Custom CSS", None, Unsupported::Never),
 ];
 
@@ -1664,7 +1673,8 @@ mod tests {
                 "Blink cursor",
                 "Minimum contrast ratio",
                 "Fallback font",
-                "Line padding"
+                "Line padding",
+                "Padding"
             ]
         );
     }
@@ -1678,6 +1688,25 @@ mod tests {
         // Wrapping past the end lands on the first row that is not a heading.
         let app = fields(Section::Application);
         assert_eq!(step_row(app, 0, app.len() - 1, true), 1);
+    }
+
+    #[test]
+    fn padding_steps_by_pixel_within_bounds() {
+        let mut config = Config::default();
+        let Kind::Number { step, get } = &field(Section::Appearance, "Padding").kind else {
+            panic!("not a number");
+        };
+        assert_eq!(get(&config), "15");
+        step(&mut config, 1);
+        assert_eq!(get(&config), "16");
+        for _ in 0..40 {
+            step(&mut config, 1);
+        }
+        assert_eq!(get(&config), "40");
+        for _ in 0..50 {
+            step(&mut config, -1);
+        }
+        assert_eq!(get(&config), "0");
     }
 
     #[test]

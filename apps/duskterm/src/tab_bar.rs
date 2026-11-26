@@ -13,7 +13,8 @@ use gpui::{
     font, prelude::FluentBuilder, px, rgb, svg,
 };
 
-/// Tab bar height and tab width, as Tabby at spaciness 1.
+/// Tab bar height and tab width, as Tabby at spaciness 1 (`tabHeader.component.scss`: 38 px
+/// high, 200 px wide, 10 px of horizontal padding).
 const BAR_HEIGHT: f32 = 38.0;
 const BAR_WIDTH: f32 = 200.0;
 const TAB_WIDTH: f32 = 200.0;
@@ -216,11 +217,13 @@ impl Workspace {
                         .bg(rgb(color)),
                 );
             }
+            // Tabby's `.index`: a centered column of 22 px × spaciness.
             if !hide_index {
                 item = item.child(
                     div()
                         .flex_none()
                         .w(px(22.0 * spaciness))
+                        .text_center()
                         .text_color(gpui::Hsla::from(rgb(theme.foreground)).opacity(0.4))
                         .font_weight(FontWeight::BOLD)
                         .child(SharedString::from((position + 1).to_string())),
@@ -234,7 +237,7 @@ impl Workspace {
                     svg()
                         .path(path)
                         .flex_none()
-                        .mr(px(6.0))
+                        .mr(px(4.0))
                         .size(px(14.0))
                         .text_color(rgb(color.unwrap_or(theme.foreground)))
                 });
@@ -281,10 +284,17 @@ impl Workspace {
                         cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
                     )
             });
+            // Tabby's `.index + .name`: 10 px between the number and the title.
+            let gap = if !hide_index && icon.is_none() {
+                10.0
+            } else {
+                0.0
+            };
             tabs = tabs.child(
                 item.children(icon)
                     .child(
                         div()
+                            .ml(px(gap))
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()

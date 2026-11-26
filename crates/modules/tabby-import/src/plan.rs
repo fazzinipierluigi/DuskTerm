@@ -785,6 +785,8 @@ fn import_window_settings(
     }
     if let Some(spaciness) = appearance.get("spaciness").and_then(Value::as_f64) {
         config.appearance.spaciness = spaciness as f32;
+        // Tabby insets the terminal by max(0, 30 px × spaciness − 15 px).
+        config.terminal.padding = (30.0 * spaciness as f32 - 15.0).max(0.0);
     }
     import_docking(appearance, config);
     set_flag(
