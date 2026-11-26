@@ -12,6 +12,7 @@
 //! | `DUSKTERM_TEST_BAR` | centers of the connection bar's buttons |
 //! | `DUSKTERM_TEST_NOTICE` | SSH, tmux and containers notices |
 //! | `DUSKTERM_TEST_CONTAINERS` | the containers list: `title|detail` per row |
+//! | `DUSKTERM_TEST_HARNESS` | AI harnesses: list and settings rows, action rows, cards, what ran |
 //! | `DUSKTERM_TEST_TMUX` | tmux control tabs: `name:panes` per tab, `gateway` while its pane shows |
 //! | `DUSKTERM_TEST_AI_DUMP` | the AI conversation |
 //! | `DUSKTERM_TEST_SYNC_DUMP` | config sync notices and the conflict diff |

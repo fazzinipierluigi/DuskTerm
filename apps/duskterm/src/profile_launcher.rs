@@ -27,7 +27,10 @@ fn dump(selector: &Selector) {
 }
 
 /// Adds rows to the open `selector` and writes the test dump again.
-#[cfg_attr(not(any(feature = "tmux", feature = "docker")), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "tmux", feature = "docker", feature = "harness")),
+    allow(dead_code)
+)]
 pub(crate) fn add_options(
     selector: &Entity<Selector>,
     options: Vec<dt_core::selector::SelectorOption>,
@@ -57,6 +60,8 @@ impl Workspace {
         self.add_tmux_profiles(window, cx);
         #[cfg(feature = "docker")]
         self.add_container_profiles(window, cx);
+        #[cfg(feature = "harness")]
+        self.add_harness_profiles(window, cx);
     }
 
     pub(crate) fn open_selector(
@@ -120,6 +125,11 @@ impl Workspace {
         #[cfg(feature = "docker")]
         if id.starts_with(crate::containers::SELECTOR) {
             self.open_guest(id, window, cx);
+            return;
+        }
+        #[cfg(feature = "harness")]
+        if id.starts_with(crate::harness::SELECTOR) {
+            self.open_harness_profile(id, window, cx);
             return;
         }
         match id {

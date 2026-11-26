@@ -23,6 +23,21 @@ Claude Desktop (`claude_desktop_config.json`):
 
 DuskTerm must be running with the module on.
 
+### AI harnesses
+
+Each harness's own command, from its official docs (see `docs/harnesses.md`). With the
+`harness` module on, "Connect to DuskTerm" on a harness shows its command with Copy and "Run in
+a new tab", and offers to turn this module on. `<duskterm>` is the path of the DuskTerm binary.
+
+| Harness | Command |
+|---|---|
+| Claude Code | `claude mcp add duskterm -- <duskterm> mcp` |
+| Codex | `codex mcp add duskterm -- <duskterm> mcp` |
+| OpenCode | `opencode mcp add duskterm -- <duskterm> mcp` |
+| Gemini CLI | `gemini mcp add duskterm <duskterm> mcp` |
+| pi | `pi mcp add duskterm -- <duskterm> mcp` |
+| DeepSeek Harness | not available (MCP servers are Cordis YAML overlays; no command documented) |
+
 ## Safety
 
 - The app listens on a unix socket in `$XDG_RUNTIME_DIR/duskterm/` (directory mode 0700,

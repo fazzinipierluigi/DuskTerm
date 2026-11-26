@@ -1,0 +1,14 @@
+[package]
+name = "dt-mod-harness"
+description = "DuskTerm AI harnesses module: detect, install, launch and connect AI coding harnesses."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dt-module-api = { path = "../../dt-module-api" }
+
+[lints]
+workspace = true

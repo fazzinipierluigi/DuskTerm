@@ -98,6 +98,10 @@ impl Settings {
             Picker::StatsReset => self.reset_stats_items(cx),
             #[cfg(not(feature = "stats"))]
             Picker::StatsBar | Picker::StatsReset => {}
+            #[cfg(feature = "harness")]
+            Picker::Harness(index) => self.harness_actions(index, cx),
+            #[cfg(not(feature = "harness"))]
+            Picker::Harness(_) => {}
             Picker::UpdateUrl => {
                 let options = vec![
                     SelectorOption {
@@ -378,6 +382,7 @@ impl Settings {
                         this.apply_module_picker(picker, id, query, cx);
                     }
                     Picker::UpdateCheck
+                    | Picker::Harness(_)
                     | Picker::StatsBar
                     | Picker::StatsReset
                     | Picker::SyncToken

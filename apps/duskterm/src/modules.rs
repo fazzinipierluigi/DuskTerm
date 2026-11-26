@@ -43,6 +43,8 @@ pub fn builtin() -> Vec<&'static dyn Module> {
     modules.push(&dt_mod_stats::MODULE);
     #[cfg(feature = "tmux")]
     modules.push(&dt_mod_tmux::MODULE);
+    #[cfg(feature = "harness")]
+    modules.push(&dt_mod_harness::MODULE);
     modules
 }
 

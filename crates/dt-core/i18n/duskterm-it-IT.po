@@ -1642,3 +1642,81 @@ msgstr "il comando non è riuscito"
 
 msgid "The command timed out"
 msgstr "Il comando non ha risposto in tempo"
+
+msgid "AI harnesses"
+msgstr "Harness IA"
+
+msgid "AI harnesses: Manage"
+msgstr "Harness IA: Gestisci"
+
+msgid "Find, install, launch and connect AI coding harnesses"
+msgstr "Trova, installa, avvia e collega gli harness IA per il codice"
+
+msgid "Choose an AI harness"
+msgstr "Scegli un harness IA"
+
+msgid "Choose an action"
+msgstr "Scegli un'azione"
+
+msgid "Not installed"
+msgstr "Non installato"
+
+msgid "Launch"
+msgstr "Avvia"
+
+msgid "In the focused tab's folder"
+msgstr "Nella cartella della scheda attiva"
+
+msgid "Connect to DuskTerm"
+msgstr "Collega a DuskTerm"
+
+msgid "Lets it use DuskTerm's terminal tools over MCP"
+msgstr "Gli permette di usare gli strumenti del terminale di DuskTerm via MCP"
+
+msgid "not available"
+msgstr "non disponibile"
+
+msgid "{name} is not installed"
+msgstr "{name} non è installato"
+
+msgid "Install {name}?"
+msgstr "Installare {name}?"
+
+msgid "Update {name}?"
+msgstr "Aggiornare {name}?"
+
+msgid "This command runs in a new tab:"
+msgstr "Questo comando viene eseguito in una nuova scheda:"
+
+msgid "Install {name}"
+msgstr "Installa {name}"
+
+msgid "Update {name}"
+msgstr "Aggiorna {name}"
+
+msgid "Connect {name}"
+msgstr "Collega {name}"
+
+msgid "Connect {name} to DuskTerm?"
+msgstr "Collegare {name} a DuskTerm?"
+
+msgid "The MCP server module is off: the harness reaches DuskTerm only while it is on."
+msgstr "Il modulo server MCP è disattivato: l'harness raggiunge DuskTerm solo quando è attivo."
+
+msgid "Turn on the MCP server module"
+msgstr "Attiva il modulo server MCP"
+
+msgid "Run in a new tab"
+msgstr "Esegui in una nuova scheda"
+
+msgid "Actions"
+msgstr "Azioni"
+
+msgid "Checking…"
+msgstr "Verifica in corso…"
+
+msgid "Claude Code, Codex, OpenCode, Gemini CLI, pi and DeepSeek Harness, with the version each reports. Enter on one lists its actions: launch it, install or update it with its official command, or connect it to DuskTerm. Every command is shown before it runs."
+msgstr "Claude Code, Codex, OpenCode, Gemini CLI, pi e DeepSeek Harness, con la versione che ognuno riporta. Invio su uno ne elenca le azioni: avviarlo, installarlo o aggiornarlo con il comando ufficiale, o collegarlo a DuskTerm. Ogni comando viene mostrato prima di essere eseguito."
+
+msgid "Version unknown"
+msgstr "Versione sconosciuta"

@@ -10,6 +10,8 @@ mod app;
 #[cfg(feature = "docker")]
 mod containers;
 mod extras;
+#[cfg(feature = "harness")]
+mod harness;
 
 /// Opens a URL in the system's browser or file manager. Real-key flows have no browser, so the
 /// `DUSKTERM_TEST_OPEN_URL` hook records the URL in a file instead.

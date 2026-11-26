@@ -165,6 +165,14 @@ impl Settings {
                 } => Some(SharedString::from(crate::settings_model::last_check_text(
                     &self.config,
                 ))),
+                #[cfg(feature = "harness")]
+                Kind::Picker {
+                    picker: Picker::Harness(harness),
+                    ..
+                } => Some(SharedString::from(
+                    self.harness_state(*harness)
+                        .unwrap_or_else(|| tr("Checking…").to_owned()),
+                )),
                 _ => field.description.map(|text| SharedString::from(tr(text))),
             };
             let control: AnyElement = match &field.kind {

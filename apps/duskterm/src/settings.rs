@@ -77,6 +77,9 @@ pub enum SettingsEvent {
     ForgetSshPassword(crate::profile_editor::PasswordTarget),
     #[cfg(feature = "vault")]
     Vault(crate::vault::VaultAction),
+    /// AI harnesses: list the actions on this harness, with the page's survey.
+    #[cfg(feature = "harness")]
+    HarnessActions(String, Vec<crate::harness::Found>),
 }
 
 /// One line of the Modules page.
@@ -184,6 +187,12 @@ pub struct Settings {
     stats_editor: Option<(Entity<crate::stats_editor::StatsEditor>, Subscription)>,
     #[cfg(feature = "stats")]
     stats_data: crate::stats_bar::BarData,
+    /// AI harnesses: what the page shows, read off the UI thread each time it opens; `None`
+    /// until the survey answers.
+    #[cfg(feature = "harness")]
+    harness_rows: Option<Vec<crate::harness::Found>>,
+    #[cfg(feature = "harness")]
+    harness_task: Option<gpui::Task<()>>,
 }
 
 impl EventEmitter<SettingsEvent> for Settings {}
@@ -292,6 +301,10 @@ impl Settings {
             stats_editor: None,
             #[cfg(feature = "stats")]
             stats_data: crate::stats_bar::BarData::default(),
+            #[cfg(feature = "harness")]
+            harness_rows: None,
+            #[cfg(feature = "harness")]
+            harness_task: None,
         };
         // The first row that is not a heading, as when a page is chosen.
         settings.select_section(0);
@@ -378,6 +391,12 @@ impl Settings {
 
     fn select_section(&mut self, index: usize) {
         self.section = index;
+        // The harness page reads the versions again each time it opens.
+        #[cfg(feature = "harness")]
+        {
+            self.harness_rows = None;
+            self.harness_task = None;
+        }
         // The first row that is not one of Tabby's headings.
         let page = fields(self.current());
         self.row = if page
@@ -769,6 +788,10 @@ impl Render for Settings {
         let current = self.current();
         if current == Section::ConfigFile && self.config_stale {
             self.load_config_text(cx);
+        }
+        #[cfg(feature = "harness")]
+        if current == Section::Harnesses && self.harness_task.is_none() {
+            self.survey_harnesses(cx);
         }
         #[cfg(feature = "stats")]
         let stats_editor = (current == Section::Stats).then(|| self.stats_editor(window, cx));

@@ -59,6 +59,11 @@ pub enum PaletteKind {
     /// Running Docker containers to open.
     #[cfg_attr(not(feature = "docker"), allow(dead_code))]
     DockerPick,
+    /// AI harnesses: the list, and the actions on one.
+    #[cfg_attr(not(feature = "harness"), allow(dead_code))]
+    HarnessPick,
+    #[cfg_attr(not(feature = "harness"), allow(dead_code))]
+    HarnessAction,
     /// tmux: the sessions to attach, and the name of a new one.
     #[cfg_attr(not(feature = "tmux"), allow(dead_code))]
     TmuxPick,
@@ -297,6 +302,8 @@ impl Palette {
             PaletteKind::SyncPassphrase => "Sync passphrase, the same on every device",
             PaletteKind::SyncRestore => "Restore a snapshot",
             PaletteKind::DockerPick => "Choose a container",
+            PaletteKind::HarnessPick => "Choose an AI harness",
+            PaletteKind::HarnessAction => "Choose an action",
             PaletteKind::WorkspaceName => "Workspace name",
             PaletteKind::TmuxPick => "Choose a tmux session",
             PaletteKind::TmuxName => "Session name, empty for a number",

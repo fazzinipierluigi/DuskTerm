@@ -156,6 +156,9 @@ pub struct Workspace {
     /// The SSH profile whose host the open containers list shows; `None` is this machine only.
     #[cfg(feature = "docker")]
     pub(crate) container_host: Option<String>,
+    /// The AI harnesses last surveyed, for the actions on one.
+    #[cfg(feature = "harness")]
+    pub(crate) harnesses: Vec<crate::harness::Found>,
     /// tmux control clients, each with its windows as tabs.
     #[cfg(feature = "tmux")]
     pub(crate) tmux_clients: Vec<crate::tmux_control::TmuxClient>,
@@ -477,6 +480,8 @@ impl Workspace {
             tmux_control_pick: false,
             #[cfg(feature = "docker")]
             container_host: None,
+            #[cfg(feature = "harness")]
+            harnesses: Vec::new(),
             #[cfg(feature = "tmux")]
             tmux_clients: Vec::new(),
             #[cfg(feature = "tmux")]
@@ -1064,6 +1069,7 @@ impl Workspace {
         self.after_change(window, cx);
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm per settings event")]
     fn on_settings_event(
         &mut self,
         _: &Entity<Settings>,
@@ -1111,6 +1117,13 @@ impl Workspace {
             | SettingsEvent::SetSyncToken
             | SettingsEvent::SetSyncPassphrase => {}
             SettingsEvent::ToggleModule(id) => self.toggle_module(id, cx),
+            #[cfg(feature = "harness")]
+            SettingsEvent::HarnessActions(id, found) => {
+                if !found.is_empty() {
+                    self.remember_harnesses(found.clone());
+                }
+                self.harness_actions(id, window, cx);
+            }
             SettingsEvent::RunProfile(id) => self.open_profile(id, window, cx),
             #[cfg(feature = "tabby-import")]
             SettingsEvent::ImportTabby => self.preview_tabby_import(window, cx),
@@ -1196,7 +1209,7 @@ impl Workspace {
         tree.get(tree.focused()?).map(|slot| slot.pane.clone())
     }
 
-    fn active_cwd(&self, cx: &gpui::App) -> Option<PathBuf> {
+    pub(crate) fn active_cwd(&self, cx: &gpui::App) -> Option<PathBuf> {
         self.active_pane()?.read(cx).cwd().map(PathBuf::from)
     }
 
@@ -2286,6 +2299,14 @@ impl Workspace {
             #[cfg(feature = "docker")]
             (PaletteEvent::Chosen(id), PaletteKind::DockerPick) => {
                 self.open_guest(id, window, cx);
+            }
+            #[cfg(feature = "harness")]
+            (PaletteEvent::Chosen(id), PaletteKind::HarnessPick) => {
+                self.harness_actions(id, window, cx);
+            }
+            #[cfg(feature = "harness")]
+            (PaletteEvent::Chosen(id), PaletteKind::HarnessAction) => {
+                self.on_harness_action(id, window, cx);
             }
             #[cfg(feature = "sync")]
             (PaletteEvent::Chosen(id), PaletteKind::SyncRestore) => {

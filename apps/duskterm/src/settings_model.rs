@@ -39,12 +39,14 @@ pub enum Section {
     SaveOutput,
     /// The system stats bar module.
     Stats,
+    /// The AI harnesses module.
+    Harnesses,
 }
 
 /// Tabby's sidebar: Application, the prioritized pages, the other pages by title, Config file.
 /// Shell exists only on Windows, as in Tabby.
 #[cfg(not(windows))]
-pub const SECTIONS: [Section; 19] = [
+pub const SECTIONS: [Section; 20] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -64,10 +66,11 @@ pub const SECTIONS: [Section; 19] = [
     Section::Background,
     Section::SaveOutput,
     Section::Stats,
+    Section::Harnesses,
 ];
 
 #[cfg(windows)]
-pub const SECTIONS: [Section; 20] = [
+pub const SECTIONS: [Section; 21] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -88,6 +91,7 @@ pub const SECTIONS: [Section; 20] = [
     Section::Background,
     Section::SaveOutput,
     Section::Stats,
+    Section::Harnesses,
 ];
 
 impl Section {
@@ -114,6 +118,7 @@ impl Section {
             Self::Background => "Background",
             Self::SaveOutput => "Save output",
             Self::Stats => "System stats",
+            Self::Harnesses => "AI harnesses",
         }
     }
 
@@ -133,7 +138,7 @@ impl Section {
             Self::Application | Self::Window => icons::APP_WINDOW,
             Self::Appearance => icons::SWATCH,
             Self::Profiles => icons::PROFILES,
-            Self::Terminal => icons::TERMINAL,
+            Self::Terminal | Self::Harnesses => icons::TERMINAL,
             Self::ColorScheme => icons::PALETTE,
             Self::ConfigSync => icons::CLOUD,
             Self::Hotkeys => icons::KEYBOARD,
@@ -164,6 +169,7 @@ impl Section {
             Self::Background => Some("background"),
             Self::SaveOutput => Some("save-output"),
             Self::Stats => Some("stats"),
+            Self::Harnesses => Some("harness"),
             _ => None,
         }
     }
@@ -199,6 +205,9 @@ impl Section {
             }
             Self::Stats => Some(
                 "CPU, memory, disk and network of the machine the focused tab runs on: this computer, or the server of an SSH tab. Show or hide the bar from the command palette.",
+            ),
+            Self::Harnesses => Some(
+                "Claude Code, Codex, OpenCode, Gemini CLI, pi and DeepSeek Harness, with the version each reports. Enter on one lists its actions: launch it, install or update it with its official command, or connect it to DuskTerm. Every command is shown before it runs.",
             ),
             Self::SaveOutput => Some(
                 "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette. The log records everything the terminal shows, including echoed or pasted secrets. Keep the folder private.",
@@ -341,6 +350,9 @@ pub enum Picker {
     /// The stats bar's items back to CPU, memory, disk and network.
     #[cfg_attr(not(feature = "stats"), allow(dead_code))]
     StatsReset,
+    /// An AI harness, by its index in `dt_mod_harness::ALL`: Enter lists its actions.
+    #[cfg_attr(not(feature = "harness"), allow(dead_code))]
+    Harness(u8),
 }
 
 /// One `form-line` of a page.
@@ -1489,6 +1501,29 @@ const STATS: &[Field] = &[
     },
 ];
 
+/// The AI harnesses page: one row per harness, in `dt_mod_harness::ALL` order.
+#[cfg(feature = "harness")]
+const HARNESSES: &[Field] = &[
+    harness_row("Claude Code", 0),
+    harness_row("Codex", 1),
+    harness_row("OpenCode", 2),
+    harness_row("Gemini CLI", 3),
+    harness_row("pi", 4),
+    harness_row("DeepSeek Harness", 5),
+];
+
+#[cfg(feature = "harness")]
+const fn harness_row(title: &'static str, index: u8) -> Field {
+    Field {
+        title,
+        description: None,
+        kind: Kind::Picker {
+            picker: Picker::Harness(index),
+            get: |_| dt_core::i18n::tr("Actions").to_owned(),
+        },
+    }
+}
+
 #[cfg(feature = "stats")]
 fn stats_interval(config: &Config) -> u32 {
     crate::stats_bar::BarSettings::from_table(config.module_settings.get("stats")).interval_s
@@ -1594,6 +1629,8 @@ const fn page_rows(section: Section) -> &'static [Field] {
         Section::SaveOutput => SAVE_OUTPUT,
         #[cfg(feature = "stats")]
         Section::Stats => STATS,
+        #[cfg(feature = "harness")]
+        Section::Harnesses => HARNESSES,
         _ => &[],
     }
 }
@@ -1735,7 +1772,7 @@ mod tests {
         assert_eq!(titles[0], "Application");
         // Tabby ends with Config file; DuskTerm's AI page and the module pages follow it.
         assert_eq!(
-            titles[titles.len() - 8..],
+            titles[titles.len() - 9..],
             [
                 "Config file",
                 "AI assistant",
@@ -1744,7 +1781,8 @@ mod tests {
                 "Title control",
                 "Background",
                 "Save output",
-                "System stats"
+                "System stats",
+                "AI harnesses"
             ]
         );
         let prioritized: Vec<&str> = SECTIONS
@@ -1774,6 +1812,7 @@ mod tests {
             "Title control",
             "Background",
             "System stats",
+            "AI harnesses",
         ] {
             assert!(!shown.contains(&hidden), "{hidden}");
         }

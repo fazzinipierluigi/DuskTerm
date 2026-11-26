@@ -23,6 +23,7 @@ impl Workspace {
             feature = "search-web",
             feature = "save-output",
             feature = "docker",
+            feature = "harness",
             feature = "tmux",
             feature = "workspaces",
             feature = "tabby-import"
@@ -80,6 +81,11 @@ impl Workspace {
             #[cfg(feature = "tmux")]
             dt_mod_tmux::NEW => {
                 self.ask_tmux_name(window, cx);
+                true
+            }
+            #[cfg(feature = "harness")]
+            dt_mod_harness::MANAGE => {
+                self.manage_harnesses(window, cx);
                 true
             }
             #[cfg(feature = "docker")]

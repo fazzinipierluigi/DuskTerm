@@ -112,6 +112,19 @@ fn every_disabled_module_is_inert() {
             .default_enabled,
         "tmux is off by default"
     );
+    // AI harnesses read versions and run installs only when their page or command is used.
+    #[cfg(feature = "harness")]
+    assert!(manifests.contains(&"harness"), "{manifests:?}");
+    #[cfg(feature = "harness")]
+    assert!(
+        !builtin()
+            .iter()
+            .find(|module| module.manifest().id == "harness")
+            .unwrap()
+            .manifest()
+            .default_enabled,
+        "AI harnesses are off by default"
+    );
     for module in builtin() {
         for event in module.manifest().activation {
             registry.dispatch(*event).unwrap();

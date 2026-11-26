@@ -19,7 +19,7 @@ path = "src/main.rs"
 # Profiling with hotpath, never on by default: `cargo run -p duskterm --features hotpath`.
 hotpath = ["hotpath/hotpath", "dt-term/hotpath", "dt-render/hotpath"]
 hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc", "dt-term/hotpath-alloc", "dt-render/hotpath-alloc"]
-default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem", "mcp-server", "background", "wasm", "updater", "stats", "tmux"]
+default = ["ai", "sync", "linkifier", "search-web", "save-output", "docker", "title-control", "highlight", "workspaces", "quick-cmds", "tabby-import", "ssh", "auto-sudo", "sftp", "telnet", "serial", "zmodem", "mcp-server", "background", "wasm", "updater", "stats", "tmux", "harness"]
 quick-cmds = ["dep:dt-mod-quick-cmds"]
 ai = ["dep:dt-mod-ai"]
 # MCP clients use the AI module's tools, so the module needs it.
@@ -43,6 +43,8 @@ stats = ["dep:dt-mod-stats", "dep:tokio"]
 workspaces = ["dep:dt-mod-workspaces"]
 # tmux sessions; the ones of an SSH host need `ssh` too, and read its exec channel with tokio.
 tmux = ["dep:dt-mod-tmux", "dep:tokio"]
+# AI coding harnesses: detect, install, launch and connect them to the MCP server.
+harness = ["dep:dt-mod-harness"]
 auto-sudo = ["ssh", "dep:dt-mod-auto-sudo"]
 sftp = ["ssh", "dep:dt-mod-sftp"]
 telnet = ["dep:dt-mod-telnet"]
@@ -82,6 +84,7 @@ dt-mod-highlight = { path = "../../crates/modules/highlight", optional = true }
 dt-mod-stats = { path = "../../crates/modules/stats", optional = true }
 dt-mod-workspaces = { path = "../../crates/modules/workspaces", optional = true }
 dt-mod-tmux = { path = "../../crates/modules/tmux", optional = true }
+dt-mod-harness = { path = "../../crates/modules/harness", optional = true }
 dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }
 dt-mod-sftp = { path = "../../crates/modules/sftp", optional = true }
 dt-mod-telnet = { path = "../../crates/modules/telnet", optional = true }

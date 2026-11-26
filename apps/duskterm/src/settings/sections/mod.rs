@@ -3,6 +3,8 @@
 mod color_scheme;
 mod fields;
 mod font_picker;
+#[cfg(feature = "harness")]
+mod harness_page;
 mod hotkeys;
 mod module_pages;
 mod pages;
