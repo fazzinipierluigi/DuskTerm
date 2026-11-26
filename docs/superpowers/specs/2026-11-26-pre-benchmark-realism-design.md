@@ -29,7 +29,10 @@ plugins. Then the Windows kits are rebuilt.
 - The "less common connection protocols" plugin (Mosh, RDP, VNC): explicitly excluded by the owner.
 - tmux control mode (tmux windows and panes mapped to DuskTerm tabs and splits): a later option.
 - API clients for Docker, Podman, Incus, libvirt or Proxmox: the CLIs only.
-- A real release signing key and a public update feed: they wait for the public repository.
+- A public update feed: it waits for the public repository (the release key pair is generated
+  now, its public key embedded only at release).
+- A real AI provider test: the owner does it himself.
+- Tuning the colors of the built-in "Dusk" UI themes: the owner reviews them later.
 - Public module API plus docs with examples: next phase, after the benchmark (owner, 2026-11-26;
   entry in `docs/BACKLOG.md`). This plan keeps the plugin manifest and install layout stable and
   versioned so that phase builds on them without breaking installed plugins.
@@ -81,13 +84,28 @@ only; the controller runs the xwin build, not the implementer).
   modes (text, hex) and input and output newline conversion, from the profile and imported. A
   real automatic reconnect: while the port is gone, retry with backoff (1 s doubling to 10 s)
   until it returns or the tab closes.
+- Reconnect as Tabby (owner, 2026-11-26: "tasto riconnetti (come tabby) nelle connessioni ssh
+  telnet e altre"). Tabby shows a terminal toolbar on connection tabs (revealed on hover at the
+  top of the pane, pinnable): a green or red status dot, the target (`user@host:port`,
+  `host:port`, `port (baud)`) and a "Reconnect" button; serial also has "Disconnect" and, when
+  closed, "Connect". The tab context menu has "Disconnect" and "Reconnect" for every connection
+  tab, and hotkeys `restart-ssh-session`, `restart-telnet-session`, `restart-serial-session`
+  (unbound by default). "Press any key to reconnect" after a session ends already exists. All of
+  these reuse the existing reconnect paths (SSH restore and reconnect, serial from the reconnect
+  task); none adds a new connection path.
 
 ### B. Partial features
 
 - UI themes: Tabby at the reference commit ships one theme, "Follow the color scheme". DuskTerm
   adds Tabby's Theme dropdown with that theme (default) plus fixed themes whose chrome does not
-  follow the terminal scheme ("Dusk", "Dusk Light"). Planner call: the owner may rename or drop
-  the fixed themes.
+  follow the terminal scheme ("Dusk", "Dusk Light"). These two are provisional: the owner does
+  not like the current colors and will review them later with us, so no effort goes into tuning
+  their colors now.
+- Custom UI themes (owner, 2026-11-26): users define their own UI themes as files, one TOML file
+  per theme in `<config dir>/themes/`, listed in the Theme dropdown after the built-in ones and
+  reloaded live through the existing file watcher. A broken file is skipped with a notice naming
+  it; the others still load. The file keys are documented in `docs/ui-themes.md` and carry
+  `version = 1`.
 - Raw config editor: in-app editing as Tabby's Config file page: a text area, "Save and apply"
   only while the text parses and validates, "Invalid syntax" otherwise, "Show defaults", and the
   existing "Show config file".
@@ -98,9 +116,8 @@ only; the controller runs the xwin build, not the implementer).
 - sync-gist: a diff dialog on conflict (local and remote side by side, per line) and a restore
   page listing the local snapshots.
 - Tabby vault and keychain passwords import through the Import page (today CLI only).
-- AI: a real provider test. Controller call: Ollama in Docker with a small model
-  (`qwen2.5:0.5b`) through the OpenAI-compatible provider, as an integration test that is
-  skipped when Ollama is not reachable. No paid API key.
+- AI real provider test: removed from this work (owner, 2026-11-26: he does it himself when he
+  has time). The PARITY note "not yet tested against a real provider" stays.
 
 ### C. Updater and plugin installer
 
@@ -114,9 +131,16 @@ Updater (module `updater`, PARITY row, Phase 8). Approaches:
 
 Rules of the chosen approach:
 
-- Public key embedded in the binary. Controller call: a development key pair is generated at
-  implementation time, the private key lives in git-ignored `.private/`, never committed; the
-  owner rotates to the real key at release.
+- Format approved (owner, 2026-11-26): the JSON manifest and the detached `.sig` of 64 raw bytes,
+  on condition that every key is documented in `docs/updater-manifest.md`: each required and
+  optional key, its type and what it must contain, an example manifest, and how the signature is
+  computed and verified.
+- Keys (owner, 2026-11-26): both key pairs are generated at implementation time, a development
+  key and the release key. Both private keys live only in git-ignored `.private/`; they are never
+  committed and never printed in logs or reports. Builds embed the development public key;
+  switching to the release public key before the first release is a one-line change, documented
+  in `docs/updater-manifest.md` and enforced by the release check. **The owner must back up the
+  release private key offline**: if it is lost, shipped binaries can never verify another update.
 - ed25519 through `ed25519-dalek` 3.0.0 and SHA-256 through `sha2`, both already in `Cargo.lock`
   (russh and wasmtime); HTTP through the approved `dt-http` (ureq) stack.
 - Order: signature, then download, then size and SHA-256, then replace. Windows: rename the
@@ -144,10 +168,20 @@ Plugin installer (controller calls):
   3. A git library (gix or git2). Rejected: over 1 MB, git2 brings libgit2.
 - SSH git URLs (`git@host:path`, `ssh://`): the system `git` is used only if installed, else a
   clear message asks for the HTTPS URL. The resolved commit is recorded in every case.
-- The repository holds `plugin.toml` and a prebuilt `plugin.wasm`; nothing is built or run from
-  it. Manifest and component are validated (loaded in the WASM host) before install.
-- The manifest gains an `api` version (integer, `1` today; a missing field reads as `1`), so the
-  next phase's public API can evolve without breaking installed plugins.
+- The repository holds `plugin.toml` and a prebuilt `.wasm` component; nothing is built or run
+  from it. Manifest and component are validated (loaded in the WASM host) before install.
+- Where each fact lives (controller ruling on the owner's question, 2026-11-26: "wasn't it better
+  to declare everything in the manifest?" — yes):
+  - Everything the author declares is in the plugin's manifest in the repository: `id`, `name`,
+    `version`, `api` (integer, `1` today), `entry` (path of the `.wasm`, default `plugin.wasm`),
+    requested `permissions`, `description`, `homepage`, `min_duskterm`. Existing manifests
+    without `id`, `api` or `entry` read as `id = name`, `api = 1`, `entry = "plugin.wasm"`.
+  - Only what the installer learns at install time (source URL, ref, resolved commit, install
+    time) is written by DuskTerm, into one installed-state file per plugin (`install.toml`).
+  - The permissions the user granted stay in the user's config: they are the user's choice, not
+    the author's.
+  - The manifest keys are documented in `docs/plugin-manifest.md`, as the updater keys are. The
+    `api` field lets the next phase's public API evolve without breaking installed plugins.
 - Install shows name, version, source URL, commit and requested permissions; the user confirms;
   only confirmed permissions are granted. Install goes to a temporary directory next to the
   plugins directory, then one rename.

@@ -6,7 +6,7 @@
 
 **Architecture:** Each feature lives where its siblings already do: SSH in `crates/modules/ssh`, config in `dt-config` (additive fields, schema v1), Tabby import in `tabby-import`, UI in `apps/duskterm`. New modules follow `dt-module-api` (a cargo feature, `default_enabled: false`, added to `apps/duskterm/tests/module_isolation.rs`). Pure logic (agent choice, serial line editing, manifests, pack parsing, `/proc` parsing, CLI argument building) sits in library crates with unit tests; the app wires it and Docker flows in `spikes/baseline/` prove it end to end.
 
-**Tech Stack:** Rust, vendored GPUI, russh 0.65 (`AgentClient::connect_pageant`, exec channels), serial2, `dt-http` (ureq), `ed25519-dalek` 3 and `sha2` (already in `Cargo.lock`), `flate2` and `sha1` (already in `Cargo.lock`), wasmtime (`dt-wasm-host`), the `duskterm-smoke` Docker harness, Ollama in Docker (test only).
+**Tech Stack:** Rust, vendored GPUI, russh 0.65 (`AgentClient::connect_pageant`, exec channels), serial2, `dt-http` (ureq), `ed25519-dalek` 3 and `sha2` (already in `Cargo.lock`), `flate2` and `sha1` (already in `Cargo.lock`), wasmtime (`dt-wasm-host`), the `duskterm-smoke` Docker harness.
 
 **Spec:** `docs/superpowers/specs/2026-11-26-pre-benchmark-realism-design.md`; rows marked `todo` or `in-progress` in `docs/PARITY.md`; `docs/BACKLOG.md`.
 
@@ -92,6 +92,26 @@
 - [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `connections.sh`: unplug (remove the socat pty), plug back within 5 s, assert "Port opened" twice on screen.
 - [ ] **Step 5: Commit** `feat(serial): automatic reconnect with backoff` after `verify: ok`.
 
+### Task 3b: Reconnect toolbar, menu and hotkeys (owner, 2026-11-26)
+
+Tabby evidence: `tabby-ssh/src/components/sshTab.component.pug:1-26`, `tabby-telnet/src/components/telnetTab.component.pug:1-8`, `tabby-serial/src/components/serialTab.component.pug:1-21`, `tabby-terminal/src/tabContextMenu.ts:94-125` (`ReconnectContextMenu`), hotkeys in `tabby-ssh/src/config.ts:16`, `tabby-telnet/src/config.ts:7`, `tabby-serial/src/config.ts:10`.
+
+**Files:**
+- Create: `apps/duskterm/src/connection_bar.rs` (Tabby's terminal toolbar for connection panes)
+- Modify: `apps/duskterm/src/pane.rs` (connection state, bar reveal on hover at the top, pin), `apps/duskterm/src/tab_menu.rs` ("Disconnect", "Reconnect"), `crates/dt-core/src/default_hotkeys.rs` and `commands.rs` (the three restart actions, unbound), `apps/duskterm/src/workspace.rs` (`reconnect` reached from all three entry points), `tabby-import` (the three hotkeys)
+- Test: unit tests in `connection_bar.rs`, `crates/dt-core/tests/` hotkey tests, `spikes/baseline/connections.sh`, `phase4_ssh.sh`
+
+**Interfaces:**
+- Consumes: `Workspace::reconnect(pane, window, cx)` (existing, covers SSH, Telnet, serial), `Workspace::reconnect_ssh` (existing), `Backoff` (Task 3; a manual reconnect calls `reset()`).
+- Produces: `pub(crate) enum ConnState { Open, Closed, Connecting }`; `pub(crate) fn bar_label(profile: &Profile) -> Option<String>` (`user@host:port` for SSH, `host:port` for Telnet, `port (baud)` for serial, `None` for local shells); `pub(crate) fn bar_buttons(kind: ConnKind, state: ConnState) -> Vec<BarButton>` with `pub(crate) enum BarButton { Reconnect, Disconnect, Connect, Sftp, Ports }`; `TerminalPane::disconnect(&mut self, cx)` (closes the session by hand: no automatic reconnect afterwards, as Tabby's `isDisconnectedByHand`).
+- Produces: actions `restart-ssh-session`, `restart-telnet-session`, `restart-serial-session` (Tabby's ids and labels; no default chord).
+
+- [ ] **Step 1: Write the failing tests** `bar_follows_tabby` (SSH open → `[Reconnect, Sftp, Ports]`; Telnet → `[Reconnect]`; serial open → `[Disconnect, Reconnect]`; serial closed → `[Connect]`; local shell → no bar); `labels_follow_tabby` (`bar_label` exact strings for the three kinds); `disconnect_by_hand_does_not_auto_reconnect` (a pane with `SessionEnd::Reconnect` closed through `disconnect` stays closed); `restart_hotkeys_exist_unbound` (the three ids are in the commands list with no default chord) and `restart_hotkeys_are_imported`.
+- [ ] **Step 2: Run** `cargo test -p duskterm connection_bar` and the hotkey tests. Expected: FAIL.
+- [ ] **Step 3: Implement** the bar (status dot green or red, label, buttons; revealed on hover at the top edge, "Pin" keeps it shown, stored per window as Tabby's `pinTerminalToolbar`), the tab menu entries with Tabby's "Disconnect" and "Reconnect" notices, the hotkey actions acting on the focused pane only when it is that kind. Every entry calls the existing reconnect path; no new connection code.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow steps: in `phase4_ssh.sh` kill the server side, click "Reconnect" on the bar, assert a new prompt; in `connections.sh` use the tab menu "Reconnect" on a Telnet tab and "Disconnect" then "Connect" on a serial tab.
+- [ ] **Step 5: Commit** `feat(connections): Tabby's reconnect bar, menu and hotkeys` after `verify: ok`.
+
 ## Block B: Partial features
 
 ### Task 4: UI themes
@@ -101,7 +121,8 @@
 - Test: `crates/dt-core/tests/theme.rs` (create if absent), `crates/modules/tabby-import/tests/plan.rs`
 
 **Interfaces:**
-- Produces: `pub const FOLLOW_SCHEME: &str = "Follow the color scheme";` `pub fn ui_theme(name: &str, scheme: &Scheme, dark: bool) -> Theme` — `FOLLOW_SCHEME` returns `Theme::dusk().with_scheme(scheme)` as today; `"Dusk"` and `"Dusk Light"` return fixed chrome (`background`, `panel`, `chrome`, `chrome_text`, `muted`, `accent`) with the terminal colors (`ansi`, `foreground`, `cursor`, selection) still from `scheme`; unknown names fall back to `FOLLOW_SCHEME`. `pub const THEMES: [&str; 3]`.
+- Produces: `pub const FOLLOW_SCHEME: &str = "Follow the color scheme";` `pub struct UiTheme { pub name: String, pub background: u32, pub panel: u32, pub chrome: u32, pub chrome_text: u32, pub muted: u32, pub accent: u32 }` (the chrome tokens only); `pub fn builtin_ui_themes() -> &'static [UiTheme]` ("Dusk", "Dusk Light"; provisional colors, copied from today's dusk chrome and its light counterpart, not tuned).
+- Produces: `pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> Theme` — `FOLLOW_SCHEME` returns `Theme::dusk().with_scheme(scheme)` as today; a built-in or custom name returns its fixed chrome with the terminal colors (`ansi`, `foreground`, `cursor`, selection) still from `scheme`; custom names are found before built-ins; unknown names fall back to `FOLLOW_SCHEME`. Task 4 passes `custom = &[]`; Task 4b fills it.
 - Produces: `Appearance.theme: String` (default `FOLLOW_SCHEME`).
 
 - [ ] **Step 1: Write the failing tests** `fixed_theme_keeps_chrome_across_schemes` (two different schemes give equal `chrome` and `panel` under `"Dusk"`, different `ansi`); `follow_scheme_is_todays_theme` (equals `Theme::dusk().with_scheme(s)`); `unknown_theme_falls_back`; `theme_is_imported` (Tabby `appearance.theme: Follow the color scheme` → same; an unknown plugin theme name → `FOLLOW_SCHEME` with a skipped-item note).
@@ -109,6 +130,24 @@
 - [ ] **Step 3: Implement** the function, the field, the Theme dropdown on the Appearance page in Tabby's position, the import. `appearance.css` is recorded as won't-do in PARITY (no CSS in GPUI).
 - [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: pick "Dusk Light", screenshot the tab bar pixel, assert it differs from the scheme background.
 - [ ] **Step 5: Commit** `feat(appearance): Tabby's theme picker with fixed themes` after `verify: ok`.
+
+### Task 4b: Custom UI themes from files (owner, 2026-11-26)
+
+**Files:**
+- Create: `crates/dt-core/src/ui_themes.rs` (file loading), `docs/ui-themes.md` (every key, its type and an example file)
+- Modify: `apps/duskterm/src/file_watch.rs` (also watch `<config dir>/themes/`), Theme dropdown on the Appearance page, `apps/duskterm/src/app.rs` (pass the loaded themes to `ui_theme`)
+- Test: `crates/dt-core/tests/ui_themes.rs`, `spikes/baseline/settings_ui.sh`
+
+**Interfaces:**
+- Consumes: `UiTheme`, `ui_theme` (Task 4); the existing watcher and its self-write and `ACCESS_OPEN` guards.
+- Produces: `pub fn themes_dir() -> PathBuf` (`<config dir>/themes`); `pub fn load_ui_themes(dir: &Path) -> (Vec<UiTheme>, Vec<ThemeFileError>)` (one `*.toml` per theme, sorted by name; a missing directory gives two empty lists); `pub struct ThemeFileError { pub file: PathBuf, pub message: String }`.
+- File keys: `version = 1`, `name`, and the six tokens as `"#RRGGBB"`; a missing token takes the "Dusk" value (dark) or "Dusk Light" value (light, chosen by `base = "light"`). Documented in `docs/ui-themes.md`.
+
+- [ ] **Step 1: Write the failing tests** `theme_file_loads` (fixture file → exact `UiTheme`); `broken_file_is_reported_and_others_load` (one bad color and one bad TOML next to a good file → one theme, two errors naming the files); `missing_tokens_take_the_base` (`base = "light"` with only `accent` set); `unknown_version_is_refused`; `custom_name_wins_over_builtin`.
+- [ ] **Step 2: Run** `cargo test -p dt-core --test ui_themes`. Expected: FAIL.
+- [ ] **Step 3: Implement** loading, the dropdown listing custom themes after the built-ins, a notice per broken file (through the catalog), live reload: a change in the directory reloads the themes and repaints, with no reload loop.
+- [ ] **Step 4: Run** the tests. Expected: PASS. Flow step in `settings_ui.sh`: write a theme file into the container's themes directory, assert it appears in the dropdown; select it; edit its `chrome` color and assert the tab bar pixel changes without a restart.
+- [ ] **Step 5: Commit** `feat(appearance): custom UI themes from files` after `verify: ok`.
 
 ### Task 5: In-app config file editor
 
@@ -192,20 +231,9 @@
 - [ ] **Step 4: Run** the tests. Expected: PASS. `import_ui.sh` step: fixture Tabby vault, enter passphrase, assert the DuskTerm vault holds the secret (through `duskterm vault list` in the container).
 - [ ] **Step 5: Commit** `feat(import): Tabby vault and keychain passwords from the UI` after `verify: ok`.
 
-### Task 10: AI against a real provider (Ollama)
+### Task 10: Removed (owner, 2026-11-26)
 
-**Files:**
-- Create: `crates/modules/ai/tests/ollama.rs`, `spikes/baseline/ollama.sh`
-
-**Interfaces:**
-- Consumes: `ProviderKind::OpenAi`, `ProviderConfig`, `HttpProvider::new`, the agent loop with the read-only tool list.
-- Produces: env `DT_OLLAMA_URL` (default `http://127.0.0.1:11434/v1`), model `qwen2.5:0.5b`.
-
-- [ ] **Step 1: Write the test** `ollama_answers_and_streams`: when `GET {base}/models` fails within 2 s, print `skipped: ollama not reachable` and return; else send "Reply with the word ready", assert a non-empty streamed text and a final `ProviderReply`; `ollama_tool_call_round_trip`: with the `list_panes` tool declared, assert either a tool call that parses or plain text (small models may decline), never a parse error.
-- [ ] **Step 2: Run** `cargo test -p dt-mod-ai --test ollama` without Ollama. Expected: PASS with the skip line.
-- [ ] **Step 3: Write** `ollama.sh`: `docker run -d --name dt-ollama -p 127.0.0.1:11434:11434 ollama/ollama`, `docker exec dt-ollama ollama pull qwen2.5:0.5b`, run the test, stop the container. Test tooling only, not a product dependency. Network: downloads the image and the model (public reads).
-- [ ] **Step 4: Run** `spikes/baseline/ollama.sh`. Expected: both tests PASS against the real model; record the result in `docs/benchmarks/` and set PARITY `ai` to "tested against a real provider (Ollama)".
-- [ ] **Step 5: Commit** `test(ai): real provider round trip through Ollama` after `verify: ok`.
+The real AI provider test (Ollama) is out of this plan: the owner runs it himself when he has time. Do not reintroduce it. Task numbers after it are unchanged.
 
 ## Block C: Updater and plugin installer
 
@@ -213,20 +241,22 @@
 
 **Files:**
 - Modify: `crates/modules/updater/Cargo.toml`, `crates/modules/updater/src/lib.rs` (create `manifest.rs`)
-- Create: `xtask/src/updater.rs` (`cargo xtask updater-keygen`, `cargo xtask updater-sign <manifest>`)
+- Create: `xtask/src/updater.rs` (`cargo xtask updater-keygen --name dev|release`, `cargo xtask updater-sign --key dev|release <manifest>`)
+- Create: `docs/updater-manifest.md` (every required and optional key, its type and what it must contain; an example manifest; how the signature is computed and verified; the one-line switch to the release key)
+- Modify: `xtask/src/release_check.rs` (fails while the embedded key is the development key)
 - Test: `crates/modules/updater/tests/manifest.rs`, fixtures in `crates/modules/updater/tests/fixtures/`
 
 **Interfaces:**
 - Produces: `pub struct UpdateManifest { pub version: Version, pub targets: BTreeMap<String, Artifact> }`; `pub struct Artifact { pub url: String, pub sha256: String, pub size: u64 }`; `pub struct Version(u32, u32, u32)` with `FromStr` for exactly `X.Y.Z` (release tags have no `v`) and `Ord`.
-- Produces: `pub fn verify_manifest(bytes: &[u8], signature: &[u8; 64], key: &VerifyingKey) -> Result<UpdateManifest, UpdateError>` (verify first, parse after); `pub fn pick(manifest: &UpdateManifest, target: &str, current: Version) -> Option<&Artifact>` (only strictly newer); `pub const TARGET: &str` (`x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-gnu` by cfg); `pub const PUBLIC_KEY: [u8; 32]`.
+- Produces: `pub fn verify_manifest(bytes: &[u8], signature: &[u8; 64], key: &VerifyingKey) -> Result<UpdateManifest, UpdateError>` (verify first, parse after); `pub fn pick(manifest: &UpdateManifest, target: &str, current: Version) -> Option<&Artifact>` (only strictly newer); `pub const TARGET: &str` (`x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `x86_64-unknown-linux-gnu` by cfg); `pub const DEV_PUBLIC_KEY: [u8; 32]`, `pub const RELEASE_PUBLIC_KEY: [u8; 32]`, `pub const PUBLIC_KEY: [u8; 32] = DEV_PUBLIC_KEY;` (the one line changed before the first release).
 - Produces: `pub enum UpdateError` (`thiserror`): `Signature`, `Manifest(String)`, `Http(String)`, `Size`, `Checksum`, `Io(io::Error)`, `NotWritable`, `PackageManaged`.
-- Signature file: `<manifest url>.sig`, 64 raw bytes. **needs owner OK** before the first public release: the manifest JSON shape and the `.sig` layout become a format every shipped binary reads.
+- Signature file: `<manifest url>.sig`, 64 raw bytes, ed25519 over the exact manifest bytes. Format approved (owner, 2026-11-26) on condition that `docs/updater-manifest.md` documents every key.
 
 - [ ] **Step 1: Write the failing tests** `good_signature_parses`; `tampered_manifest_is_refused` (one byte changed → `Err(Signature)`, parse never attempted); `wrong_key_is_refused`; `never_downgrades` (`pick` with current `1.2.0` and manifest `1.1.9` → `None`; `1.2.0` → `None`; `1.10.0` → `Some`); `version_needs_three_parts` (`"v1.2.0"` and `"1.2"` are `Err`).
 - [ ] **Step 2: Run** `cargo test -p dt-mod-updater`. Expected: FAIL.
-- [ ] **Step 3: Implement** with `ed25519-dalek` 3.0.0 (already in `Cargo.lock` through russh; check `cargo tree -d` shows no second copy) and `serde_json`. `updater-keygen` writes `.private/updater-dev.key` (mode 600) and prints the public key bytes for `PUBLIC_KEY`; it refuses to overwrite an existing key. Confirm `.private/` is in `.gitignore` and `git status` shows no key.
-- [ ] **Step 4: Run** the tests. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(updater): signed manifest with a development key` after `verify: ok` (the commit holds the public key only).
+- [ ] **Step 3: Implement** with `ed25519-dalek` 3.0.0 (already in `Cargo.lock` through russh; check `cargo tree -d` shows no second copy) and `serde_json`. `updater-keygen` writes `.private/updater-<name>.key` (mode 600) and prints only the public key bytes, for `DEV_PUBLIC_KEY` and `RELEASE_PUBLIC_KEY`; it refuses to overwrite an existing key. Generate both pairs now. Private key bytes never appear in output, logs, test names or reports. Confirm `.private/` is in `.gitignore` and `git status` shows no key. Write `docs/updater-manifest.md`; add the release check `release_key_is_embedded` (fails while `PUBLIC_KEY == DEV_PUBLIC_KEY`). The owner's report says the release private key must be backed up offline.
+- [ ] **Step 4: Run** the tests and `cargo test -p xtask release_key_is_embedded` (expected: the check reports "development key embedded" today, and the test asserts exactly that). Expected: PASS. Check that the example manifest in `docs/updater-manifest.md` parses with `verify_manifest` (a doc test or a test reading the fenced block).
+- [ ] **Step 5: Commit** `feat(updater): signed manifest, documented format and both keys` after `verify: ok` (the commit holds public keys only).
 
 ### Task 12: Download, verify and replace
 
@@ -270,36 +300,37 @@
 
 **Interfaces:**
 - Consumes: `dt_http::Client` (`get`, plus a POST with a binary body and `Git-Protocol: version=2`; add `pub fn post_bytes(&self, url: &str, headers: &[(&str, &str)], body: &[u8], limit: u64) -> Result<Vec<u8>, HttpError>` if `dt-http` has none).
-- Produces: `pub enum RefSpec { LatestTag, Named(String) }` (a branch, a tag or a full commit id); `pub struct Fetched { pub commit: [u8; 20], pub files: BTreeMap<String, Vec<u8>> }`; `pub fn fetch_files(client: &Client, url: &str, spec: &RefSpec, wanted: &[&str], limit: u64) -> Result<Fetched, GitError>` (top-level paths only; nothing written to disk); `pub enum GitError` (`thiserror`): `Http(String)`, `Protocol(String)`, `RefNotFound(String)`, `MissingFile(String)`, `Corrupt(String)`, `IdMismatch`, `TooLarge`, `SshUrl`.
+- Produces: `pub enum RefSpec { LatestTag, Named(String) }` (a branch, a tag or a full commit id); `pub struct Fetched` (the commit's objects, in memory) with `pub fn commit(&self) -> [u8; 20]`, `pub fn reference(&self) -> &str` (the resolved ref name) and `pub fn file(&self, path: &str) -> Result<Vec<u8>, GitError>` (walks commit → trees → blob for a `/`-separated path; refuses `..`, absolute paths and symlinks; checks each object id it uses); `pub fn fetch(client: &Client, url: &str, spec: &RefSpec, limit: u64) -> Result<Fetched, GitError>` (one round trip for refs, one for the pack; nothing written to disk). The installer reads `plugin.toml` first, then the `entry` path it declares, from the same `Fetched`; `pub enum GitError` (`thiserror`): `Http(String)`, `Protocol(String)`, `RefNotFound(String)`, `MissingFile(String)`, `Corrupt(String)`, `IdMismatch`, `TooLarge`, `SshUrl`.
 - Uses `flate2` and `sha1`, both already in `Cargo.lock` (gpui, russh): check `cargo tree -d` shows no new copy. Any new crate over 1 MB: **needs owner OK**.
 - Latest tag: the highest `X.Y.Z` tag (an optional leading `v` accepted for third-party repos), else `HEAD`.
 
-- [ ] **Step 1: Write the failing tests** `fetches_two_files_at_latest_tag` (fixture with tags `0.1.0`, `0.2.0`; returns the `0.2.0` commit and both files' bytes); `resolves_named_branch_and_commit`; `delta_pack_is_resolved` (a fixture whose pack holds `OFS_DELTA` and `REF_DELTA` objects, forced with `git repack -adf --depth=50` and a thin pack; files equal the working tree); `missing_ref_is_refused` (`Err(RefNotFound)`); `missing_file_is_refused` (no `plugin.wasm` → `Err(MissingFile("plugin.wasm"))`); `corrupt_pack_is_refused` (the shim truncates the pack → `Err(Corrupt)`); `id_mismatch_is_refused` (the shim flips one byte of an object → `Err(IdMismatch)` or `Err(Corrupt)`); `ssh_url_is_refused` (`git@host:x/y.git` → `Err(SshUrl)`); `oversized_pack_stops` (`limit` exceeded → `Err(TooLarge)`). Each test also asserts that the temp directory given as the process's working directory stays empty.
+- [ ] **Step 1: Write the failing tests** `fetches_files_at_latest_tag` (fixture with tags `0.1.0`, `0.2.0`; `commit()` is the `0.2.0` commit; `file("plugin.toml")` and `file("build/hello.wasm")` equal the working tree's bytes); `resolves_named_branch_and_commit`; `delta_pack_is_resolved` (a fixture whose pack holds `OFS_DELTA` and `REF_DELTA` objects, forced with `git repack -adf --depth=50` and a thin pack; files equal the working tree); `missing_ref_is_refused` (`Err(RefNotFound)`); `missing_file_is_refused` (`file("plugin.wasm")` absent → `Err(MissingFile("plugin.wasm"))`); `path_escape_is_refused` (`file("../x")` and `file("/etc/passwd")` → `Err`); `corrupt_pack_is_refused` (the shim truncates the pack → `Err(Corrupt)`); `id_mismatch_is_refused` (the shim flips one byte of an object → `Err(IdMismatch)` or `Err(Corrupt)`); `ssh_url_is_refused` (`git@host:x/y.git` → `Err(SshUrl)`); `oversized_pack_stops` (`limit` exceeded → `Err(TooLarge)`). Each test also asserts that the temp directory given as the process's working directory stays empty.
 - [ ] **Step 2: Run** `cargo test -p dt-git-fetch`. Expected: FAIL.
-- [ ] **Step 3: Implement** pkt-line framing; `ls-refs` with `peel` and `ref-prefix refs/tags/`, `refs/heads/`, `HEAD`; `fetch` with `want <id>`, `deepen 1`, `no-progress`, `done`; sideband demultiplexing; pack header and object parsing (types 1–4, 6, 7), zlib inflate per object, delta application with bounds checks, SHA-1 of `"<type> <len>\0" + body` checked against every id the walk uses; commit → tree → the wanted blobs. All in memory, capped by `limit`.
+- [ ] **Step 3: Implement** pkt-line framing; `ls-refs` with `peel` and `ref-prefix refs/tags/`, `refs/heads/`, `HEAD`; `fetch` with `want <id>`, `deepen 1`, `no-progress`, `done`; sideband demultiplexing; pack header and object parsing (types 1–4, 6, 7), zlib inflate per object, delta application with bounds checks, SHA-1 of `"<type> <len>\0" + body` checked against every id the walk uses; commit → trees → the asked blobs. All in memory, capped by `limit`.
 - [ ] **Step 4: Run** the tests. Expected: PASS. Run the Windows check (the crate has no platform code).
 - [ ] **Step 5: Commit** `feat(plugins): minimal git smart-HTTP v2 fetch` after `verify: ok`.
 
-### Task 15: Plugin install with confirmed permissions
+### Task 15: Plugin manifest and install with confirmed permissions
 
 **Files:**
-- Create: `crates/dt-wasm-host/src/install.rs`
-- Modify: `crates/dt-wasm-host/src/lib.rs` (`Manifest.api`, granted permissions in `LoadedPlugin::allows`), `plugins/hello/plugin.toml` (`api = 1`), `plugins/README.md`
+- Create: `crates/dt-wasm-host/src/install.rs`, `docs/plugin-manifest.md` (every required and optional key, its type and what it must contain; an example; which facts DuskTerm writes in `install.toml` and which stay in the user's config)
+- Modify: `crates/dt-wasm-host/src/lib.rs` (`Manifest` keys, granted permissions in `LoadedPlugin::allows`), `plugins/hello/plugin.toml` (all keys), `plugins/README.md`
 - Test: `crates/dt-wasm-host/tests/install.rs` (local `git http-backend` fixtures from Task 14 holding the `hello` plugin)
 
 **Interfaces:**
-- Consumes: `fetch_files`, `RefSpec`, `Fetched`, `GitError` (Task 14); `read_manifest`, `LoadedPlugin::load`, `PluginHost`.
-- Produces: `Manifest.api: u32` (`#[serde(default = "api_one")]`, accepted values `1`; a higher value → `PluginError::Manifest("needs a newer DuskTerm")`); `pub const PLUGIN_API: u32 = 1;`
-- Produces: `pub struct Candidate { pub manifest: Manifest, pub source: Source, staged: PathBuf }`; `pub struct Source { pub url: String, pub reference: String, pub commit: String }`; `pub fn prepare(host: &PluginHost, client: &Client, root: &Path, url: &str, spec: &RefSpec) -> Result<Candidate, InstallError>` (fetch, write `plugin.toml`, `plugin.wasm` and `source.toml` into `<root>/.staging-<random>/`, validate by loading); `pub fn commit(candidate: Candidate, root: &Path) -> Result<PathBuf, InstallError>` (one rename to `<root>/<name>`; refuses an existing name); `impl Drop for Candidate` removes the staging directory.
-- Produces: granted permissions in config `module_settings["plugin:<name>"].granted = [...]`; `LoadedPlugin::load(host, dir, granted: &[Permission])` and `allows` returns true only for permissions both requested and granted.
+- Consumes: `fetch`, `Fetched::{commit, reference, file}`, `RefSpec`, `GitError` (Task 14); `read_manifest`, `LoadedPlugin::load`, `PluginHost`.
+- Produces: everything the author declares lives in `plugin.toml` (controller ruling, owner 2026-11-26): `Manifest { pub id: String, pub name: String, pub version: String, pub api: u32, pub entry: String, pub permissions: Vec<Permission>, pub description: String, pub homepage: Option<String>, pub min_duskterm: Option<String> }`. Defaults for existing manifests: `id = name`, `api = 1`, `entry = "plugin.wasm"`. `id` is `[a-z0-9-]{1,64}` and names the install directory; `entry` is a relative path without `..`; `api > PLUGIN_API` or `min_duskterm` above the running version → `PluginError::Manifest("needs a newer DuskTerm")`. `pub const PLUGIN_API: u32 = 1;`
+- Produces: `pub struct InstallState { pub url: String, pub reference: String, pub commit: String, pub installed_at: u64 }` — the only file DuskTerm writes about a plugin, `<root>/<id>/install.toml`; `pub fn read_install_state(dir: &Path) -> Option<InstallState>` (absent for hand-copied plugins).
+- Produces: `pub struct Candidate { pub manifest: Manifest, pub state: InstallState, staged: PathBuf }`; `pub fn prepare(host: &PluginHost, client: &Client, root: &Path, url: &str, spec: &RefSpec) -> Result<Candidate, InstallError>` (fetch, read `plugin.toml`, then its `entry`, write the manifest, the component at its `entry` path and `install.toml` into `<root>/.staging-<random>/`, validate by loading); `pub fn commit(candidate: Candidate, root: &Path) -> Result<PathBuf, InstallError>` (one rename to `<root>/<id>`; refuses an existing id); `impl Drop for Candidate` removes the staging directory.
+- Produces: granted permissions stay in the user's config, `module_settings["plugin:<id>"].granted = [...]` (the user's choice, never in the plugin's files); `LoadedPlugin::load(host, dir, granted: &[Permission])` and `allows` returns true only for permissions both requested and granted.
 - SSH git URLs: if `git` is on `PATH` (`git.exe` on Windows), clone with `--depth 1` into the staging directory; else `InstallError::NeedsHttps` with "Use the repository's HTTPS URL".
-- `source.toml` and the `api` field are the stable layout the public module API phase builds on: **needs owner OK** (on-disk format).
+- The manifest keys and `install.toml` are the stable layout the public module API phase builds on; any change after this task needs a migration.
 
-- [ ] **Step 1: Write the failing tests** `installs_from_a_git_url` (dir `<root>/hello` has the three files, `source.toml` commit equals the fixture's tag commit); `bad_manifest_leaves_nothing`, `missing_wasm_leaves_nothing`, `bad_component_leaves_nothing` (a `.wasm` that is not a component), `missing_ref_leaves_nothing` (each: `Err`, and `root` lists no entries); `newer_api_is_refused` (`api = 2`); `only_granted_permissions_apply` (requested `terminal-input` and `terminal-output`, granted `terminal-output` → `allows(TerminalInput) == false`); `existing_hello_without_api_still_loads`.
+- [ ] **Step 1: Write the failing tests** `installs_from_a_git_url` (dir `<root>/hello` holds `plugin.toml`, the component at its `entry` and `install.toml` whose commit equals the fixture's tag commit); `bad_manifest_leaves_nothing`, `missing_wasm_leaves_nothing`, `bad_component_leaves_nothing` (a `.wasm` that is not a component), `missing_ref_leaves_nothing`, `entry_escape_leaves_nothing` (`entry = "../x.wasm"`) (each: `Err`, and `root` lists no entries); `newer_api_is_refused` (`api = 2`); `newer_min_duskterm_is_refused`; `only_granted_permissions_apply` (requested `terminal-input` and `terminal-output`, granted `terminal-output` → `allows(TerminalInput) == false`); `old_hello_manifest_still_loads` (only `name`, `version`, `description`, `permissions` → `id == "hello"`, `api == 1`, `entry == "plugin.wasm"`); `docs_example_parses` (the example in `docs/plugin-manifest.md` parses with `read_manifest`).
 - [ ] **Step 2: Run** `cargo test -p dt-wasm-host --test install`. Expected: FAIL.
-- [ ] **Step 3: Implement** as above. The engine is created only for validation and dropped after; nothing runs at idle when no plugin is enabled.
+- [ ] **Step 3: Implement** as above and write `docs/plugin-manifest.md`. The engine is created only for validation and dropped after; nothing runs at idle when no plugin is enabled.
 - [ ] **Step 4: Run** the tests and the existing `dt-wasm-host` tests. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(plugins): install from a git repository` after `verify: ok`.
+- [ ] **Step 5: Commit** `feat(plugins): documented manifest and install from a git repository` after `verify: ok`.
 
 ### Task 16: Plugin update, uninstall and UI
 
@@ -309,7 +340,7 @@
 
 **Interfaces:**
 - Consumes: Task 15.
-- Produces: `pub fn prepare_update(host: &PluginHost, client: &Client, root: &Path, name: &str) -> Result<Candidate, InstallError>` (re-fetches `source.toml`'s URL at the latest tag, or the same branch); `pub fn permission_changes(old: &Manifest, new: &Manifest) -> (Vec<Permission>, Vec<Permission>)` (added, removed); `pub fn commit_update(candidate: Candidate, root: &Path) -> Result<(), InstallError>` (renames the old directory to `.old-<name>`, the staged one in, then removes `.old-<name>`; on failure renames back); `pub fn uninstall(root: &Path, data_dir: &Path, name: &str, remove_data: bool) -> Result<(), InstallError>`.
+- Produces: `pub fn prepare_update(host: &PluginHost, client: &Client, root: &Path, id: &str) -> Result<Candidate, InstallError>` (re-fetches `install.toml`'s URL at the latest tag, or the same branch); `pub fn permission_changes(old: &Manifest, new: &Manifest) -> (Vec<Permission>, Vec<Permission>)` (added, removed); `pub fn commit_update(candidate: Candidate, root: &Path) -> Result<(), InstallError>` (renames the old directory to `.old-<id>`, the staged one in, then removes `.old-<id>`; on failure renames back); `pub fn uninstall(root: &Path, data_dir: &Path, id: &str, remove_data: bool) -> Result<(), InstallError>`.
 - Palette: "Plugins: Install from repository", "Plugins: Update <name>", "Plugins: Uninstall <name>".
 
 - [ ] **Step 1: Write the failing tests** `update_shows_permission_changes` (fixture tag `0.2.0` adds `terminal-input` → added `[TerminalInput]`); `failed_update_keeps_old_version` (the update's pack is corrupt → `Err`, `<root>/hello/plugin.toml` still says `0.1.0`, no `.staging-*` or `.old-*` left); `uninstall_keeps_data_unless_asked` (data dir survives with `remove_data = false`, is gone with `true`; config entries `plugin:hello` removed in both).
