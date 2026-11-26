@@ -733,7 +733,7 @@ impl Shared {
 
 /// The test hook of the file pickers, as in the SFTP panel.
 fn test_pick() -> Option<PathBuf> {
-    std::env::var_os("DUSKTERM_TEST_PICK").map(PathBuf::from)
+    crate::test_hooks::var("DUSKTERM_TEST_PICK").map(PathBuf::from)
 }
 
 /// Where offered files are suggested: the Downloads folder, else home.

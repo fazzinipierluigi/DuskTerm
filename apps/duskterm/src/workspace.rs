@@ -1075,7 +1075,7 @@ impl Workspace {
     /// Focuses the active pane and syncs the window title.
     pub(crate) fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Real-key flows count tabs through this file.
-        if let Some(path) = std::env::var_os("DUSKTERM_TEST_TABS") {
+        if let Some(path) = crate::test_hooks::var("DUSKTERM_TEST_TABS") {
             let _ = std::fs::write(path, self.tabs.len().to_string());
         }
         self.hotkeys.flush();

@@ -10,7 +10,7 @@ use dt_mod_sync_gist::diff::{DiffLine, line_diff};
 use dt_mod_sync_gist::gist::{API, GistBackend};
 use dt_mod_sync_gist::{
     Conflict, KdfCost, Resolution, SyncCrypto, SyncEngine, SyncError, SyncOutcome,
-    describe_snapshot, read_snapshot, snapshots_in,
+    describe_snapshot, restore_snapshot, snapshots_in,
 };
 use gpui::{AppContext as _, Context, SharedString, Window};
 use std::collections::{BTreeMap, BTreeSet};
@@ -169,7 +169,9 @@ impl Workspace {
         let excluded = excluded(&config);
         let dir = sync_dir();
         // Real-key flows point the transport at a local fake Gist server.
-        let api = std::env::var("DUSKTERM_TEST_GIST_API").unwrap_or_else(|_| API.to_owned());
+        let api = crate::test_hooks::var("DUSKTERM_TEST_GIST_API")
+            .and_then(|api| api.into_string().ok())
+            .unwrap_or_else(|| API.to_owned());
         let job = cx.background_executor().spawn(async move {
             let backend = GistBackend::new(&api, &token, &gist);
             let crypto = SyncCrypto::new(&passphrase, KdfCost::DEFAULT);
@@ -254,7 +256,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let lines = conflict_lines(conflicts);
-        if let Ok(path) = std::env::var("DUSKTERM_TEST_SYNC_DUMP") {
+        if let Some(path) = crate::test_hooks::var("DUSKTERM_TEST_SYNC_DUMP") {
             let text: Vec<&str> = lines.iter().map(|(line, _)| line.as_ref()).collect();
             let text = text.join("\n");
             let _ = std::fs::write(path, text);
@@ -382,7 +384,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut restored = match read_snapshot(path) {
+        // The settings being replaced become the newest snapshot, so a wrong choice can be undone.
+        let mut restored = match restore_snapshot(&sync_dir(), path, &self.config) {
             Ok(config) => config,
             Err(error) => {
                 self.sync_notice(
@@ -411,7 +414,7 @@ impl Workspace {
 
     fn sync_notice(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         tracing::info!(message, "config sync");
-        if let Ok(path) = std::env::var("DUSKTERM_TEST_SYNC_DUMP") {
+        if let Some(path) = crate::test_hooks::var("DUSKTERM_TEST_SYNC_DUMP") {
             let _ = std::fs::write(path, message);
         }
         let items = vec![PaletteItem {

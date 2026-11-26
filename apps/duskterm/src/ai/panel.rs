@@ -235,7 +235,7 @@ impl AiChat {
 
     /// Writes the conversation to `DUSKTERM_TEST_AI_DUMP` for real-key flows.
     fn dump(&self) {
-        let Some(path) = std::env::var_os("DUSKTERM_TEST_AI_DUMP") else {
+        let Some(path) = crate::test_hooks::var("DUSKTERM_TEST_AI_DUMP") else {
             return;
         };
         let mut out: Vec<String> = self

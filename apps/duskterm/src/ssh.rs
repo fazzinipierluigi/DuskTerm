@@ -249,7 +249,7 @@ pub(crate) fn notice(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    if let Some(path) = std::env::var_os("DUSKTERM_TEST_NOTICE") {
+    if let Some(path) = crate::test_hooks::var("DUSKTERM_TEST_NOTICE") {
         // Real-key flows read the notice here, as the pane's text is read from a file.
         let _ = std::fs::write(path, &message);
     }

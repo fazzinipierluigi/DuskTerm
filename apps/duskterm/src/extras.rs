@@ -136,7 +136,7 @@ impl Workspace {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.as_secs());
         let name = format!("terminal-output-{stamp}.txt");
-        let test_dir = std::env::var_os("DUSKTERM_TEST_PICK").map(std::path::PathBuf::from);
+        let test_dir = crate::test_hooks::var("DUSKTERM_TEST_PICK").map(std::path::PathBuf::from);
         cx.spawn_in(window, async move |this, cx| {
             let target = if let Some(dir) = test_dir {
                 Some(dir.join(&name))

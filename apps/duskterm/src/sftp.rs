@@ -87,7 +87,7 @@ pub(crate) enum SftpPrompt {
 /// `DUSKTERM_TEST_PICK=<dir>` answers save dialogs with `<dir>/<name>`, file pickers with the
 /// files in `<dir>/up`, and folder pickers with `<dir>/folder` (or `<dir>` for downloads).
 fn test_pick() -> Option<PathBuf> {
-    std::env::var_os("DUSKTERM_TEST_PICK").map(PathBuf::from)
+    crate::test_hooks::var("DUSKTERM_TEST_PICK").map(PathBuf::from)
 }
 
 impl Workspace {

@@ -540,7 +540,7 @@ impl Settings {
 
     /// Writes the sidebar, the page and the row to `DUSKTERM_TEST_DUMP` for real-key flows.
     fn dump(&self, cx: &gpui::App) {
-        let Some(path) = std::env::var_os("DUSKTERM_TEST_DUMP") else {
+        let Some(path) = crate::test_hooks::var("DUSKTERM_TEST_DUMP") else {
             return;
         };
         let mut lines = Vec::new();

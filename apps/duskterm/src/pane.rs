@@ -500,7 +500,8 @@ fn start_remote(
 /// Real-key flows read the pane's text through this file.
 fn dump_screen(terminal: &SharedTerminal) {
     static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    let path = PATH.get_or_init(|| std::env::var_os("DUSKTERM_TEST_SCREEN").map(PathBuf::from));
+    let path =
+        PATH.get_or_init(|| crate::test_hooks::var("DUSKTERM_TEST_SCREEN").map(PathBuf::from));
     if let Some(path) = path
         && let Ok(term) = terminal.lock()
     {

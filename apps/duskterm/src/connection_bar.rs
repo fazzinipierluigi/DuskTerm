@@ -185,7 +185,7 @@ pub(crate) fn end_action(
 /// centers in window pixels.
 fn dump_button(name: &str, bounds: Bounds<Pixels>) {
     static PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-    let path = PATH.get_or_init(|| std::env::var_os("DUSKTERM_TEST_BAR").map(Into::into));
+    let path = PATH.get_or_init(|| crate::test_hooks::var("DUSKTERM_TEST_BAR").map(Into::into));
     let Some(path) = path else {
         return;
     };

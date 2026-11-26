@@ -92,6 +92,12 @@ wait_for 'Snapshot restored.'; check snapshot_restored "$?" 0
 for _ in $(seq 1 50); do grep -q 'font_size = 14.0' "$CONFIG" && break; sleep 0.2; done
 check restore_brings_back_old_value "$(grep -c 'font_size = 14.0' "$CONFIG")" 1
 check restore_keeps_gist "$(grep -c 'gist_id = "abc123"' "$CONFIG")" 1
+# 5. The replaced settings became the newest snapshot: restoring it undoes the restore.
+key Escape; rm -f $T/sync.txt
+move_to Down "Restore a snapshot"; key Return; sleep 0.5; key Return; sleep 0.5; key Left; key Return
+wait_for 'Snapshot restored.'; check undo_restored "$?" 0
+for _ in $(seq 1 50); do grep -q 'font_size = 16.0' "$CONFIG" && break; sleep 0.2; done
+check undo_brings_back_replaced_value "$(grep -c 'font_size = 16.0' "$CONFIG")" 1
 
 [ "$FAILED" -ne 0 ] && { cat $T/sync.txt; cat $T/other.txt; tail -20 $T/app.log; cat "$CONFIG"; }
 kill "$APP" "$SRV" 2>/dev/null

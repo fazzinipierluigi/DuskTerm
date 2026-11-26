@@ -5,7 +5,7 @@ use dt_config::{Config, ProfileConfig};
 use dt_mod_sync_gist::diff::{DiffLine, line_diff};
 use dt_mod_sync_gist::{
     BackendError, KdfCost, Remote, Resolution, SyncBackend, SyncCrypto, SyncEngine, SyncError,
-    SyncOutcome, describe_snapshot,
+    SyncOutcome, describe_snapshot, restore_snapshot, snapshots_in,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -533,4 +533,27 @@ fn restore_replaces_config() {
     assert!(first <= second);
     assert!(first > std::time::UNIX_EPOCH);
     assert!(describe_snapshot(std::path::Path::new("not-a-snapshot.toml")).is_none());
+}
+
+#[test]
+fn restore_snapshots_the_current_config_first() {
+    let (_, mut a, mut config_a, mut b, mut config_b) = paired();
+    let state = b.state_dir().to_path_buf();
+    let older = config_b.clone();
+    config_a.terminal.font_size = 20.0;
+    a.full(&mut config_a, &none()).unwrap();
+    b.full(&mut config_b, &none()).unwrap();
+    let current = config_b.clone();
+    let chosen = snapshots_in(&state).unwrap().pop().unwrap();
+    let restored = restore_snapshot(&state, &chosen, &current).unwrap();
+    assert_eq!(restored, older);
+    // The replaced settings are now the newest snapshot and restore back.
+    let snapshots = snapshots_in(&state).unwrap();
+    assert_eq!(snapshots.len(), 2);
+    let back = restore_snapshot(&state, snapshots.last().unwrap(), &restored).unwrap();
+    assert_eq!(back, current);
+    // A snapshot that cannot be read leaves no new snapshot behind.
+    let count = snapshots_in(&state).unwrap().len();
+    assert!(restore_snapshot(&state, &state.join("missing.toml"), &current).is_err());
+    assert_eq!(snapshots_in(&state).unwrap().len(), count);
 }

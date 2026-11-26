@@ -15,7 +15,7 @@ pub(crate) enum SelectorPurpose {
 
 /// Writes the selector's rows to `DUSKTERM_TEST_DUMP` for the real-key flows, as `group|name`.
 fn dump(selector: &Selector) {
-    let Some(path) = std::env::var_os("DUSKTERM_TEST_DUMP") else {
+    let Some(path) = crate::test_hooks::var("DUSKTERM_TEST_DUMP") else {
         return;
     };
     let lines: Vec<String> = selector

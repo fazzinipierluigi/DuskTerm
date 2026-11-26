@@ -12,7 +12,7 @@ mod extras;
 /// Opens a URL in the system's browser or file manager. Real-key flows have no browser, so the
 /// `DUSKTERM_TEST_OPEN_URL` hook records the URL in a file instead.
 pub(crate) fn open_external(url: &str, cx: &gpui::App) {
-    match std::env::var_os("DUSKTERM_TEST_OPEN_URL") {
+    match crate::test_hooks::var("DUSKTERM_TEST_OPEN_URL") {
         Some(path) => {
             let _ = std::fs::write(path, url);
         }
@@ -80,6 +80,7 @@ mod tab_menu;
 mod telemetry;
 #[cfg(feature = "telnet")]
 mod telnet;
+mod test_hooks;
 mod text_area;
 mod text_field;
 #[cfg(feature = "vault")]

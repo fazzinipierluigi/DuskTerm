@@ -12,5 +12,5 @@ pub use bundle::{SECTIONS, Sections};
 pub use crypto::{KdfCost, SyncCrypto};
 pub use engine::{
     BackendError, Conflict, Remote, Resolution, SyncBackend, SyncEngine, SyncError, SyncOutcome,
-    describe_snapshot, read_snapshot, snapshots_in,
+    describe_snapshot, read_snapshot, restore_snapshot, snapshots_in,
 };

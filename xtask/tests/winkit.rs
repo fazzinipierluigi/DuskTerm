@@ -101,3 +101,13 @@ fn result_needs_the_schema_and_levels() {
         Err(ResultError::Field(_))
     ));
 }
+
+/// Kit and profiling builds never carry the real-key flows' environment hooks.
+#[test]
+fn kit_builds_leave_test_hooks_out() {
+    for features in [xtask::winkit::KIT_FEATURES, xtask::winkit::PROFILE_FEATURES] {
+        assert!(!features.contains("test-hooks"), "{features}");
+    }
+    let script = include_str!("../../bench/windows/build.ps1");
+    assert!(!script.contains("test-hooks"));
+}

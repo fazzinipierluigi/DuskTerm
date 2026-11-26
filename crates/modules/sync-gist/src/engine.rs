@@ -200,17 +200,13 @@ impl<B: SyncBackend> SyncEngine<B> {
     }
 
     fn snapshot(&self, config: &Config) -> Result<(), SyncError> {
-        let dir = self.dir.join(SNAPSHOT_DIR);
-        fs::create_dir_all(&dir)?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
-        let serial = NEXT_SNAPSHOT.fetch_add(1, Ordering::Relaxed);
-        let text = toml::to_string(config).map_err(|_| SyncError::State)?;
-        write_private(
-            &dir.join(format!("{stamp:032}-{serial:06}.toml")),
-            text.as_bytes(),
-        )
+        save_snapshot(&self.dir, config)
+    }
+
+    /// The folder holding the sync state and the snapshots.
+    #[must_use]
+    pub fn state_dir(&self) -> &Path {
+        &self.dir
     }
 
     /// Local snapshots, oldest first.
@@ -383,6 +379,36 @@ pub fn snapshots_in(dir: &Path) -> Result<Vec<PathBuf>, SyncError> {
         .collect();
     files.sort();
     Ok(files)
+}
+
+/// Saves `config` as a new snapshot of the engine state folder `dir`.
+fn save_snapshot(dir: &Path, config: &Config) -> Result<(), SyncError> {
+    let dir = dir.join(SNAPSHOT_DIR);
+    fs::create_dir_all(&dir)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let serial = NEXT_SNAPSHOT.fetch_add(1, Ordering::Relaxed);
+    let text = toml::to_string(config).map_err(|_| SyncError::State)?;
+    write_private(
+        &dir.join(format!("{stamp:032}-{serial:06}.toml")),
+        text.as_bytes(),
+    )
+}
+
+/// Reads `snapshot` for restoring, after saving `current` as a new snapshot of `dir`, so a
+/// wrong choice can be undone from the same list. Nothing is saved if the snapshot cannot be read.
+///
+/// # Errors
+/// Returns an error if the snapshot cannot be read or the current settings cannot be saved.
+pub fn restore_snapshot(
+    dir: &Path,
+    snapshot: &Path,
+    current: &Config,
+) -> Result<Config, SyncError> {
+    let restored = read_snapshot(snapshot)?;
+    save_snapshot(dir, current)?;
+    Ok(restored)
 }
 
 /// Reads a snapshot back as a configuration. The same as [`SyncEngine::restore`].

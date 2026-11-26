@@ -44,6 +44,9 @@ ssh = ["dep:dt-mod-ssh", "vault"]
 vault = ["dep:dt-secrets"]
 tabby-import = ["dep:dt-mod-tabby-import", "dep:dt-secrets", "dep:rpassword"]
 bench-probe = []
+# `DUSKTERM_TEST_*` environment hooks for the real-key flows (src/test_hooks.rs). Never in
+# `default`, release, kit or bench builds: without it the hooks compile out.
+test-hooks = []
 # Windows benchmark kit build: local JSONL of memory, CPU, GPU adapter and paint times, plus
 # the bench driver. Never in `default`; it writes only to $DT_TELEMETRY_FILE, never the network.
 bench-telemetry = ["bench-probe", "dep:sysinfo"]
