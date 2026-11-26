@@ -17,6 +17,8 @@ pub(crate) struct Reflowed {
     pub rows: VecDeque<Row>,
     pub history: History,
     pub cursor: TrackedCursor,
+    /// Scroll offset that keeps the anchored history row at the top of the view.
+    pub offset: usize,
 }
 
 struct Rewrap {
@@ -30,6 +32,14 @@ struct Rewrap {
     emitted: usize,
     evicted: usize,
     cursor: Option<(usize, usize, bool)>,
+    /// Rows emitted so far, to history or the screen.
+    total: usize,
+    /// Rows sent to history, including those it dropped at its limit.
+    to_history: usize,
+    /// The next source row is the one shown at the top of a scrolled view.
+    mark_anchor: bool,
+    /// Output row where that source row starts.
+    anchor: Option<usize>,
 }
 
 impl Rewrap {
@@ -37,6 +47,7 @@ impl Rewrap {
         let mut row = std::mem::take(&mut self.current);
         row.wrapped = wrapped;
         self.open = false;
+        self.total += 1;
         if self.in_screen {
             self.tail.push_back(row);
             self.emitted += 1;
@@ -51,11 +62,13 @@ impl Rewrap {
                 }
                 if let Some(oldest) = self.tail.pop_front() {
                     self.history.push(&oldest);
+                    self.to_history += 1;
                     self.evicted += 1;
                 }
             }
         } else {
             self.history.push(&row);
+            self.to_history += 1;
         }
     }
 
@@ -66,6 +79,13 @@ impl Rewrap {
         } else {
             (self.emitted, length, false)
         });
+    }
+
+    fn take_anchor(&mut self) {
+        if self.mark_anchor {
+            self.mark_anchor = false;
+            self.anchor = Some(self.total);
+        }
     }
 
     fn push_source(&mut self, row: &Row, cursor_x: Option<usize>) {
@@ -118,12 +138,14 @@ impl Rewrap {
             if width == 2 {
                 self.current.cells.push(row.cells[index + 1]);
             }
+            self.take_anchor();
             self.open = true;
             index += source_width;
         }
         if cursor_x.is_some_and(|x| x >= end) {
             self.record_cursor();
         }
+        self.take_anchor();
         if row.wrapped {
             self.open = true;
         } else {
@@ -166,10 +188,12 @@ impl Rewrap {
 }
 
 /// Rewraps history and screen to `cols`, holding only one decoded block at a time.
+/// `anchor` is the history line at the top of a scrolled view.
 pub(crate) fn reflow(
     history: History,
     screen: &VecDeque<Row>,
     cursor: TrackedCursor,
+    anchor: Option<usize>,
     cols: usize,
     height: usize,
 ) -> Reflowed {
@@ -185,6 +209,10 @@ pub(crate) fn reflow(
         emitted: 0,
         evicted: 0,
         cursor: None,
+        total: 0,
+        to_history: 0,
+        mark_anchor: false,
+        anchor: None,
     };
     let last_content = screen
         .iter()
@@ -194,7 +222,12 @@ pub(crate) fn reflow(
     // taller or wider screen come back from scrollback, like xterm.js. Otherwise, such as
     // after `clear`, the top stays put and blank rows are added below.
     wrap.in_screen = last_content.max(cursor.y) + 1 >= screen.len();
-    history.drain(|row| wrap.push_source(row, None));
+    let mut line = 0;
+    history.drain(|row| {
+        wrap.mark_anchor = anchor == Some(line);
+        line += 1;
+        wrap.push_source(row, None);
+    });
     wrap.in_screen = true;
 
     // The rows of the logical line that holds the cursor.
@@ -226,6 +259,14 @@ pub(crate) fn reflow(
         wrap.cursor
             .unwrap_or((wrap.emitted.saturating_sub(1), 0, false));
     let y = out_row.saturating_sub(wrap.evicted).min(height - 1);
+    // History keeps the last rows it was sent, so the anchor's place in it shifts by the
+    // rows it dropped. An anchor that ended on the screen leaves the view at the bottom.
+    let kept = wrap.history.len();
+    let dropped = wrap.to_history - kept;
+    let offset = wrap
+        .anchor
+        .filter(|&row| row < wrap.to_history)
+        .map_or(0, |row| kept - row.saturating_sub(dropped));
     let mut rows = wrap.tail;
     for row in &mut rows {
         row.cells.resize(cols, Cell::default());
@@ -241,5 +282,6 @@ pub(crate) fn reflow(
             y,
             pending_wrap,
         },
+        offset,
     }
 }

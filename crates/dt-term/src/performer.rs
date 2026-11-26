@@ -269,7 +269,9 @@ impl State {
         } else {
             &mut self.grid
         };
-        let result = reflow(history, &primary.rows, tracked, cols, rows);
+        let anchor =
+            (self.scroll_offset > 0).then(|| history.len().saturating_sub(self.scroll_offset));
+        let result = reflow(history, &primary.rows, tracked, anchor, cols, rows);
         primary.rows = result.rows;
         primary.cols = cols;
         self.history = result.history;
@@ -301,7 +303,7 @@ impl State {
         }
         self.dirty = vec![false; rows];
         self.full_damage = true;
-        self.scroll_offset = self.scroll_offset.min(self.history.len());
+        self.scroll_offset = result.offset.min(self.history.len());
         self.marks = BlockMarks::default();
     }
 

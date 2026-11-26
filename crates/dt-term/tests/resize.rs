@@ -187,3 +187,25 @@ fn resize_storm_lands_on_the_last_size() {
     assert_eq!(t.logical_lines(), lines);
     assert_eq!(cursor(&t), (2, 23));
 }
+
+#[test]
+fn scrolled_view_stays_on_the_same_content() {
+    let mut t = term(40, 5, 100);
+    fill(&mut t, 30);
+    t.scroll_by(10);
+    let top = t.display_text(0);
+    assert!(top.starts_with("line16"), "{top}");
+    t.resize(20, 5);
+    assert!(t.scroll_offset() > 0);
+    assert_eq!(t.display_text(0), top[..20]);
+    t.resize(40, 8);
+    assert_eq!(t.display_text(0), top);
+}
+
+#[test]
+fn view_at_the_bottom_stays_at_the_bottom() {
+    let mut t = term(40, 5, 100);
+    fill(&mut t, 30);
+    t.resize(20, 5);
+    assert_eq!(t.scroll_offset(), 0);
+}
