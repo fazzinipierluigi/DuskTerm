@@ -712,3 +712,12 @@ msgstr "Autenticazione con agente selezionata, ma nessun processo agente è in e
 
 msgid "Agent auth selected, but SSH_AUTH_SOCK is not set"
 msgstr "Autenticazione con agente selezionata, ma SSH_AUTH_SOCK non è impostato"
+
+msgid "Invalid hex value"
+msgstr "Valore esadecimale non valido"
+
+msgid "Implicit CR in every LF"
+msgstr "CR implicito in ogni LF"
+
+msgid "Implicit LF in every CR"
+msgstr "LF implicito in ogni CR"

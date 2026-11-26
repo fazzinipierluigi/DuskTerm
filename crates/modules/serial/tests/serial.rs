@@ -1,14 +1,7 @@
 //! Serial output processing and session.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
-use dt_mod_serial::{NewlineMode, OutputMode, SerialDecoder, encode_input, hexdump_line};
-
-#[test]
-fn newline_modes_convert_input() {
-    assert_eq!(encode_input(b"a\r", NewlineMode::Cr), b"a\r");
-    assert_eq!(encode_input(b"a\r", NewlineMode::Lf), b"a\n");
-    assert_eq!(encode_input(b"a\r", NewlineMode::CrLf), b"a\r\n");
-}
+use dt_mod_serial::{OutputMode, SerialDecoder, hexdump_line};
 
 #[test]
 fn bare_lf_becomes_a_terminal_newline() {
@@ -64,7 +57,7 @@ fn control_bytes_in_hexdump_are_not_interpreted() {
 #[cfg(unix)]
 #[test]
 fn session_exchanges_data_over_a_port() {
-    use dt_mod_serial::{SerialConfig, SerialSession};
+    use dt_mod_serial::{InputMode, NewlineConversion, SerialConfig, SerialSession};
     use dt_pty::{PtySink, TerminalBackend};
     use portable_pty::{PtySize, native_pty_system};
     use std::io::{Read, Write};
@@ -90,8 +83,10 @@ fn session_exchanges_data_over_a_port() {
     let config = SerialConfig {
         path,
         baud: 115_200,
-        newline: NewlineMode::CrLf,
+        input: InputMode::Normal,
+        input_newlines: NewlineConversion::CrLf,
         output: OutputMode::Text,
+        output_newlines: NewlineConversion::None,
         timestamps: false,
     };
     let session = SerialSession::open(&config, sink.clone()).unwrap();
@@ -119,4 +114,161 @@ fn session_exchanges_data_over_a_port() {
         1,
         "the reader thread did not stop"
     );
+}
+
+#[test]
+fn readline_sends_whole_lines() {
+    use dt_mod_serial::{InputMode, LineEditor};
+    let mut editor = LineEditor::new(InputMode::Readline);
+    let typed = editor.feed_terminal(b"ab\x7fc");
+    assert!(typed.to_port.is_empty(), "nothing is sent before Enter");
+    let screen = String::from_utf8(typed.to_screen).unwrap();
+    assert!(
+        screen.contains('a') && screen.ends_with("> ac"),
+        "{screen:?}"
+    );
+    let entered = editor.feed_terminal(b"\r");
+    assert_eq!(entered.to_port, b"ac\n");
+    assert!(entered.to_screen.starts_with(b"\r\n"));
+    assert!(editor.feed_terminal(b"\r").to_port == b"\n");
+}
+
+#[test]
+fn readline_ctrl_u_clears_the_line() {
+    use dt_mod_serial::{InputMode, LineEditor};
+    let mut editor = LineEditor::new(InputMode::Readline);
+    editor.feed_terminal(b"abc\x15d");
+    assert_eq!(editor.feed_terminal(b"\r").to_port, b"d\n");
+}
+
+#[test]
+fn readline_hex_parses_tokens() {
+    use dt_mod_serial::parse_hex_line;
+    assert_eq!(
+        parse_hex_line("0x41 42  4344").unwrap(),
+        vec![0x41, 0x42, 0x43, 0x44]
+    );
+    assert!(parse_hex_line("zz").is_err());
+    assert!(parse_hex_line("414").is_err());
+}
+
+#[test]
+fn readline_hex_sends_bytes_and_refuses_bad_lines() {
+    use dt_mod_serial::{InputMode, LineEditor};
+    let mut editor = LineEditor::new(InputMode::ReadlineHex);
+    assert_eq!(editor.feed_terminal(b"41 42\r").to_port, b"AB");
+    let bad = editor.feed_terminal(b"zz\r");
+    assert!(bad.to_port.is_empty());
+    let screen = String::from_utf8(bad.to_screen).unwrap();
+    assert!(
+        screen.contains("\x1b[31m"),
+        "a red service line: {screen:?}"
+    );
+    assert!(screen.ends_with("hex> "), "{screen:?}");
+}
+
+#[test]
+fn local_echo_echoes_with_crlf() {
+    use dt_mod_serial::{InputMode, LineEditor};
+    let mut editor = LineEditor::new(InputMode::LocalEcho);
+    let fed = editor.feed_terminal(b"a\r");
+    assert_eq!(fed.to_screen, b"a\r\n");
+    assert_eq!(fed.to_port, b"a\r");
+    let normal = LineEditor::new(InputMode::Normal).feed_terminal(b"a\r");
+    assert!(normal.to_screen.is_empty());
+    assert_eq!(normal.to_port, b"a\r");
+}
+
+#[test]
+fn prompt_moves_below_output() {
+    use dt_mod_serial::{InputMode, LineEditor};
+    let mut editor = LineEditor::new(InputMode::Readline);
+    editor.feed_terminal(b"ac");
+    let clear = editor.before_output();
+    assert!(clear.starts_with(b"\r"), "{clear:?}");
+    assert!(
+        clear.windows(4).any(|w| w == b"\x1b[2K"),
+        "clears the line: {clear:?}"
+    );
+    assert!(editor.before_output().is_empty(), "only once");
+    assert!(editor.after_output().ends_with(b"> ac"));
+    assert!(LineEditor::new(InputMode::Normal).after_output().is_empty());
+}
+
+#[test]
+fn newline_conversion_follows_tabby() {
+    use dt_mod_serial::{NewlineConversion, replace_newlines};
+    assert_eq!(
+        replace_newlines(b"a\r\nb", NewlineConversion::None),
+        b"a\r\nb"
+    );
+    assert_eq!(
+        replace_newlines(b"a\nb", NewlineConversion::ImplicitCr),
+        b"a\r\nb"
+    );
+    assert_eq!(
+        replace_newlines(b"a\rb", NewlineConversion::ImplicitLf),
+        b"a\r\nb"
+    );
+    assert_eq!(
+        replace_newlines(b"a\r\nb\rc\n", NewlineConversion::Lf),
+        b"a\nb\nc\n"
+    );
+    assert_eq!(replace_newlines(b"a\r", NewlineConversion::CrLf), b"a\r\n");
+    assert_eq!(replace_newlines(b"a\r\nb", NewlineConversion::Cr), b"a\rb");
+    assert_eq!(
+        replace_newlines(b"a\r\nb\n", NewlineConversion::Strip),
+        b"ab"
+    );
+}
+
+/// A sink that answers output by writing to the session, as login scripts do, must not deadlock.
+#[cfg(unix)]
+#[test]
+fn sink_may_write_back_from_output() {
+    use dt_mod_serial::{InputMode, NewlineConversion, SerialConfig, SerialSession};
+    use dt_pty::{PtySink, TerminalBackend};
+    use portable_pty::{PtySize, native_pty_system};
+    use std::io::{Read, Write};
+    use std::sync::{Arc, OnceLock, Weak};
+
+    #[derive(Default)]
+    struct Answer(OnceLock<Weak<SerialSession>>);
+
+    impl PtySink for Answer {
+        fn output(&self, bytes: &[u8]) {
+            if bytes.windows(6).any(|w| w == b"login:")
+                && let Some(session) = self.0.get().and_then(Weak::upgrade)
+            {
+                TerminalBackend::write(&*session, b"dusk\r".to_vec());
+            }
+        }
+
+        fn exited(&self, _: Option<i32>) {}
+    }
+
+    let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+    let path = pair.master.tty_name().unwrap().display().to_string();
+    let mut device_out = pair.master.take_writer().unwrap();
+    let mut device_in = pair.master.try_clone_reader().unwrap();
+    let sink = Arc::new(Answer::default());
+    let config = SerialConfig {
+        path,
+        baud: 115_200,
+        input: InputMode::Readline,
+        input_newlines: NewlineConversion::None,
+        output: OutputMode::Text,
+        output_newlines: NewlineConversion::None,
+        timestamps: false,
+    };
+    let session = Arc::new(SerialSession::open(&config, sink.clone()).unwrap());
+    sink.0.set(Arc::downgrade(&session)).unwrap();
+    device_out.write_all(b"login:").unwrap();
+    device_out.flush().unwrap();
+    let mut received = Vec::new();
+    let mut buffer = [0; 16];
+    while !received.ends_with(b"dusk\n") {
+        let count = device_in.read(&mut buffer).unwrap();
+        received.extend_from_slice(&buffer[..count]);
+    }
 }

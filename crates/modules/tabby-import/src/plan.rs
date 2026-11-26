@@ -3,8 +3,9 @@
 use crate::vault::{ImportError, StoredVault};
 use dt_config::{
     AgentType, Bell, Config, CursorStyle, ForwardKind, ForwardedPort, LinkModifier, LoginScript,
-    ProfileConfig, ProfileGroup, RightClick, SchemeMode, SerialProfile, SessionEnd, SshAuth,
-    SshProfile, TabsLocation, TelnetProfile, WindowFrame,
+    ProfileConfig, ProfileGroup, RightClick, SchemeMode, SerialInputMode, SerialNewlines,
+    SerialOutputMode, SerialProfile, SessionEnd, SshAuth, SshProfile, TabsLocation, TelnetProfile,
+    WindowFrame,
 };
 use dt_core::commands::action;
 use dt_core::hotkeys::parse_sequence;
@@ -133,6 +134,19 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 fn owned(value: &Value, key: &str) -> Option<String> {
     text(value, key).map(str::to_owned)
+}
+
+/// Tabby's `NewlineMode`; `null` and unknown values keep newlines as they are.
+fn newlines(value: &Value, key: &str) -> SerialNewlines {
+    match text(value, key) {
+        Some("strip") => SerialNewlines::Strip,
+        Some("cr") => SerialNewlines::Cr,
+        Some("lf") => SerialNewlines::Lf,
+        Some("crlf") => SerialNewlines::CrLf,
+        Some("implicit_cr") => SerialNewlines::ImplicitCr,
+        Some("implicit_lf") => SerialNewlines::ImplicitLf,
+        _ => SerialNewlines::Keep,
+    }
 }
 
 fn flag(value: &Value, key: &str) -> bool {
@@ -371,6 +385,19 @@ fn convert_profile(entry: &Value, report: &mut Report) -> Option<ProfileConfig> 
                 port,
                 baud: baud.unwrap_or(9600),
                 login_scripts: scripts,
+                input_mode: match text(options, "inputMode") {
+                    Some("local-echo") => SerialInputMode::LocalEcho,
+                    Some("readline") => SerialInputMode::Readline,
+                    Some("readline-hex") => SerialInputMode::ReadlineHex,
+                    _ => SerialInputMode::Normal,
+                },
+                output_mode: if text(options, "outputMode") == Some("hex") {
+                    SerialOutputMode::Hex
+                } else {
+                    SerialOutputMode::Text
+                },
+                input_newlines: newlines(options, "inputNewlines"),
+                output_newlines: newlines(options, "outputNewlines"),
             });
             profile.serial.is_some()
         }

@@ -40,6 +40,22 @@ key ctrl+shift+e; xdotool type --delay 15 'dev board'; sleep 0.3; key Return; sl
 grep -q '^data:dusk' /tmp/ser.log; check serial_runs_login_scripts "$?" 0
 xdotool type --delay 15 'zq'; key Return; sleep 0.8
 grep -q '^data:z' /tmp/ser.log; check serial_input_reaches_device "$?" 0
+kill "$APP" "$DEV" 2>/dev/null; sleep 0.5
+
+# --- Serial in Tabby's hex input mode: a line of hex values is sent as bytes on Enter ---
+rm -f /tmp/serial.path
+serial_device /tmp/serial.path /tmp/ser-hex.log & DEV=$!
+for _ in $(seq 1 50); do [ -s /tmp/serial.path ] && break; sleep 0.1; done
+PORT=$(cat /tmp/serial.path)
+printf 'version = 1\n[[profiles]]\nid = "hexboard"\nname = "hex board"\n[profiles.serial]\nport = "%s"\nbaud = 115200\ninput_mode = "readline-hex"\n' "$PORT" > "$DUSKTERM_CONFIG_DIR/config.toml"
+rm -f "$DUSKTERM_CONFIG_DIR/session.toml"
+duskterm >/tmp/app.log 2>&1 & APP=$!; window
+key ctrl+shift+e; xdotool type --delay 15 'hex board'; sleep 0.3; key Return; sleep 1.5
+xdotool type --delay 15 '41 42'; sleep 0.5
+# The device's own "login: " comes back as a pty echo before the port is opened; ignore it.
+check serial_readline_holds_the_line "$(grep '^data:' /tmp/ser-hex.log | grep -vc '^data:login: $')" 0
+key Return; sleep 0.8
+grep -q '^data:AB$' /tmp/ser-hex.log; check serial_hex_input_sends_bytes "$?" 0
 kill "$APP" "$DEV" 2>/dev/null
 
 [ "$FAILED" -ne 0 ] && tail -5 /tmp/app.log

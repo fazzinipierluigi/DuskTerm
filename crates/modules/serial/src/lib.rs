@@ -1,16 +1,22 @@
 //! `DuskTerm` serial module.
 
+mod input;
+
+pub use input::{Fed, InputMode, LineEditor, NewlineConversion, parse_hex_line, replace_newlines};
+
 use dt_pty::{PtySink, TerminalBackend};
 use std::fmt::Write as _;
 use std::io::ErrorKind;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 const ROW: usize = 16;
 const POLL: Duration = Duration::from_millis(50);
+/// Quiet time after output before the readline prompt comes back, as Tabby's debounce.
+const SETTLE: Duration = Duration::from_millis(500);
 
 /// Serial failure.
 #[derive(Debug, Error)]
@@ -19,15 +25,8 @@ pub enum SerialError {
     Open(String),
     #[error("could not start the serial thread: {0}")]
     Thread(#[from] std::io::Error),
-}
-
-/// What the Enter key sends.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum NewlineMode {
-    #[default]
-    Cr,
-    Lf,
-    CrLf,
+    #[error("invalid hex value: {0}")]
+    InvalidHex(String),
 }
 
 /// How received bytes are shown.
@@ -36,24 +35,6 @@ pub enum OutputMode {
     #[default]
     Text,
     Hexdump,
-}
-
-/// Applies the newline mode to user input.
-#[must_use]
-pub fn encode_input(bytes: &[u8], mode: NewlineMode) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    for &byte in bytes {
-        if byte == b'\r' {
-            match mode {
-                NewlineMode::Cr => out.push(b'\r'),
-                NewlineMode::Lf => out.push(b'\n'),
-                NewlineMode::CrLf => out.extend_from_slice(b"\r\n"),
-            }
-        } else {
-            out.push(byte);
-        }
-    }
-    out
 }
 
 /// Formats one hexdump row. Control bytes are shown as dots.
@@ -169,15 +150,24 @@ impl SerialDecoder {
 pub struct SerialConfig {
     pub path: String,
     pub baud: u32,
-    pub newline: NewlineMode,
+    pub input: InputMode,
+    /// Applied to what is sent, as Tabby's `inputNewlines`.
+    pub input_newlines: NewlineConversion,
     pub output: OutputMode,
+    /// Applied to what is received, as Tabby's `outputNewlines`.
+    pub output_newlines: NewlineConversion,
     pub timestamps: bool,
 }
+
+/// A line editor shared by the port sessions of one pane, so it survives a reconnect.
+pub type SharedEditor = Arc<Mutex<LineEditor>>;
 
 /// An open serial port. Dropping it stops its threads.
 pub struct SerialSession {
     input: Sender<Vec<u8>>,
-    newline: NewlineMode,
+    input_newlines: NewlineConversion,
+    editor: SharedEditor,
+    sink: Arc<dyn PtySink>,
     stop: Arc<AtomicBool>,
 }
 
@@ -193,12 +183,70 @@ fn clock() -> String {
     )
 }
 
+/// Shows received bytes: clears the readline prompt first, then converts and decodes them.
+fn show_output(
+    editor: &SharedEditor,
+    decoder: &mut SerialDecoder,
+    newlines: NewlineConversion,
+    bytes: &[u8],
+    sink: &dyn PtySink,
+) {
+    let shown = if newlines == NewlineConversion::None {
+        decoder.decode(bytes, &clock())
+    } else {
+        decoder.decode(&replace_newlines(bytes, newlines), &clock())
+    };
+    let mut out = editor
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .before_output();
+    if out.is_empty() {
+        out = shown;
+    } else {
+        out.extend(shown);
+    }
+    // Outside the lock: a login script answers output by writing through the editor.
+    if !out.is_empty() {
+        sink.output(&out);
+    }
+}
+
+/// On a quiet port: the partial hexdump row, then the prompt once output has settled.
+fn settle(editor: &SharedEditor, decoder: &mut SerialDecoder, quiet: Duration, sink: &dyn PtySink) {
+    let mut out = decoder.flush();
+    {
+        let mut editor = editor.lock().unwrap_or_else(PoisonError::into_inner);
+        if !out.is_empty() {
+            out.splice(0..0, editor.before_output());
+        }
+        if quiet >= SETTLE {
+            out.extend(editor.after_output());
+        }
+    }
+    if !out.is_empty() {
+        sink.output(&out);
+    }
+}
+
 impl SerialSession {
-    /// Opens the port.
+    /// Opens the port with a new line editor.
     ///
     /// # Errors
     /// Returns an error if the port cannot be opened.
     pub fn open(config: &SerialConfig, sink: impl PtySink) -> Result<Self, SerialError> {
+        let editor = Arc::new(Mutex::new(LineEditor::new(config.input)));
+        Self::open_with_editor(config, editor, sink)
+    }
+
+    /// Opens the port with a line editor that outlives this session.
+    ///
+    /// # Errors
+    /// Returns an error if the port cannot be opened.
+    pub fn open_with_editor(
+        config: &SerialConfig,
+        editor: SharedEditor,
+        sink: impl PtySink,
+    ) -> Result<Self, SerialError> {
         let mut port = serial2::SerialPort::open(&config.path, config.baud)
             .map_err(|error| SerialError::Open(error.to_string()))?;
         port.set_read_timeout(POLL)
@@ -207,29 +255,42 @@ impl SerialSession {
         let (reader, writer) = (port.clone(), port);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let sink: Arc<dyn PtySink> = Arc::new(sink);
         let mut decoder = SerialDecoder::new(config.output, config.timestamps);
+        let output_newlines = config.output_newlines;
+        let (reader_editor, reader_sink) = (editor.clone(), sink.clone());
         std::thread::Builder::new()
             .name("dt-serial-reader".into())
             .spawn(move || {
                 let mut buffer = vec![0; 4096];
+                let mut last_output = Instant::now();
                 while !stopped.load(Ordering::Acquire) {
                     match reader.read(&mut buffer) {
                         Ok(0) => break,
                         Ok(count) => {
-                            let out = decoder.decode(&buffer[..count], &clock());
-                            if !out.is_empty() {
-                                sink.output(&out);
-                            }
+                            show_output(
+                                &reader_editor,
+                                &mut decoder,
+                                output_newlines,
+                                &buffer[..count],
+                                &*reader_sink,
+                            );
+                            last_output = Instant::now();
                         }
-                        Err(error) if error.kind() == ErrorKind::TimedOut => {}
+                        Err(error) if error.kind() == ErrorKind::TimedOut => settle(
+                            &reader_editor,
+                            &mut decoder,
+                            last_output.elapsed(),
+                            &*reader_sink,
+                        ),
                         Err(_) => break,
                     }
                 }
                 let rest = decoder.flush();
                 if !rest.is_empty() {
-                    sink.output(&rest);
+                    reader_sink.output(&rest);
                 }
-                sink.exited(None);
+                reader_sink.exited(None);
             })?;
         let (input, pending) = channel::<Vec<u8>>();
         std::thread::Builder::new()
@@ -243,7 +304,9 @@ impl SerialSession {
             })?;
         Ok(Self {
             input,
-            newline: config.newline,
+            input_newlines: config.input_newlines,
+            editor,
+            sink,
             stop,
         })
     }
@@ -251,7 +314,20 @@ impl SerialSession {
 
 impl TerminalBackend for SerialSession {
     fn write(&self, bytes: Vec<u8>) {
-        let _ = self.input.send(encode_input(&bytes, self.newline));
+        let fed = self
+            .editor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .feed_terminal(&bytes);
+        // Outside the lock, as the reader: the sink may write back.
+        if !fed.to_screen.is_empty() {
+            self.sink.output(&fed.to_screen);
+        }
+        if !fed.to_port.is_empty() {
+            let _ = self
+                .input
+                .send(replace_newlines(&fed.to_port, self.input_newlines));
+        }
     }
 
     fn resize(&self, _: u16, _: u16) {}

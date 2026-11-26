@@ -516,6 +516,78 @@ pub struct SerialProfile {
     /// Text sent when the output shows `expect`, as Tabby's login scripts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub login_scripts: Vec<LoginScript>,
+    /// As Tabby's `inputMode`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub input_mode: SerialInputMode,
+    /// As Tabby's `outputMode`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub output_mode: SerialOutputMode,
+    /// As Tabby's `inputNewlines`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub input_newlines: SerialNewlines,
+    /// As Tabby's `outputNewlines`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub output_newlines: SerialNewlines,
+}
+
+impl Default for SerialProfile {
+    fn default() -> Self {
+        Self {
+            port: String::new(),
+            baud: default_baud(),
+            login_scripts: Vec::new(),
+            input_mode: SerialInputMode::default(),
+            output_mode: SerialOutputMode::default(),
+            input_newlines: SerialNewlines::default(),
+            output_newlines: SerialNewlines::default(),
+        }
+    }
+}
+
+/// How typed keys reach a serial port, as Tabby's `inputMode` (`null` is `normal`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SerialInputMode {
+    /// Sent as typed.
+    #[default]
+    Normal,
+    LocalEcho,
+    /// A line editor: sent on Enter.
+    Readline,
+    /// A line editor of hex bytes.
+    ReadlineHex,
+}
+
+/// How serial output is shown, as Tabby's `outputMode` (`null` is `text`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SerialOutputMode {
+    #[default]
+    Text,
+    /// A hexdump.
+    Hex,
+}
+
+/// Newline conversion of serial data, as Tabby's `inputNewlines` and `outputNewlines`
+/// (`null` is `keep`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SerialNewlines {
+    #[default]
+    Keep,
+    Strip,
+    Cr,
+    Lf,
+    #[serde(rename = "crlf")]
+    CrLf,
+    /// A CR before every LF.
+    ImplicitCr,
+    /// An LF after every CR.
+    ImplicitLf,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 const fn default_baud() -> u32 {

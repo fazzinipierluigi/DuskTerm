@@ -2,8 +2,8 @@
 //! becomes a profile, and the list operations on profiles, as in Tabby's profile editor.
 
 use dt_config::{
-    Config, LoginScript, ProfileConfig, SerialProfile, SessionEnd, SshAuth, SshProfile,
-    TelnetProfile,
+    Config, LoginScript, ProfileConfig, SerialInputMode, SerialNewlines, SerialOutputMode,
+    SerialProfile, SessionEnd, SshAuth, SshProfile, TelnetProfile,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -181,6 +181,11 @@ pub struct FormOptions {
     pub jump_host: Option<String>,
     /// SSH X11 forwarding, on Tabby's Advanced page.
     pub x11: bool,
+    /// Serial stream processing, on Tabby's serial General page.
+    pub serial_input: SerialInputMode,
+    pub serial_output: SerialOutputMode,
+    pub serial_input_newlines: SerialNewlines,
+    pub serial_output_newlines: SerialNewlines,
 }
 
 /// Reads `host:port` or `port` as typed on the Ports page. The host may be empty.
@@ -236,6 +241,10 @@ impl ProfileForm {
                 agent_forward: false,
                 jump_host: None,
                 x11: false,
+                serial_input: SerialInputMode::Normal,
+                serial_output: SerialOutputMode::Text,
+                serial_input_newlines: SerialNewlines::Keep,
+                serial_output_newlines: SerialNewlines::Keep,
             },
             original: None,
         }
@@ -266,6 +275,10 @@ impl ProfileForm {
         if let Some(serial) = &profile.serial {
             form.set(FieldId::SerialPort, &serial.port);
             form.set(FieldId::Baud, &serial.baud.to_string());
+            form.options.serial_input = serial.input_mode;
+            form.options.serial_output = serial.output_mode;
+            form.options.serial_input_newlines = serial.input_newlines;
+            form.options.serial_output_newlines = serial.output_newlines;
         }
         form.options.color.clone_from(&profile.color);
         form.options.icon.clone_from(&profile.icon);
@@ -428,6 +441,10 @@ impl ProfileForm {
                     port,
                     baud,
                     login_scripts,
+                    input_mode: self.options.serial_input,
+                    output_mode: self.options.serial_output,
+                    input_newlines: self.options.serial_input_newlines,
+                    output_newlines: self.options.serial_output_newlines,
                 });
             }
         }

@@ -453,3 +453,29 @@ fn config_text_check_reports_syntax_errors() {
     assert!(dt_config::check_config_text("version = = 1").is_err());
     assert!(dt_config::check_config_text(&dt_config::default_config_text()).is_ok());
 }
+
+#[test]
+fn serial_stream_modes_use_tabby_values() {
+    use dt_config::{SerialInputMode, SerialNewlines, SerialOutputMode, SerialProfile};
+    let profile: SerialProfile = toml::from_str(
+        "port = \"/dev/ttyS0\"\ninput_mode = \"readline-hex\"\noutput_mode = \"hex\"\ninput_newlines = \"implicit_cr\"\noutput_newlines = \"crlf\"\n",
+    )
+    .unwrap();
+    assert_eq!(profile.input_mode, SerialInputMode::ReadlineHex);
+    assert_eq!(profile.output_mode, SerialOutputMode::Hex);
+    assert_eq!(profile.input_newlines, SerialNewlines::ImplicitCr);
+    assert_eq!(profile.output_newlines, SerialNewlines::CrLf);
+    let plain: SerialProfile = toml::from_str("port = \"/dev/ttyS0\"\n").unwrap();
+    assert_eq!(
+        plain,
+        SerialProfile {
+            port: "/dev/ttyS0".to_owned(),
+            ..SerialProfile::default()
+        }
+    );
+    let text = toml::to_string(&plain).unwrap();
+    assert!(
+        !text.contains("input_mode"),
+        "defaults are not written: {text}"
+    );
+}

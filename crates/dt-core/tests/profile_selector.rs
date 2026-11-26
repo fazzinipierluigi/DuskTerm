@@ -120,7 +120,7 @@ fn descriptions_labels_and_colors_by_kind() {
         serial: Some(SerialProfile {
             port: "/dev/ttyUSB0".to_owned(),
             baud: 115_200,
-            login_scripts: Vec::new(),
+            ..SerialProfile::default()
         }),
         ..ProfileConfig::default()
     };

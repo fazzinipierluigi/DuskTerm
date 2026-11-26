@@ -273,3 +273,26 @@ fn port_addresses() {
     assert_eq!(format_address("::1", 22), "[::1]:22");
     assert_eq!(format_address("", 80), "80");
 }
+
+#[test]
+fn serial_stream_modes_round_trip() {
+    use dt_config::{SerialInputMode, SerialNewlines, SerialOutputMode};
+    let config = Config::default();
+    let mut form = ProfileForm::new(ProfileKind::Serial);
+    form.set(FieldId::SerialPort, "/dev/ttyUSB0");
+    let options = form.options_mut();
+    options.serial_input = SerialInputMode::ReadlineHex;
+    options.serial_output = SerialOutputMode::Hex;
+    options.serial_input_newlines = SerialNewlines::ImplicitCr;
+    options.serial_output_newlines = SerialNewlines::CrLf;
+    let built = form.build(&config).unwrap();
+    let serial = built.serial.as_ref().unwrap();
+    assert_eq!(serial.input_mode, SerialInputMode::ReadlineHex);
+    assert_eq!(serial.output_newlines, SerialNewlines::CrLf);
+    let again = ProfileForm::edit(&built);
+    assert_eq!(again.options().serial_output, SerialOutputMode::Hex);
+    assert_eq!(
+        again.options().serial_input_newlines,
+        SerialNewlines::ImplicitCr
+    );
+}

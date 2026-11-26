@@ -125,7 +125,7 @@ fn telnet_and_serial_profiles_keep_their_connection() {
         serial: Some(SerialProfile {
             port: "/dev/ttyUSB0".to_owned(),
             baud: 115_200,
-            login_scripts: Vec::new(),
+            ..SerialProfile::default()
         }),
         ..ProfileConfig::default()
     });

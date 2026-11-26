@@ -542,3 +542,19 @@ fn agent_type_is_imported() {
     assert_eq!(config.ssh.agent_type, dt_config::AgentType::Pipe);
     assert_eq!(config.ssh.agent_path.as_deref(), Some(r"\\.\pipe\x"));
 }
+
+#[test]
+fn serial_modes_are_imported() {
+    use dt_config::{SerialInputMode, SerialNewlines, SerialOutputMode};
+    let yaml = "profiles:\n  - id: s\n    type: serial\n    name: S\n    options:\n      port: /dev/ttyS0\n      inputMode: readline-hex\n      outputMode: hex\n      inputNewlines: implicit_cr\n      outputNewlines: crlf\n  - id: t\n    type: serial\n    name: T\n    options: { port: /dev/ttyS1, inputMode: null, outputMode: null, inputNewlines: null }\n";
+    let config = plan_import(yaml, &Config::default()).unwrap().config;
+    let serial = profile(&config, "tabby:s").serial.as_ref().unwrap();
+    assert_eq!(serial.input_mode, SerialInputMode::ReadlineHex);
+    assert_eq!(serial.output_mode, SerialOutputMode::Hex);
+    assert_eq!(serial.input_newlines, SerialNewlines::ImplicitCr);
+    assert_eq!(serial.output_newlines, SerialNewlines::CrLf);
+    let plain = profile(&config, "tabby:t").serial.as_ref().unwrap();
+    assert_eq!(plain.input_mode, SerialInputMode::Normal);
+    assert_eq!(plain.output_mode, SerialOutputMode::Text);
+    assert_eq!(plain.input_newlines, SerialNewlines::Keep);
+}

@@ -9,7 +9,10 @@ use crate::icons;
 use crate::settings_ui::{NOT_SUPPORTED, radio_button, radio_group, select_button, toggle};
 use crate::text_field::{TextField, TextFieldEvent};
 use dt_config::ForwardKind;
-use dt_config::{Config, LoginScript, ProfileConfig, SessionEnd, SshAuth};
+use dt_config::{
+    Config, LoginScript, ProfileConfig, SerialInputMode, SerialNewlines, SerialOutputMode,
+    SessionEnd, SshAuth,
+};
 use dt_core::i18n::tr;
 use dt_core::profile_form::{
     FieldId, FormError, ProfileForm, ProfileKind, fields, format_address, parse_address,
@@ -94,6 +97,61 @@ const AUTH: [(Option<SshAuth>, &str, &str, bool); 5] = [
     ),
 ];
 
+/// Tabby's input modes, with their descriptions.
+const SERIAL_INPUT: [(SerialInputMode, &str, &str); 4] = [
+    (
+        SerialInputMode::Normal,
+        "Normal",
+        "Input is sent as you type",
+    ),
+    (
+        SerialInputMode::LocalEcho,
+        "Local echo",
+        "Immediately echoes your input locally",
+    ),
+    (
+        SerialInputMode::Readline,
+        "Line by line",
+        "Line editor, input is sent after you press Enter",
+    ),
+    (
+        SerialInputMode::ReadlineHex,
+        "Hexadecimal",
+        "Send bytes by typing in hex values",
+    ),
+];
+const SERIAL_OUTPUT: [(SerialOutputMode, &str, &str); 2] = [
+    (
+        SerialOutputMode::Text,
+        "Normal",
+        "Output is shown as it is received",
+    ),
+    (
+        SerialOutputMode::Hex,
+        "Hexadecimal",
+        "Output is shown as a hexdump",
+    ),
+];
+/// Tabby's newline modes.
+const SERIAL_NEWLINES: [(SerialNewlines, &str); 7] = [
+    (SerialNewlines::Keep, "Keep"),
+    (SerialNewlines::Strip, "Strip"),
+    (SerialNewlines::Cr, "Force CR"),
+    (SerialNewlines::Lf, "Force LF"),
+    (SerialNewlines::CrLf, "Force CRLF"),
+    (SerialNewlines::ImplicitCr, "Implicit CR in every LF"),
+    (SerialNewlines::ImplicitLf, "Implicit LF in every CR"),
+];
+
+/// The next choice of a cycling list, by `step`.
+fn next_choice<T: Copy + PartialEq>(choices: &[T], current: T, step: i32) -> T {
+    let index = choices.iter().position(|c| *c == current).unwrap_or(0);
+    choices
+        .get(cycle(index, choices.len(), step))
+        .copied()
+        .unwrap_or(current)
+}
+
 /// One stop of the focus ring.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Control {
@@ -108,6 +166,10 @@ enum Control {
     X11,
     Connection,
     JumpHost,
+    SerialInput,
+    SerialInputNewlines,
+    SerialOutput,
+    SerialOutputNewlines,
     Tab(usize),
     Auth,
     SetPassword,
@@ -144,6 +206,10 @@ impl Control {
             Self::X11 => "X11 forwarding".to_owned(),
             Self::Connection => "Connection".to_owned(),
             Self::JumpHost => "Jump host".to_owned(),
+            Self::SerialInput => "Input mode".to_owned(),
+            Self::SerialInputNewlines => "Input newlines".to_owned(),
+            Self::SerialOutput => "Output mode".to_owned(),
+            Self::SerialOutputNewlines => "Output newlines".to_owned(),
             Self::Tab(index) => format!("tab:{index}"),
             Self::Auth => "Authentication method".to_owned(),
             Self::SetPassword => "Set password".to_owned(),
@@ -186,8 +252,10 @@ fn tabs(kind: ProfileKind) -> &'static [&'static str] {
 }
 
 /// Tabby's titles on the tabs `DuskTerm` does not support yet.
-fn unsupported_items(tab: &str) -> &'static [&'static str] {
+fn unsupported_items(kind: ProfileKind, tab: &str) -> &'static [&'static str] {
     match tab {
+        // Serial shows its input and output modes on the General page, as Tabby.
+        "Input" if kind == ProfileKind::Serial => &["Backspace key mode"],
         "Ports" => &["Port forwarding"],
         "Advanced" => &[
             "Skip MoTD/banner",
@@ -444,6 +512,14 @@ impl ProfileEditor {
                     if *id != FieldId::Name {
                         ring.push(Control::Text(*id));
                     }
+                }
+                if self.form.kind() == ProfileKind::Serial {
+                    ring.extend([
+                        Control::SerialInput,
+                        Control::SerialInputNewlines,
+                        Control::SerialOutput,
+                        Control::SerialOutputNewlines,
+                    ]);
                 }
                 if self.form.kind() == ProfileKind::Ssh {
                     ring.push(Control::Auth);
@@ -775,6 +851,26 @@ impl ProfileEditor {
                     .position(|end| *end == self.form.options().session_end)
                     .unwrap_or(0);
                 self.form.options_mut().session_end = choices[cycle(current, choices.len(), step)];
+            }
+            Control::SerialInput => {
+                let choices = SERIAL_INPUT.map(|(mode, ..)| mode);
+                let options = self.form.options_mut();
+                options.serial_input = next_choice(&choices, options.serial_input, step);
+            }
+            Control::SerialOutput => {
+                let choices = SERIAL_OUTPUT.map(|(mode, ..)| mode);
+                let options = self.form.options_mut();
+                options.serial_output = next_choice(&choices, options.serial_output, step);
+            }
+            Control::SerialInputNewlines | Control::SerialOutputNewlines => {
+                let choices = SERIAL_NEWLINES.map(|(mode, _)| mode);
+                let options = self.form.options_mut();
+                let slot = if control == Control::SerialInputNewlines {
+                    &mut options.serial_input_newlines
+                } else {
+                    &mut options.serial_output_newlines
+                };
+                *slot = next_choice(&choices, *slot, step);
             }
             Control::Group => cx.emit(ProfileEditorEvent::Pick(EditorPick::Group)),
             Control::Connection => cx.emit(ProfileEditorEvent::Pick(EditorPick::Connection)),
@@ -1307,6 +1403,7 @@ impl ProfileEditor {
             );
         }
         if self.form.kind() == ProfileKind::Serial {
+            column = self.render_serial_modes(column, cx);
             for (index, title) in [
                 "Data bits",
                 "Stop bits",
@@ -1321,6 +1418,59 @@ impl ProfileEditor {
             }
         }
         column
+    }
+
+    /// Tabby's stream processing rows: input mode, input newlines, output mode, output newlines.
+    fn render_serial_modes(&self, column: Div, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme;
+        let options = self.form.options();
+        let input = SERIAL_INPUT
+            .iter()
+            .find(|(mode, ..)| *mode == options.serial_input)
+            .map_or(("Normal", None), |(_, name, about)| (*name, Some(*about)));
+        let output = SERIAL_OUTPUT
+            .iter()
+            .find(|(mode, ..)| *mode == options.serial_output)
+            .map_or(("Normal", None), |(_, name, about)| (*name, Some(*about)));
+        let newline = |value: SerialNewlines| {
+            SERIAL_NEWLINES
+                .iter()
+                .find(|(mode, _)| *mode == value)
+                .map_or("Keep", |(_, name)| *name)
+        };
+        let rows = [
+            (Control::SerialInput, "Input mode", input.0, input.1),
+            (
+                Control::SerialInputNewlines,
+                "Input newlines",
+                newline(options.serial_input_newlines),
+                None,
+            ),
+            (Control::SerialOutput, "Output mode", output.0, output.1),
+            (
+                Control::SerialOutputNewlines,
+                "Output newlines",
+                newline(options.serial_output_newlines),
+                None,
+            ),
+        ];
+        rows.into_iter().enumerate().fold(
+            column,
+            |column, (index, (control, title, value, about))| {
+                column.child(
+                    self.form_line(
+                        title,
+                        about,
+                        self.clickable(
+                            control,
+                            select_button(("editor-serial-mode", index), tr(value), true, theme)
+                                .min_w(px(110.0)),
+                            cx,
+                        ),
+                    ),
+                )
+            },
+        )
     }
 
     fn render_scripts(&self, cx: &mut Context<Self>) -> Div {
@@ -1521,7 +1671,10 @@ impl ProfileEditor {
                         ),
                     ));
                 }
-                for (index, title) in unsupported_items(other).iter().enumerate() {
+                for (index, title) in unsupported_items(self.form.kind(), other)
+                    .iter()
+                    .enumerate()
+                {
                     list = list.child(self.disabled_line(index, title));
                 }
                 list.into_any_element()
