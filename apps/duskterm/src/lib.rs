@@ -40,6 +40,8 @@ mod message_box;
 pub mod modules;
 mod palette;
 pub mod pane;
+#[cfg(feature = "save-output")]
+mod pane_log;
 #[cfg(feature = "wasm")]
 mod plugins;
 mod probe;

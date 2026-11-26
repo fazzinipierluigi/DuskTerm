@@ -1162,6 +1162,8 @@ impl Workspace {
             }
             PaneEvent::CloseRequested => self.close_pane(tab_id, pane_id, window, cx),
             PaneEvent::CwdChanged => self.schedule_save(cx),
+            #[cfg(feature = "save-output")]
+            PaneEvent::LogFailed { path, error } => self.log_failed(path, error, window, cx),
             PaneEvent::Exited => self.on_session_end(pane, tab_id, pane_id, window, cx),
             PaneEvent::ReconnectRequested => self.restart_connection(pane, window, cx),
             #[cfg(feature = "serial")]

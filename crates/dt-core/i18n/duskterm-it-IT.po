@@ -1085,5 +1085,8 @@ msgstr "Registra ogni nuova scheda"
 msgid "Starts logging when a tab opens"
 msgstr "Avvia la registrazione all'apertura di una scheda"
 
-msgid "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette."
-msgstr "Scrive l'output di un pannello in un file di testo mentre arriva. Avvialo dal menu della scheda o dalla tavolozza dei comandi."
+msgid "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette. The log records everything the terminal shows, including echoed or pasted secrets. Keep the folder private."
+msgstr "Scrive l'output di un pannello in un file di testo mentre arriva. Avvialo dal menu della scheda o dalla tavolozza dei comandi. La registrazione contiene tutto ciò che il terminale mostra, anche i segreti visualizzati o incollati. Tieni privata la cartella."
+
+msgid "Logging stopped: {error} ({path})"
+msgstr "Registrazione interrotta: {error} ({path})"

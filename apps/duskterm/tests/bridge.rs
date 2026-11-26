@@ -82,9 +82,10 @@ fn bridge_tap_sees_output_until_cleared() {
     let copy = seen.clone();
     bridge.set_tap(Some(move |bytes: &[u8]| {
         copy.lock().unwrap().extend_from_slice(bytes);
+        true
     }));
     bridge.output(b"one ");
-    bridge.set_tap(None::<fn(&[u8])>);
+    bridge.set_tap(None::<fn(&[u8]) -> bool>);
     bridge.output(b"two");
     assert_eq!(*seen.lock().unwrap(), b"one ");
 }

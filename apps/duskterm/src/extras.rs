@@ -227,15 +227,22 @@ impl Workspace {
         } else {
             pane.update(cx, |pane, _| pane.stop_log()).map_or_else(
                 || tr("Not logging").to_owned(),
-                |path| {
-                    tr_with(
-                        "Log saved to {path}",
-                        &[("path", &path.display().to_string())],
-                    )
-                },
+                |(path, error)| log_stopped(&path, error.as_deref()),
             )
         };
         self.extra_notice(&message, window, cx);
+    }
+
+    /// The notice for a log that a disk error stopped.
+    #[cfg(feature = "save-output")]
+    pub(crate) fn log_failed(
+        &mut self,
+        path: &std::path::Path,
+        error: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.extra_notice(&log_stopped(path, Some(error)), window, cx);
     }
 
     /// Runs `docker ps` off the UI thread, then offers the running containers.
@@ -567,6 +574,19 @@ fn import_error_text(error: &dt_mod_tabby_import::ImportError) -> String {
         ImportError::Config(detail) => tr_with(
             "The Tabby configuration cannot be read: {detail}",
             &[("detail", detail)],
+        ),
+    }
+}
+
+/// The notice for a closed log: where it is, or why it is incomplete.
+#[cfg(feature = "save-output")]
+fn log_stopped(path: &std::path::Path, error: Option<&str>) -> String {
+    let path = path.display().to_string();
+    match error {
+        None => tr_with("Log saved to {path}", &[("path", &path)]),
+        Some(error) => tr_with(
+            "Logging stopped: {error} ({path})",
+            &[("error", error), ("path", &path)],
         ),
     }
 }

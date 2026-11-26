@@ -192,7 +192,7 @@ impl Section {
                 Some("An image behind the terminal text. Turn the module on under Plugins.")
             }
             Self::SaveOutput => Some(
-                "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette.",
+                "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette. The log records everything the terminal shows, including echoed or pasted secrets. Keep the folder private.",
             ),
             _ => None,
         }

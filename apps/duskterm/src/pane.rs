@@ -4,6 +4,8 @@ use crate::backend::BackendSlot;
 use crate::bridge::TerminalBridge;
 use crate::connection_bar::{self, BarButton, BarClick, ConnState, Connection};
 use crate::keys::{chord_input, mods, to_key_input};
+#[cfg(feature = "save-output")]
+use crate::pane_log::SharedLog;
 use dt_config::{Bell, CursorStyle, LinkModifier, RightClick, TerminalSettings};
 use dt_core::activity::{ActivityTracker, Notification};
 use dt_core::hotkeys::Chord;
@@ -228,6 +230,12 @@ pub enum PaneEvent {
     PinToggled,
     /// A command finished, with its output; sent only while a plugin may read output.
     CommandFinished(String),
+    /// The output log hit a disk error and stopped.
+    #[cfg(feature = "save-output")]
+    LogFailed {
+        path: PathBuf,
+        error: String,
+    },
     /// A sudo prompt appeared. The workspace looks up the saved password.
     #[cfg(feature = "auto-sudo")]
     SudoPrompt {
@@ -241,7 +249,7 @@ impl EventEmitter<PaneEvent> for TerminalPane {}
 /// An open output log of a pane.
 #[cfg(feature = "save-output")]
 struct OpenLog {
-    log: Arc<Mutex<dt_mod_save_output::OutputLog>>,
+    log: Arc<SharedLog>,
     _timer: Task<()>,
 }
 
@@ -736,28 +744,22 @@ impl TerminalPane {
         self.stop_log();
         let log = dt_mod_save_output::OutputLog::create(dir, title, std::time::SystemTime::now())?;
         let path = log.path().to_owned();
-        let log = Arc::new(Mutex::new(log));
-        let writer = log.clone();
-        let mut failed = false;
-        self.bridge.set_tap(Some(move |bytes: &[u8]| {
-            if let Ok(mut log) = writer.lock()
-                && let Err(error) = log.write(bytes)
-                && !failed
-            {
-                failed = true;
-                tracing::warn!(%error, "output log write failed");
-            }
-        }));
-        // Buffered text reaches the file once a second, with no thread of its own.
+        let log = SharedLog::new(log);
+        let tap = log.clone();
+        self.bridge
+            .set_tap(Some(move |bytes: &[u8]| tap.write(bytes)));
+        // Buffered text reaches the file once a second, with no thread of its own. A disk
+        // error found there stops the log and is reported.
         let flushed = log.clone();
         let timer = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                if this.update(cx, |_, _| ()).is_err() {
+                let Ok(error) = this.update(cx, |_, _| flushed.check()) else {
                     break;
-                }
-                if let Ok(mut log) = flushed.lock() {
-                    let _ = log.flush();
+                };
+                if let Some(error) = error {
+                    let _ = this.update(cx, |pane, cx| pane.fail_log(&error, cx));
+                    break;
                 }
             }
         });
@@ -765,14 +767,24 @@ impl TerminalPane {
         Ok(path)
     }
 
-    /// Closes the log, writing what is buffered. Returns its file, `None` when none was open.
+    /// A disk error: closes the log and tells the workspace.
     #[cfg(feature = "save-output")]
-    pub(crate) fn stop_log(&mut self) -> Option<PathBuf> {
-        self.bridge.set_tap(None::<fn(&[u8])>);
-        let open = self.log.take()?;
-        let mut log = open.log.lock().ok()?;
-        let _ = log.flush();
-        Some(log.path().to_owned())
+    fn fail_log(&mut self, error: &str, cx: &mut Context<Self>) {
+        self.bridge.set_tap(None::<fn(&[u8]) -> bool>);
+        if let Some(open) = self.log.take() {
+            cx.emit(PaneEvent::LogFailed {
+                path: open.log.path(),
+                error: error.to_owned(),
+            });
+        }
+    }
+
+    /// Closes the log, writing what is buffered. Returns its file and the error that cut it
+    /// short, if any; `None` when no log was open.
+    #[cfg(feature = "save-output")]
+    pub(crate) fn stop_log(&mut self) -> Option<(PathBuf, Option<String>)> {
+        self.bridge.set_tap(None::<fn(&[u8]) -> bool>);
+        Some(self.log.take()?.log.finish())
     }
 
     /// Whether the output is being logged.
@@ -2017,5 +2029,40 @@ mod sink_tests {
         assert_eq!(pane.output.lock().unwrap().as_slice(), b"new");
         new.exited(Some(0));
         assert!(pane.exited.load(Ordering::Acquire));
+    }
+
+    /// The output log taps the bridge behind the connection gate: a replaced session's late
+    /// output is not logged.
+    #[cfg(feature = "save-output")]
+    #[test]
+    fn a_replaced_sessions_late_output_is_not_logged() {
+        use crate::bridge::TerminalBridge;
+        use dt_term::{Terminal, TerminalConfig};
+        let terminal = Arc::new(Mutex::new(Terminal::new(TerminalConfig {
+            cols: 20,
+            rows: 4,
+            scrollback: 10,
+        })));
+        let bridge = Arc::new(TerminalBridge::new(terminal, || {}));
+        let logged = Arc::new(Mutex::new(Vec::new()));
+        let copy = logged.clone();
+        bridge.set_tap(Some(move |bytes: &[u8]| {
+            copy.lock().unwrap().extend_from_slice(bytes);
+            true
+        }));
+        let mut live = Arc::new(AtomicBool::new(true));
+        let old = ConnectionSink {
+            inner: bridge.clone(),
+            live: live.clone(),
+        };
+        old.output(b"before ");
+        next_connection(&mut live);
+        let new = ConnectionSink {
+            inner: bridge.clone(),
+            live: live.clone(),
+        };
+        old.output(b"late");
+        new.output(b"new");
+        assert_eq!(logged.lock().unwrap().as_slice(), b"before new");
     }
 }

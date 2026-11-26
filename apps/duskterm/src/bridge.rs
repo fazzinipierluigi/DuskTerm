@@ -6,9 +6,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type ReplyWriter = Box<dyn Fn(Vec<u8>) + Send + Sync>;
-/// Gets a copy of every output chunk, as the output log.
+/// Gets a copy of every output chunk, as the output log. Returning false removes it.
 #[cfg(feature = "save-output")]
-type Tap = Box<dyn FnMut(&[u8]) + Send>;
+type Tap = Box<dyn FnMut(&[u8]) -> bool + Send>;
 
 /// Shared state between the PTY threads and the UI.
 pub struct TerminalBridge {
@@ -39,7 +39,7 @@ impl TerminalBridge {
 
     /// Sets or clears the copy of the output: the pane's log. Costs nothing while `None`.
     #[cfg(feature = "save-output")]
-    pub fn set_tap(&self, tap: Option<impl FnMut(&[u8]) + Send + 'static>) {
+    pub fn set_tap(&self, tap: Option<impl FnMut(&[u8]) -> bool + Send + 'static>) {
         if let Ok(mut slot) = self.tap.lock() {
             *slot = tap.map(|tap| Box::new(tap) as Tap);
         }
@@ -104,10 +104,11 @@ impl TerminalBridge {
 impl PtySink for TerminalBridge {
     fn output(&self, bytes: &[u8]) {
         #[cfg(feature = "save-output")]
-        if let Ok(mut tap) = self.tap.lock()
-            && let Some(tap) = tap.as_mut()
+        if let Ok(mut slot) = self.tap.lock()
+            && let Some(tap) = slot.as_mut()
+            && !tap(bytes)
         {
-            tap(bytes);
+            *slot = None;
         }
         let replies = match self.terminal.lock() {
             Ok(mut terminal) => {

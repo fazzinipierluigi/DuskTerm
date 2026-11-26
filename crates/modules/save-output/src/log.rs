@@ -5,7 +5,7 @@
 //! line, because a stream already on disk cannot be overwritten). Tabs and UTF-8 text stay; other
 //! control characters are dropped. Sequences may be split across writes.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{DirBuilder, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,7 +29,7 @@ enum State {
 /// A log file of one pane.
 pub struct OutputLog {
     path: PathBuf,
-    out: BufWriter<File>,
+    out: BufWriter<Box<dyn Write + Send>>,
     state: State,
     /// A CR was seen and its line break is not written yet: a following LF joins it.
     pending_cr: bool,
@@ -42,7 +42,12 @@ impl OutputLog {
     /// # Errors
     /// The folder or the file cannot be created.
     pub fn create(dir: &Path, tab_title: &str, now: SystemTime) -> io::Result<Self> {
-        fs::create_dir_all(dir)?;
+        // Logs can hold secrets: owner-only on Unix.
+        let mut folder = DirBuilder::new();
+        folder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(dir)?;
         let base = format!("{}-{}", safe_title(tab_title), stamp(now));
         for attempt in 1_u32.. {
             let name = if attempt == 1 {
@@ -51,20 +56,28 @@ impl OutputLog {
                 format!("{base}-{attempt}.log")
             };
             let path = dir.join(name);
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(file) => {
-                    return Ok(Self {
-                        path,
-                        out: BufWriter::new(file),
-                        state: State::Text,
-                        pending_cr: false,
-                    });
-                }
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            match options.open(&path) {
+                Ok(file) => return Ok(Self::with_writer(path, Box::new(file))),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         }
         unreachable!("the attempt counter does not end")
+    }
+
+    /// A log that writes to `out` and reports `path`, for tests of failing disks.
+    #[must_use]
+    pub fn with_writer(path: PathBuf, out: Box<dyn Write + Send>) -> Self {
+        Self {
+            path,
+            out: BufWriter::new(out),
+            state: State::Text,
+            pending_cr: false,
+        }
     }
 
     /// Adds output: escape sequences are removed and the text is buffered.

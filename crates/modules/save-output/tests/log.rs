@@ -109,3 +109,15 @@ fn flush_on_drop() {
     };
     assert_eq!(std::fs::read_to_string(path).unwrap(), "hello\nworld");
 }
+
+#[cfg(unix)]
+#[test]
+fn log_files_and_folder_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = dir("mode");
+    let log = OutputLog::create(&folder.join("sub"), "t", now()).unwrap();
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(log.path()), 0o600);
+    assert_eq!(mode(&folder.join("sub")), 0o700);
+}
