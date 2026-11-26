@@ -1351,6 +1351,20 @@ impl SshSession {
         self.open_channel(ChannelKind::Exec(command.to_owned()))
     }
 
+    /// [`SshSession::exec`] for async code: it waits without blocking the thread, so a caller
+    /// can bound the wait with a timeout on a stalled connection.
+    ///
+    /// # Errors
+    /// Returns an error if the connection is closed or the server refuses the command.
+    pub async fn exec_async(&self, command: &str) -> Result<SshStream, SshError> {
+        let closed = || SshError::Connect("the connection is closed".to_owned());
+        let (reply, answer) = oneshot::channel();
+        self.subsystems
+            .send((ChannelKind::Exec(command.to_owned()), reply))
+            .map_err(|_| closed())?;
+        answer.await.map_err(|_| closed())?
+    }
+
     fn open_channel(&self, kind: ChannelKind) -> Result<SshStream, SshError> {
         let closed = || SshError::Connect("the connection is closed".to_owned());
         let (reply, answer) = oneshot::channel();

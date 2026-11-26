@@ -21,10 +21,13 @@ pub fn quote_always(text: &str) -> String {
 }
 
 /// `text` as one shell word: as is when it holds only characters no shell treats specially
-/// (letters, digits and `_-./:@%+,=`), else [`quote_always`]. An empty `text` is `''`.
+/// (letters, digits and `_-./:@%+,=`) and does not start with `=` or `%` (zsh expands a leading
+/// `=` to a command path, some shells read `%` as a job), else [`quote_always`]. An empty
+/// `text` is `''`.
 #[must_use]
 pub fn quote(text: &str) -> Cow<'_, str> {
     let plain = !text.is_empty()
+        && !text.starts_with(['=', '%', '~'])
         && text
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "_-./:@%+,=".contains(c));
@@ -50,5 +53,11 @@ mod tests {
         assert_eq!(quote("#{x}"), "'#{x}'");
         assert_eq!(quote("é"), "'é'");
         assert_eq!(quote_always("ok"), "'ok'");
+        // zsh expands a leading `=` to a command path, `~` is the home directory, and a
+        // leading `%` is a job in some shells.
+        assert_eq!(quote("=work"), "'=work'");
+        assert_eq!(quote("~root"), "'~root'");
+        assert_eq!(quote("%1"), "'%1'");
+        assert_eq!(quote("a=b"), "a=b");
     }
 }

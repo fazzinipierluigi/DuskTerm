@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use dt_core::i18n::tr;
+use dt_core::i18n::{tr, tr_with};
 use dt_core::selector::SelectorOption;
 use dt_mod_tmux::Session;
 use gpui::{Context, Window};
@@ -24,6 +24,18 @@ const LOCAL: &str = "local:";
 const HOST: &str = "host:";
 /// Profile selector ids of this machine's sessions.
 pub(crate) const SELECTOR: &str = "tmux:";
+
+/// Variables a tmux inside a tmux would read as "nested": `DuskTerm` may itself run in tmux.
+const NESTED: [&str; 2] = ["TMUX", "TMUX_PANE"];
+
+/// What the focused SSH tab's host answered.
+#[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+enum HostList {
+    Sessions(Vec<Session>),
+    NotInstalled,
+    /// The channel failed or timed out.
+    Failed,
+}
 
 /// The local `tmux`, from `PATH`, without starting a shell.
 fn local_tmux() -> Option<PathBuf> {
@@ -44,6 +56,8 @@ fn list_local() -> LocalList {
     };
     let spawned = std::process::Command::new(&tmux)
         .args(dt_mod_tmux::LIST_ARGS)
+        .env_remove(NESTED[0])
+        .env_remove(NESTED[1])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -144,7 +158,7 @@ impl Workspace {
         let host = self.focused_host(cx).map(|(profile, session)| {
             let answer = crate::ssh_exec::output(
                 session,
-                dt_mod_tmux::list_command(),
+                dt_mod_tmux::host_list_command(),
                 LIST_TIMEOUT,
                 LIST_LIMIT,
             );
@@ -160,19 +174,28 @@ impl Workspace {
             #[cfg(feature = "ssh")]
             let remote = match host {
                 Some((place, answer)) => {
-                    let sessions = match answer.await {
-                        Ok(Ok(out)) => dt_mod_tmux::parse_ls(&String::from_utf8_lossy(&out)),
-                        Ok(Err(crate::ssh_exec::ExecError::Failed(reason))) => {
-                            tracing::debug!(%reason, "tmux ls on the host failed");
-                            Vec::new()
-                        }
-                        Ok(Err(crate::ssh_exec::ExecError::TimedOut)) => {
-                            tracing::debug!("tmux ls on the host timed out");
-                            Vec::new()
-                        }
-                        Err(_) => Vec::new(),
+                    // The exec thread keeps its own deadline; this one only guards the wait,
+                    // so this machine's sessions are offered whatever the host does.
+                    let patience =
+                        LIST_TIMEOUT + crate::ssh_exec::CLOSE_WAIT + Duration::from_secs(1);
+                    let timer = cx.background_executor().timer(patience);
+                    let answer = futures::select_biased! {
+                        answer = futures::FutureExt::fuse(answer) => answer.ok(),
+                        () = futures::FutureExt::fuse(timer) => None,
                     };
-                    Some((place, sessions))
+                    let list = match answer {
+                        Some(Ok(out)) => dt_mod_tmux::parse_host_ls(&String::from_utf8_lossy(&out))
+                            .map_or(HostList::NotInstalled, HostList::Sessions),
+                        Some(Err(crate::ssh_exec::ExecError::Failed(reason))) => {
+                            tracing::debug!(%reason, "tmux ls on the host failed");
+                            HostList::Failed
+                        }
+                        Some(Err(crate::ssh_exec::ExecError::TimedOut)) | None => {
+                            tracing::debug!("tmux ls on the host timed out");
+                            HostList::Failed
+                        }
+                    };
+                    Some((place, list))
                 }
                 None => None,
             };
@@ -188,7 +211,7 @@ impl Workspace {
     fn offer_tmux(
         &mut self,
         local: LocalList,
-        remote: Option<(String, Vec<Session>)>,
+        remote: Option<(String, HostList)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -203,21 +226,47 @@ impl Workspace {
             }));
         }
         let had_host = remote.is_some();
-        if let Some((place, sessions)) = remote {
-            items.extend(sessions.iter().map(|session| PaletteItem {
-                id: format!("{HOST}{}", session.name),
-                title: dt_mod_tmux::display_name(&session.name),
-                detail: Some(detail(&place, session)),
-            }));
+        // A host that has no tmux or did not answer is said so, in the list or alone.
+        let mut host_problem = None;
+        if let Some((place, list)) = remote {
+            match list {
+                HostList::Sessions(sessions) => {
+                    items.extend(sessions.iter().map(|session| PaletteItem {
+                        id: format!("{HOST}{}", session.name),
+                        title: dt_mod_tmux::display_name(&session.name),
+                        detail: Some(detail(&place, session)),
+                    }));
+                }
+                HostList::NotInstalled => {
+                    host_problem = Some(tr_with(
+                        "tmux is not installed on {host}",
+                        &[("host", &place)],
+                    ));
+                }
+                HostList::Failed => {
+                    host_problem = Some(tr_with(
+                        "Could not list the tmux sessions of {host}",
+                        &[("host", &place)],
+                    ));
+                }
+            }
         }
         if items.is_empty() {
-            let message = if installed || had_host {
-                tr("No tmux sessions.")
-            } else {
-                tr("tmux is not installed")
+            let message = match host_problem {
+                Some(problem) => problem,
+                None if installed || had_host => tr("No tmux sessions.").to_owned(),
+                None => tr("tmux is not installed").to_owned(),
             };
-            notice(self, message, window, cx);
+            notice(self, &message, window, cx);
             return;
+        }
+        if let Some(problem) = host_problem {
+            // Not a session: choosing it does nothing.
+            items.push(PaletteItem {
+                id: String::new(),
+                title: problem,
+                detail: None,
+            });
         }
         self.open_overlay(PaletteKind::TmuxPick, items, String::new(), window, cx);
     }
@@ -239,7 +288,21 @@ impl Workspace {
 
     /// Creates the session `name` (empty: tmux numbers it) where [`Self::ask_tmux_name`] chose.
     pub(crate) fn new_tmux(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let args = dt_mod_tmux::new_args((!name.is_empty()).then_some(name));
+        // An unnamed session gets a name, so a reconnect finds it again instead of making
+        // another.
+        let generated;
+        let name = if name.is_empty() {
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| {
+                    u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
+                });
+            generated = dt_mod_tmux::generated_name(seed);
+            generated.as_str()
+        } else {
+            name
+        };
+        let args = dt_mod_tmux::new_args(Some(name));
         match self.tmux_host.take() {
             Some(host) => self.open_host_tmux(&host, &args, window, cx),
             None => self.open_local_tmux(args, window, cx),
@@ -266,8 +329,10 @@ impl Workspace {
         let program = tmux
             .to_str()
             .map_or_else(|| "tmux".to_owned(), str::to_owned);
+        let mut command = dt_pty::CommandSpec::new(program, args);
+        command.env_remove = NESTED.iter().map(|name| (*name).to_owned()).collect();
         let options = crate::pane::PaneOptions {
-            command: Some(dt_pty::CommandSpec::new(program, args)),
+            command: Some(command),
             cwd: self
                 .active_pane()
                 .and_then(|pane| pane.read(cx).cwd().map(PathBuf::from)),

@@ -25,7 +25,7 @@ lsr() { TMUX_TMPDIR=$T/remote-tmux tmux ls -F '#{session_name}' 2>/dev/null | pa
 # Waits up to 20 s for the clients attached to the sessions of socket dir `$1` to be `$2`.
 clients() { for _ in $(seq 1 100); do n=$(TMUX_TMPDIR=$1 tmux ls -F '#{session_attached}' 2>/dev/null | paste -sd,); [ "$n" = "$2" ] && break; sleep 0.2; done; echo "$n"; }
 printf 'version = 1\n[ssh]\nverify_host_keys = false\n[terminal]\ncursor_blink = false\n[modules]\ntmux = true\n[[profiles]]\nid = "lab"\nname = "lab server"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = 2242\nuser = "dusk"\n' > $DUSKTERM_CONFIG_DIR/config.toml
-TMUX_TMPDIR=$T/remote-tmux test_server 2242 $T/ssh.log $T/hostkey & SRV=$!; sleep 0.5
+DT_TEST_DROP_FILE=$T/drop TMUX_TMPDIR=$T/remote-tmux test_server 2242 $T/ssh.log $T/hostkey & SRV=$!; sleep 0.5
 TMUX_TMPDIR=$T/local-tmux duskterm >$T/app.log 2>&1 & APP=$!; window
 
 # --- Local: new session from the palette, detach, attach from the profile selector ---
@@ -47,6 +47,13 @@ check local_still_one_session "$(lsl)" work
 check local_attached_again "$(clients $T/local-tmux 1)" 1
 key ctrl+b; key d
 check local_detached_again "$(clients $T/local-tmux 0)" 0
+# An unnamed session gets a generated name, so a reconnect could find it again.
+palette 'tmux: New session'; key Return
+for _ in $(seq 1 50); do lsl | grep -q 'dt-' && break; sleep 0.2; done
+lsl | grep -Eq '^(dt-[0-9a-f]{6},work|work,dt-[0-9a-f]{6})$'; check unnamed_session_is_named "$?" 0
+key ctrl+b; key d
+check unnamed_detached "$(clients $T/local-tmux 0,0)" 0,0
+LOCALS=$(lsl)
 
 # --- SSH: a session on the host, quoted, detached, attached from the palette ---
 key ctrl+shift+e; xdotool type --delay 15 'lab'; sleep 0.3; key Return; sleep 1.5
@@ -56,22 +63,37 @@ SSH_TAB=$(cat $T/tabs.txt)
 palette 'tmux: New session'
 xdotool type --delay 20 "far x'y"; key Return; sleep 1.5
 xdotool type --delay 15 'pw'; key Return
-wait_in $T/ssh.log "exec-pty:tmux new -s 'far x'\\''y'"; check host_new_is_quoted "$?" 0
+wait_in $T/ssh.log "exec-pty:tmux new -A -s 'far x'\\''y'"; check host_new_is_quoted "$?" 0
 wait_in $T/screen.txt "[far x'y]"; check host_session_opened "$?" 0
 xdotool type --delay 20 'echo MARK-FAR-$((6*7))'; key Return
 wait_in $T/screen.txt 'MARK-FAR-42'; check host_marker_shown "$?" 0
 check host_session_exists "$(lsr)" "far x'y"
-check host_is_not_local "$(lsl)" work
+check host_is_not_local "$(lsl)" "$LOCALS"
+# A dropped connection under the tmux tab (the server drops every connection, as a network
+# failure would): reconnecting attaches to the same session.
+touch $T/drop; for _ in $(seq 1 50); do [ -e $T/drop ] || break; sleep 0.2; done; sleep 1
+rm -f $T/screen.txt
+key Return; sleep 1.5
+xdotool type --delay 15 'pw'; key Return
+for _ in $(seq 1 100); do [ "$(grep -c "^exec-pty:tmux new -A -s 'far x'" $T/ssh.log)" -ge 2 ] && break; sleep 0.2; done
+check reconnect_runs_the_command_again "$(grep -c "^exec-pty:tmux new -A -s 'far x'" $T/ssh.log)" 2
+wait_in $T/screen.txt 'MARK-FAR-42'; R=$?; check reconnect_shows_same_session "$R" 0
+[ -d /out ] && import -window root /out/tmux_reconnect.png
+[ "$R" -ne 0 ] && { echo "--- screen after reconnect"; cat $T/screen.txt; echo "---"; }
+check reconnect_keeps_one_session "$(lsr)" "far x'y"
 key ctrl+b; key d
 check host_detached "$(clients $T/remote-tmux 0)" 0
 wait_in $T/ssh.log 'exec-closed'; check host_detach_closes_channel "$?" 0
 rm -f $T/screen.txt
-key "alt+$SSH_TAB"
+# The lab tab's connection was dropped too: reconnect it first.
+key "alt+$SSH_TAB"; key Return; sleep 1.5
+xdotool type --delay 15 'pw'; key Return
+wait_in $T/screen.txt 'ssh-ok$'; check lab_tab_reconnected "$?" 0
 palette 'tmux: Attach session'
 xdotool type --delay 20 'far'; sleep 0.3; key Return; sleep 1.5
 xdotool type --delay 15 'pw'; key Return
-wait_in $T/ssh.log 'exec:tmux ls -F'; check host_listed_without_terminal "$?" 0
-wait_in $T/ssh.log "exec-pty:tmux attach -t 'far x'\\''y'"; check host_attach_is_quoted "$?" 0
+wait_in $T/ssh.log "exec:exec sh -c 'command -v tmux"; check host_listed_without_terminal "$?" 0
+wait_in $T/ssh.log "exec-pty:tmux attach -t '=far x'\\''y'"; check host_attach_is_quoted "$?" 0
 wait_in $T/screen.txt 'MARK-FAR-42'; check host_attach_shows_marker "$?" 0
 sleep 0.5; [ -d /out ] && import -window root /out/tmux_ssh.png
 check host_attached_again "$(clients $T/remote-tmux 1)" 1

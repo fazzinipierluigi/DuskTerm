@@ -1582,3 +1582,9 @@ msgstr "Nome della sessione, vuoto per un numero"
 
 msgid "attached"
 msgstr "collegata"
+
+msgid "tmux is not installed on {host}"
+msgstr "tmux non è installato su {host}"
+
+msgid "Could not list the tmux sessions of {host}"
+msgstr "Impossibile elencare le sessioni tmux di {host}"

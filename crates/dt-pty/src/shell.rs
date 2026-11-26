@@ -6,6 +6,8 @@ pub struct CommandSpec {
     pub program: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Variables of this process's environment the command does not inherit.
+    pub env_remove: Vec<String>,
 }
 
 impl CommandSpec {
@@ -19,6 +21,7 @@ impl CommandSpec {
             program: program.into(),
             args: args.into_iter().map(Into::into).collect(),
             env: Vec::new(),
+            env_remove: Vec::new(),
         }
     }
 }

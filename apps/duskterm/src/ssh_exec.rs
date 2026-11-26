@@ -72,14 +72,18 @@ fn run(
         .enable_time()
         .build()
         .map_err(|error| ExecError::Failed(error.to_string()))?;
-    let stream = session
-        .exec(command)
-        .map_err(|error| ExecError::Failed(crate::ssh::error_text(&error)))?;
     runtime.block_on(async move {
-        let mut stream = stream;
+        // One deadline for opening the channel and reading it: a stalled connection cannot
+        // hold the thread longer.
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut stream = match tokio::time::timeout_at(deadline, session.exec_async(command)).await
+        {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error)) => return Err(ExecError::Failed(crate::ssh::error_text(&error))),
+            Err(_) => return Err(ExecError::TimedOut),
+        };
         let mut out = Vec::new();
         let mut chunk = vec![0u8; 4096];
-        let deadline = tokio::time::Instant::now() + timeout;
         let result = loop {
             match tokio::time::timeout_at(deadline, stream.read(&mut chunk)).await {
                 Ok(Ok(0) | Err(_)) => break Ok(()),

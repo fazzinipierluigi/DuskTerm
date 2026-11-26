@@ -156,6 +156,9 @@ fn build_command(config: &SpawnConfig) -> CommandBuilder {
     let spec = config.command.clone().unwrap_or_else(detect_default_shell);
     let mut command = CommandBuilder::new(&spec.program);
     command.args(&spec.args);
+    for key in &spec.env_remove {
+        command.env_remove(key);
+    }
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     command.env("TERM_PROGRAM", "DuskTerm");

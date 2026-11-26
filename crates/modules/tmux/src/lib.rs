@@ -99,21 +99,37 @@ pub fn parse_ls(output: &str) -> Vec<Session> {
         .collect()
 }
 
-/// `tmux` arguments that attach to the session `name`.
+/// `tmux` arguments that attach to the session named exactly `name` (`=`: no prefix or pattern
+/// match).
 #[must_use]
 pub fn attach_args(name: &str) -> Vec<String> {
-    vec!["attach".to_owned(), "-t".to_owned(), name.to_owned()]
+    vec!["attach".to_owned(), "-t".to_owned(), format!("={name}")]
 }
 
-/// `tmux` arguments that create a session and attach to it: named `name`, or tmux's next number.
+/// `tmux` arguments that create the session `name` and attach to it, or attach to it when it
+/// already exists (`-A`), so running them again after a dropped connection re-attaches. Without
+/// a name tmux numbers a new session each time: the app names sessions with [`generated_name`].
 #[must_use]
 pub fn new_args(name: Option<&str>) -> Vec<String> {
     let mut args = vec!["new".to_owned()];
     if let Some(name) = name {
+        args.push("-A".to_owned());
         args.push("-s".to_owned());
         args.push(name.to_owned());
     }
     args
+}
+
+/// A session name for "New session" left empty: `dt-` and a short hex id from `seed` (such as
+/// the clock), a plain shell word.
+#[must_use]
+pub fn generated_name(seed: u64) -> String {
+    // A 64-bit mix, so near seeds give unrelated names.
+    let mut x = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    format!("dt-{:06x}", x & 0xff_ffff)
 }
 
 /// The command line that runs `tmux` with `args` in a remote POSIX shell. Every argument that is
@@ -133,6 +149,29 @@ pub fn shell_command(args: &[String]) -> String {
 pub fn list_command() -> String {
     let args: Vec<String> = LIST_ARGS.iter().map(|arg| (*arg).to_owned()).collect();
     shell_command(&args)
+}
+
+/// Printed by [`host_list_command`] when the host has no `tmux`.
+pub const NO_TMUX: &str = "@@dt-no-tmux@@";
+
+/// [`list_command`] for an SSH host, run by `sh` whatever the login shell is: it prints
+/// [`NO_TMUX`] when `tmux` is not on the host's `PATH`. Read with [`parse_host_ls`].
+#[must_use]
+pub fn host_list_command() -> String {
+    let script = format!(
+        "command -v tmux >/dev/null 2>&1 || {{ echo {NO_TMUX}; exit 0; }}; exec {}",
+        list_command()
+    );
+    format!("exec sh -c {}", dt_module_api::shell::quote_always(&script))
+}
+
+/// Reads [`host_list_command`]'s output: `None` when the host has no tmux.
+#[must_use]
+pub fn parse_host_ls(output: &str) -> Option<Vec<Session>> {
+    if output.lines().any(|line| line.trim() == NO_TMUX) {
+        return None;
+    }
+    Some(parse_ls(output))
 }
 
 /// A session name for the screen: control characters and the Unicode marks that reorder or hide
@@ -213,20 +252,47 @@ mod tests {
 
     #[test]
     fn names_are_quoted() {
+        // `=` asks tmux for the exact session, never a prefix or pattern match.
         assert_eq!(
             shell_command(&attach_args("a b'c")),
-            r"tmux attach -t 'a b'\''c'"
+            r"tmux attach -t '=a b'\''c'"
         );
         assert_eq!(
             shell_command(&attach_args("$(reboot)")),
-            "tmux attach -t '$(reboot)'"
+            "tmux attach -t '=$(reboot)'"
         );
-        assert_eq!(shell_command(&new_args(Some("work"))), "tmux new -s work");
+        assert_eq!(
+            shell_command(&attach_args("work")),
+            "tmux attach -t '=work'"
+        );
+        // A named session is attached when it exists, so running it again re-attaches.
+        assert_eq!(
+            shell_command(&new_args(Some("work"))),
+            "tmux new -A -s work"
+        );
         assert_eq!(new_args(None), ["new"]);
         assert_eq!(
             list_command(),
             "tmux ls -F '#{session_name}\t#{session_windows}\t#{session_attached}'"
         );
+    }
+
+    #[test]
+    fn host_list_tells_a_missing_tmux() {
+        let command = host_list_command();
+        assert!(command.starts_with("exec sh -c '"), "{command}");
+        assert!(command.contains(NO_TMUX), "{command}");
+        assert_eq!(parse_host_ls(&format!("{NO_TMUX}\n")), None);
+        assert_eq!(parse_host_ls("work\t1\t0\n").map(|s| s.len()), Some(1));
+        assert_eq!(parse_host_ls(""), Some(Vec::new()));
+    }
+
+    #[test]
+    fn generated_names_are_plain_and_differ() {
+        let (a, b) = (generated_name(1), generated_name(2));
+        assert!(a.starts_with("dt-"), "{a}");
+        assert_ne!(a, b);
+        assert_eq!(dt_module_api::shell::quote(&a), a);
     }
 
     #[test]

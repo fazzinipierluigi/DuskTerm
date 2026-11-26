@@ -1,6 +1,8 @@
 //! Local SSH server for UI tests. Accepts user `dusk`, password `pw`, and logs what it receives.
 //! Usage: `test_server <port> <log file> [host key file]`. A key file keeps the host key across restarts.
 //! The `sftp` subsystem serves the directory in `DT_SFTP_ROOT`, `/tmp/sftp-root` by default.
+//! `DT_TEST_DROP_FILE` names a file: once it appears, it is removed and every open connection is
+//! dropped, as a network failure would, while the server keeps running.
 //! `DT_TEST_AUTHORIZED_KEY` names an OpenSSH public key file whose key may log in as `dusk`.
 #![allow(
     clippy::unwrap_used,
@@ -173,7 +175,7 @@ impl russh::server::Handler for Server {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let mut stream = channel.into_stream();
             // tmux, as the user's login shell would run it: on a terminal when one was asked.
-            if command.starts_with("tmux ") {
+            if command.starts_with("tmux ") || command.contains("@@dt-no-tmux@@") {
                 log.log(&format!(
                     "exec{}:{command}",
                     if terminal { "-pty" } else { "" }
@@ -448,6 +450,27 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .unwrap();
+    let connections: Arc<Mutex<Vec<russh::server::Handle>>> = Arc::default();
+    if let Ok(drop_file) = std::env::var("DT_TEST_DROP_FILE") {
+        let connections = connections.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if std::fs::remove_file(&drop_file).is_ok() {
+                    let open: Vec<_> = connections.lock().unwrap().drain(..).collect();
+                    for connection in open {
+                        let _ = connection
+                            .disconnect(
+                                russh::Disconnect::ByApplication,
+                                String::new(),
+                                String::new(),
+                            )
+                            .await;
+                    }
+                }
+            }
+        });
+    }
     loop {
         let (stream, _) = listener.accept().await.unwrap();
         let (config, handler) = (
@@ -460,8 +483,10 @@ async fn main() {
                 Arc::default(),
             ),
         );
+        let connections = connections.clone();
         tokio::spawn(async move {
             if let Ok(session) = russh::server::run_stream(config, stream, handler).await {
+                connections.lock().unwrap().push(session.handle());
                 let _ = session.await;
             }
         });
