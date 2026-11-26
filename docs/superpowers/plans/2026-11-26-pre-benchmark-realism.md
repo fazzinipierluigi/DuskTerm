@@ -297,11 +297,11 @@ With client-drawn decorations, the window buttons sit flush in the right corner 
 - Consumes: Task 9c's tab-bar inset.
 - Produces: `pub(crate) enum Os { Windows, Linux, MacOs }` with `Os::current()` by cfg; `pub(crate) enum Side { Left, Right }`; `pub(crate) enum Order { MinMaxClose, CloseMinZoom }`; `pub(crate) enum Style { Flat, TrafficLights }`; `pub(crate) fn controls_layout(os: Os) -> (Side, Order, Style)` (Windows and Linux → `(Right, MinMaxClose, Flat)`; macOS → `(Left, CloseMinZoom, TrafficLights)`).
 
-- [ ] **Step 1: Write the failing tests** `windows_controls_right_flat`, `linux_controls_right_flat`, `macos_controls_left_traffic_lights` (exact tuples); `inset_skips_controls` (the tab-bar layout model: the close button's right edge equals the window width, while the last tab and the gear keep Task 9c's inset).
-- [ ] **Step 2: Run** `cargo test -p duskterm controls_layout`. Expected: FAIL.
-- [ ] **Step 3: Implement** the layout and the macOS traffic-light buttons (round 12 px close, minimize, zoom in macOS colors, glyphs on hover), behind `cfg(target_os = "macos")` for the macOS path. No macOS run is available: the macOS path is compiled only (`cargo check --target aarch64-apple-darwin` if the toolchain target is installed, else recorded as unchecked).
-- [ ] **Step 4: Run** the tests. Expected: PASS. Flow pixel check on Linux: with `frame = thin`, the close button's hover color reaches the last pixel column of the window (x = width − 1) and no tab pixel lies right of the controls.
-- [ ] **Step 5: Commit** `feat(chrome): window controls per platform` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `windows_controls_right_flat`, `linux_controls_right_flat`, `macos_controls_left_traffic_lights` (exact tuples); `inset_skips_controls` (the tab-bar layout model: the close button's right edge equals the window width, while the last tab and the gear keep Task 9c's inset).
+- [x] **Step 2: Run** `cargo test -p duskterm controls_layout`. Expected: FAIL.
+- [x] **Step 3: Implement** the layout and the macOS traffic-light buttons (round 12 px close, minimize, zoom in macOS colors, glyphs on hover), behind `cfg(target_os = "macos")` for the macOS path. No macOS run is available: the macOS path is compiled only (`cargo check --target aarch64-apple-darwin` if the toolchain target is installed, else recorded as unchecked).
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow pixel check on Linux: with `frame = thin`, the close button's hover color reaches the last pixel column of the window (x = width − 1) and no tab pixel lies right of the controls.
+- [x] **Step 5: Commit** `feat(chrome): window controls per platform` after `verify: ok`.
 
 ### Task 10: Removed (owner, 2026-11-26)
 
@@ -490,11 +490,30 @@ Owner: "prendiamo più statistiche possibili e l'utente può personalizzarla, se
 - Produces: `pub const LIST_ARGS: [&str; 3] = ["ls", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}"];` `pub struct Session { pub name: String, pub windows: u32, pub attached: bool }`; `pub fn parse_ls(output: &str) -> Vec<Session>` ("no server running" → empty); `pub fn attach_args(name: &str) -> Vec<String>` (`attach -t <name>`); `pub fn new_args(name: Option<&str>) -> Vec<String>` (`new -s <name>` or `new`); `pub fn shell_command(args: &[String]) -> String` (POSIX quoting for the SSH command).
 - Palette: "tmux: Attach session", "tmux: New session" for local and for the focused SSH tab's host (sessions listed through `SshSession::exec("tmux ls -F …")`); profile selector entries "tmux: <session>" for local sessions.
 
-- [ ] **Step 1: Write the failing tests** `ls_output_becomes_sessions` (two lines → names, windows, attached flags; `"no server running on /tmp/tmux-1000/default\n"` → empty); `names_are_quoted` (`shell_command(&attach_args("a b'c"))` == `tmux attach -t 'a b'\''c'`); `exec_with_pty_runs_command` (ssh test server: `SshConfig.command = Some("echo hi")` → output `hi`, then the session exits).
-- [ ] **Step 2: Run** `cargo test -p dt-mod-tmux` and `cargo test -p dt-mod-ssh exec_with_pty_runs_command`. Expected: FAIL.
-- [ ] **Step 3: Implement** the module (CLI only, `tmux` missing → "tmux is not installed" notice), `SshConfig.command`, the pane option and the entries. Control mode is Task 19b.
-- [ ] **Step 4: Run** the tests. Expected: PASS. `tmux_ui.sh`: create a local session from the palette, detach, attach from the selector, assert the session's marker text; same over SSH against the test server with tmux installed.
-- [ ] **Step 5: Commit** `feat(tmux): list, attach and create sessions` after `verify: ok`.
+- [x] **Step 1: Write the failing tests** `ls_output_becomes_sessions` (two lines → names, windows, attached flags; `"no server running on /tmp/tmux-1000/default\n"` → empty); `names_are_quoted` (`shell_command(&attach_args("a b'c"))` == `tmux attach -t 'a b'\''c'`); `exec_with_pty_runs_command` (ssh test server: `SshConfig.command = Some("echo hi")` → output `hi`, then the session exits).
+- [x] **Step 2: Run** `cargo test -p dt-mod-tmux` and `cargo test -p dt-mod-ssh exec_with_pty_runs_command`. Expected: FAIL.
+- [x] **Step 3: Implement** the module (CLI only, `tmux` missing → "tmux is not installed" notice), `SshConfig.command`, the pane option and the entries. Control mode is Task 19b.
+- [x] **Step 4: Run** the tests. Expected: PASS. `tmux_ui.sh`: create a local session from the palette, detach, attach from the selector, assert the session's marker text; same over SSH against the test server with tmux installed.
+- [x] **Step 5: Commit** `feat(tmux): list, attach and create sessions` after `verify: ok`.
+
+### Task 4c: The owner's built-in UI themes (owner, 2026-11-26)
+
+The owner supplied eight themes with ten colors each (values in `.superpowers/sdd/2026-11-26-pre-benchmark-realism/owner-themes.md`, to be copied into code and docs): Dusk Raccoon, Light Raccoon, Charcoal, Warm Paper, Deep Raccoon, Shallow Raccoon, Focus Dark, Focus Light. They replace the provisional "Dusk"/"Dusk Light" of Task 4. Names normalized to "Raccoon" spelling (controller call; the owner wrote racoon/raccon/raccoon).
+
+**Files:**
+- Modify: `crates/dt-core/src/theme.rs` (`UiTheme` gains `primary`, `success`, `warning`, `error`, `info`; `builtin_ui_themes()` returns the eight), `crates/dt-core/src/ui_themes.rs` (file keys), the chrome/UI code that today hard-codes status colors (notices, connection-bar status dot, validation errors, toggles, focus rings, links, selected tab indicator, buttons), `docs/ui-themes.md`, the Theme dropdown, migration of a saved `"Dusk"`/`"Dusk Light"` name
+- Test: `crates/dt-core/tests/theme.rs`, `crates/dt-core/tests/ui_themes.rs`, `spikes/baseline/settings_ui.sh`
+
+**Interfaces:**
+- Token mapping (controller call): `background` → window/tab-bar background and chrome; `surface` → panels, cards, menus, palette, settings sidebar; `text` → chrome text; `text muted` → muted text; `accent` → highlights the owner already chose (mint #95FEA2 on dark Dusk Raccoon), selection in lists, active indicators; `primary` → primary buttons, links, focus rings, selected tab indicator; `success`/`warning`/`error`/`info` → status dots, notices, validation and badges. The terminal area still follows the color scheme (Task 4 ruling).
+- Theme file format stays `version = 1`: the five new keys are optional and, when missing, are derived from `base` (dark → Dusk Raccoon values, light → Light Raccoon), so existing user files keep working; key `text_muted` (and the older `muted`) accepted.
+- Default theme: "Dusk Raccoon" (owner, 2026-11-26) — `Appearance.theme` default changes from `FOLLOW_SCHEME`; configs that saved an explicit theme keep it; a saved `"Dusk"` maps to "Dusk Raccoon", `"Dusk Light"` to "Light Raccoon". Terminal colors stay with the separate color schemes (the owner's imported office schemes), unchanged.
+
+- [x] **Step 1: Write the failing tests** `owner_themes_are_builtin` (eight names, exact hex values from the table for every token); `text_contrast_is_readable` (text on background and on surface ≥ 4.5:1, muted ≥ 3:1, for every built-in theme — report any owner value below these, do not change it silently); `old_names_migrate`; `theme_file_without_semantic_keys_loads` (old 6-token file → derived values); `semantic_colors_follow_theme` (a status dot/notice color under two themes differs as the tables say).
+- [x] **Step 2: Run** `cargo test -p dt-core --test theme --test ui_themes`. Expected: FAIL.
+- [x] **Step 3: Implement** the tokens, the eight themes, the migration, the docs table, and replace hard-coded status/primary colors in the UI with the theme tokens.
+- [x] **Step 4: Run** the tests. Expected: PASS. Flow: select each of the eight themes in settings and save a screenshot per theme for the owner (paths in the report); pixel-check tab bar background and a primary button for two themes.
+- [x] **Step 5: Commit** `feat(appearance): the owner's eight built-in UI themes` after `verify: ok`.
 
 ### Task 19b: tmux control mode (owner, 2026-11-26)
 
