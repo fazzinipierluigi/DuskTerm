@@ -67,7 +67,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done (no hover underline yet) |
 | `auto-sudo` | built-in | `tabby-auto-sudo-password/src/decorator.ts:6` | 7 | done |
 | `quick-cmds` | plugin | README, `tabby-quick-cmds` | 7 | done (settings page: add, delete) |
-| `save-output` | plugin | README, `tabby-save-output` | 7 | in-progress (one-shot save, no continuous logging) |
+| `save-output` | plugin | README, `tabby-save-output` | 7 | done (one-shot save and continuous logging) |
 | `highlight` | plugin | README, `tabby-highlight` | 7 | done (settings page: add, delete) |
 | `title-control` | plugin | README, `terminus-title-control` | 7 | done (settings page: prefix, suffix, length) |
 | `workspaces` | plugin | README, `tabby-workspace-manager` | 7 | done |

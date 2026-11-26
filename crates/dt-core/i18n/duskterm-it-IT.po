@@ -1042,3 +1042,48 @@ msgstr "Consenti al client MCP di leggere il pannello {pane}"
 
 msgid "{minutes} min"
 msgstr "{minutes} min"
+
+msgid "Save output"
+msgstr "Salva output"
+
+msgid "Save the output to a file"
+msgstr "Salva l'output in un file"
+
+msgid "Start logging the output"
+msgstr "Avvia la registrazione dell'output"
+
+msgid "Stop logging the output"
+msgstr "Ferma la registrazione dell'output"
+
+msgid "Start logging"
+msgstr "Avvia la registrazione"
+
+msgid "Stop logging"
+msgstr "Ferma la registrazione"
+
+msgid "Logging to {path}"
+msgstr "Registrazione in {path}"
+
+msgid "Log saved to {path}"
+msgstr "Registrazione salvata in {path}"
+
+msgid "Not logging"
+msgstr "Nessuna registrazione in corso"
+
+msgid "Could not start logging"
+msgstr "Impossibile avviare la registrazione"
+
+msgid "Log folder"
+msgstr "Cartella delle registrazioni"
+
+msgid "Empty uses the logs folder in DuskTerm's data folder"
+msgstr "Se vuota usa la cartella logs nei dati di DuskTerm"
+
+msgid "Log every new tab"
+msgstr "Registra ogni nuova scheda"
+
+msgid "Starts logging when a tab opens"
+msgstr "Avvia la registrazione all'apertura di una scheda"
+
+msgid "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette."
+msgstr "Scrive l'output di un pannello in un file di testo mentre arriva. Avvialo dal menu della scheda o dalla tavolozza dei comandi."

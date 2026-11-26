@@ -82,6 +82,7 @@ impl Settings {
             }
             Picker::TitlePrefix | Picker::TitleSuffix => self.title_list_picker(picker, window, cx),
             Picker::BackgroundImage => self.background_picker(window, cx),
+            Picker::LogDir => self.log_dir_picker(window, cx),
             Picker::AgentPipePath => self.agent_pipe_picker(window, cx),
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
@@ -192,6 +193,24 @@ impl Settings {
         );
     }
 
+    /// The save-output module's log folder: a typed path, or the default.
+    fn log_dir_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = vec![
+            SelectorOption {
+                id: String::new(),
+                name: tr("Default").to_owned(),
+                ..SelectorOption::default()
+            },
+            SelectorOption {
+                id: "free".to_owned(),
+                free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
+                weight: 10,
+                ..SelectorOption::default()
+            },
+        ];
+        self.show_picker("Log folder", options, Picker::LogDir, window, cx);
+    }
+
     /// Saves a module picker's answer: the background image, or a title prefix or suffix list.
     fn apply_module_picker(
         &mut self,
@@ -201,7 +220,12 @@ impl Settings {
         cx: &mut Context<Self>,
     ) {
         let this = self;
-        if picker == Picker::BackgroundImage {
+        if matches!(picker, Picker::BackgroundImage | Picker::LogDir) {
+            let (module, key) = if picker == Picker::LogDir {
+                ("save-output", "log_dir")
+            } else {
+                ("background", "image")
+            };
             let path = if id == "free" { query.trim() } else { "" };
             // `~/` is the home directory, as typed in a shell.
             let path = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
@@ -212,8 +236,8 @@ impl Settings {
             };
             crate::settings_model::set_module_value(
                 &mut this.config,
-                "background",
-                "image",
+                module,
+                key,
                 toml::Value::String(path),
             );
             cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
@@ -307,7 +331,10 @@ impl Settings {
                         this.config.ssh.agent_path = (!value.is_empty()).then(|| value.to_owned());
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
-                    Picker::BackgroundImage | Picker::TitlePrefix | Picker::TitleSuffix => {
+                    Picker::BackgroundImage
+                    | Picker::LogDir
+                    | Picker::TitlePrefix
+                    | Picker::TitleSuffix => {
                         this.apply_module_picker(picker, id, query, cx);
                     }
                     Picker::SyncToken

@@ -238,6 +238,13 @@ pub enum PaneEvent {
 
 impl EventEmitter<PaneEvent> for TerminalPane {}
 
+/// An open output log of a pane.
+#[cfg(feature = "save-output")]
+struct OpenLog {
+    log: Arc<Mutex<dt_mod_save_output::OutputLog>>,
+    _timer: Task<()>,
+}
+
 /// A terminal with its own PTY.
 #[allow(clippy::struct_excessive_bools, reason = "independent pane state")]
 pub struct TerminalPane {
@@ -297,6 +304,9 @@ pub struct TerminalPane {
     bar_hide: Option<Task<()>>,
     /// The backend count when the last connection started, so an attach means "open".
     connect_attaches: u64,
+    /// The open output log, and its flush timer (dropped with it, so it runs only while logging).
+    #[cfg(feature = "save-output")]
+    log: Option<OpenLog>,
     /// Closed by hand: the session end setting does not apply, as Tabby's `isDisconnectedByHand`.
     by_hand: bool,
     /// Whether the current connection may still write into the pane.
@@ -707,9 +717,68 @@ impl TerminalPane {
             bar_revealed: false,
             bar_hide: None,
             connect_attaches: 0,
+            #[cfg(feature = "save-output")]
+            log: None,
             by_hand: false,
             live,
         }
+    }
+
+    /// Starts writing this pane's output to a new log file in `dir`; a log already open is
+    /// closed first. Returns the file.
+    #[cfg(feature = "save-output")]
+    pub(crate) fn start_log(
+        &mut self,
+        dir: &std::path::Path,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<PathBuf> {
+        self.stop_log();
+        let log = dt_mod_save_output::OutputLog::create(dir, title, std::time::SystemTime::now())?;
+        let path = log.path().to_owned();
+        let log = Arc::new(Mutex::new(log));
+        let writer = log.clone();
+        let mut failed = false;
+        self.bridge.set_tap(Some(move |bytes: &[u8]| {
+            if let Ok(mut log) = writer.lock()
+                && let Err(error) = log.write(bytes)
+                && !failed
+            {
+                failed = true;
+                tracing::warn!(%error, "output log write failed");
+            }
+        }));
+        // Buffered text reaches the file once a second, with no thread of its own.
+        let flushed = log.clone();
+        let timer = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this.update(cx, |_, _| ()).is_err() {
+                    break;
+                }
+                if let Ok(mut log) = flushed.lock() {
+                    let _ = log.flush();
+                }
+            }
+        });
+        self.log = Some(OpenLog { log, _timer: timer });
+        Ok(path)
+    }
+
+    /// Closes the log, writing what is buffered. Returns its file, `None` when none was open.
+    #[cfg(feature = "save-output")]
+    pub(crate) fn stop_log(&mut self) -> Option<PathBuf> {
+        self.bridge.set_tap(None::<fn(&[u8])>);
+        let open = self.log.take()?;
+        let mut log = open.log.lock().ok()?;
+        let _ = log.flush();
+        Some(log.path().to_owned())
+    }
+
+    /// Whether the output is being logged.
+    #[cfg(feature = "save-output")]
+    pub(crate) fn is_logging(&self) -> bool {
+        self.log.is_some()
     }
 
     /// The focus handle of this pane.

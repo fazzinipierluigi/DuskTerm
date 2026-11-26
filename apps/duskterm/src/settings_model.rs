@@ -36,12 +36,13 @@ pub enum Section {
     Highlight,
     TitleControl,
     Background,
+    SaveOutput,
 }
 
 /// Tabby's sidebar: Application, the prioritized pages, the other pages by title, Config file.
 /// Shell exists only on Windows, as in Tabby.
 #[cfg(not(windows))]
-pub const SECTIONS: [Section; 17] = [
+pub const SECTIONS: [Section; 18] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -59,10 +60,11 @@ pub const SECTIONS: [Section; 17] = [
     Section::Highlight,
     Section::TitleControl,
     Section::Background,
+    Section::SaveOutput,
 ];
 
 #[cfg(windows)]
-pub const SECTIONS: [Section; 18] = [
+pub const SECTIONS: [Section; 19] = [
     Section::Application,
     Section::Appearance,
     Section::Profiles,
@@ -81,6 +83,7 @@ pub const SECTIONS: [Section; 18] = [
     Section::Highlight,
     Section::TitleControl,
     Section::Background,
+    Section::SaveOutput,
 ];
 
 impl Section {
@@ -105,6 +108,7 @@ impl Section {
             Self::Highlight => "Highlight",
             Self::TitleControl => "Title control",
             Self::Background => "Background",
+            Self::SaveOutput => "Save output",
         }
     }
 
@@ -138,6 +142,7 @@ impl Section {
             Self::Highlight => icons::EYE,
             Self::TitleControl => icons::PENCIL,
             Self::Background => icons::DESKTOP,
+            Self::SaveOutput => icons::FILE,
         }
     }
 
@@ -152,6 +157,7 @@ impl Section {
             Self::Highlight => Some("highlight"),
             Self::TitleControl => Some("title-control"),
             Self::Background => Some("background"),
+            Self::SaveOutput => Some("save-output"),
             _ => None,
         }
     }
@@ -185,6 +191,9 @@ impl Section {
             Self::Background => {
                 Some("An image behind the terminal text. Turn the module on under Plugins.")
             }
+            Self::SaveOutput => Some(
+                "Writes a pane's output to a text file as it arrives. Start it from the tab menu or the command palette.",
+            ),
             _ => None,
         }
     }
@@ -252,6 +261,8 @@ pub enum Picker {
     TitlePrefix,
     TitleSuffix,
     BackgroundImage,
+    /// The folder of output logs.
+    LogDir,
     /// Tabby's `ssh.agentPath`, on Windows.
     #[cfg_attr(not(windows), allow(dead_code))]
     AgentPipePath,
@@ -1195,6 +1206,37 @@ const TITLE_CONTROL: &[Field] = &[
     },
 ];
 
+/// The `save-output` module's settings: where logs go, and whether every new tab is logged.
+const SAVE_OUTPUT: &[Field] = &[
+    Field {
+        title: "Log folder",
+        description: Some("Empty uses the logs folder in DuskTerm's data folder"),
+        kind: Kind::Picker {
+            picker: Picker::LogDir,
+            get: |c| {
+                c.module_settings
+                    .get("save-output")
+                    .and_then(|table| table.get("log_dir"))
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            },
+        },
+    },
+    toggle(
+        "Log every new tab",
+        Some("Starts logging when a tab opens"),
+        |c| {
+            c.module_settings
+                .get("save-output")
+                .and_then(|table| table.get("auto_log"))
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false)
+        },
+        |c, value| set_module_value(c, "save-output", "auto_log", toml::Value::Boolean(value)),
+    ),
+];
+
 /// The `background` module's settings: the image file and its opacity.
 const BACKGROUND: &[Field] = &[
     Field {
@@ -1293,6 +1335,7 @@ pub const fn fields(section: Section) -> &'static [Field] {
         Section::Shell => SHELL,
         Section::TitleControl => TITLE_CONTROL,
         Section::Background => BACKGROUND,
+        Section::SaveOutput => SAVE_OUTPUT,
         _ => &[],
     }
 }
@@ -1359,14 +1402,15 @@ mod tests {
         assert_eq!(titles[0], "Application");
         // Tabby ends with Config file; DuskTerm's AI page and the module pages follow it.
         assert_eq!(
-            titles[titles.len() - 6..],
+            titles[titles.len() - 7..],
             [
                 "Config file",
                 "AI assistant",
                 "Quick commands",
                 "Highlight",
                 "Title control",
-                "Background"
+                "Background",
+                "Save output"
             ]
         );
         let prioritized: Vec<&str> = SECTIONS

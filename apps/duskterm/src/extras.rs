@@ -15,7 +15,7 @@ use crate::workspace::Workspace;
     feature = "docker",
     feature = "workspaces"
 ))]
-use dt_core::i18n::tr;
+use dt_core::i18n::{tr, tr_with};
 use gpui::{Context, Window};
 
 impl Workspace {
@@ -71,6 +71,11 @@ impl Workspace {
             #[cfg(feature = "save-output")]
             dt_mod_save_output::SAVE => {
                 self.save_output(window, cx);
+                true
+            }
+            #[cfg(feature = "save-output")]
+            dt_mod_save_output::START_LOG | dt_mod_save_output::STOP_LOG => {
+                self.toggle_log(id == dt_mod_save_output::START_LOG, window, cx);
                 true
             }
             _ => {
@@ -155,6 +160,82 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The folder of output logs: the setting, else `<data dir>/logs`.
+    #[cfg(feature = "save-output")]
+    pub(crate) fn log_dir(&self) -> std::path::PathBuf {
+        self.config
+            .module_settings
+            .get("save-output")
+            .and_then(|table| table.get("log_dir"))
+            .and_then(toml::Value::as_str)
+            .filter(|dir| !dir.trim().is_empty())
+            .map_or_else(
+                || dt_config::data_dir().join("logs"),
+                |dir| std::path::PathBuf::from(dir.trim()),
+            )
+    }
+
+    /// Starts logging a new pane when the module's `auto_log` is on. No notice: the pane is new.
+    #[cfg(feature = "save-output")]
+    pub(crate) fn auto_log(
+        &self,
+        pane: &gpui::Entity<crate::pane::TerminalPane>,
+        cx: &mut Context<Self>,
+    ) {
+        let on = self
+            .config
+            .module_settings
+            .get("save-output")
+            .and_then(|table| table.get("auto_log"))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false);
+        if !on || !self.module_enabled("save-output") {
+            return;
+        }
+        let dir = self.log_dir();
+        pane.update(cx, |pane, cx| {
+            let title = pane.title().to_owned();
+            if let Err(error) = pane.start_log(&dir, &title, cx) {
+                tracing::warn!(%error, "could not start the output log");
+            }
+        });
+    }
+
+    /// Starts or stops logging the focused pane, and says where the log is.
+    #[cfg(feature = "save-output")]
+    pub(crate) fn toggle_log(&mut self, start: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.active_pane() else {
+            return;
+        };
+        let dir = self.log_dir();
+        let message = if start {
+            pane.update(cx, |pane, cx| {
+                let title = pane.title().to_owned();
+                pane.start_log(&dir, &title, cx)
+            })
+            .map_or_else(
+                |error| format!("{}: {error}", tr("Could not start logging")),
+                |path| {
+                    tr_with(
+                        "Logging to {path}",
+                        &[("path", &path.display().to_string())],
+                    )
+                },
+            )
+        } else {
+            pane.update(cx, |pane, _| pane.stop_log()).map_or_else(
+                || tr("Not logging").to_owned(),
+                |path| {
+                    tr_with(
+                        "Log saved to {path}",
+                        &[("path", &path.display().to_string())],
+                    )
+                },
+            )
+        };
+        self.extra_notice(&message, window, cx);
     }
 
     /// Runs `docker ps` off the UI thread, then offers the running containers.

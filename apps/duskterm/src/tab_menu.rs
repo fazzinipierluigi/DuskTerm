@@ -23,6 +23,8 @@ pub(crate) enum TabMenuAction {
     Color,
     Disconnect,
     Reconnect,
+    StartLogging,
+    StopLogging,
 }
 
 /// Tabby's `TAB_COLORS`: the name and the color, `None` for no color.
@@ -55,15 +57,36 @@ const CONNECTION_ITEMS: [Option<(TabMenuAction, &str)>; 3] = [
     Some((TabMenuAction::Reconnect, "Reconnect")),
 ];
 
-/// The menu's lines for a tab, with the connection lines when it holds one.
-fn items(connection: bool) -> impl Iterator<Item = Option<(TabMenuAction, &'static str)>> {
+/// The line of the save-output module: Start logging, or Stop logging while a log is open.
+const LOG_START: [Option<(TabMenuAction, &str)>; 2] =
+    [None, Some((TabMenuAction::StartLogging, "Start logging"))];
+const LOG_STOP: [Option<(TabMenuAction, &str)>; 2] =
+    [None, Some((TabMenuAction::StopLogging, "Stop logging"))];
+
+/// The menu's lines for a tab, with the connection lines when it holds one and the logging
+/// line when the save-output module is on (`log` says whether a log is open).
+fn items(
+    connection: bool,
+    log: Option<bool>,
+) -> impl Iterator<Item = Option<(TabMenuAction, &'static str)>> {
     let extra: &[Option<(TabMenuAction, &str)>] = if connection { &CONNECTION_ITEMS } else { &[] };
-    ITEMS.into_iter().chain(extra.iter().copied())
+    let logging: &[Option<(TabMenuAction, &str)>] = match log {
+        None => &[],
+        Some(false) => &LOG_START,
+        Some(true) => &LOG_STOP,
+    };
+    ITEMS
+        .into_iter()
+        .chain(extra.iter().copied())
+        .chain(logging.iter().copied())
 }
 
 /// The actions in menu order, without separators.
-pub(crate) fn actions(connection: bool) -> impl Iterator<Item = (TabMenuAction, &'static str)> {
-    items(connection).flatten()
+pub(crate) fn actions(
+    connection: bool,
+    log: Option<bool>,
+) -> impl Iterator<Item = (TabMenuAction, &'static str)> {
+    items(connection, log).flatten()
 }
 
 /// Which tabs an action closes, by position, for a menu opened on `position` of `count` tabs.
@@ -77,7 +100,9 @@ pub(crate) fn closed_positions(action: TabMenuAction, position: usize, count: us
         | TabMenuAction::Duplicate
         | TabMenuAction::Color
         | TabMenuAction::Disconnect
-        | TabMenuAction::Reconnect => Vec::new(),
+        | TabMenuAction::Reconnect
+        | TabMenuAction::StartLogging
+        | TabMenuAction::StopLogging => Vec::new(),
     }
 }
 
@@ -88,6 +113,8 @@ pub(crate) struct TabMenu {
     pub highlighted: usize,
     /// The tab's focused pane holds a connection: the menu offers Disconnect and Reconnect.
     pub connection: bool,
+    /// The save-output module is on: whether the focused pane's output is being logged.
+    pub log: Option<bool>,
 }
 
 impl Workspace {
@@ -102,11 +129,19 @@ impl Workspace {
         let connection = self
             .tab_pane(tab)
             .is_some_and(|pane| pane.read(cx).connection().is_some());
+        #[cfg(feature = "save-output")]
+        let log = self.module_enabled("save-output").then(|| {
+            self.tab_pane(tab)
+                .is_some_and(|pane| pane.read(cx).is_logging())
+        });
+        #[cfg(not(feature = "save-output"))]
+        let log = None;
         self.tab_menu = Some(TabMenu {
             tab,
             at,
             highlighted: 0,
             connection,
+            log,
         });
         cx.notify();
     }
@@ -122,7 +157,7 @@ impl Workspace {
             return false;
         };
         cx.stop_propagation();
-        let count = actions(menu.connection).count();
+        let count = actions(menu.connection, menu.log).count();
         match event.keystroke.key.as_str() {
             "up" => menu.highlighted = (menu.highlighted + count - 1) % count,
             "down" => menu.highlighted = (menu.highlighted + 1) % count,
@@ -141,7 +176,7 @@ impl Workspace {
         let Some(menu) = self.tab_menu.take() else {
             return;
         };
-        let Some((action, _)) = actions(menu.connection).nth(index) else {
+        let Some((action, _)) = actions(menu.connection, menu.log).nth(index) else {
             return;
         };
         let ids: Vec<TabId> = self.tabs.iter().map(|(id, _)| id).collect();
@@ -162,6 +197,13 @@ impl Workspace {
                     pane.update(cx, |pane, _| pane.show_line(tr(label)));
                 }
             }
+            #[cfg(feature = "save-output")]
+            TabMenuAction::StartLogging | TabMenuAction::StopLogging => {
+                self.tabs.activate(menu.tab);
+                self.toggle_log(action == TabMenuAction::StartLogging, window, cx);
+            }
+            #[cfg(not(feature = "save-output"))]
+            TabMenuAction::StartLogging | TabMenuAction::StopLogging => {}
             TabMenuAction::Color => {
                 let current = self.tabs.get(menu.tab).and_then(|tab| tab.color.clone());
                 let items = TAB_COLORS
@@ -208,7 +250,7 @@ impl Workspace {
         let theme = self.theme;
         let mut entries = Vec::new();
         let mut index = 0;
-        for item in items(menu.connection) {
+        for item in items(menu.connection, menu.log) {
             match item {
                 Some((_, label)) => {
                     entries.push(MenuEntry::Choice {
@@ -265,7 +307,7 @@ mod tests {
 
     #[test]
     fn menu_follows_tabbys_order() {
-        let labels: Vec<&str> = actions(false).map(|(_, label)| label).collect();
+        let labels: Vec<&str> = actions(false, None).map(|(_, label)| label).collect();
         assert_eq!(
             labels,
             [
@@ -282,9 +324,17 @@ mod tests {
 
     #[test]
     fn connection_tabs_add_disconnect_and_reconnect() {
-        let labels: Vec<&str> = actions(true).map(|(_, label)| label).collect();
+        let labels: Vec<&str> = actions(true, None).map(|(_, label)| label).collect();
         assert_eq!(labels[labels.len() - 2..], ["Disconnect", "Reconnect"]);
-        assert_eq!(labels.len(), actions(false).count() + 2);
+        assert_eq!(labels.len(), actions(false, None).count() + 2);
+    }
+
+    #[test]
+    fn logging_line_follows_the_module_and_the_log() {
+        let last = |log| actions(false, log).last().map(|(action, _)| action);
+        assert_eq!(last(None), Some(TabMenuAction::Color));
+        assert_eq!(last(Some(false)), Some(TabMenuAction::StartLogging));
+        assert_eq!(last(Some(true)), Some(TabMenuAction::StopLogging));
     }
 
     #[test]

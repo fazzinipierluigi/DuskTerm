@@ -516,6 +516,8 @@ impl Workspace {
             pane.set_background(background, cx);
             pane.set_report_output(report);
         });
+        #[cfg(feature = "save-output")]
+        self.auto_log(&pane, cx);
         let events = cx.subscribe_in(&pane, window, Self::on_pane_event);
         PaneSlot {
             pane,
@@ -1851,7 +1853,7 @@ impl Workspace {
         if let Some(registry) = &self.modules {
             items.extend(registry.commands().into_iter().map(|command| PaletteItem {
                 id: format!("{MODULE_PREFIX}{}", command.id),
-                title: command.title.to_owned(),
+                title: tr(command.title).to_owned(),
                 detail: None,
             }));
         }

@@ -73,3 +73,18 @@ fn bridge_watchdog_rearms_wake_without_a_frame() {
     bridge.output(b"c");
     assert_eq!(wakes.load(Ordering::SeqCst), 2);
 }
+
+#[cfg(feature = "save-output")]
+#[test]
+fn bridge_tap_sees_output_until_cleared() {
+    let (bridge, _) = bridge();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let copy = seen.clone();
+    bridge.set_tap(Some(move |bytes: &[u8]| {
+        copy.lock().unwrap().extend_from_slice(bytes);
+    }));
+    bridge.output(b"one ");
+    bridge.set_tap(None::<fn(&[u8])>);
+    bridge.output(b"two");
+    assert_eq!(*seen.lock().unwrap(), b"one ");
+}

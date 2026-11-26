@@ -18,6 +18,13 @@ printf 'version = 1\n[modules]\nhighlight = true\ntitle-control = true\n' > "$CO
 duskterm >$T/app.log 2>&1 & APP=$!; window
 printf 'version = 1\n[modules]\nhighlight = true\ntitle-control = true\n' > "$CONFIG"
 duskterm >$T/app.log 2>&1 & APP=$!; window
+# Continuous logging: start from the palette, run a command, stop; the log file holds its output.
+key ctrl+shift+p; xdotool type --delay 20 'Start logging the output'; sleep 0.3; key Return; sleep 0.8; key Escape
+xdotool type --delay 20 'echo logged-hi'; key Return; sleep 1
+key ctrl+shift+p; xdotool type --delay 20 'Stop logging the output'; sleep 0.3; key Return; sleep 0.8; key Escape
+LOG=$(ls $DUSKTERM_CONFIG_DIR/logs/*.log 2>/dev/null | head -1)
+check output_log_has_output "$(grep -c '^logged-hi' "$LOG" 2>/dev/null)" 1
+check output_log_has_no_escapes "$(grep -c $'\x1b' "$LOG" 2>/dev/null)" 0
 # A module's page shows only while the module is on: Highlight and Title control are turned on.
 saved() { for _ in $(seq 1 25); do grep -q "$1" "$CONFIG" && return 0; sleep 0.2; done; return 1; }
 answer() { xdotool type --delay 20 "$1"; sleep 0.4; key Return; sleep 0.4; }
