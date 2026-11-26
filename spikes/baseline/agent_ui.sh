@@ -24,7 +24,7 @@ test_server 2223 /tmp/ssh-b.log & B=$!
 test_server 2224 /tmp/ssh-c.log & C=$!
 test_server 2225 /tmp/ssh-bastion.log & D=$!
 test_server 2226 /tmp/ssh-inner.log & E=$!; sleep 0.5
-profile() { printf '[[profiles]]\nid = "%s"\nname = "%s"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = %s\nuser = "dusk"\n%s' "$@"; }
+profile() { printf '[[profiles]]\nid = "%s"\nname = "%s"\n[profiles.ssh]\nhost = "127.0.0.1"\nport = %s\nuser = "dusk"\n%b' "$@"; }
 { printf 'version = 1\n[ssh]\nverify_host_keys = false\n'
   profile a 'agent box' 2222 ''; profile b 'plain box' 2223 ''; profile c 'saved box' 2224 ''
   profile bastion 'bastion' 2225 ''; profile inner 'inner box' 2226 'jump_host = "bastion"\n'
