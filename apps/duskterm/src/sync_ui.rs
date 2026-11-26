@@ -1,7 +1,7 @@
 //! Config sync through a private GitHub Gist: the settings it reads, and running the engine
 //! off the UI thread. The token and the passphrase live in the vault or the keychain.
 
-use crate::message_box::Tone;
+use crate::message_box::{DialogSpec, Tone};
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
 use dt_config::Config;
@@ -260,10 +260,13 @@ impl Workspace {
         }
         let sections: Vec<String> = conflicts.iter().map(|c| c.section.clone()).collect();
         self.show_dialog(
-            "Settings changed on both sides",
-            &["Keep local", "Use remote", "Cancel"],
-            2,
-            lines,
+            DialogSpec {
+                message: "Settings changed on both sides".to_owned(),
+                buttons: &["Keep local", "Use remote", "Cancel"],
+                default: 2,
+                lines,
+                owner: Some("sync"),
+            },
             Box::new(move |this, choice, window, cx| {
                 let side = match choice {
                     0 => Resolution::KeepLocal,
@@ -325,10 +328,13 @@ impl Workspace {
     ) {
         let path = std::path::PathBuf::from(id);
         self.show_dialog(
-            "Replace the current settings with this snapshot?",
-            &["Restore", "Cancel"],
-            1,
-            Vec::new(),
+            DialogSpec {
+                message: "Replace the current settings with this snapshot?".to_owned(),
+                buttons: &["Restore", "Cancel"],
+                default: 1,
+                lines: Vec::new(),
+                owner: Some("sync"),
+            },
             Box::new(move |this, choice, window, cx| {
                 if choice == 0 {
                     this.restore_sync_snapshot(&path, window, cx);

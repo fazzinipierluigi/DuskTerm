@@ -177,6 +177,11 @@ pub struct Workspace {
     pub(crate) mcp: crate::ai::mcp::McpState,
     /// Tabby's message box on screen: a sync conflict, a restore or an update question.
     pub(crate) dialog: Option<(Entity<crate::message_box::MessageBox>, gpui::Subscription)>,
+    /// The dialogs waiting behind the one on screen.
+    pub(crate) dialogs: crate::message_box::DialogQueue<(
+        crate::message_box::DialogSpec,
+        crate::message_box::DialogDone,
+    )>,
     #[cfg(feature = "updater")]
     pub(crate) updater: crate::updater_ui::UpdaterState,
     #[cfg(feature = "wasm")]
@@ -461,6 +466,7 @@ impl Workspace {
             #[cfg(feature = "mcp-server")]
             mcp: crate::ai::mcp::McpState::default(),
             dialog: None,
+            dialogs: crate::message_box::DialogQueue::default(),
             #[cfg(feature = "updater")]
             updater: crate::updater_ui::UpdaterState::default(),
             #[cfg(feature = "wasm")]
@@ -2528,7 +2534,7 @@ impl Render for Workspace {
         #[cfg(feature = "mcp-server")]
         self.sync_mcp(window, cx);
         #[cfg(feature = "updater")]
-        self.sync_updater();
+        self.sync_updater(window, cx);
         self.sync_quake(window, cx);
         let location = self.config.appearance.tabs_location;
         // Tabby hides the tab bar in fullscreen unless "Show tabs in fullscreen mode" is on.

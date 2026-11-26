@@ -4,7 +4,7 @@
 //! Every check and download runs on GPUI's background executor, so the module costs no thread
 //! of its own, and nothing here runs while the module is off.
 
-use crate::message_box::Tone;
+use crate::message_box::DialogSpec;
 use crate::palette::{PaletteItem, PaletteKind};
 use crate::workspace::Workspace;
 use dt_core::i18n::{tr, tr_with};
@@ -21,11 +21,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Only the first window of the process runs the start check and the cleanup.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// A check or a download in progress, and the flag that stops its download.
+/// A check or a download in progress, and the flag that stops it. Nothing is allocated until
+/// a check starts, so a window with the module off holds only these two empty fields.
 #[derive(Default)]
 pub(crate) struct UpdaterState {
     busy: bool,
-    cancel: Arc<AtomicBool>,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+impl UpdaterState {
+    /// A fresh cancel flag for a new check or download: one set by an earlier turn-off never
+    /// stops it.
+    fn start(&mut self) -> Arc<AtomicBool> {
+        self.busy = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = Some(cancel.clone());
+        cancel
+    }
+
+    fn finish(&mut self) {
+        self.busy = false;
+        self.cancel = None;
+    }
 }
 
 /// Unix seconds now.
@@ -165,8 +182,7 @@ impl Workspace {
             }
             return;
         }
-        self.updater.busy = true;
-        self.updater.cancel = Arc::new(AtomicBool::new(false));
+        let cancel = self.updater.start();
         let current = running_version();
         let job = cx.background_executor().spawn(async move {
             let key = feed_key()?;
@@ -178,7 +194,11 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.updater.busy = false;
+                this.updater.finish();
+                // Turned off while the check ran: nothing more to say.
+                if cancel.load(Ordering::Relaxed) || !this.module_enabled(ID) {
+                    return;
+                }
                 this.after_check(result, manual, window, cx);
             });
         })
@@ -208,10 +228,6 @@ impl Workspace {
                 return;
             }
         };
-        // Turned off while the check ran: nothing more to say.
-        if !self.module_enabled(ID) {
-            return;
-        }
         // A completed check counts for the daily schedule, whatever it found.
         let mut config = self.config.clone();
         crate::settings_model::set_module_value(
@@ -271,10 +287,13 @@ impl Workspace {
             tr("Installing the update will close all tabs and restart DuskTerm.")
         );
         self.show_dialog(
-            &message,
-            &["Update", "Cancel"],
-            0,
-            Vec::<(gpui::SharedString, Tone)>::new(),
+            DialogSpec {
+                message,
+                buttons: &["Update", "Cancel"],
+                default: 0,
+                lines: Vec::new(),
+                owner: Some(ID),
+            },
             Box::new(move |this, choice, window, cx| {
                 if choice == 0 {
                     this.install_update(version, artifact, plan, exe, window, cx);
@@ -295,11 +314,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.updater.busy {
+        if self.updater.busy || !self.module_enabled(ID) {
             return;
         }
-        self.updater.busy = true;
-        let cancel = self.updater.cancel.clone();
+        let cancel = self.updater.start();
         self.update_notice(tr("Downloading the update…"), window, cx);
         let target = exe.clone();
         let job = cx.background_executor().spawn(async move {
@@ -313,7 +331,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.updater.busy = false;
+                this.updater.finish();
                 match result {
                     Ok(()) => {
                         dump(&format!("installed {version}"));
@@ -360,11 +378,19 @@ impl Workspace {
         }
     }
 
-    /// Stops a download when the module is turned off.
-    pub(crate) fn sync_updater(&mut self) {
-        if !self.module_enabled(ID) {
-            self.updater.cancel.store(true, Ordering::Relaxed);
+    /// When the module is turned off: stops a check or download and takes back the update
+    /// question. Cheap when there is nothing to stop.
+    pub(crate) fn sync_updater(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.updater.cancel.is_none() && !self.dialogs.has(ID) {
+            return;
         }
+        if self.module_enabled(ID) {
+            return;
+        }
+        if let Some(cancel) = self.updater.cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.withdraw_dialogs(ID, window, cx);
     }
 
     fn update_notice(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -375,5 +401,23 @@ impl Workspace {
             detail: None,
         }];
         self.open_overlay(PaletteKind::ModulePick, items, String::new(), window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdaterState;
+
+    #[test]
+    fn idle_state_allocates_nothing() {
+        let mut state = UpdaterState::default();
+        assert!(!state.busy && state.cancel.is_none());
+        // Each check gets a fresh flag: one set by a turn-off never stops the next.
+        let first = state.start();
+        first.store(true, std::sync::atomic::Ordering::Relaxed);
+        state.finish();
+        assert!(state.cancel.is_none());
+        let second = state.start();
+        assert!(!second.load(std::sync::atomic::Ordering::Relaxed));
     }
 }

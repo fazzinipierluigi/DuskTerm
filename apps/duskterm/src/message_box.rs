@@ -180,52 +180,191 @@ impl Render for MessageBox {
 pub(crate) type DialogDone =
     Box<dyn FnOnce(&mut Workspace, usize, &mut Window, &mut Context<Workspace>)>;
 
+/// A workspace dialog: Tabby's message box, its buttons (the last one cancels), the button
+/// highlighted first, and the module that asked, so a module turned off can take its question
+/// back.
+pub(crate) struct DialogSpec {
+    pub(crate) message: String,
+    pub(crate) buttons: &'static [&'static str],
+    pub(crate) default: usize,
+    pub(crate) lines: Vec<(SharedString, Tone)>,
+    pub(crate) owner: Option<&'static str>,
+}
+
+/// One dialog on screen and the ones waiting behind it, first in first out. A second question
+/// never replaces the first: each is shown in turn and each answer is handled once.
+pub(crate) struct DialogQueue<T> {
+    /// The owner of the dialog on screen, when one is.
+    open: Option<Option<&'static str>>,
+    waiting: std::collections::VecDeque<(Option<&'static str>, T)>,
+}
+
+impl<T> Default for DialogQueue<T> {
+    fn default() -> Self {
+        Self {
+            open: None,
+            waiting: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+impl<T> DialogQueue<T> {
+    /// Hands `item` back to be shown now when nothing is on screen; otherwise it waits.
+    pub(crate) fn offer(&mut self, owner: Option<&'static str>, item: T) -> Option<T> {
+        if self.open.is_some() {
+            self.waiting.push_back((owner, item));
+            return None;
+        }
+        self.open = Some(owner);
+        Some(item)
+    }
+
+    /// The dialog on screen closed: the next one to show, if any.
+    pub(crate) fn closed(&mut self) -> Option<T> {
+        self.open = None;
+        let (owner, item) = self.waiting.pop_front()?;
+        self.open = Some(owner);
+        Some(item)
+    }
+
+    /// Drops the waiting dialogs of `owner`; true when the one on screen is also its own.
+    pub(crate) fn withdraw(&mut self, owner: &'static str) -> bool {
+        self.waiting.retain(|(from, _)| *from != Some(owner));
+        self.open == Some(Some(owner))
+    }
+
+    /// Whether `owner` has a dialog on screen or waiting.
+    #[cfg_attr(not(feature = "updater"), allow(dead_code))]
+    pub(crate) fn has(&self, owner: &'static str) -> bool {
+        self.open == Some(Some(owner)) || self.waiting.iter().any(|(from, _)| *from == Some(owner))
+    }
+}
+
 impl Workspace {
-    /// Shows Tabby's message box over the workspace. The last button cancels; `default` starts
-    /// highlighted (Tabby's warnings start on the cancel button, its update question on Update).
+    /// Shows Tabby's message box over the workspace, or queues it behind the one on screen.
     #[cfg_attr(
         not(any(feature = "sync", feature = "updater")),
         allow(dead_code, reason = "used by sync and the updater")
     )]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the message box's parts, then GPUI's"
-    )]
     pub(crate) fn show_dialog(
         &mut self,
-        message: &str,
-        buttons: &[&str],
-        default: usize,
-        lines: Vec<(SharedString, Tone)>,
+        spec: DialogSpec,
+        done: DialogDone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = spec.owner;
+        if let Some((spec, done)) = self.dialogs.offer(owner, (spec, done)) {
+            self.open_dialog(spec, done, window, cx);
+        }
+    }
+
+    fn open_dialog(
+        &mut self,
+        spec: DialogSpec,
         done: DialogDone,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let theme = self.theme;
-        let cancel = buttons.len().saturating_sub(1);
+        let cancel = spec.buttons.len().saturating_sub(1);
         let dialog = cx.new(|cx| {
             MessageBox::new(
-                message.to_owned(),
-                buttons,
-                default,
+                spec.message,
+                spec.buttons,
+                spec.default,
                 cancel,
                 theme,
                 window,
                 cx,
             )
-            .with_lines(lines)
+            .with_lines(spec.lines)
         });
         let mut done = Some(done);
         let subscription = cx.subscribe_in(&dialog, window, move |this, _, event, window, cx| {
             let MessageBoxEvent(choice) = *event;
             this.dialog = None;
             this.after_change(window, cx);
+            // The answer runs while the queue still counts this dialog as open, so a dialog it
+            // asks for waits behind the ones already queued.
             if let Some(done) = done.take() {
                 done(this, choice, window, cx);
             }
+            this.show_next_dialog(window, cx);
             cx.notify();
         });
         self.dialog = Some((dialog, subscription));
         cx.notify();
+    }
+
+    fn show_next_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((spec, done)) = self.dialogs.closed() {
+            self.open_dialog(spec, done, window, cx);
+        }
+    }
+
+    /// Takes back every question of `owner`: the waiting ones and the one on screen, whose
+    /// answer then never runs.
+    #[cfg_attr(not(feature = "updater"), allow(dead_code))]
+    pub(crate) fn withdraw_dialogs(
+        &mut self,
+        owner: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialogs.withdraw(owner) {
+            self.dialog = None;
+            self.after_change(window, cx);
+            self.show_next_dialog(window, cx);
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+    use super::DialogQueue;
+
+    type Answer = Box<dyn FnOnce(&mut Vec<u32>)>;
+
+    fn answer(id: u32) -> Answer {
+        Box::new(move |log: &mut Vec<u32>| log.push(id))
+    }
+
+    #[test]
+    fn second_dialog_waits_and_both_answers_run_in_order() {
+        let mut queue: DialogQueue<Answer> = DialogQueue::default();
+        let mut log = Vec::new();
+        let first = queue.offer(Some("sync"), answer(1)).expect("shown at once");
+        assert!(
+            queue.offer(Some("updater"), answer(2)).is_none(),
+            "must wait"
+        );
+        assert!(queue.offer(None, answer(3)).is_none(), "must wait");
+        first(&mut log);
+        let second = queue.closed().expect("the second is shown next");
+        second(&mut log);
+        let third = queue.closed().expect("then the third");
+        third(&mut log);
+        assert!(queue.closed().is_none());
+        assert_eq!(log, [1, 2, 3]);
+        // Nothing on screen: the next one shows at once.
+        assert!(queue.offer(None, answer(4)).is_some());
+    }
+
+    #[test]
+    fn withdrawn_dialogs_never_show() {
+        let mut queue: DialogQueue<u32> = DialogQueue::default();
+        assert_eq!(queue.offer(Some("updater"), 1), Some(1));
+        assert_eq!(queue.offer(Some("sync"), 2), None);
+        assert_eq!(queue.offer(Some("updater"), 3), None);
+        assert!(queue.has("updater"));
+        // The one on screen is the updater's: the caller closes it and shows the next.
+        assert!(queue.withdraw("updater"));
+        assert_eq!(queue.closed(), Some(2));
+        assert!(!queue.has("updater"));
+        assert!(!queue.withdraw("updater"));
+        assert_eq!(queue.closed(), None);
     }
 }
