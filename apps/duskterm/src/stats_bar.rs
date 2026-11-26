@@ -10,9 +10,7 @@ use std::time::Duration;
 
 use dt_core::i18n::tr;
 use dt_mod_stats::{Snapshot, Stats};
-use gpui::{
-    AnyElement, Context, EntityId, IntoElement, ParentElement, Styled, Task, Window, div, px, rgb,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Task, Window, div, px, rgb};
 
 use crate::connection_bar::ConnKind;
 use crate::pane::TerminalPane;
@@ -84,6 +82,8 @@ pub(crate) struct BarSettings {
     pub(crate) side: Side,
     pub(crate) interval_s: u32,
     pub(crate) items: Vec<Item>,
+    /// "Show stats bar": saved, so a hidden bar stays hidden after a restart.
+    pub(crate) visible: bool,
 }
 
 impl BarSettings {
@@ -111,6 +111,10 @@ impl BarSettings {
             side,
             interval_s,
             items: table.map_or_else(default_items, read_items),
+            visible: table
+                .and_then(|t| t.get("visible"))
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(true),
         }
     }
 
@@ -171,6 +175,22 @@ pub(crate) fn set_shown(config: &mut dt_config::Config, metric: Metric, on: bool
         .or_default();
     table.remove("show");
     table.insert("items".to_owned(), toml::Value::Array(list));
+}
+
+/// Whether the bar shows, from the saved "Show stats bar" switch.
+pub(crate) fn visible(config: &dt_config::Config) -> bool {
+    BarSettings::from_table(config.module_settings.get(dt_mod_stats::ID)).visible
+}
+
+/// Flips the saved "Show stats bar" switch.
+pub(crate) fn toggle_visible(config: &mut dt_config::Config) {
+    let on = visible(config);
+    crate::settings_model::set_module_value(
+        config,
+        dt_mod_stats::ID,
+        "visible",
+        toml::Value::Boolean(!on),
+    );
 }
 
 /// Whether the config lists `metric` on the bar.
@@ -270,12 +290,33 @@ pub(crate) fn source_for(pane: &TerminalPane) -> Source {
     }
 }
 
-/// The source the bar shows: the focused pane and its session, so a reconnect or a focus
-/// change starts over while the same source never retries.
+/// The machine the bar shows. Every local pane is the same machine, so switching between local
+/// tabs keeps the samples and their history; an SSH or other connected pane is its own source,
+/// per pane and session, so a reconnect starts over while the same source never retries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct SourceKey {
-    pane: Option<EntityId>,
+    pane: Option<u64>,
     session: usize,
+}
+
+fn source_key(kind: SourceKind, pane: Option<u64>, session: usize) -> SourceKey {
+    match kind {
+        SourceKind::Local => SourceKey {
+            pane: None,
+            session: 0,
+        },
+        SourceKind::Remote | SourceKind::Unavailable => SourceKey { pane, session },
+    }
+}
+
+/// Whether sampling starts over: a new source, or a failed one after the focus moved.
+fn needs_restart(
+    current: Option<SourceKey>,
+    failed: bool,
+    focus_moved: bool,
+    next: SourceKey,
+) -> bool {
+    current != Some(next) || (failed && focus_moved)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -289,8 +330,9 @@ enum View {
 #[derive(Default)]
 pub(crate) struct StatsBar {
     settings: Option<BarSettings>,
-    hidden: bool,
     key: Option<SourceKey>,
+    /// The focused pane, so a failed local source retries when the focus moves.
+    focused: Option<u64>,
     label: Option<String>,
     view: Option<View>,
     last: Option<Snapshot>,
@@ -373,7 +415,7 @@ impl StatsBar {
         };
         let text = format!(
             "side={side}\nsource={source}\nstate={state}\nhidden={}\ntext={}\n",
-            self.hidden,
+            !self.settings.as_ref().is_none_or(|s| s.visible),
             self.text_lines().join(" · ")
         );
         let _ = std::fs::write(path, text);
@@ -392,48 +434,46 @@ impl Workspace {
             return;
         }
         let settings = BarSettings::from_table(self.config.module_settings.get(dt_mod_stats::ID));
-        let (key, source, label) = match self.active_pane() {
+        let (focused, key, source, label) = match self.active_pane() {
             Some(pane) => {
-                let id = pane.entity_id();
+                let id = pane.entity_id().as_u64();
                 let pane = pane.read(cx);
                 let source = source_for(pane);
-                let session = match &source {
+                let (kind, session) = match &source {
+                    Source::Local => (SourceKind::Local, 0),
                     #[cfg(feature = "ssh")]
-                    Source::Remote(session) => std::sync::Arc::as_ptr(session) as usize,
-                    _ => 0,
+                    Source::Remote(session) => {
+                        (SourceKind::Remote, std::sync::Arc::as_ptr(session) as usize)
+                    }
+                    Source::Unavailable => (SourceKind::Unavailable, 0),
                 };
                 let label = pane.connection().map(|c| c.label.clone());
-                (
-                    SourceKey {
-                        pane: Some(id),
-                        session,
-                    },
-                    source,
-                    label,
-                )
+                (Some(id), source_key(kind, Some(id), session), source, label)
             }
             None => (
-                SourceKey {
-                    pane: None,
-                    session: 0,
-                },
+                None,
+                source_key(SourceKind::Local, None, 0),
                 Source::Local,
                 None,
             ),
         };
         let bar = self.stats.get_or_insert_with(StatsBar::default);
-        if bar.settings.as_ref() != Some(&settings) {
+        let changed = bar.settings.as_ref() != Some(&settings);
+        if changed {
             bar.stop();
             bar.settings = Some(settings.clone());
         }
-        if bar.hidden {
-            if bar.key.is_some() || bar.view.is_some() {
+        if !settings.visible {
+            if changed || bar.key.is_some() || bar.view.is_some() {
                 bar.stop();
                 bar.dump();
             }
             return;
         }
-        if bar.key == Some(key) {
+        let focus_moved = bar.focused != focused;
+        bar.focused = focused;
+        let failed = bar.view == Some(View::NotAvailable);
+        if !needs_restart(bar.key, failed, focus_moved, key) {
             return;
         }
         bar.stop();
@@ -445,9 +485,23 @@ impl Workspace {
             Source::Local => {
                 bar.timer = Some(cx.spawn_in(window, async move |this, cx| {
                     loop {
-                        let go_on = this.update_in(cx, Self::sample_local).unwrap_or(false);
-                        if !go_on {
+                        // Win32 and `/proc` reads can take milliseconds: never on the UI thread.
+                        let Ok(minimized) =
+                            this.update_in(cx, |_, window, _| window.is_minimized())
+                        else {
                             break;
+                        };
+                        if !minimized {
+                            let sample = cx
+                                .background_executor()
+                                .spawn(async { dt_mod_stats::local_snapshot() })
+                                .await;
+                            let go_on = this
+                                .update(cx, |this, cx| this.apply_local(sample, cx))
+                                .unwrap_or(false);
+                            if !go_on {
+                                break;
+                            }
                         }
                         cx.background_executor().timer(interval).await;
                     }
@@ -465,16 +519,17 @@ impl Workspace {
         bar.dump();
     }
 
-    /// One local sample. Skipped while the window is minimized; an error stops the timer
-    /// until the focus changes.
-    fn sample_local(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if window.is_minimized() {
-            return true;
-        }
+    /// Applies one local sample, taken off the UI thread. An error stops the timer until the
+    /// focus moves.
+    fn apply_local(
+        &mut self,
+        sample: Result<Snapshot, dt_mod_stats::StatsError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(bar) = self.stats.as_mut() else {
             return false;
         };
-        match dt_mod_stats::local_snapshot() {
+        match sample {
             Ok(snapshot) => {
                 if bar.push(snapshot) {
                     bar.dump();
@@ -492,18 +547,17 @@ impl Workspace {
         }
     }
 
+    /// The palette's show or hide: flips the saved "Show stats bar" switch.
     pub(crate) fn toggle_stats(&mut self, cx: &mut Context<Self>) {
-        if let Some(bar) = self.stats.as_mut() {
-            bar.hidden = !bar.hidden;
-            bar.dump();
-            cx.notify();
-        }
+        let mut config = self.config.clone();
+        toggle_visible(&mut config);
+        self.commit_config(config, cx);
     }
 
     /// The bar's side, while it shows.
     pub(crate) fn stats_side(&self) -> Option<Side> {
-        let bar = self.stats.as_ref().filter(|bar| !bar.hidden)?;
-        Some(bar.settings.as_ref()?.side)
+        let settings = self.stats.as_ref()?.settings.as_ref()?;
+        settings.visible.then_some(settings.side)
     }
 
     /// The bar on `content`'s side, so it sits between the content and a tab bar on the same
@@ -594,6 +648,9 @@ mod remote {
         _task: Task<()>,
     }
 
+    /// How long closing the channel may take.
+    const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
     /// How long a sample may take: the first one or the next one.
     fn patience(interval_s: u32) -> Duration {
         Duration::from_secs(u64::from(interval_s) * 3 + 10)
@@ -675,7 +732,7 @@ mod remote {
         mut stopped: tokio::sync::oneshot::Receiver<()>,
         events: &futures::channel::mpsc::UnboundedSender<Event>,
     ) {
-        use tokio::io::AsyncReadExt as _;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
         let failed = || {
             let _ = events.unbounded_send(Event::Failed);
@@ -739,10 +796,18 @@ mod remote {
                     }
                 }
             }
+            // Closing: EOF first, then the drop, which queues the channel close from a task it
+            // spawns on this runtime. That task is awaited (2 s at most) before the runtime goes,
+            // or the channel and the remote script would stay open until the connection ends.
+            let _ = tokio::time::timeout(CLOSE_WAIT, stream.shutdown()).await;
             drop(stream);
-            // The close message is sent by a task the drop spawned on this runtime.
-            for _ in 0..4 {
-                tokio::task::yield_now().await;
+            let metrics = tokio::runtime::Handle::current().metrics();
+            let until = tokio::time::Instant::now() + CLOSE_WAIT;
+            while metrics.num_alive_tasks() > 0 && tokio::time::Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            if metrics.num_alive_tasks() > 0 {
+                tracing::debug!("the stats channel close is still pending");
             }
         });
     }
@@ -820,6 +885,35 @@ mod tests {
         let d = BarSettings::from_table(Some(&table("side = \"middle\"")));
         assert_eq!(d.side, Side::Bottom);
         assert!(Metric::ALL.into_iter().all(|metric| d.shows(metric)));
+    }
+
+    #[test]
+    fn local_tabs_share_one_source() {
+        // Two local panes are the same machine: switching between them keeps the samples.
+        let a = source_key(SourceKind::Local, Some(7), 0);
+        let b = source_key(SourceKind::Local, Some(9), 0);
+        assert_eq!(a, b);
+        assert!(!needs_restart(Some(a), false, true, b));
+        // After a local failure, a focus change tries again; the same focus does not.
+        assert!(needs_restart(Some(a), true, true, b));
+        assert!(!needs_restart(Some(a), true, false, b));
+        // An SSH tab is its own source, per pane and session.
+        let remote = source_key(SourceKind::Remote, Some(7), 42);
+        assert_ne!(remote, a);
+        assert!(needs_restart(Some(a), false, false, remote));
+        assert_ne!(remote, source_key(SourceKind::Remote, Some(7), 43));
+        assert!(needs_restart(None, false, false, a));
+    }
+
+    #[test]
+    fn visibility_is_saved() {
+        let mut config = dt_config::Config::default();
+        assert!(BarSettings::from_table(config.module_settings.get("stats")).visible);
+        toggle_visible(&mut config);
+        assert!(!BarSettings::from_table(config.module_settings.get("stats")).visible);
+        assert!(!visible(&config));
+        toggle_visible(&mut config);
+        assert!(visible(&config));
     }
 
     #[test]

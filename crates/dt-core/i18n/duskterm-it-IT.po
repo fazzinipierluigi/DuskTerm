@@ -1444,3 +1444,6 @@ msgstr "Rete"
 
 msgid "Not available"
 msgstr "Non disponibile"
+
+msgid "Show stats bar"
+msgstr "Mostra la barra delle statistiche"

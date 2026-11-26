@@ -1421,6 +1421,16 @@ const SAVE_OUTPUT: &[Field] = &[
 /// The `stats` module's settings: the bar's side, its refresh interval and what it lists.
 #[cfg(feature = "stats")]
 const STATS: &[Field] = &[
+    toggle(
+        "Show stats bar",
+        None,
+        crate::stats_bar::visible,
+        |c, on| {
+            if crate::stats_bar::visible(c) != on {
+                crate::stats_bar::toggle_visible(c);
+            }
+        },
+    ),
     Field {
         title: "Position",
         description: None,

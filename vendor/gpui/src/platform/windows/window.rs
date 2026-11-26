@@ -525,6 +525,8 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn is_minimized(&self) -> bool {
+        // SAFETY: `hwnd` is this window's handle, valid while `self` lives; `IsIconic` only
+        // reads the window state and accepts any handle value.
         unsafe { IsIconic(self.0.hwnd) }.as_bool()
     }
 

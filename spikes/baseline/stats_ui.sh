@@ -50,27 +50,43 @@ check one_exec_channel "$(grep -c '^stats-exec' $T/ssh.log)" 1
 sleep 1; [ -d /out ] && import -window root /out/stats_remote_left.png
 
 # --- Focus change closes the channel; focusing the SSH tab again opens a new one ---
+ex() { grep -c '^stats-exec' $T/ssh.log; }
+cl() { grep -c '^stats-closed' $T/ssh.log; }
 key alt+1
 wait_log '^stats-closed' 1
-check focus_change_closes_channel "$(grep -c '^stats-closed' $T/ssh.log)" 1
+check focus_change_closes_channel "$(cl)" 1
 wait_stats '^source=local'
+wait_stats '^state=values'
 check back_to_local "$(field source)" local
+# Another local tab is the same machine: its samples go on, nothing restarts.
+key ctrl+shift+t; sleep 0.4
+check second_local_tab_keeps_values "$(field state)" values
+key alt+1; sleep 0.4
+check first_local_tab_keeps_values "$(field state)" values
 key alt+2
 wait_log '^stats-exec' 2
-check refocus_opens_one_channel "$(grep -c '^stats-exec' $T/ssh.log)" 2
+check refocus_opens_one_channel "$(ex)" 2
+# Repeated focus switches close every channel they open (OpenSSH allows 10 per connection).
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do key alt+1; wait_log '^stats-closed' $((i + 1)); key alt+2; wait_log '^stats-exec' $((i + 2)); done
+check switches_open_one_channel_each "$(ex)" 14
+check switches_close_every_channel "$(cl)" 13
+wait_stats '^state=values'
+check stats_after_many_switches "$(field state)" values
 
-# --- Hide: the channel closes, nothing samples, idle CPU ~0 ---
+# --- Hide: saved, the channel closes, nothing samples, idle CPU ~0 ---
 palette 'System stats: Show or hide'
-wait_log '^stats-closed' 2
-check hide_closes_channel "$(grep -c '^stats-closed' $T/ssh.log)" 2
+wait_log '^stats-closed' 14
+check hide_closes_channel "$(cl)" 14
 check hidden "$(field hidden)" true
+grep -q '^visible = false' "$CONFIG"; check hide_is_saved "$?" 0
 sleep 1; check no_script_left_on_server "$(scripts)" 0
 echo "idle_cpu_bar_hidden_percent: $(cpu)"
-check no_channel_while_hidden "$(grep -c '^stats-exec' $T/ssh.log)" 2
+check no_channel_while_hidden "$(ex)" 14
 
 # --- Shown again on top, beside the tab bar ---
 palette 'System stats: Show or hide'
-wait_log '^stats-exec' 3
+wait_log '^stats-exec' 15
+grep -q '^visible = true' "$CONFIG"; check show_is_saved "$?" 0
 config true top
 wait_stats '^side=top'
 wait_stats '^state=values'
@@ -80,21 +96,21 @@ sleep 1; [ -d /out ] && import -window root /out/stats_top.png
 # --- Disabled: the channel closes and the bar leaves ---
 config false top
 wait_stats '^off'
-wait_log '^stats-closed' 4
-check disable_closes_channel "$(grep -c '^stats-closed' $T/ssh.log)" 4
-check no_open_channels "$(( $(grep -c '^stats-exec' $T/ssh.log) - $(grep -c '^stats-closed' $T/ssh.log) ))" 0
+wait_log '^stats-closed' 16
+check disable_closes_channel "$(cl)" 16
+check no_open_channels "$(( $(ex) - $(cl) ))" 0
 sleep 1; check no_script_left_after_disable "$(scripts)" 0
 echo "idle_cpu_module_off_percent: $(cpu)"
 
 # --- A dropped connection: "Not available", and no new channel until the focus moves ---
 config true top
-wait_log '^stats-exec' 5
+wait_log '^stats-exec' 17
 wait_stats '^state=values'
 kill "$SRV"; wait "$SRV" 2>/dev/null
 wait_stats '^state=not-available'
 check dropped_connection_not_available "$(field state)" not-available
 test_server 2240 $T/ssh.log $T/hostkey & SRV=$!; sleep 8
-check no_retry_storm "$(grep -c '^stats-exec' $T/ssh.log)" 5
+check no_retry_storm "$(ex)" 17
 kill -0 "$APP" 2>/dev/null; check app_still_running "$?" 0
 
 kill "$APP" "$SRV" 2>/dev/null
