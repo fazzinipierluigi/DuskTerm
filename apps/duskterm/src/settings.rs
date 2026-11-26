@@ -11,6 +11,7 @@ use crate::selector::Selector;
 use crate::settings_model::{
     Field, Kind, PROFILES_ADVANCED, SECTIONS, Section, binding_text, fields, step_row,
 };
+use crate::text_area::{TextArea, TextAreaEvent};
 use crate::text_field::TextField;
 use dt_config::Config;
 use dt_core::i18n::tr;
@@ -27,7 +28,8 @@ use gpui::{
 pub enum SettingsEvent {
     Close,
     Changed(Box<Config>),
-    OpenConfig,
+    /// Config file: "Save and apply" with the editor's text, already checked.
+    SaveConfigText(String),
     ToggleModule(String),
     /// Application page: preview an import of Tabby's configuration.
     #[cfg_attr(not(feature = "tabby-import"), allow(dead_code))]
@@ -114,9 +116,15 @@ pub struct Settings {
     plugins_tab: usize,
     plugin_filter: Entity<TextField>,
     _plugin_filter_events: Subscription,
-    /// Config file: the file (0) or the defaults (1), and the file's text when the page opened.
-    config_tab: usize,
-    config_text: String,
+    /// Config file: Tabby's editor, the text it last read from the file, and its check.
+    config_editor: Entity<TextArea>,
+    _config_editor_events: Subscription,
+    config_loaded: String,
+    config_check: Result<(), String>,
+    /// The file is read again on the next frame: the page opened or the file changed.
+    config_stale: bool,
+    /// "Show defaults": the read-only defaults beside the editor, made when first shown.
+    config_defaults: Option<Entity<TextArea>>,
 }
 
 impl EventEmitter<SettingsEvent> for Settings {}
@@ -161,6 +169,17 @@ impl Settings {
             this.dump(cx);
             cx.notify();
         });
+        let config_editor = cx.new(|cx| TextArea::new("", theme, cx));
+        let config_editor_events = cx.subscribe(
+            &config_editor,
+            |this: &mut Self, editor, event, cx| match event {
+                TextAreaEvent::Changed => {
+                    this.config_check = dt_config::check_config_text(&editor.read(cx).text());
+                    this.dump(cx);
+                    cx.notify();
+                }
+            },
+        );
         let mut settings = Self {
             config,
             theme,
@@ -199,8 +218,12 @@ impl Settings {
             plugins_tab: 1,
             plugin_filter,
             _plugin_filter_events: plugin_filter_events,
-            config_tab: 0,
-            config_text: String::new(),
+            config_editor,
+            _config_editor_events: config_editor_events,
+            config_loaded: String::new(),
+            config_check: Ok(()),
+            config_stale: true,
+            config_defaults: None,
         };
         // The first row that is not a heading, as when a page is chosen.
         settings.select_section(0);
@@ -263,6 +286,9 @@ impl Settings {
     ) {
         self.config = config;
         self.theme = theme;
+        for view in std::iter::once(&self.config_editor).chain(&self.config_defaults) {
+            view.update(cx, |view, _| view.set_theme(theme));
+        }
         self.modules = modules;
         self.status = status;
         // A module turned off takes its page away: Plugins, where it was turned off, shows.
@@ -271,9 +297,7 @@ impl Settings {
         {
             self.select_section(index);
         }
-        if self.current() == Section::ConfigFile {
-            self.load_config_text();
-        }
+        self.config_stale = true;
         self.dump(cx);
         cx.notify();
     }
@@ -296,10 +320,7 @@ impl Settings {
         self.profiles_tab = 0;
         self.scheme_tab = self.default_scheme_tab();
         self.plugins_tab = 1;
-        self.config_tab = 0;
-        if self.current() == Section::ConfigFile {
-            self.load_config_text();
-        }
+        self.config_stale = true;
     }
 
     /// The typed fields of the current page, including the Advanced tab of profiles.
@@ -359,7 +380,7 @@ impl Settings {
 
     fn change(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
         match self.current() {
-            Section::ConfigFile => cx.emit(SettingsEvent::OpenConfig),
+            Section::ConfigFile => window.focus(&self.config_editor.read(cx).focus_handle()),
             Section::QuickCommands | Section::Highlight => self.module_row_activated(window, cx),
             Section::Plugins => {
                 let shown = self.shown_modules(cx);
@@ -441,6 +462,11 @@ impl Settings {
             self.rows(cx).len()
         };
         let shift = event.keystroke.modifiers.shift;
+        let held = event.keystroke.modifiers;
+        if self.current() == Section::ConfigFile && key == "s" && (held.control || held.platform) {
+            self.save_config_text(cx);
+            return;
+        }
         let fields_page = self.has_fields();
         match key {
             "escape" => cx.emit(SettingsEvent::Close),
@@ -558,11 +584,20 @@ impl Settings {
             lines.push(format!("status={}", status.replace('\n', " | ")));
         }
         if self.current() == Section::ConfigFile {
-            let check = dt_config::check_config_text(&self.config_text);
+            let valid = self.config_check.is_ok();
             lines.push(format!(
                 "config_check={}",
-                if check.is_ok() { "ok" } else { "invalid" }
+                if valid { "ok" } else { "invalid" }
             ));
+            lines.push(format!(
+                "config_button={}",
+                if valid {
+                    "Save and apply"
+                } else {
+                    "Invalid syntax"
+                }
+            ));
+            lines.push(format!("opacity={}", self.config.appearance.opacity));
         }
         if let Some((editor, _)) = &self.editor {
             lines.push(format!("editor_focus={}", editor.read(cx).focused_label()));
@@ -639,6 +674,9 @@ impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let current = self.current();
+        if current == Section::ConfigFile && self.config_stale {
+            self.load_config_text(cx);
+        }
         let previewed = matches!(current, Section::Appearance | Section::ColorScheme);
         if previewed && self.preview.is_none() {
             self.preview = Some(preview::Preview::new());

@@ -18,16 +18,21 @@ pub use schema::{
     SerialProfile, SessionEnd, SshAuth, SshProfile, SshSettings, TabsLocation, TelnetProfile,
     TerminalSettings, WindowFrame,
 };
-pub use store::{ConfigError, ConfigStore, LoadReport, LoadStatus, write_atomic};
+pub use store::{
+    ConfigError, ConfigStore, LoadReport, LoadStatus, save_text, validate_text, write_atomic,
+};
 
 /// Checks configuration text as the settings page shows it: `Err` holds the parser's message.
 ///
 /// # Errors
 /// When the text is not valid TOML for this schema.
 pub fn check_config_text(text: &str) -> Result<(), String> {
-    toml::from_str::<Config>(text)
+    validate_text(text)
         .map(|_| ())
-        .map_err(|error| error.message().to_owned())
+        .map_err(|error| match error {
+            ConfigError::Invalid(message) => message,
+            other => other.to_string(),
+        })
 }
 
 /// The default configuration as TOML, for the read-only Defaults view.

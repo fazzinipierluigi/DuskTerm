@@ -78,6 +78,7 @@ mod tab_menu;
 mod telemetry;
 #[cfg(feature = "telnet")]
 mod telnet;
+mod text_area;
 mod text_field;
 #[cfg(feature = "vault")]
 mod vault;

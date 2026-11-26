@@ -765,6 +765,23 @@ impl Workspace {
         self.apply_config(config, cx);
     }
 
+    /// The Config file page's "Save and apply": writes the text, then loads it at once, so the
+    /// store's copy of the file is the new one before any other edit saves. The watcher's event
+    /// for this write then finds the same configuration and only refreshes the page: it writes
+    /// nothing, so it cannot start another reload.
+    fn save_config_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        match dt_config::save_text(&store.path(), text) {
+            Ok(()) => self.reload_config(cx),
+            Err(error) => {
+                self.status = Some(error.to_string());
+                self.sync_settings(cx);
+            }
+        }
+    }
+
     fn reload_config(&mut self, cx: &mut Context<Self>) {
         let Some(store) = &mut self.store else {
             return;
@@ -1013,11 +1030,7 @@ impl Workspace {
             }
             #[cfg(feature = "vault")]
             SettingsEvent::Vault(action) => self.on_vault_action(action, window, cx),
-            SettingsEvent::OpenConfig => {
-                if let Some(store) = &self.store {
-                    cx.open_url(&format!("file://{}", store.path().display()));
-                }
-            }
+            SettingsEvent::SaveConfigText(text) => self.save_config_text(text, cx),
         }
     }
 

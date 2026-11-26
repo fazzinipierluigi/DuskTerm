@@ -227,6 +227,61 @@ fn parse_config(text: &str) -> Result<(Config, DocumentMut, u32), String> {
     Ok((config, raw, version))
 }
 
+/// `line L, column C: message`, from a byte offset in `text`.
+fn at_offset(text: &str, offset: usize, message: &str) -> String {
+    let before = text.get(..offset.min(text.len())).unwrap_or(text);
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |start| start.chars().count())
+        + 1;
+    format!("line {line}, column {column}: {}", message.trim_end())
+}
+
+fn located(text: &str, error: &toml::de::Error) -> ConfigError {
+    let offset = error.span().map_or(0, |span| span.start);
+    ConfigError::Invalid(at_offset(text, offset, error.message()))
+}
+
+#[derive(serde::Deserialize)]
+struct VersionOnly {
+    version: Option<toml::Spanned<u32>>,
+}
+
+/// Checks configuration text as loading reads it: TOML syntax, then the schema's keys and types,
+/// then the schema version. A file without a version predates versioning and is migrated.
+///
+/// # Errors
+/// Returns [`ConfigError::Invalid`] with the line and column of the first problem.
+pub fn validate_text(text: &str) -> Result<Config, ConfigError> {
+    // Deserializing the text itself, not a parsed table, keeps the position of type errors.
+    toml::from_str::<Config>(text).map_err(|error| located(text, &error))?;
+    let (config, _, version) = parse_config(text).map_err(ConfigError::Invalid)?;
+    if version > CURRENT_VERSION {
+        let offset = toml::from_str::<VersionOnly>(text)
+            .ok()
+            .and_then(|only| only.version)
+            .map_or(0, |version| version.span().start);
+        return Err(ConfigError::Invalid(at_offset(
+            text,
+            offset,
+            &format!("unknown schema version {version}, this version reads {CURRENT_VERSION}"),
+        )));
+    }
+    Ok(config)
+}
+
+/// Writes text from the in-app editor: refused unless [`validate_text`] accepts it, then written
+/// through a temporary file and a rename, so the file is never left half written.
+///
+/// # Errors
+/// Returns [`ConfigError::Invalid`] for text the schema refuses, or the I/O error.
+pub fn save_text(path: &Path, text: &str) -> Result<(), ConfigError> {
+    validate_text(text)?;
+    write_atomic(path, text)
+}
+
 impl ConfigStore {
     /// Opens the store. Invalid or newer files are kept untouched and block saving.
     ///

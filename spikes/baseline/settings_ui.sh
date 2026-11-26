@@ -173,7 +173,28 @@ check config_file_valid "$(wait_for ok config_check)" ok
 [ -d /out ] && import -window root /out/config-file.png
 cp "$CONFIG" $T/good.toml; echo 'version = = 1' >> "$CONFIG"; sleep 2; key Down
 check config_editor_rejects_invalid_syntax "$(wait_for invalid config_check)" invalid
-cp $T/good.toml "$CONFIG"; sleep 2
+cp $T/good.toml "$CONFIG"
+check config_editor_follows_the_file "$(wait_for ok config_check)" ok
+# Tabby's editor: Enter focuses it, the typed text replaces the file's, Ctrl+S is "Save and
+# apply"; the window then uses the new opacity.
+config_button() { sed -n 's/^config_button=//p' $T/dump.txt; }
+applied_opacity() { sed -n 's/^opacity=//p' $T/dump.txt; }
+key Return; key ctrl+a
+# Each line is typed, then Return: xdotool types a newline as Linefeed, not Return.
+for line in 'version = 1' '[appearance]' 'opacity = 0.8'; do xdotool type --delay 30 "$line"; key Return; done
+check config_editor_valid_text "$(wait_for 'Save and apply' config_button)" 'Save and apply'
+key ctrl+s
+check config_editor_saves_file "$(wait_for 1 count '^opacity = 0.8')" 1
+check config_editor_applies "$(wait_for 0.8 applied_opacity)" 0.8
+[ -d /out ] && import -window root /out/config-editor.png
+# A broken line: the button turns into "Invalid syntax" and saving leaves the file alone.
+SAVED=$(md5sum < "$CONFIG")
+key ctrl+End
+xdotool type --delay 30 'opacity = = 2'; sleep 0.5
+check config_editor_invalid_button "$(wait_for 'Invalid syntax' config_button)" 'Invalid syntax'
+[ -d /out ] && import -window root /out/config-editor-invalid.png
+key ctrl+s; sleep 2
+check config_editor_refuses_invalid "$(md5sum < "$CONFIG")" "$SAVED"
 key Escape
 kill "$APP" 2>/dev/null; sleep 1
 # Startup: with Auto-open off and nothing to restore, the window starts without tabs.

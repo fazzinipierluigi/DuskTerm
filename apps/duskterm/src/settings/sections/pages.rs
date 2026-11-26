@@ -2,10 +2,11 @@
 
 use super::super::{Settings, SettingsEvent};
 use crate::settings_ui::{nav_tab, nav_tabs};
+use crate::text_area::TextArea;
 use dt_core::i18n::tr;
 use gpui::{
-    Context, Div, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, font, prelude::FluentBuilder, px, rgb,
+    AppContext, Context, Div, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
 };
 
 /// A Tabby `.btn.btn-secondary`.
@@ -137,91 +138,135 @@ impl Settings {
             .child(list)
     }
 
-    /// Re-reads the config file shown on the Config file page.
-    pub(in crate::settings) fn load_config_text(&mut self) {
-        self.config_text = std::fs::read_to_string(&self.path).unwrap_or_default();
+    /// Reads the config file into the editor. Edits not saved yet stay: the file replaces the
+    /// editor's text only while that text is still what was last read.
+    pub(in crate::settings) fn load_config_text(&mut self, cx: &mut Context<Self>) {
+        self.config_stale = false;
+        let text = std::fs::read_to_string(&self.path).unwrap_or_default();
+        let edited = self.config_editor.read(cx).text() != self.config_loaded;
+        if !edited && text != self.config_loaded {
+            self.config_editor
+                .update(cx, |editor, cx| editor.set_text(&text, cx));
+        }
+        self.config_loaded = text;
+        self.config_check = dt_config::check_config_text(&self.config_editor.read(cx).text());
+        self.dump(cx);
     }
 
-    /// Tabby's Config file page: the file, its syntax state, and the defaults.
+    /// Tabby's "Save and apply": only for text the schema accepts.
+    pub(in crate::settings) fn save_config_text(&mut self, cx: &mut Context<Self>) {
+        let text = self.config_editor.read(cx).text();
+        self.config_check = dt_config::check_config_text(&text);
+        if self.config_check.is_ok() {
+            cx.emit(SettingsEvent::SaveConfigText(text));
+        }
+        self.dump(cx);
+        cx.notify();
+    }
+
+    /// "Save and apply" while the text is valid, else Tabby's disabled "Invalid syntax"; the
+    /// first problem, with its line and column, shows under the buttons.
+    fn config_save_button(&self, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme;
+        match &self.config_check {
+            Ok(()) => div().child(
+                div()
+                    .id("config-save")
+                    .flex_none()
+                    .px_3()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .bg(rgb(theme.accent))
+                    .text_color(rgb(theme.background))
+                    .child(tr("Save and apply").to_owned())
+                    .on_click(cx.listener(|this, _, _, cx| this.save_config_text(cx))),
+            ),
+            Err(_) => div().child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .bg(rgb(theme.accent))
+                    .text_color(rgb(theme.background))
+                    .opacity(0.6)
+                    .child(tr("Invalid syntax").to_owned()),
+            ),
+        }
+    }
+
+    /// Tabby's Config file page: the file in an editor, the read-only defaults beside it on
+    /// demand, and "Save and apply" while the text is valid.
     pub(in crate::settings) fn render_config_file(&self, cx: &mut Context<Self>) -> Div {
         let theme = self.theme;
         let muted = Hsla::from(rgb(theme.foreground)).opacity(0.55);
-        let tabs = nav_tabs(vec![
-            nav_tab("config-file", "Config file", self.config_tab == 0, theme).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.config_tab = 0;
-                    this.load_config_text();
-                    cx.notify();
-                }),
-            ),
-            nav_tab("config-defaults", "Defaults", self.config_tab == 1, theme).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.config_tab = 1;
-                    cx.notify();
-                }),
-            ),
-        ]);
-        let (text, check) = if self.config_tab == 1 {
-            (dt_config::default_config_text(), None)
-        } else {
-            (
-                self.config_text.clone(),
-                Some(dt_config::check_config_text(&self.config_text)),
-            )
+        let heading = |title: &str| {
+            div()
+                .mb_2()
+                .text_size(px(16.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr(title).to_owned())
         };
+        let column = |title: &str, view: gpui::AnyView| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(heading(title))
+                .child(div().h(px(460.0)).child(view))
+        };
+        let defaults = self.config_defaults.clone();
+        let editors = div()
+            .flex()
+            .gap_3()
+            .child(column("Config file", self.config_editor.clone().into()))
+            .children(defaults.map(|view| column("Defaults", view.into())));
         let toolbar = div()
             .flex()
             .items_center()
             .gap_2()
-            .mb_3()
-            .when(self.config_tab == 0, |bar| {
-                bar.child(
-                    button("config-open", "Open in editor", theme)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::OpenConfig))),
-                )
-                .child(
-                    button("config-show", "Show config file", theme).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            if let Some(dir) = std::path::Path::new(&this.path).parent() {
-                                cx.open_url(&format!("file://{}", dir.display()));
-                            }
-                        },
-                    )),
-                )
-            })
-            .children(check.map(|check| {
-                match check {
-                    Ok(()) => div()
-                        .text_color(muted)
-                        .child(tr("Changes apply when the file is saved.")),
-                    Err(error) => div()
-                        .text_color(rgb(theme.ansi[1]))
-                        .child(SharedString::from(format!("Invalid syntax: {error}"))),
-                }
-            }));
+            .mt_3()
+            .child(self.config_save_button(cx).flex().flex_1())
+            .child(
+                button("config-defaults", "Show defaults", theme).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.config_defaults = if this.config_defaults.take().is_some() {
+                            None
+                        } else {
+                            let theme = this.theme;
+                            let text = dt_config::default_config_text();
+                            Some(cx.new(|cx| TextArea::new(&text, theme, cx).read_only()))
+                        };
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                button("config-show", "Show config file", theme).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if let Some(dir) = std::path::Path::new(&this.path).parent() {
+                            cx.open_url(&format!("file://{}", dir.display()));
+                        }
+                    },
+                )),
+            );
         div()
             .flex()
             .flex_col()
             .text_color(rgb(theme.foreground))
-            .child(tabs)
             .child(div().text_color(muted).mb_2().child(self.path.clone()))
+            .child(editors)
             .child(toolbar)
-            .child(
+            .children(self.config_check.as_ref().err().map(|error| {
                 div()
-                    .id("config-text")
-                    .p_3()
-                    .rounded(px(4.0))
-                    .bg(rgb(theme.panel))
-                    .font(font(dt_render::FONT_FAMILY))
-                    .text_size(px(12.0))
-                    .max_h(px(520.0))
-                    .overflow_y_scroll()
-                    .children(
-                        text.lines()
-                            .map(|line| div().whitespace_nowrap().child(line.to_owned()))
-                            .collect::<Vec<_>>(),
-                    ),
-            )
+                    .mt_2()
+                    .text_color(rgb(theme.ansi[1]))
+                    .child(SharedString::from(
+                        error.lines().next().unwrap_or_default().to_owned(),
+                    ))
+            }))
     }
 }
 
