@@ -598,6 +598,16 @@ Harnesses: Claude Code, Codex, OpenCode, Gemini CLI, pi coding agent (pi-mono), 
 - [ ] **Step 4: Run** the tests. Expected: PASS. `harness_ui.sh`: a fake harness that prints OSC 777 and calls `duskterm harness-event` with a recorded Claude hook payload → a notice and the tokens item in the stats bar; launch with acceleration on → `ps -o ni,cmd` shows the nice value or the recorded refusal note, and the env holds `NODE_COMPILE_CACHE`. Windows check.
 - [ ] **Step 5: Commit** `feat(harness): usage, notifications and launch acceleration` after `verify: ok`. Update `docs/BACKLOG.md`: the four plugins move to done.
 
+### Task 21c: zsh prompt rendering against Tabby (owner, 2026-11-26)
+
+Owner screenshots `Rendering_zsh_Tabby.png` / `Rendering_zsh_DuskTerm.png`: powerline separators, the status check mark, right prompt position, tab title "~". Flow `spikes/baseline/prompt_render_ui.sh`; screenshots in `.superpowers/sdd/2026-11-26-pre-benchmark-realism/render-fix/`.
+
+- [x] **Step 1: Investigate** each defect's root cause with evidence (font and glyph per code point, colors, PTY size timeline, tab title layout).
+- [x] **Step 2: Write the failing tests** for each confirmed defect and keep the RED output.
+- [x] **Step 3: Implement** the fixes; the tests pass.
+- [x] **Step 4: Headless** before/after screenshots of a prompt with the same glyphs.
+- [x] **Step 5: Commit** each fix separately (`fix(render): …`) after `verify: ok`.
+
 ## Closing
 
 ### Task 22: Phase optimization round
