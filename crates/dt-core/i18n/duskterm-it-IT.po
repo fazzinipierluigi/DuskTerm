@@ -608,8 +608,11 @@ msgstr "Segreti spostati nella cassaforte: {moved}. Già presenti e mantenuti: {
 msgid "Passwords stored in the system keychain: {stored}. Already present and kept: {kept}"
 msgstr "Password salvate nel portachiavi di sistema: {stored}. Già presenti e mantenute: {kept}"
 
-msgid "The system keychain could not be read: {error}"
-msgstr "Impossibile leggere il portachiavi di sistema: {error}"
+msgid "Then the system keychain could not be read: {error}"
+msgstr "Poi non è stato possibile leggere il portachiavi di sistema: {error}"
+
+msgid "Then the system keychain could not be written: {error}"
+msgstr "Poi non è stato possibile scrivere nel portachiavi di sistema: {error}"
 
 msgid "Import from Tabby: Settings, Application, Import from Tabby"
 msgstr "Importa da Tabby: Impostazioni, Applicazione, Importa da Tabby"

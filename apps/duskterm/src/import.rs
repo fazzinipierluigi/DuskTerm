@@ -257,6 +257,7 @@ pub(crate) fn import_keychain(config: &dt_config::Config, target: &mut Vault) ->
         return MoveReport::default();
     }
     match crate::import_keychain::session(lookups, Vec::new(), false) {
+        // Nothing is written to the keychain here, so there is no write error to report.
         Ok(outcome) => store_keychain_passwords(&outcome.found, target),
         Err(error) => {
             println!("The system keychain could not be read, passwords were left there: {error}");
@@ -319,6 +320,9 @@ fn store_secrets(
             "Secrets stored in the system keychain: {}. Already present and kept: {}",
             outcome.stored, outcome.kept
         );
+        if let Some(error) = outcome.write_error {
+            bail!("the system keychain stopped the copy after the entries above: {error}");
+        }
         return Ok(());
     }
     if target.is_none() {
@@ -351,7 +355,7 @@ pub fn run_cli(args: &[String]) -> Option<anyhow::Result<()>> {
 }
 
 #[cfg(test)]
-mod password_tests {
+pub(crate) mod password_tests {
     #![allow(clippy::unwrap_used, clippy::format_collect)]
     use super::import_tabby_vault;
     use aes::Aes256;
@@ -364,10 +368,10 @@ mod password_tests {
     use sha2::Sha512;
 
     // Throwaway test passphrases and values, never real secrets.
-    const TABBY_PHRASE: &str = "tabby test phrase";
+    pub(crate) const TABBY_PHRASE: &str = "tabby test phrase";
     const BODY: &str = r#"{"secrets":[{"type":"ssh:password","key":{"user":"dusk","host":"lab.test","port":22},"value":"one"},{"type":"ssh:password","key":{"user":"dusk","host":"db.test","port":2222},"value":"two"}]}"#;
 
-    fn stored() -> StoredVault {
+    pub(crate) fn stored() -> StoredVault {
         let (salt, iv) = ([3u8; 8], [4u8; 16]);
         let mut key = [0; 32];
         pbkdf2::pbkdf2_hmac::<Sha512>(TABBY_PHRASE.as_bytes(), &salt, 100_000, &mut key);

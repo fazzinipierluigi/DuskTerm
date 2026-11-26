@@ -540,6 +540,7 @@ impl Workspace {
         let passwords = TabbyPasswords {
             vault: plan.vault.clone(),
             lookups: dt_mod_tabby_import::keychain_lookups(&plan.config),
+            decrypted: None,
         };
         self.commit_config(plan.config, cx);
         for secret in &plan.report.secrets {
@@ -648,8 +649,10 @@ impl Workspace {
         );
     }
 
-    /// Moves the secrets of Tabby's vault into the open `DuskTerm` vault, off the UI thread.
-    /// The passphrase lives only until the vault is read.
+    /// Reads Tabby's vault with `passphrase` off the UI thread, then moves its secrets into the
+    /// `DuskTerm` vault. The passphrase is dropped as soon as the read ends, so it never waits on
+    /// a second vault prompt; only the decrypted secrets wait, in [`TabbyPasswords`], and they
+    /// are dropped when that prompt is cancelled or the step closes.
     #[cfg(feature = "tabby-import")]
     pub(crate) fn on_tabby_vault_passphrase(
         &mut self,
@@ -664,45 +667,64 @@ impl Workspace {
         else {
             return;
         };
-        self.with_vault(
-            Box::new(move |this, open, window, cx| {
-                if !open {
-                    return this.show_tabby_passwords(
-                        Some(tr("Vault is locked").to_owned()),
-                        window,
-                        cx,
-                    );
+        cx.spawn_in(window, async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    let read = dt_mod_tabby_import::decrypt_vault(&stored, &passphrase);
+                    drop(passphrase);
+                    read
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| match read {
+                Err(error) => {
+                    this.show_tabby_passwords(Some(import_error_text(&error)), window, cx);
                 }
-                this.vault_in_background(
-                    move |vault| {
-                        let moved = crate::import::import_tabby_vault(&stored, &passphrase, vault);
-                        drop(passphrase);
-                        let saved = match &moved {
-                            Ok(_) => vault.save(),
-                            Err(_) => Ok(()),
-                        };
-                        (moved, saved)
-                    },
-                    |this, result, window, cx| {
-                        let report = match result {
-                            None => tr("Vault is locked").to_owned(),
-                            Some((Err(error), _)) => import_error_text(&error),
-                            Some((Ok(_), Err(error))) => {
-                                format!("{}: {}", tr("Vault"), crate::vault::error_text(&error))
-                            }
-                            Some((Ok(moved), Ok(()))) => {
-                                if let Some(passwords) = &mut this.tabby_passwords {
-                                    passwords.vault = None;
-                                }
-                                moved_text(moved)
-                            }
-                        };
-                        this.show_tabby_passwords(Some(report), window, cx);
-                    },
-                    window,
-                    cx,
-                );
-            }),
+                Ok(secrets) => {
+                    let Some(passwords) = &mut this.tabby_passwords else {
+                        return;
+                    };
+                    passwords.decrypted = Some(secrets);
+                    this.with_vault(Box::new(Self::store_tabby_vault), window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Moves the decrypted Tabby secrets into the open vault, or drops them when it is locked.
+    #[cfg(feature = "tabby-import")]
+    fn store_tabby_vault(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(passwords) = self.tabby_passwords.as_mut() else {
+            return;
+        };
+        let Some(secrets) = passwords.after_unlock(open) else {
+            if !open {
+                self.show_tabby_passwords(Some(tr("Vault is locked").to_owned()), window, cx);
+            }
+            return;
+        };
+        self.vault_in_background(
+            move |vault| {
+                let moved = dt_mod_tabby_import::move_secrets(&secrets, vault);
+                drop(secrets);
+                (moved, vault.save())
+            },
+            |this, result, window, cx| {
+                let report = match result {
+                    None => tr("Vault is locked").to_owned(),
+                    Some((_, Err(error))) => {
+                        format!("{}: {}", tr("Vault"), crate::vault::error_text(&error))
+                    }
+                    Some((moved, Ok(()))) => {
+                        if let Some(passwords) = &mut this.tabby_passwords {
+                            passwords.vault = None;
+                        }
+                        moved_text(moved)
+                    }
+                };
+                this.show_tabby_passwords(Some(report), window, cx);
+            },
             window,
             cx,
         );
@@ -710,6 +732,7 @@ impl Workspace {
 
     /// Copies the SSH passwords Tabby kept in the system keychain: into the vault when one is
     /// set up, unlocked first, else into the app's own keychain entries. Tabby's stay as they are.
+    /// A failure partway reports what was done before it.
     #[cfg(feature = "tabby-import")]
     pub(crate) fn import_tabby_keychain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lookups) = self
@@ -732,15 +755,17 @@ impl Workspace {
                     );
                 }
                 cx.spawn_in(window, async move |this, cx| {
-                    let found = crate::import_keychain::read_tabby_keychain(lookups, cx).await;
-                    let _ = this.update_in(cx, |this, window, cx| match found {
-                        Ok(found) => this.vault_in_background(
+                    let read = crate::import_keychain::read_tabby_keychain(lookups, cx).await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        let read_error = read.error;
+                        let found = read.found;
+                        this.vault_in_background(
                             move |vault| {
                                 let moved = crate::import::store_keychain_passwords(&found, vault);
                                 drop(found);
                                 (moved, vault.save())
                             },
-                            |this, result, window, cx| {
+                            move |this, result, window, cx| {
                                 let report = match result {
                                     None => tr("Vault is locked").to_owned(),
                                     Some((_, Err(error))) => format!(
@@ -749,24 +774,25 @@ impl Workspace {
                                         crate::vault::error_text(&error)
                                     ),
                                     Some((moved, Ok(()))) => {
-                                        if let Some(passwords) = &mut this.tabby_passwords {
-                                            passwords.lookups.clear();
+                                        let counts = moved_text(moved);
+                                        match &read_error {
+                                            None => {
+                                                if let Some(passwords) = &mut this.tabby_passwords {
+                                                    passwords.lookups.clear();
+                                                }
+                                                counts
+                                            }
+                                            Some(error) => {
+                                                keychain_stopped(&counts, KeychainStep::Read, error)
+                                            }
                                         }
-                                        moved_text(moved)
                                     }
                                 };
                                 this.show_tabby_passwords(Some(report), window, cx);
                             },
                             window,
                             cx,
-                        ),
-                        Err(error) => {
-                            this.show_tabby_passwords(
-                                Some(keychain_error_text(&error)),
-                                window,
-                                cx,
-                            );
-                        }
+                        );
                     });
                 })
                 .detach();
@@ -785,28 +811,26 @@ impl Workspace {
     ) {
         use crate::import_keychain::{read_tabby_keychain, ssh_write, write_keychain};
         cx.spawn_in(window, async move |this, cx| {
-            let result = async {
-                let found = read_tabby_keychain(lookups, cx).await?;
-                let writes = found
-                    .iter()
-                    .map(|(lookup, secret)| ssh_write(lookup, secret))
-                    .collect();
-                drop(found);
-                write_keychain(writes, cx).await
-            }
-            .await;
+            let read = read_tabby_keychain(lookups, cx).await;
+            let writes = read
+                .found
+                .iter()
+                .map(|(lookup, secret)| ssh_write(lookup, secret))
+                .collect();
+            drop(read.found);
+            let progress = write_keychain(writes, cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let report = match result {
-                    Ok((stored, kept)) => {
+                let counts = stored_text(progress.stored, progress.kept);
+                // A write failure stops the copy first; else a read failure stopped the read.
+                let report = match (progress.error, read.error) {
+                    (Some(error), _) => keychain_stopped(&counts, KeychainStep::Write, &error),
+                    (None, Some(error)) => keychain_stopped(&counts, KeychainStep::Read, &error),
+                    (None, None) => {
                         if let Some(passwords) = &mut this.tabby_passwords {
                             passwords.lookups.clear();
                         }
-                        tr_with(
-                            "Passwords stored in the system keychain: {stored}. Already present and kept: {kept}",
-                            &[("stored", &stored.to_string()), ("kept", &kept.to_string())],
-                        )
+                        counts
                     }
-                    Err(error) => keychain_error_text(&error),
                 };
                 this.show_tabby_passwords(Some(report), window, cx);
             });
@@ -816,11 +840,23 @@ impl Workspace {
 }
 
 /// What an applied Tabby import can still move. The vault section stays encrypted until the
-/// user gives its passphrase.
+/// user gives its passphrase; then only the decrypted secrets wait here, for the vault prompt.
 #[cfg(feature = "tabby-import")]
 pub(crate) struct TabbyPasswords {
     pub(crate) vault: Option<dt_mod_tabby_import::StoredVault>,
     pub(crate) lookups: Vec<dt_mod_tabby_import::KeychainLookup>,
+    /// Tabby's secrets, read and waiting for the `DuskTerm` vault to open.
+    pub(crate) decrypted: Option<dt_mod_tabby_import::TabbyVault>,
+}
+
+#[cfg(feature = "tabby-import")]
+impl TabbyPasswords {
+    /// After the vault prompt: the decrypted secrets to store when the vault opened. Nothing
+    /// stays pending either way; a locked or cancelled vault drops them here.
+    fn after_unlock(&mut self, open: bool) -> Option<dt_mod_tabby_import::TabbyVault> {
+        let secrets = self.decrypted.take();
+        if open { secrets } else { None }
+    }
 }
 
 /// The report of a move into the vault.
@@ -835,13 +871,90 @@ fn moved_text(report: dt_mod_tabby_import::MoveReport) -> String {
     )
 }
 
-/// A keychain failure. The system's message never holds a secret.
+/// The report of a copy into the system keychain.
 #[cfg(feature = "tabby-import")]
-fn keychain_error_text(error: &anyhow::Error) -> String {
+fn stored_text(stored: usize, kept: usize) -> String {
     tr_with(
-        "The system keychain could not be read: {error}",
-        &[("error", &error.to_string())],
+        "Passwords stored in the system keychain: {stored}. Already present and kept: {kept}",
+        &[("stored", &stored.to_string()), ("kept", &kept.to_string())],
     )
+}
+
+/// Which keychain operation failed.
+#[cfg(feature = "tabby-import")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum KeychainStep {
+    Read,
+    Write,
+}
+
+/// The counts done before a keychain failure, then the failure. The system's message never holds
+/// a secret.
+#[cfg(feature = "tabby-import")]
+fn keychain_stopped(counts: &str, step: KeychainStep, error: &anyhow::Error) -> String {
+    let error = error.to_string();
+    let failure = match step {
+        KeychainStep::Read => tr_with(
+            "Then the system keychain could not be read: {error}",
+            &[("error", &error)],
+        ),
+        KeychainStep::Write => tr_with(
+            "Then the system keychain could not be written: {error}",
+            &[("error", &error)],
+        ),
+    };
+    format!("{counts}. {failure}")
+}
+
+#[cfg(all(test, feature = "tabby-import"))]
+mod tabby_password_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::{KeychainStep, TabbyPasswords, keychain_stopped, stored_text};
+
+    fn waiting() -> TabbyPasswords {
+        let stored = crate::import::password_tests::stored();
+        TabbyPasswords {
+            decrypted: Some(
+                dt_mod_tabby_import::decrypt_vault(
+                    &stored,
+                    crate::import::password_tests::TABBY_PHRASE,
+                )
+                .unwrap(),
+            ),
+            vault: Some(stored),
+            lookups: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_cancelled_unlock_leaves_nothing_pending() {
+        let mut passwords = waiting();
+        assert!(passwords.after_unlock(false).is_none());
+        assert!(passwords.decrypted.is_none());
+        // The vault row stays, so the user can try again with the passphrase.
+        assert!(passwords.vault.is_some());
+        assert!(passwords.after_unlock(true).is_none());
+    }
+
+    #[test]
+    fn an_open_vault_takes_the_secrets_once() {
+        let mut passwords = waiting();
+        assert!(passwords.after_unlock(true).is_some());
+        assert!(passwords.decrypted.is_none());
+    }
+
+    #[test]
+    fn partial_keychain_copies_report_their_counts() {
+        let counts = stored_text(2, 1);
+        let write = keychain_stopped(&counts, KeychainStep::Write, &anyhow::anyhow!("locked"));
+        assert_eq!(
+            write,
+            "Passwords stored in the system keychain: 2. Already present and kept: 1. \
+             Then the system keychain could not be written: locked"
+        );
+        let read = keychain_stopped(&counts, KeychainStep::Read, &anyhow::anyhow!("gone"));
+        assert!(read.ends_with("could not be read: gone"), "{read}");
+    }
 }
 
 /// An import failure in the interface language. Detail from the file stays as it is.
