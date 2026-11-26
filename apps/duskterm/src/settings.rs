@@ -95,6 +95,8 @@ pub struct Settings {
     base_selector: Option<(Entity<Selector>, Subscription)>,
     /// The field whose dropdown is open, and the highlighted choice in it.
     open_choice: Option<usize>,
+    /// Names of the custom UI themes, for the Theme dropdown.
+    ui_themes: Vec<String>,
     menu_index: usize,
     /// Color scheme: the Dark mode (0) or Light mode (1) list, and its search.
     scheme_tab: usize,
@@ -184,6 +186,7 @@ impl Settings {
             group_editor: None,
             base_selector: None,
             open_choice: None,
+            ui_themes: Vec::new(),
             menu_index: 0,
             scheme_tab: 0,
             preview: None,
@@ -242,6 +245,11 @@ impl Settings {
             || self.focus.clone(),
             |(editor, _)| editor.read(cx).focus_handle(),
         )
+    }
+
+    /// The custom UI themes the Theme dropdown lists after the built-in ones.
+    pub(crate) fn set_ui_themes(&mut self, names: Vec<String>) {
+        self.ui_themes = names;
     }
 
     /// Shows a configuration that changed elsewhere.
@@ -386,10 +394,7 @@ impl Settings {
         let count = self
             .open_choice
             .and_then(|index| self.current_fields().get(index))
-            .map_or(0, |field| match &field.kind {
-                Kind::Choice { options, .. } => options.len(),
-                _ => 0,
-            });
+            .map_or(0, |field| self.choice_labels(&field.kind).0.len());
         match key {
             "up" if count > 0 => self.menu_index = (self.menu_index + count - 1) % count,
             "down" if count > 0 => self.menu_index = (self.menu_index + 1) % count,
@@ -541,6 +546,16 @@ impl Settings {
         }
         if self.base_selector.is_some() {
             lines.push("picker=open".to_owned());
+        }
+        if let Some(field) = self
+            .open_choice
+            .and_then(|index| self.current_fields().get(index))
+        {
+            let (labels, _) = self.choice_labels(&field.kind);
+            lines.push(format!("choices={}", labels.join("|")));
+        }
+        if let Some(status) = &self.status {
+            lines.push(format!("status={}", status.replace('\n', " | ")));
         }
         if self.current() == Section::ConfigFile {
             let check = dt_config::check_config_text(&self.config_text);

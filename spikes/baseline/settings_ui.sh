@@ -80,7 +80,9 @@ check spaciness_steps_by_tenth "$(wait_for 1 count 'spaciness = 1.1')" 1
 # tab bar is no longer the color the scheme gives it.
 tab_bar_pixel() {
   eval "$(xdotool getwindowgeometry --shell "$W")"
-  import -window root -crop "1x1+$((X + 520))+$((Y + 8))" txt:- | sed -n 's/.*#\([0-9A-Fa-f]\{6\}\).*/\1/p' | head -1
+  # Capture the whole screen, then crop: a 1x1 grab straight from the X server came back with
+  # its green and blue swapped under Xvfb.
+  import -window root png:- | convert png:- -crop "1x1+$((X + 520))+$((Y + 8))" txt:- 2>/dev/null | sed -n 's/.*#\([0-9A-Fa-f]\{6\}\).*/\1/p' | head -1
 }
 FOLLOW_PIXEL=$(tab_bar_pixel)
 goto 'Theme'
@@ -92,6 +94,28 @@ LIGHT_PIXEL=$(tab_bar_pixel)
 check theme_changes_tab_bar "$([ -n "$LIGHT_PIXEL" ] && [ "$LIGHT_PIXEL" != "$FOLLOW_PIXEL" ] && [ "${LIGHT_PIXEL^^}" != 12142B ] && echo yes || echo "no:$FOLLOW_PIXEL>$LIGHT_PIXEL")" yes
 key Left; key Left
 check theme_back_to_follow "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
+# Custom UI themes: a file in the themes folder joins the dropdown after the built-ins, a broken
+# file is named in a notice, and editing the chosen theme repaints the tab bar without a restart.
+THEMES=$DUSKTERM_CONFIG_DIR/themes
+check themes_folder_created "$([ -d "$THEMES" ] && echo yes)" yes
+printf 'version = 1\nname = "Forest"\nchrome = "#204020"\n' > "$THEMES/forest.toml"
+printf 'version = 1\nname = "Broken"\nchrome = "#12345"\n' > "$THEMES/broken.toml"
+choices() { sed -n 's/^choices=//p' $T/dump.txt; }
+status_names() { sed -n 's/^status=//p' $T/dump.txt | grep -o 'broken.toml' | head -1; }
+check broken_theme_file_notice "$(wait_for broken.toml status_names)" broken.toml
+key Return
+check custom_theme_in_dropdown "$(wait_for 'Follow the color scheme|Dusk|Dusk Light|Forest' choices)" 'Follow the color scheme|Dusk|Dusk Light|Forest'
+key Down; key Down; key Down; key Return
+check custom_theme_saved "$(wait_for 1 count 'theme = "Forest"')" 1
+tab_bar_upper() { tab_bar_pixel | tr a-f A-F; }
+check custom_theme_colors_tab_bar "$(wait_for 204020 tab_bar_upper)" 204020
+[ -d /out ] && import -window root /out/theme-custom.png
+printf 'version = 1\nname = "Forest"\nchrome = "#602060"\n' > "$THEMES/forest.toml"
+check custom_theme_live_reload "$(wait_for 602060 tab_bar_upper)" 602060
+key Left; key Left; key Left
+check custom_theme_back_to_follow "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
+rm -f "$THEMES/forest.toml" "$THEMES/broken.toml"
+check broken_theme_notice_cleared "$(wait_for '' status_names)" ''
 key Escape
 # Color scheme: Tabby's mode switch and palette toggles, then a screenshot of the lists.
 key ctrl+comma

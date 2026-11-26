@@ -1,7 +1,9 @@
 //! Pages made of typed fields (switches, dropdowns, numbers) and pages made of plain rows.
 
 use super::super::{Settings, SettingsEvent};
-use crate::settings_model::{Field, Kind, Picker};
+use crate::settings_model::{
+    Field, Kind, Picker, builtin_ui_theme_count, set_ui_theme, ui_theme_index, ui_theme_options,
+};
 use crate::settings_ui::{
     MenuEntry, any, form_line, number_input, radio_button, radio_group, select_button, select_menu,
     toggle, unsupported,
@@ -47,22 +49,22 @@ impl Settings {
                 };
                 set(&mut self.config, next);
             }
-            Kind::Choice { options, get, set } => {
+            Kind::Choice { .. } | Kind::UiTheme => {
+                let (labels, current) = self.choice_labels(&field.kind);
                 if step == 0 {
                     // Enter or a click opens the dropdown, as a select does.
                     self.open_choice = Some(index);
-                    self.menu_index = get(&self.config);
+                    self.menu_index = current;
                     cx.notify();
                     return;
                 }
-                let count = options.len();
-                let current = get(&self.config);
+                let count = labels.len().max(1);
                 let next = if step < 0 {
                     (current + count - 1) % count
                 } else {
                     (current + 1) % count
                 };
-                set(&mut self.config, next);
+                self.set_choice(&field.kind, next);
             }
         }
         cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
@@ -89,11 +91,47 @@ impl Settings {
         let Some(index) = self.open_choice.take() else {
             return;
         };
-        if let Some(Kind::Choice { set, .. }) = self.current_fields().get(index).map(|f| &f.kind) {
-            set(&mut self.config, choice);
+        if let Some(field) = self.current_fields().get(index)
+            && matches!(field.kind, Kind::Choice { .. } | Kind::UiTheme)
+        {
+            self.set_choice(&field.kind, choice);
             cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
         }
         cx.notify();
+    }
+
+    /// The labels of a dropdown, translated, and the chosen one. Custom theme names are shown
+    /// as written. Empty for a field that is not a dropdown.
+    pub(in crate::settings) fn choice_labels(&self, kind: &Kind) -> (Vec<String>, usize) {
+        match kind {
+            Kind::Choice { options, get, .. } => (
+                options.iter().map(|label| tr(label).to_owned()).collect(),
+                get(&self.config),
+            ),
+            Kind::UiTheme => {
+                let options = ui_theme_options(&self.ui_themes);
+                let builtin = builtin_ui_theme_count();
+                let labels = options
+                    .iter()
+                    .enumerate()
+                    .map(|(choice, name)| if choice < builtin { tr(name) } else { name }.to_owned())
+                    .collect();
+                (labels, ui_theme_index(&self.config, &options))
+            }
+            _ => (Vec::new(), 0),
+        }
+    }
+
+    /// Chooses entry `choice` of a dropdown.
+    fn set_choice(&mut self, kind: &Kind, choice: usize) {
+        match kind {
+            Kind::Choice { set, .. } => set(&mut self.config, choice),
+            Kind::UiTheme => {
+                let names = self.ui_themes.clone();
+                set_ui_theme(&mut self.config, &ui_theme_options(&names), choice);
+            }
+            _ => {}
+        }
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of control")]
@@ -185,9 +223,9 @@ impl Settings {
                         ),
                     )
                 }
-                Kind::Choice { options, get, .. } => {
-                    let current = get(&self.config);
-                    let label = tr(options.get(current).copied().unwrap_or_default());
+                Kind::Choice { .. } | Kind::UiTheme => {
+                    let (labels, current) = self.choice_labels(&field.kind);
+                    let label = labels.get(current).cloned().unwrap_or_default();
                     let button = select_button(("select", index), label, true, theme).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.row = index + this.fields_offset();
@@ -201,11 +239,11 @@ impl Settings {
                     );
                     let open = self.open_choice == Some(index);
                     let menu = open.then(|| {
-                        let entries = options
-                            .iter()
+                        let entries = labels
+                            .into_iter()
                             .enumerate()
                             .map(|(choice, label)| MenuEntry::Choice {
-                                label: SharedString::from(tr(label)),
+                                label: SharedString::from(label),
                                 selected: choice == current,
                                 highlighted: choice == self.menu_index,
                             })

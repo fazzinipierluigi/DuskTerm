@@ -4,6 +4,7 @@
 mod bench_driver;
 
 use crate::connection_bar::{BarButton, ConnKind, EndAction};
+use crate::file_watch::{Change, change_of};
 use crate::keys::to_chord;
 use crate::palette::{Palette, PaletteEvent, PaletteItem, PaletteKind};
 use crate::pane::{PaneEvent, PaneOptions, PaneSettings, TerminalPane};
@@ -14,7 +15,8 @@ use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
 use dt_core::i18n::tr;
 use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
 use dt_core::schemes::find_scheme_in;
-use dt_core::theme::Theme;
+use dt_core::theme::{Theme, UiTheme};
+use dt_core::ui_themes::themes_dir;
 use dt_module_api::{CommandOutcome, Registry};
 use dt_pty::CommandSpec;
 use dt_ui::session::{PaneState, SessionSnapshot, TabState};
@@ -97,9 +99,13 @@ pub struct Workspace {
     settings: Option<(Entity<Settings>, Subscription)>,
     /// Settings open as a tab, as Tabby. This is whether that tab is the selected one.
     pub(crate) settings_selected: bool,
-    /// Kept alive to receive configuration file events.
+    /// Kept alive to receive configuration and theme file events.
     watcher: Option<notify::RecommendedWatcher>,
     pub(crate) theme: Theme,
+    /// Custom UI themes from `<config dir>/themes`.
+    ui_themes: Vec<UiTheme>,
+    /// One line per theme file that was not loaded, shown on the settings page.
+    theme_notice: Option<String>,
     /// The desktop's appearance, for `SchemeMode::Auto`.
     system_dark: bool,
     /// Kept alive to follow the desktop's light or dark appearance.
@@ -196,7 +202,7 @@ fn protected_message(reason: &str) -> String {
 
 /// The scheme the configuration selects for the desktop's appearance, as Tabby's
 /// `colorSchemeMode`, with the generated 256-color palette when enabled.
-fn theme_for(config: &Config, system_dark: bool) -> Theme {
+fn theme_for(config: &Config, system_dark: bool, custom: &[UiTheme]) -> Theme {
     let light = match config.appearance.color_scheme_mode {
         SchemeMode::Auto => !system_dark,
         SchemeMode::Dark => false,
@@ -211,7 +217,7 @@ fn theme_for(config: &Config, system_dark: bool) -> Theme {
     // A scheme that is gone falls back to Dusk, still under the chosen UI theme.
     let scheme = find_scheme_in(config, name).or_else(|| dt_core::schemes::find_scheme("Dusk"));
     let mut theme = scheme.map_or_else(Theme::dusk, |scheme| {
-        dt_core::theme::ui_theme(&config.appearance.theme, &[], scheme, !light)
+        dt_core::theme::ui_theme(&config.appearance.theme, custom, scheme, !light)
     });
     theme.bold_is_bright = config.terminal.bold_is_bright;
     // Tabby's window opacity: 0.1 to 1.0, as an alpha on the window's backgrounds.
@@ -246,11 +252,36 @@ pub(crate) struct SyncState {
 }
 
 /// Applies the terminal font and returns the theme for the desktop's current appearance.
-fn startup_look(config: &Config, window: &Window, cx: &gpui::App) -> (Theme, bool) {
+fn startup_look(
+    config: &Config,
+    custom: &[UiTheme],
+    window: &Window,
+    cx: &gpui::App,
+) -> (Theme, bool) {
     crate::fonts::apply(config, cx);
     apply_language(config);
     let system_dark = is_dark(window.appearance());
-    (theme_for(config, system_dark), system_dark)
+    (theme_for(config, system_dark, custom), system_dark)
+}
+
+/// The custom UI themes and the notice for the files that were not loaded, one line each.
+fn load_ui_themes() -> (Vec<UiTheme>, Option<String>) {
+    let (themes, errors) = dt_core::ui_themes::load_ui_themes(&themes_dir());
+    let lines: Vec<String> = errors
+        .iter()
+        .map(|error| {
+            tracing::warn!(file = %error.file.display(), message = %error.message, "theme file not loaded");
+            let file = error
+                .file
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            dt_core::i18n::tr_with(
+                "Theme file {file} was not loaded: {message}",
+                &[("file", &file), ("message", &error.message)],
+            )
+        })
+        .collect();
+    (themes, (!lines.is_empty()).then(|| lines.join("\n")))
 }
 
 /// Tabby's `language`, or the system's when unset.
@@ -332,7 +363,13 @@ impl Workspace {
         let status = store
             .as_ref()
             .and_then(|store| store.protected_reason().map(protected_message));
-        let (theme, system_dark) = startup_look(&config, window, cx);
+        // Read at startup only when a configuration directory is in use, as the config file.
+        let (ui_themes, theme_notice) = if store.is_some() {
+            load_ui_themes()
+        } else {
+            (Vec::new(), None)
+        };
+        let (theme, system_dark) = startup_look(&config, &ui_themes, window, cx);
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
         let welcome = first_run && !command_mode && config.general.enable_welcome_tab;
@@ -360,6 +397,8 @@ impl Workspace {
             settings_selected: false,
             watcher: None,
             theme,
+            ui_themes,
+            theme_notice,
             system_dark,
             appearance_watch: None,
             font_size,
@@ -528,7 +567,7 @@ impl Workspace {
         if (config.terminal.font_size - self.config.terminal.font_size).abs() > f32::EPSILON {
             self.font_size = config.terminal.font_size;
         }
-        self.theme = theme_for(&config, self.system_dark);
+        self.theme = theme_for(&config, self.system_dark, &self.ui_themes);
         apply_language(&config);
         if config.terminal.font_family != self.config.terminal.font_family
             || config.terminal.fallback_font != self.config.terminal.fallback_font
@@ -678,12 +717,43 @@ impl Workspace {
 
     fn sync_settings(&self, cx: &mut Context<Self>) {
         if let Some((settings, _)) = &self.settings {
-            let (config, theme, status) = (self.config.clone(), self.theme, self.status.clone());
+            let (config, theme, status) = (self.config.clone(), self.theme, self.settings_status());
             let rows = self.module_rows();
+            let names = self.ui_theme_names();
             settings.update(cx, |settings, cx| {
+                settings.set_ui_themes(names);
                 settings.sync(config, theme, rows, status, cx);
             });
         }
+    }
+
+    /// The settings page's notice: the configuration's, then the theme files'.
+    fn settings_status(&self) -> Option<String> {
+        match (&self.status, &self.theme_notice) {
+            (Some(status), Some(themes)) => Some(format!("{status}\n{themes}")),
+            (status, themes) => status.clone().or_else(|| themes.clone()),
+        }
+    }
+
+    fn ui_theme_names(&self) -> Vec<String> {
+        self.ui_themes
+            .iter()
+            .map(|theme| theme.name.clone())
+            .collect()
+    }
+
+    /// Reads the theme files again and repaints when they changed.
+    fn reload_ui_themes(&mut self, cx: &mut Context<Self>) {
+        let (themes, notice) = load_ui_themes();
+        if themes == self.ui_themes && notice == self.theme_notice {
+            return;
+        }
+        self.ui_themes = themes;
+        self.theme_notice = notice;
+        self.theme = theme_for(&self.config, self.system_dark, &self.ui_themes);
+        self.apply_panes(cx);
+        self.sync_settings(cx);
+        cx.notify();
     }
 
     /// Applies an edit from the UI and saves it.
@@ -724,17 +794,22 @@ impl Workspace {
         let Some(dir) = path.parent().map(PathBuf::from) else {
             return;
         };
-        let (changed, mut events) = unbounded::<()>();
-        let name = path.file_name().map(std::ffi::OsStr::to_os_string);
+        // The themes directory exists so it can be watched before the first theme is added.
+        let themes = themes_dir();
+        if let Err(error) = std::fs::create_dir_all(&themes) {
+            tracing::warn!(%error, "custom UI themes reload is off");
+        }
+        let (changed, mut events) = unbounded::<Change>();
+        let (config_file, themes_watched) = (path.clone(), themes.clone());
         let watcher =
             crate::file_watch::writes_only(move |event: notify::Result<notify::Event>| {
-                if let Ok(event) = event
-                    && event
-                        .paths
-                        .iter()
-                        .any(|file| file.file_name() == name.as_deref())
-                {
-                    let _ = changed.unbounded_send(());
+                let Ok(event) = event else {
+                    return;
+                };
+                for file in &event.paths {
+                    if let Some(change) = change_of(file, &config_file, &themes_watched) {
+                        let _ = changed.unbounded_send(change);
+                    }
                 }
             });
         let mut watcher = match watcher {
@@ -748,12 +823,29 @@ impl Workspace {
             tracing::warn!(%error, "configuration hot reload is off");
             return;
         }
+        if themes.is_dir()
+            && let Err(error) = watcher.watch(&themes, RecursiveMode::NonRecursive)
+        {
+            tracing::warn!(%error, "custom UI themes reload is off");
+        }
         self.watcher = Some(watcher);
         cx.spawn_in(window, async move |this, cx| {
-            while events.next().await.is_some() {
+            while let Some(first) = events.next().await {
                 cx.background_executor().timer(RELOAD_DEBOUNCE).await;
-                while events.try_recv().is_ok() {}
-                if this.update(cx, Self::reload_config).is_err() {
+                let (mut config, mut themes) = (first == Change::Config, first == Change::Themes);
+                while let Ok(change) = events.try_recv() {
+                    config |= change == Change::Config;
+                    themes |= change == Change::Themes;
+                }
+                let updated = this.update(cx, |this, cx| {
+                    if themes {
+                        this.reload_ui_themes(cx);
+                    }
+                    if config {
+                        this.reload_config(cx);
+                    }
+                });
+                if updated.is_err() {
                     break;
                 }
             }
@@ -781,7 +873,7 @@ impl Workspace {
             self.after_change(window, cx);
             return;
         }
-        let (config, theme, status) = (self.config.clone(), self.theme, self.status.clone());
+        let (config, theme, status) = (self.config.clone(), self.theme, self.settings_status());
         let path = self
             .store
             .as_ref()
@@ -801,8 +893,13 @@ impl Workspace {
             .store
             .as_ref()
             .map_or_else(Vec::new, |store| store.local().collapsed_groups.clone());
-        let settings =
-            cx.new(|cx| Settings::new(config, theme, path, rows, status, builtin, collapsed, cx));
+        let names = self.ui_theme_names();
+        let settings = cx.new(|cx| {
+            let mut settings =
+                Settings::new(config, theme, path, rows, status, builtin, collapsed, cx);
+            settings.set_ui_themes(names);
+            settings
+        });
         let events = cx.subscribe_in(&settings, window, Self::on_settings_event);
         self.settings = Some((settings, events));
         self.refresh_vault_rows(cx);

@@ -736,3 +736,18 @@ msgstr "Connetti"
 
 msgid "No forwarded ports"
 msgstr "Nessuna porta inoltrata"
+
+msgid "Theme file {file} was not loaded: {message}"
+msgstr "Il file del tema {file} non è stato caricato: {message}"
+
+msgid "Unsupported theme file version {version}"
+msgstr "Versione del file del tema non supportata: {version}"
+
+msgid "The theme file has no version"
+msgstr "Il file del tema non ha una versione"
+
+msgid "The theme file needs a name"
+msgstr "Il file del tema deve avere un nome"
+
+msgid "base must be \"dark\" or \"light\""
+msgstr "base deve essere \"dark\" o \"light\""

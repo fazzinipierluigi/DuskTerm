@@ -218,6 +218,9 @@ pub enum Kind {
         picker: Picker,
         get: fn(&Config) -> String,
     },
+    /// Tabby's Theme dropdown, whose choices include the custom theme files: see
+    /// [`ui_theme_options`].
+    UiTheme,
     /// Tabby's `h3` between groups of rows; the keyboard skips it.
     Heading,
     /// Shown as in Tabby but disabled: `DuskTerm` does not support it yet.
@@ -867,25 +870,47 @@ const SHELL: &[Field] = &[unsupported(
 
 const FRAMES: [WindowFrame; 3] = [WindowFrame::Native, WindowFrame::Thin, WindowFrame::Full];
 
-/// Tabby's Theme dropdown: its one theme first, then `DuskTerm`'s fixed themes.
-const THEMES: [&str; 3] = [dt_config::FOLLOW_SCHEME, "Dusk", "Dusk Light"];
+/// Tabby's Theme dropdown: its one theme first, then `DuskTerm`'s fixed themes, then the custom
+/// theme files by name. A custom theme named as a built-in one replaces it, so every name is
+/// listed once.
+pub fn ui_theme_options(custom: &[String]) -> Vec<&str> {
+    let builtin = dt_core::theme::builtin_ui_themes();
+    let mut options = vec![dt_config::FOLLOW_SCHEME];
+    options.extend(builtin.iter().map(|theme| theme.name.as_str()));
+    for name in custom {
+        if !options.contains(&name.as_str()) {
+            options.push(name);
+        }
+    }
+    options
+}
+
+/// How many entries of [`ui_theme_options`] are `DuskTerm`'s own, translated in the dropdown.
+pub fn builtin_ui_theme_count() -> usize {
+    1 + dt_core::theme::builtin_ui_themes().len()
+}
+
+/// The chosen entry of [`ui_theme_options`]; a theme that is gone shows the first one, which
+/// is what it falls back to.
+pub fn ui_theme_index(config: &Config, options: &[&str]) -> usize {
+    options
+        .iter()
+        .position(|name| *name == config.appearance.theme)
+        .unwrap_or(0)
+}
+
+/// Chooses entry `index` of [`ui_theme_options`].
+pub fn set_ui_theme(config: &mut Config, options: &[&str], index: usize) {
+    if let Some(name) = options.get(index.min(options.len().saturating_sub(1))) {
+        (*name).clone_into(&mut config.appearance.theme);
+    }
+}
 
 const WINDOW: &[Field] = &[
     Field {
         title: "Theme",
         description: None,
-        kind: Kind::Choice {
-            options: &THEMES,
-            get: |c| {
-                THEMES
-                    .iter()
-                    .position(|name| *name == c.appearance.theme)
-                    .unwrap_or(0)
-            },
-            set: |c, index| {
-                THEMES[index.min(THEMES.len() - 1)].clone_into(&mut c.appearance.theme);
-            },
-        },
+        kind: Kind::UiTheme,
     },
     Field {
         title: "Spaciness",
@@ -1491,19 +1516,50 @@ mod tests {
     #[test]
     fn theme_dropdown_lists_tabbys_theme_and_the_fixed_ones() {
         let mut config = Config::default();
-        let Kind::Choice { get, set, options } = &field(Section::Window, "Theme").kind else {
-            panic!("not a choice");
-        };
-        assert_eq!(options, &["Follow the color scheme", "Dusk", "Dusk Light"]);
+        assert!(matches!(
+            field(Section::Window, "Theme").kind,
+            Kind::UiTheme
+        ));
+        let options = ui_theme_options(&[]);
+        assert_eq!(options, ["Follow the color scheme", "Dusk", "Dusk Light"]);
+        assert_eq!(builtin_ui_theme_count(), 3);
         let builtin: Vec<&str> = dt_core::theme::builtin_ui_themes()
             .iter()
             .map(|theme| theme.name.as_str())
             .collect();
         assert_eq!(options[1..], builtin[..]);
-        assert_eq!(get(&config), 0);
-        set(&mut config, 2);
+        assert_eq!(ui_theme_index(&config, &options), 0);
+        set_ui_theme(&mut config, &options, 2);
         assert_eq!(config.appearance.theme, "Dusk Light");
-        assert_eq!(get(&config), 2);
+        assert_eq!(ui_theme_index(&config, &options), 2);
+    }
+
+    #[test]
+    fn theme_dropdown_lists_custom_themes_after_the_builtins() {
+        let mut config = Config::default();
+        let custom = [
+            "Dusk".to_owned(),
+            "Forest".to_owned(),
+            "Follow the color scheme".to_owned(),
+            "Ocean".to_owned(),
+            "Ocean".to_owned(),
+        ];
+        let options = ui_theme_options(&custom);
+        assert_eq!(
+            options,
+            [
+                "Follow the color scheme",
+                "Dusk",
+                "Dusk Light",
+                "Forest",
+                "Ocean"
+            ]
+        );
+        set_ui_theme(&mut config, &options, 3);
+        assert_eq!(config.appearance.theme, "Forest");
+        assert_eq!(ui_theme_index(&config, &options), 3);
+        // The file is gone: the dropdown shows what the theme falls back to.
+        assert_eq!(ui_theme_index(&config, &ui_theme_options(&[])), 0);
     }
 
     #[test]

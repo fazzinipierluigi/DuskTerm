@@ -19,3 +19,4 @@ pub mod schemes;
 mod schemes_data;
 pub mod selector;
 pub mod theme;
+pub mod ui_themes;
