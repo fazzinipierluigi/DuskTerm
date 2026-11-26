@@ -323,6 +323,11 @@ impl SerialSession {
                     }
                 }
                 reader_open.store(false, Ordering::Release);
+                // Stopped by the app (closed or replaced by a reconnect): not an end of the
+                // connection, and the pane may already show the next one.
+                if stopped.load(Ordering::Acquire) {
+                    return;
+                }
                 let rest = decoder.flush();
                 if !rest.is_empty() {
                     reader_sink.output(&rest);
@@ -353,6 +358,8 @@ impl SerialSession {
 
 impl TerminalBackend for SerialSession {
     fn write(&self, bytes: Vec<u8>) {
+        // Accepted race: a line taken at the instant the port dies reaches the writer after it
+        // failed, and that one line is lost. It is never sent twice (see AUTONOMOUS-DECISIONS).
         let fed = {
             let mut editor = self.editor.lock().unwrap_or_else(PoisonError::into_inner);
             if self.open.load(Ordering::Acquire) {

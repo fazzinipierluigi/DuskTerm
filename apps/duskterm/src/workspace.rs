@@ -1040,7 +1040,7 @@ impl Workspace {
             PaneEvent::ReconnectRequested => {
                 // A manual reconnect replaces a pending automatic one.
                 #[cfg(feature = "serial")]
-                pane.update(cx, |pane, _| pane.stop_retry());
+                pane.update(cx, |pane, _| pane.reset_retry());
                 self.reconnect(pane, window, cx);
             }
             #[cfg(feature = "serial")]
@@ -1102,15 +1102,18 @@ impl Workspace {
             // Panes without a saved profile, such as the default shell, behave as Tabby's
             // default "Auto": a clean exit closes the tab.
             .map_or(dt_config::SessionEnd::Auto, |p| p.behavior_on_session_end);
+        // A serial port may be gone for a while: retry with backoff instead of at once.
+        #[cfg(feature = "serial")]
+        if pane.read(cx).serial_editor().is_some()
+            && crate::serial::retries(behavior, status.flatten())
+        {
+            pane.update(cx, TerminalPane::retry_later);
+            return;
+        }
         match behavior {
             dt_config::SessionEnd::Close => self.close_pane(tab_id, pane_id, window, cx),
             dt_config::SessionEnd::Auto if status == Some(Some(0)) => {
                 self.close_pane(tab_id, pane_id, window, cx);
-            }
-            // A serial port may be gone for a while: retry with backoff instead of at once.
-            #[cfg(feature = "serial")]
-            dt_config::SessionEnd::Reconnect if pane.read(cx).serial_editor().is_some() => {
-                pane.update(cx, TerminalPane::retry_later);
             }
             dt_config::SessionEnd::Reconnect => self.reconnect(pane, window, cx),
             _ => {}

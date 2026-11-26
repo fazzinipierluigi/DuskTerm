@@ -95,6 +95,18 @@ pub(crate) fn connector(serial: &SerialProfile, editor: SharedEditor) -> Connect
     })
 }
 
+/// Whether a serial pane whose session ended retries on its own: with "Reconnect" always,
+/// with the default "Auto" unless the session ended cleanly (exit code 0), never with "Keep"
+/// or "Close". A pane disconnected by hand never retries; the pane checks that.
+#[must_use]
+pub(crate) const fn retries(behavior: dt_config::SessionEnd, code: Option<i32>) -> bool {
+    match behavior {
+        dt_config::SessionEnd::Reconnect => true,
+        dt_config::SessionEnd::Auto => !matches!(code, Some(0)),
+        dt_config::SessionEnd::Keep | dt_config::SessionEnd::Close => false,
+    }
+}
+
 /// Pane options for a serial profile, or `None` for other profiles.
 #[must_use]
 pub(crate) fn options(profile: &Profile) -> Option<PaneOptions> {
@@ -110,4 +122,22 @@ pub(crate) fn options(profile: &Profile) -> Option<PaneOptions> {
         reconnectable: true,
         ..PaneOptions::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retries;
+    use dt_config::SessionEnd;
+
+    #[test]
+    fn retry_rule_follows_the_session_end_setting() {
+        // The default retries a lost port, never a clean close.
+        assert!(retries(SessionEnd::Auto, None));
+        assert!(retries(SessionEnd::Auto, Some(1)));
+        assert!(!retries(SessionEnd::Auto, Some(0)));
+        assert!(retries(SessionEnd::Reconnect, None));
+        assert!(retries(SessionEnd::Reconnect, Some(0)));
+        assert!(!retries(SessionEnd::Keep, None));
+        assert!(!retries(SessionEnd::Close, None));
+    }
 }

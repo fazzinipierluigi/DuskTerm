@@ -337,3 +337,10 @@ Format: decision, reason, alternative, cost to reverse.
 | The release `.exe` uses the Windows GUI subsystem (no console window); debug builds keep the console. Redirected stdout and stderr still work | A console window opened next to DuskTerm | — | Low |
 | Windows portability fixes found by the first cross build: SSH agent login and agent forwarding use the OpenSSH named pipe given in `SSH_AUTH_SOCK` on Windows (no default pipe yet); X11 forwarding to a Unix socket is refused there (Windows X servers use TCP); the MCP server has no listener on Windows yet (its bridge uses a Unix socket) and logs that once | First Windows compile of the whole app | — | Low |
 
+## Pre-benchmark realism (2026-11-26)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| Serial automatic reconnect (controller ruling): a lost port retries with backoff (1 s doubling to 10 s) under the default "Auto" unless the session ended cleanly, and always under "Reconnect"; never under "Keep" or "Close", nor after a disconnect by hand until the next connect. **Differs from Tabby**, which retries only under "Reconnect" | An unplugged board should come back without a key press on the default profile | Tabby's rule only | Low |
+| Accepted serial race: Enter accepted at the very instant the port dies can lose that one line (the writer fails after the editor handed it over). A line is never sent twice. Enter on a port already known to be lost keeps the line pending and shows "Port closed" | Closing the window would need the writer to hand converted bytes back to the editor | Writer returns failed lines to the editor | Low |
+| A serial session stopped by the app (tab closed, or replaced by a reconnect) does not report an end, so its late reader exit cannot end the next connection | Found in the Task 3 review | Generation counter in the pane | Low |

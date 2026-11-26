@@ -426,6 +426,20 @@ mod port {
         received.lock().unwrap().clone()
     }
 
+    /// A session replaced or closed by the app must not report an end: the pane would take
+    /// it for the end of the next connection.
+    #[test]
+    fn stopped_session_does_not_report_an_end() {
+        let link = link("stopped");
+        let pair = plug(&link);
+        let sink = Arc::new(Recorder::default());
+        let session = SerialSession::open(&readline(&link), sink.clone()).unwrap();
+        drop(session);
+        wait("reader stops", || Arc::strong_count(&sink) == 1);
+        assert!(!sink.exited.load(Ordering::Acquire));
+        drop(pair);
+    }
+
     #[test]
     fn enter_on_a_closed_port_keeps_the_line() {
         let link = link("closed");
@@ -458,7 +472,15 @@ mod port {
         // Unplugged: the session ends, and Enter on the dead port sends nothing.
         drop(first);
         wait("exited", || sink.exited.load(Ordering::Acquire));
+        // Enter on the dead port gives nothing for the port and leaves the line pending.
+        let mut probe = editor.lock().unwrap().clone();
+        assert!(probe.feed_offline(b"\r").to_port.is_empty());
         TerminalBackend::write(&session, b"\r".to_vec());
+        assert_eq!(
+            editor.lock().unwrap().pending(),
+            b"ab",
+            "not taken for sending"
+        );
         drop(session);
         std::fs::remove_file(&link).unwrap();
         // Plugged back on a new pty: the same config and editor open it again.

@@ -58,7 +58,7 @@ key Return; sleep 0.8
 grep -q '^data:AB$' /tmp/ser-hex.log; check serial_hex_input_sends_bytes "$?" 0
 kill "$APP" "$DEV" 2>/dev/null; sleep 0.5
 
-# --- Serial unplugged and plugged back: automatic reconnect, the pending line sent once ---
+# --- Serial unplugged and plugged back: the default profile reconnects, the pending line sent once ---
 plug() {
   rm -f /tmp/serial.path
   serial_device /tmp/serial.path /tmp/ser-re.log & DEV=$!
@@ -66,7 +66,7 @@ plug() {
   ln -sfn "$(cat /tmp/serial.path)" /tmp/ttyDUSK
 }
 plug
-printf 'version = 1\n[[profiles]]\nid = "reboard"\nname = "re board"\nbehavior_on_session_end = "reconnect"\n[profiles.serial]\nport = "/tmp/ttyDUSK"\nbaud = 115200\ninput_mode = "readline"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
+printf 'version = 1\n[[profiles]]\nid = "reboard"\nname = "re board"\n[profiles.serial]\nport = "/tmp/ttyDUSK"\nbaud = 115200\ninput_mode = "readline"\n' > "$DUSKTERM_CONFIG_DIR/config.toml"
 rm -f "$DUSKTERM_CONFIG_DIR/session.toml"
 DUSKTERM_TEST_SCREEN=/tmp/screen.txt duskterm >/tmp/app.log 2>&1 & APP=$!; window
 key ctrl+shift+e; xdotool type --delay 15 're board'; sleep 0.3; key Return; sleep 1.5

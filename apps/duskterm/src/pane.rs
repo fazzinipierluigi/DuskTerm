@@ -291,6 +291,41 @@ struct SerialState {
     timer: Option<Task<()>>,
     /// The backend slot's attach count when the last connection started.
     attaches: u64,
+    /// Closed by hand: no automatic reconnect until the next connect.
+    suspended: bool,
+}
+
+#[cfg(feature = "serial")]
+impl SerialState {
+    /// A connection starts: automatic reconnects are allowed again.
+    fn begin_connect(&mut self, attaches: u64) {
+        self.timer = None;
+        self.suspended = false;
+        self.attaches = attaches;
+    }
+
+    /// The wait before the next automatic attempt, or `None` after a disconnect by hand. A
+    /// session that had opened (`attaches` moved) starts again from the shortest wait.
+    fn next_wait(&mut self, attaches: u64) -> Option<Duration> {
+        if self.suspended {
+            return None;
+        }
+        if attaches != self.attaches {
+            self.backoff.reset();
+        }
+        self.attaches = attaches;
+        Some(self.backoff.next_delay())
+    }
+
+    fn reset(&mut self) {
+        self.timer = None;
+        self.backoff.reset();
+    }
+
+    fn suspend(&mut self) {
+        self.reset();
+        self.suspended = true;
+    }
 }
 
 fn integration_dir() -> PathBuf {
@@ -624,8 +659,7 @@ impl TerminalPane {
     pub fn connect(&mut self, connector: Connector, cx: &mut Context<Self>) {
         #[cfg(feature = "serial")]
         {
-            self.serial.timer = None;
-            self.serial.attaches = self.backend.attaches();
+            self.serial.begin_connect(self.backend.attaches());
         }
         self.bridge.reset_exit();
         self.exit = None;
@@ -651,11 +685,9 @@ impl TerminalPane {
     /// unplugged may come back. A session that had opened starts again from the shortest wait.
     #[cfg(feature = "serial")]
     pub(crate) fn retry_later(&mut self, cx: &mut Context<Self>) {
-        if self.backend.attaches() != self.serial.attaches {
-            self.serial.backoff.reset();
-        }
-        self.serial.attaches = self.backend.attaches();
-        let delay = self.serial.backoff.next_delay();
+        let Some(delay) = self.serial.next_wait(self.backend.attaches()) else {
+            return;
+        };
         let seconds = delay.as_secs().to_string();
         let line = dt_core::i18n::tr_with("Reconnecting in {seconds} s", &[("seconds", &seconds)]);
         self.bridge.output(&dt_mod_serial::service_line(&line));
@@ -668,11 +700,20 @@ impl TerminalPane {
         }));
     }
 
-    /// Stops a pending automatic reconnect, and the next one starts from the shortest wait.
+    /// Drops a pending automatic reconnect, as a manual reconnect replaces it; the next wait
+    /// starts from the shortest one.
     #[cfg(feature = "serial")]
+    pub(crate) fn reset_retry(&mut self) {
+        self.serial.reset();
+    }
+
+    /// Stops automatic reconnects until the next [`Self::connect`], as Tabby's
+    /// `isDisconnectedByHand`: the session end that follows a disconnect, or a connect attempt
+    /// already running that fails, does not retry.
+    #[cfg(feature = "serial")]
+    #[expect(dead_code, reason = "Task 3b's disconnect calls it")]
     pub(crate) fn stop_retry(&mut self) {
-        self.serial.timer = None;
-        self.serial.backoff.reset();
+        self.serial.suspend();
     }
 
     /// Writes a status line into the pane, as connection progress.
@@ -1611,5 +1652,36 @@ impl Render for TerminalPane {
                     .size_full()
                     .bg(gpui::Hsla::from(rgb(self.theme.foreground)).opacity(0.15))
             }))
+    }
+}
+
+#[cfg(all(test, feature = "serial"))]
+mod tests {
+    use super::SerialState;
+    use std::time::Duration;
+
+    #[test]
+    fn disconnect_by_hand_stops_automatic_reconnects() {
+        let mut state = SerialState::default();
+        state.begin_connect(0);
+        assert_eq!(state.next_wait(0), Some(Duration::from_secs(1)));
+        assert_eq!(state.next_wait(0), Some(Duration::from_secs(2)));
+        state.suspend();
+        // The session end after the disconnect, and a running attempt that then fails.
+        assert_eq!(state.next_wait(1), None);
+        assert_eq!(state.next_wait(1), None);
+        // A new connect, as a manual Reconnect, allows them again from the shortest wait.
+        state.begin_connect(1);
+        assert_eq!(state.next_wait(1), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn an_opened_session_restarts_the_backoff() {
+        let mut state = SerialState::default();
+        state.begin_connect(0);
+        assert_eq!(state.next_wait(0), Some(Duration::from_secs(1)));
+        assert_eq!(state.next_wait(0), Some(Duration::from_secs(2)));
+        // The next attempt opened the port (one more attach), then the port went away.
+        assert_eq!(state.next_wait(1), Some(Duration::from_secs(1)));
     }
 }

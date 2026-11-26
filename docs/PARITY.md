@@ -59,7 +59,7 @@ Origin values: **built-in** ships with Tabby. **plugin** is a community plugin l
 | Serial readline and hex input | built-in | `tabby-serial/src/profiles.ts:27` | 4 | done |
 | Serial hexdump output | built-in | `tabby-serial/src/profiles.ts:28` | 4 | done |
 | Serial newline conversion | built-in | `tabby-serial/src/profiles.ts:29` | 4 | done |
-| Serial auto-reconnect | built-in | `tabby-serial/src/components/serialTab.component.ts:42` | 4 | done (with "Reconnect" on session end: retries after 1 s, doubling to 10 s; the pending readline text survives) |
+| Serial auto-reconnect | built-in | `tabby-serial/src/components/serialTab.component.ts:42` | 4 | done (a lost port retries after 1 s, doubling to 10 s, with the default "Auto" unless the session ended cleanly and always with "Reconnect"; never with "Keep", "Close" or after a disconnect by hand. Tabby retries only with "Reconnect". The pending readline text survives and is sent once) |
 | Serial timestamps | new | Not found in Tabby at this commit | 4 | done |
 | `vault` | built-in | `tabby-core/src/services/vault.service.ts:106` | 4 | done (settings page, SSH passwords, secrets, import) |
 | `linkifier` | built-in | `tabby-linkifier/src/api.ts:3` | 7 | done (no hover underline yet) |
