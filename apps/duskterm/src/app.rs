@@ -96,6 +96,10 @@ pub fn run() -> anyhow::Result<()> {
                 window_bounds: Some(window_bounds),
                 titlebar: Some(TitlebarOptions {
                     title: Some("DuskTerm".into()),
+                    // Without it GPUI's Windows window keeps the system caption and frame.
+                    appears_transparent: crate::chrome::hides_system_title_bar(
+                        crate::chrome::Os::current(),
+                    ),
                     ..TitlebarOptions::default()
                 }),
                 app_id: Some("duskterm".to_owned()),
