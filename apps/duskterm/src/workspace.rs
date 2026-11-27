@@ -254,6 +254,27 @@ pub struct Workspace {
     pub(crate) sudo_session: Option<std::sync::Arc<dt_mod_ssh::SshSession>>,
 }
 
+/// What a window does once its last terminal tab is gone, as Tabby's `lastTabClosesWindow`:
+/// the window closes only with its last tab of any kind, so an open Settings tab keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoTerminalTab {
+    /// Settings is still open as a tab: it becomes the selected one.
+    ShowSettings,
+    CloseWindow,
+    /// "Last tab closes window" is off: a new default tab takes the place of the last one.
+    OpenTab,
+}
+
+const fn when_no_terminal_tab(settings_open: bool, last_tab_closes_window: bool) -> NoTerminalTab {
+    if settings_open {
+        NoTerminalTab::ShowSettings
+    } else if last_tab_closes_window {
+        NoTerminalTab::CloseWindow
+    } else {
+        NoTerminalTab::OpenTab
+    }
+}
+
 fn acquire_session_lock(dir: &Path) -> Option<File> {
     let file = File::options()
         .create(true)
@@ -1142,6 +1163,11 @@ impl Workspace {
         self.settings_selected = false;
         // An open theme editor goes with the tab: the configured theme comes back.
         self.preview_theme(None, cx);
+        // Settings was the window's last tab.
+        if self.tabs.is_empty() {
+            self.on_no_tabs(window, cx);
+            return;
+        }
         self.after_change(window, cx);
     }
 
@@ -1363,6 +1389,18 @@ impl Workspace {
                 title
             };
             window.set_window_title(&title);
+        } else if let Some((settings, _)) =
+            self.settings.as_ref().filter(|_| self.settings_selected)
+        {
+            // Settings is the window's only tab.
+            if let Some((palette, _)) = &self.overlay {
+                window.focus(&palette.read(cx).focus_handle());
+            } else if let Some((dialog, _)) = &self.dialog {
+                window.focus(&dialog.read(cx).focus_handle());
+            } else {
+                window.focus(&settings.read(cx).focus_handle(cx));
+            }
+            window.set_window_title(tr("Settings"));
         }
         cx.notify();
     }
@@ -1659,22 +1697,34 @@ impl Workspace {
         self.after_change(window, cx);
     }
 
+    /// The window's last terminal tab is gone: Settings, while open, stays as the window's tab.
     pub(crate) fn on_no_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.config.appearance.last_tab_closes_window {
-            self.save_task = None;
-            let cleared = SessionSnapshot {
-                window: self.window_tracker.state(self.keep_position),
-                ..SessionSnapshot::default()
-            };
-            if let Some(path) = &self.session_path
-                && let Err(error) = cleared.save(path)
-            {
-                tracing::warn!(%error, "could not clear the session");
+        match when_no_terminal_tab(
+            self.settings.is_some(),
+            self.config.appearance.last_tab_closes_window,
+        ) {
+            NoTerminalTab::ShowSettings => {
+                self.settings_selected = true;
+                self.after_change(window, cx);
             }
-            window.remove_window();
-        } else {
-            self.open_tab(PaneOptions::default(), window, cx);
+            NoTerminalTab::CloseWindow => self.close_window(window),
+            NoTerminalTab::OpenTab => self.open_tab(PaneOptions::default(), window, cx),
         }
+    }
+
+    /// Closes the window with its last tab; the next start opens no tab of this session.
+    fn close_window(&mut self, window: &mut Window) {
+        self.save_task = None;
+        let cleared = SessionSnapshot {
+            window: self.window_tracker.state(self.keep_position),
+            ..SessionSnapshot::default()
+        };
+        if let Some(path) = &self.session_path
+            && let Err(error) = cleared.save(path)
+        {
+            tracing::warn!(%error, "could not clear the session");
+        }
+        window.remove_window();
     }
 
     fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2939,5 +2989,31 @@ impl Render for Workspace {
             .children(selector)
             .children(self.render_tab_menu(cx))
             .children(crate::chrome::resize_handles(window))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NoTerminalTab, when_no_terminal_tab};
+
+    #[test]
+    fn settings_keeps_the_window_after_the_last_terminal_tab() {
+        assert_eq!(
+            when_no_terminal_tab(true, true),
+            NoTerminalTab::ShowSettings
+        );
+        assert_eq!(
+            when_no_terminal_tab(true, false),
+            NoTerminalTab::ShowSettings
+        );
+    }
+
+    #[test]
+    fn the_last_tab_of_any_kind_closes_the_window() {
+        assert_eq!(
+            when_no_terminal_tab(false, true),
+            NoTerminalTab::CloseWindow
+        );
+        assert_eq!(when_no_terminal_tab(false, false), NoTerminalTab::OpenTab);
     }
 }
