@@ -122,7 +122,12 @@ impl Theme {
             chrome,
             chrome_text: dimmed(scheme.foreground, chrome),
             foreground: scheme.foreground,
-            muted: mix(scheme.foreground, scheme.background, 0.3),
+            // Readable on the background and the panel: a light scheme's mix gave 3.8:1.
+            muted: readable_by_lightness(
+                mix(scheme.foreground, scheme.background, 0.3),
+                &[scheme.background, mix(scheme.background, toward, 0.07)],
+                4.5,
+            ),
             accent: if dark { ACCENT_DARK } else { ACCENT_LIGHT },
             primary,
             success,
@@ -464,6 +469,14 @@ pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> 
     else {
         return followed;
     };
+    // Selected items draw the background on the accent; where that is below 4.5:1 (Warm Paper's
+    // 4.00:1) the text moves toward white or black. Dusk Term is kept as the owner gave it
+    // (decision 1 of 2026-11-27).
+    let selected_fg = if std::ptr::eq(fixed, &raw const THEMES[DEFAULT_DARK]) {
+        fixed.background
+    } else {
+        ensure_contrast(fixed.background, fixed.accent, 4.5)
+    };
     Theme {
         background: fixed.background,
         panel: fixed.panel,
@@ -479,7 +492,7 @@ pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> 
         info: fixed.info,
         violet: fixed.violet,
         selected_bg: fixed.accent,
-        selected_fg: fixed.background,
+        selected_fg,
         ..followed
     }
 }
@@ -572,6 +585,46 @@ fn scale_lightness(color: u32, factor: f32) -> u32 {
         .zip([16, 8, 0])
         .map(|(value, shift)| (((value + base) * 255.0).round().clamp(0.0, 255.0) as u32) << shift)
         .fold(0, |acc, channel| acc | channel)
+}
+
+/// HSL lightness of `color`, in `0..=1`.
+#[allow(clippy::cast_precision_loss, reason = "color channels are at most 255")]
+fn hsl_lightness(color: u32) -> f32 {
+    let channels = [16, 8, 0].map(|shift| ((color >> shift) & 0xff) as f32 / 255.0);
+    let max = channels.iter().copied().fold(0.0, f32::max);
+    let min = channels.iter().copied().fold(1.0, f32::min);
+    f32::midpoint(max, min)
+}
+
+/// Moves only the HSL lightness of `color` (hue and saturation kept), darker on light `surfaces`
+/// and lighter on dark ones, until it reaches `ratio` on every surface. A color that already
+/// reads is kept.
+fn readable_by_lightness(color: u32, surfaces: &[u32], ratio: f32) -> u32 {
+    let reads = |candidate: u32| {
+        surfaces
+            .iter()
+            .all(|surface| contrast_ratio(candidate, *surface) >= ratio)
+    };
+    let lightness = hsl_lightness(color);
+    if reads(color) || lightness <= 0.0 {
+        return color;
+    }
+    let darken = surfaces
+        .first()
+        .is_some_and(|surface| luminance(*surface) >= 0.5);
+    let mut best = color;
+    for step in 1..=200_u8 {
+        let target = if darken {
+            lightness * (1.0 - f32::from(step) / 200.0)
+        } else {
+            lightness + (1.0 - lightness) * f32::from(step) / 200.0
+        };
+        best = scale_lightness(color, target / lightness);
+        if reads(best) {
+            break;
+        }
+    }
+    best
 }
 
 /// Moves `fg` toward white or black until it reaches `ratio` against `bg`, as Tabby's minimum

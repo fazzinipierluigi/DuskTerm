@@ -62,7 +62,9 @@ Where each color goes:
   `panel`).
 - **text**: interface text (file key `chrome_text`); **text muted**: secondary text and borders.
 - **accent**: highlights, headings and icons, and the selected item of lists, menus and button
-  groups (its text in the background color).
+  groups (its text in the background color; where that is below 4.5:1 on the accent, the text
+  moves toward white or black until it reaches 4.5:1, as in Warm Paper, where it is black. Dusk
+  Term keeps its background color, as the owner gave it).
 - **primary**: primary buttons, links, focus rings, toggles that are on and the current-tab
   indicator.
 - **success**, **warning**, **error**, **info**: status dots, notices, validation messages and
@@ -71,7 +73,11 @@ Where each color goes:
 
 When the interface follows the color scheme, primary, the four status colors and violet come
 from Dusk Raccoon on a dark scheme and from Light Raccoon on a light one. The accent is mint
-(#95FEA2) on a dark scheme and Light Raccoon's accent (#15803D) on a light one.
+(#95FEA2) on a dark scheme and Light Raccoon's accent (#15803D) on a light one. Text muted is the
+scheme's text mixed 30% toward its background; when that is below 4.5:1 on the background or
+the panel, only its HSL lightness moves (darker on a light scheme, lighter on a dark one) until
+it reaches 4.5:1 on both. On Tabby Default Light it was #828282 (about 3.8:1) and is now #6B6B6B
+(5.33:1 on the background, 4.55:1 on the panel).
 
 ## Terminal schemes of the built-in themes
 

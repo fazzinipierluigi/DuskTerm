@@ -684,3 +684,62 @@ fn violet_is_a_readable_per_theme_token() {
     let light = Theme::dusk().with_scheme(find_scheme("Tabby Default Light").unwrap());
     assert_eq!(light.violet, dt_core::theme::light_base().violet);
 }
+
+#[test]
+fn follow_scheme_muted_reaches_aa_on_light_schemes() {
+    use dt_core::schemes::{builtin_schemes, find_scheme};
+    use dt_core::theme::ACCENT_LIGHT;
+    let mut light = 0;
+    for scheme in builtin_schemes() {
+        let theme = Theme::dusk().with_scheme(scheme);
+        // A light scheme takes the light accent.
+        if theme.accent != ACCENT_LIGHT {
+            continue;
+        }
+        light += 1;
+        for (surface, bg) in [("background", theme.background), ("panel", theme.panel)] {
+            let ratio = contrast_ratio(theme.muted, bg);
+            assert!(
+                ratio >= 4.5,
+                "{}: muted {:06X} on {surface} {ratio:.2}",
+                scheme.name,
+                theme.muted
+            );
+        }
+    }
+    assert!(light > 0, "no light scheme checked");
+    // Tabby Default Light gave 3.8:1 before.
+    let tabby = Theme::dusk().with_scheme(find_scheme("Tabby Default Light").unwrap());
+    assert!(contrast_ratio(tabby.muted, tabby.background) >= 4.5);
+    // Dark schemes keep the mix that already reads.
+    let dark = find_scheme("Tabby Default").unwrap();
+    let followed = Theme::dusk().with_scheme(dark);
+    assert!(contrast_ratio(followed.muted, followed.background) >= 4.5);
+}
+
+#[test]
+fn selected_item_text_reaches_aa_except_dusk_term() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::{builtin_ui_themes, ui_theme};
+    let scheme = find_scheme("Dusk").unwrap();
+    for fixed in builtin_ui_themes() {
+        let theme = ui_theme(&fixed.name, &[], scheme, true);
+        assert_eq!(theme.selected_bg, fixed.accent, "{}", fixed.name);
+        let ratio = contrast_ratio(theme.selected_fg, theme.selected_bg);
+        if fixed.name == "Dusk Term" {
+            // Decision 1 of 2026-11-27: Dusk Term as given, #131313 on #1D4669.
+            assert_eq!(theme.selected_fg, 0x131313);
+        } else {
+            assert!(ratio >= 4.5, "{}: selected text {ratio:.2}", fixed.name);
+        }
+        // Text already readable on the accent stays the theme's background.
+        if fixed.name != "Dusk Term" && contrast_ratio(fixed.background, fixed.accent) >= 4.5 {
+            assert_eq!(theme.selected_fg, fixed.background, "{}", fixed.name);
+        }
+    }
+    // Warm Paper keeps its ten colors; only the derived selected-item text moves.
+    let warm = ui_theme("Warm Paper", &[], scheme, true);
+    assert_eq!(warm.background, 0xF5F2EB);
+    assert_eq!(warm.accent, 0x588157);
+    assert_ne!(warm.selected_fg, warm.background);
+}
