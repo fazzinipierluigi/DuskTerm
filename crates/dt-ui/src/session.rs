@@ -53,6 +53,18 @@ impl LayoutNode {
     }
 }
 
+/// A tmux control-mode client, stored as one tab: restoring it attaches to the session again
+/// (never creating it), and tmux's windows become the tabs. Older builds ignore it and open the
+/// tab's plain layout.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TmuxAttach {
+    /// The session's name.
+    pub session: String,
+    /// The SSH profile whose host runs the session; `None` is this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
 /// One stored tab.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct TabState {
@@ -63,6 +75,9 @@ pub struct TabState {
     #[serde(default)]
     pub focused: usize,
     pub layout: LayoutNode,
+    /// Set for a tmux control-mode client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmux: Option<TmuxAttach>,
 }
 
 /// All stored tabs.

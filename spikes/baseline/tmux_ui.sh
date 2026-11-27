@@ -157,10 +157,41 @@ palette 'tmux: Attach in control mode'
 xdotool type --delay 20 'ctl'; sleep 0.3; key Return
 for _ in $(seq 1 50); do [ "$(wc -l < $T/cc.txt)" = 4 ] && break; sleep 0.2; done
 check cc_reattach "$(grep -c . $T/cc.txt)" 4
+# A restart attaches to the same session again: its windows come back as tabs, and no session
+# is created or killed.
+CC_SESSIONS=$($L ls -F '#{session_name}' | paste -sd,)
+sleep 1.5; kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null
+check cc_quit_leaves_session "$(ctl_clients 0)" 0
+grep -c 'session = "ctl"' $T/dt-tmux-cc/session.toml > $T/cc-saved.txt; check cc_saved_once "$(cat $T/cc-saved.txt)" 1
+rm -f $T/cc.txt
+DUSKTERM_CONFIG_DIR=$T/dt-tmux-cc TMUX_TMPDIR=$T/local-tmux duskterm >$T/app5.log 2>&1 & APP=$!; window
+for _ in $(seq 1 100); do [ "$(grep -c . $T/cc.txt 2>/dev/null)" = 4 ] && break; sleep 0.2; done
+check cc_restored_tabs "$(grep -c . $T/cc.txt)" 4
+check cc_restored_attached "$(ctl_clients 1)" 1
+check cc_restored_same_sessions "$($L ls -F '#{session_name}' | paste -sd,)" "$CC_SESSIONS"
+check cc_restored_tab_count "$(cat $T/tabs.txt)" "$((TABS0 + 4))"
+sleep 0.5; [ -d /out ] && import -window root /out/tmux_cc_restored.png
 # The session ending closes its tabs with a notice.
 $L kill-session -t ctl
 wait_in $T/notice.txt 'tmux control mode ended'; check cc_exit_notice "$?" 0
 check cc_exit_closes_tabs "$(grep -c . $T/cc.txt)" 0
+# A session gone while DuskTerm was closed: a notice, no tab, and tmux is not asked to make it.
+key Escape
+$L new -d -s ctl -n one
+palette 'tmux: Attach in control mode'
+xdotool type --delay 20 'ctl'; sleep 0.3; key Return
+wait_in $T/cc.txt 'one:1'; check cc_attached_for_gone "$?" 0
+sleep 1.5; kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null
+$L kill-session -t ctl; CC_SESSIONS=$($L ls -F '#{session_name}' | paste -sd,)
+rm -f $T/cc.txt $T/notice.txt
+DUSKTERM_CONFIG_DIR=$T/dt-tmux-cc TMUX_TMPDIR=$T/local-tmux duskterm >$T/app6.log 2>&1 & APP=$!; window
+wait_in $T/notice.txt 'could not be restored'; check cc_gone_notice "$?" 0
+check cc_gone_notice_says_why "$(grep -c "can't find session" $T/notice.txt)" 1
+check cc_gone_no_tabs "$(cat $T/cc.txt 2>/dev/null | grep -c .)" 0
+check cc_gone_not_created "$($L ls -F '#{session_name}' 2>/dev/null | paste -sd,)" "$CC_SESSIONS"
+check cc_gone_tab_count "$(cat $T/tabs.txt)" "$TABS0"
+sleep 0.5; [ -d /out ] && import -window root /out/tmux_cc_gone.png
+key Escape
 
 # --- Control mode over SSH: the host's session as tabs, a dropped connection re-attaches ---
 R="env TMUX_TMPDIR=$T/remote-tmux tmux"
@@ -187,6 +218,19 @@ check cc_reconnect_runs_again "$(grep -c "^exec-pty:tmux -CC attach" $T/ssh.log)
 wait_in $T/cc.txt ':2'; check cc_reconnect_tabs "$(grep -c gateway $T/cc.txt)" 0
 check cc_reconnect_one_session "$(lsr)" "far x'y"
 [ -d /out ] && import -window root /out/tmux_cc_reconnect.png
+# A restart attaches over SSH again, after the login, to the same session.
+sleep 1.5; kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null
+check cc_host_quit_leaves_session "$(clients $T/remote-tmux 0)" 0
+grep -c "session = \"far x'y\"" $T/dt-tmux-cc/session.toml > $T/cc-saved.txt; check cc_host_saved_once "$(cat $T/cc-saved.txt)" 1
+grep -c 'host = "lab"' $T/dt-tmux-cc/session.toml > $T/cc-saved.txt; check cc_host_saved_host "$(cat $T/cc-saved.txt)" 1
+ATTACHES=$(grep -c "^exec-pty:tmux -CC attach" $T/ssh.log); rm -f $T/cc.txt
+DUSKTERM_CONFIG_DIR=$T/dt-tmux-cc TMUX_TMPDIR=$T/local-tmux duskterm >$T/app7.log 2>&1 & APP=$!; window
+# The lab tab and the control client both log in again.
+for _ in 1 2 3 4 5; do grep -q ':2' $T/cc.txt 2>/dev/null && break; sleep 2; xdotool type --delay 15 'pw'; key Return; done
+wait_in $T/cc.txt ':2'; check cc_host_restored_tabs "$(paste -sd, $T/cc.txt | sed 's/^.*:/x:/')" "x:2"
+check cc_host_restored_command "$(grep -cF "exec-pty:tmux -CC attach -t '=far x'\''y'" $T/ssh.log)" "$((ATTACHES + 1))"
+check cc_host_restored_attached "$(clients $T/remote-tmux 1)" 1
+check cc_host_restored_one_session "$(lsr)" "far x'y"
 key ctrl+shift+w
 check cc_host_detached "$(clients $T/remote-tmux 0)" 0
 check cc_host_session_kept "$(lsr)" "far x'y"

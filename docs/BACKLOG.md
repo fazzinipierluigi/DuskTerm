@@ -16,8 +16,8 @@ The four plugins below are implemented as optional modules, off by default, in
 - System stats bar (`stats`, Tasks 17, 18 and 18b): local and SSH sources, a customizable bar on
   any side, plus the harness and process items of Task 21b.
 - tmux integration (`tmux`, Tasks 19 and 19b): list, attach and create sessions locally or over
-  SSH, and control mode with windows as tabs and panes as splits. Only the public tmux protocol
-  is used.
+  SSH, and control mode with windows as tabs and panes as splits; control tabs come back after a
+  restart by attaching to the same session again. Only the public tmux protocol is used.
 - Virtualization and containers (`docker`, shown as "Containers", Task 20): Docker, Podman,
   Incus/LXC, libvirt and Proxmox shells.
 

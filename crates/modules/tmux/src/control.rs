@@ -142,6 +142,11 @@ impl ControlParser {
                 None => (rest, false),
             };
             rest = &rest[part.len() + usize::from(finished)..];
+            // A whole line within the chunk is read in place: no copy under heavy output.
+            if finished && !self.overflow && self.line.is_empty() && part.len() <= MAX_LINE {
+                self.read_line(part, &mut out);
+                continue;
+            }
             if !self.overflow {
                 if self.line.len() + part.len() > MAX_LINE {
                     self.overflow = true;
@@ -154,8 +159,11 @@ impl ControlParser {
                 if self.overflow {
                     self.overflow = false;
                 } else {
-                    let line = std::mem::take(&mut self.line);
+                    let mut line = std::mem::take(&mut self.line);
                     self.read_line(&line, &mut out);
+                    // The buffer is kept for the next split line.
+                    line.clear();
+                    self.line = line;
                 }
             }
         }
