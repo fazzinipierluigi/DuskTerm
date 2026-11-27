@@ -31,7 +31,7 @@ while not dragging), latency and 500 MB `cat` unchanged. tmux control panes map 
 - [x] Step 2: Run the tests. Expected: FAIL.
 - [x] Step 3: Implement the drag: drop-zone highlight over the target pane while dragging, Escape cancels, PTYs and scrollback move untouched.
 - [x] Step 4: Run the tests and a flow with real mouse drags (each zone, swap, cancel).
-- [ ] Step 5: Commit `feat(panes): drag a pane to dock or swap it`.
+- [x] Step 5: Commit `feat(panes): drag a pane to dock or swap it`.
 
 ### Task 3: Drag to the tab bar and out of the window
 
