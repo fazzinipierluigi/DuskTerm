@@ -6,6 +6,7 @@ use crate::connection_bar::{self, BarButton, BarClick, ConnState, Connection};
 use crate::keys::{chord_input, mods, to_key_input};
 #[cfg(feature = "save-output")]
 use crate::pane_log::SharedLog;
+use crate::resize_settle::{ResizeSettle, SETTLE_DELAY, Step};
 use dt_config::{Bell, CursorStyle, LinkModifier, RightClick, TerminalSettings};
 use dt_core::activity::{ActivityTracker, Notification};
 use dt_core::hotkeys::Chord;
@@ -720,20 +721,41 @@ impl TerminalPane {
         })
         .detach();
         let selection_stale = Rc::new(Cell::new(false));
+        // The grid and the PTY follow the view's size once it settles (see `resize_settle`):
+        // while a drag goes on the view cuts or pads rows, and a timer repaints the pane when
+        // the settle delay is over so the last size applies without another event.
+        let (settle_tx, mut settle_rx) = unbounded::<Duration>();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(wait) = settle_rx.next().await {
+                cx.background_executor().timer(wait).await;
+                while settle_rx.try_recv().is_ok() {}
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let on_grid: Rc<dyn Fn(u16, u16)> = {
             let (terminal, backend, stale) =
                 (terminal.clone(), backend.clone(), selection_stale.clone());
+            let settle = RefCell::new(ResizeSettle::new(SETTLE_DELAY));
             Rc::new(move |cols, rows| {
-                let changed = terminal.lock().is_ok_and(|mut term| {
-                    let changed = term.size() != (cols, rows);
-                    if changed {
+                let Ok(mut term) = terminal.lock() else {
+                    return;
+                };
+                let mut settle = settle.borrow_mut();
+                match settle.observe((cols, rows), term.size(), Instant::now()) {
+                    Step::Apply(cols, rows) => {
                         term.resize(cols, rows);
+                        drop(term);
+                        settle.resized(Instant::now());
+                        stale.set(true);
+                        backend.resize(cols, rows);
                     }
-                    changed
-                });
-                if changed {
-                    stale.set(true);
-                    backend.resize(cols, rows);
+                    Step::Wait(wait) => {
+                        let _ = settle_tx.unbounded_send(wait);
+                    }
+                    Step::Idle => {}
                 }
             })
         };

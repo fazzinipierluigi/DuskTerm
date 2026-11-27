@@ -54,9 +54,14 @@ for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/d
 xdotool windowmove "$W" 0 0; xdotool windowfocus "$W"; sleep 2
 TTY=$(head -1 $T/t/ttys)
 geometry() { eval "$(xdotool getwindowgeometry --shell "$W")"; echo "${WIDTH}x${HEIGHT}"; }
+# Where the window's client area is on the screen. GPUI places the window with static gravity,
+# so after `windowmove 0 0` openbox's title bar is above the screen and the client is at 0,0;
+# crops are taken from here, not from fixed screen pixels.
+origin() { eval "$(xdotool getwindowgeometry --shell "$W")"; echo "+${X}+${Y}"; }
 START=$(geometry); START_SIZE=$(size_of "$TTY"); SW=${START%x*}; SH=${START#*x}
+O=$(origin); OX=${O#+}; OX=${OX%+*}; OY=${O##*+}
 back() { xdotool windowsize "$W" "$SW" "$SH"; sleep "${1:-1.2}"; }
-echo "window=$START pty=$START_SIZE"
+echo "window=$START$O pty=$START_SIZE"
 
 # Output with soft-wrapped lines: each line is 150 cells, wider than the window.
 lines a 120
@@ -82,28 +87,28 @@ lines b 120
 shot resize-03-before-maximize
 # Openbox takes the toggle form of _NET_WM_STATE, not the add form.
 xdotool windowstate --toggle MAXIMIZED_VERT "$W"; xdotool windowstate --toggle MAXIMIZED_HORZ "$W"; sleep 1.5
-MAX=$(geometry); MAX_SIZE=$(size_of "$TTY")
-echo "maximized window=$MAX pty=$MAX_SIZE"
+MAX=$(geometry); MAX_SIZE=$(size_of "$TTY"); MO=$(origin)
+echo "maximized window=$MAX$MO pty=$MAX_SIZE"
 check maximize_grows_pty "$([ "${MAX_SIZE%x*}" -gt "${START_SIZE%x*}" ] && [ "${MAX_SIZE#*x}" -gt "${START_SIZE#*x}" ] && echo yes || echo no)" yes
 shot resize-04-maximized
 # Like xterm.js, the screen stays anchored to the bottom: rows the maximize adds come from
 # scrollback above, so the prompt is on the last row and the band above it holds text.
-MW=${MAX%x*}; MH=${MAX#*x}
-check maximize_fills_from_scrollback "$([ "$(ink resize-04-maximized "${MW}x120+0+$((MH - 150))")" -gt 2000 ] && echo yes || echo no)" yes
+MW=${MAX%x*}; MH=${MAX#*x}; MX=${MO#+}; MX=${MX%+*}; MY=${MO##*+}
+check maximize_fills_from_scrollback "$([ "$(ink resize-04-maximized "${MW}x120+${MX}+$((MY + MH - 170))")" -gt 2000 ] && echo yes || echo no)" yes
 xdotool windowstate --toggle MAXIMIZED_VERT "$W"; xdotool windowstate --toggle MAXIMIZED_HORZ "$W"; sleep 1.5
 echo "restored window=$(geometry) pty=$(size_of "$TTY")"
 check restore_pty_size "$(size_of "$TTY")" "$START_SIZE"
 shot resize-05-restored
 check maximize_restore_output_intact "$(numbers_intact b 120)" yes
 # Restoring brings back the same screen: the rows the maximize pulled from scrollback go back.
-check restore_same_screen "$(differ resize-03-before-maximize resize-05-restored "${START}+0+0")" 0
+check restore_same_screen "$(differ resize-03-before-maximize resize-05-restored "${START}${O}")" 0
 
 # --- shrink and grow: soft-wrapped lines rewrap and come back ---
 xdotool windowsize "$W" $((SW / 2)) "$SH"; sleep 1.2
 shot resize-06-narrow
 back
 shot resize-07-wide-again
-check shrink_grow_same_screen "$(differ resize-03-before-maximize resize-07-wide-again "${START}+0+0")" 0
+check shrink_grow_same_screen "$(differ resize-03-before-maximize resize-07-wide-again "${START}${O}")" 0
 check shrink_grow_output_intact "$(numbers_intact b 120)" yes
 
 # --- a view scrolled into history stays on the same lines ---
@@ -112,10 +117,10 @@ shot resize-08-scrolled
 xdotool windowsize "$W" $((SW * 2 / 3)) $((SH * 3 / 4)); sleep 1
 shot resize-09-scrolled-narrow
 # The label of the top line ("b47 ") is the same while narrow: the view follows its content.
-check scrolled_view_follows_content "$(differ resize-08-scrolled resize-09-scrolled-narrow 40x18+14+73)" 0
+check scrolled_view_follows_content "$(differ resize-08-scrolled resize-09-scrolled-narrow 40x18+$((OX + 14))+$((OY + 53)))" 0
 back
 shot resize-09-scrolled-after
-check scrolled_view_kept "$(differ resize-08-scrolled resize-09-scrolled-after "${START}+0+0")" 0
+check scrolled_view_kept "$(differ resize-08-scrolled resize-09-scrolled-after "${START}${O}")" 0
 key shift+End; sleep 0.3
 
 # --- alternate screen: a full-screen program, resized, then quit ---
