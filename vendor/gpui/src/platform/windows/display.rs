@@ -15,7 +15,9 @@ use windows::{
     core::*,
 };
 
-use crate::{Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, logical_point, point, size};
+use crate::{
+    Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, Size, logical_point, point, size,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WindowsDisplay {
@@ -23,8 +25,22 @@ pub(crate) struct WindowsDisplay {
     pub display_id: DisplayId,
     scale_factor: f32,
     bounds: Bounds<Pixels>,
+    /// DuskTerm patch: the monitor's work area (`rcWork`), without the taskbar and app bars.
+    visible_bounds: Bounds<Pixels>,
     physical_bounds: Bounds<DevicePixels>,
     uuid: Uuid,
+}
+
+/// DuskTerm patch: a monitor rectangle in logical pixels.
+fn logical_rect(rect: RECT, scale_factor: f32) -> Bounds<Pixels> {
+    let physical_size: Size<DevicePixels> = size(
+        (rect.right - rect.left).into(),
+        (rect.bottom - rect.top).into(),
+    );
+    Bounds {
+        origin: logical_point(rect.left as f32, rect.top as f32, scale_factor),
+        size: physical_size.to_pixels(scale_factor),
+    }
 }
 
 // The `HMONITOR` is thread-safe.
@@ -55,6 +71,7 @@ impl WindowsDisplay {
                 ),
                 size: physical_size.to_pixels(scale_factor),
             },
+            visible_bounds: logical_rect(info.monitorInfo.rcWork, scale_factor),
             physical_bounds: Bounds {
                 origin: point(monitor_size.left.into(), monitor_size.top.into()),
                 size: physical_size,
@@ -90,6 +107,7 @@ impl WindowsDisplay {
                 ),
                 size: physical_size.to_pixels(scale_factor),
             },
+            visible_bounds: logical_rect(info.monitorInfo.rcWork, scale_factor),
             physical_bounds: Bounds {
                 origin: point(monitor_size.left.into(), monitor_size.top.into()),
                 size: physical_size,
@@ -121,6 +139,7 @@ impl WindowsDisplay {
                 ),
                 size: physical_size.to_pixels(scale_factor),
             },
+            visible_bounds: logical_rect(info.monitorInfo.rcWork, scale_factor),
             physical_bounds: Bounds {
                 origin: point(monitor_size.left.into(), monitor_size.top.into()),
                 size: physical_size,
@@ -193,6 +212,10 @@ impl PlatformDisplay for WindowsDisplay {
 
     fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
+    }
+
+    fn visible_bounds(&self) -> Bounds<Pixels> {
+        self.visible_bounds
     }
 }
 

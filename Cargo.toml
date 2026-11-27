@@ -35,6 +35,7 @@ dt-term = { path = "crates/dt-term" }
 # xattr 0.2.3, required by GPUI 0.2, no longer builds with current libc, which removed ENOATTR on Linux.
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
+portable-pty = { path = "vendor/portable-pty" }
 xattr = { path = "vendor/xattr" }
 
 [profile.release]

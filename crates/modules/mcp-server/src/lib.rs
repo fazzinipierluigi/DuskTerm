@@ -11,6 +11,12 @@ use serde_json::json;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
+mod pipe;
+
+pub use pipe::pipe_name;
+#[cfg(windows)]
+pub use pipe::{PipeListener, poke};
+
 pub const ID: &str = "mcp-server";
 
 static MANIFEST: ModuleManifest = ModuleManifest {
@@ -288,6 +294,30 @@ pub fn send_harness_event(harness: &str, pane: Option<&str>, payload: &str) -> s
     writeln!(stream, "{}", event_line(harness, pane, payload))?;
     stream.flush()?;
     stream.shutdown(std::net::Shutdown::Write)
+}
+
+/// `duskterm harness-event` on Windows: as on Unix, through the app's named pipe
+/// ([`pipe_name`]) instead of the socket.
+///
+/// # Errors
+/// When the payload is too large, the app is not listening, or the write fails.
+#[cfg(windows)]
+pub fn send_harness_event(harness: &str, pane: Option<&str>, payload: &str) -> std::io::Result<()> {
+    if payload.len() > MAX_EVENT_PAYLOAD {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "hook payload too large",
+        ));
+    }
+    let name = pipe_name();
+    pipe::send_event_to(&name, &event_line(harness, pane, payload)).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "DuskTerm is not listening at {name}: start it and turn on the MCP server under Settings, Plugins ({error})"
+            ),
+        )
+    })
 }
 
 #[cfg(test)]

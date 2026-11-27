@@ -32,7 +32,10 @@ pub(crate) enum HostRequest {
     Approve(ApprovalRequest, mpsc::Sender<Approval>),
     /// A hook payload `duskterm harness-event` forwarded: harness id, pane id, payload.
     #[cfg(feature = "harness")]
-    #[cfg_attr(not(unix), allow(dead_code, reason = "the MCP socket is Unix only"))]
+    #[cfg_attr(
+        not(any(unix, windows)),
+        allow(dead_code, reason = "no MCP listener on this system")
+    )]
     HarnessEvent {
         harness: String,
         pane: Option<String>,

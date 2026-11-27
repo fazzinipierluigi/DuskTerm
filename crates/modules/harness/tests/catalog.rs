@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use dt_mod_harness::{
     ALL, Connect, Harness, NOT_AVAILABLE, Offer, OsFamily, catalog, connect, detect, entry,
-    install_offer, launch_args, parse_version, update_offer,
+    find_program, install_offer, launch_args, parse_version, update_offer,
 };
 
 fn strings(args: &[&str]) -> Vec<String> {
@@ -77,6 +77,36 @@ fn detects_on_path() {
     for dir in [first, second, windows] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+#[test]
+fn programs_resolve_with_pathext() {
+    // What the documented commands start (`npm`, `npx`) and the harness binaries, as Windows
+    // finds them: `PATHEXT` in order, its entries trimmed and in any case.
+    let dir = temp_dir("program");
+    touch(&dir.join("npm.cmd"), false);
+    touch(&dir.join("npm.ps1"), false);
+    touch(&dir.join("claude.exe"), false);
+    touch(&dir.join("tool"), true);
+    let path = OsString::from(dir.as_os_str());
+    let pathext = OsString::from(".COM; .Exe;.CMD;;BAT");
+    let find = |name: &str, ext: Option<&OsString>| {
+        find_program(&path, ext.map(OsString::as_os_str), name)
+    };
+    assert_eq!(find("npm", Some(&pathext)), Some(dir.join("npm.cmd")));
+    assert_eq!(find("claude", Some(&pathext)), Some(dir.join("claude.exe")));
+    // A name that already ends in one of the extensions is taken as is.
+    assert_eq!(find("npm.cmd", Some(&pathext)), Some(dir.join("npm.cmd")));
+    assert_eq!(find("npm.ps1", Some(&pathext)), None);
+    assert_eq!(find("missing", Some(&pathext)), None);
+    // Without `PATHEXT` (Unix) only an executable file of that exact name.
+    assert_eq!(find("tool", None), Some(dir.join("tool")));
+    #[cfg(unix)]
+    assert_eq!(find("npm.cmd", None), None);
+    // Detection finds the same file as the launch.
+    let found = detect(&path, Some(&pathext));
+    assert_eq!(found, vec![(Harness::ClaudeCode, dir.join("claude.exe"))]);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

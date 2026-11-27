@@ -1,9 +1,9 @@
-use crate::{Bounds, DisplayId, Pixels, PlatformDisplay, px, size};
+use crate::{Bounds, DisplayId, Pixels, PlatformDisplay, point, px, size};
 use anyhow::Result;
 use cocoa::{
     appkit::NSScreen,
     base::{id, nil},
-    foundation::{NSDictionary, NSString},
+    foundation::{NSArray, NSDictionary, NSString},
 };
 use core_foundation::uuid::{CFUUIDGetUUIDBytes, CFUUIDRef};
 use core_graphics::display::{CGDirectDisplayID, CGDisplayBounds, CGGetActiveDisplayList};
@@ -113,5 +113,35 @@ impl PlatformDisplay for MacDisplay {
                 size: size(px(bounds.size.width as f32), px(bounds.size.height as f32)),
             }
         }
+    }
+
+    /// DuskTerm patch: the screen's `visibleFrame` (without the menu bar and the Dock), in
+    /// this display's coordinates as `bounds` gives them (origin at its top left). Not compiled
+    /// or run on macOS yet.
+    fn visible_bounds(&self) -> Bounds<Pixels> {
+        unsafe {
+            let screens = NSScreen::screens(nil);
+            for index in 0..NSArray::count(screens) {
+                let screen = NSArray::objectAtIndex(screens, index);
+                let device_description = NSScreen::deviceDescription(screen);
+                let screen_number_key: id = NSString::alloc(nil).init_str("NSScreenNumber");
+                let screen_number = device_description.objectForKey_(screen_number_key);
+                let screen_number: CGDirectDisplayID =
+                    msg_send![screen_number, unsignedIntegerValue];
+                if screen_number != self.0 {
+                    continue;
+                }
+                // AppKit's origin is the bottom left: the top inset is the frame's top minus
+                // the visible frame's top.
+                let frame = NSScreen::frame(screen);
+                let visible = NSScreen::visibleFrame(screen);
+                let top = (frame.origin.y + frame.size.height) - (visible.origin.y + visible.size.height);
+                return Bounds {
+                    origin: point(px((visible.origin.x - frame.origin.x) as f32), px(top as f32)),
+                    size: size(px(visible.size.width as f32), px(visible.size.height as f32)),
+                };
+            }
+        }
+        self.bounds()
     }
 }

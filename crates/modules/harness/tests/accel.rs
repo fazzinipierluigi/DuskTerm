@@ -24,6 +24,10 @@ const LINUX_HOST: Host = Host {
 };
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the Linux plan's folders are joined with the host's path separator"
+)]
 fn launch_plan_linux() {
     let accel = Accel {
         cpu_priority: Priority::High,

@@ -2,8 +2,9 @@
 //! module is on, a thread per MCP client running the AI module's tools, and Tabby-style
 //! approvals in the palette. Off, it has no thread and no socket.
 //!
-//! Windows has no listener yet (the bridge talks over a Unix socket), so the serving half is
-//! compiled but unused there.
+//! On Windows the listener is a named pipe that takes harness events only (`duskterm
+//! harness-event`): MCP sessions (`duskterm mcp`) still need the Unix socket, so the serving
+//! half is compiled but unused there.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use super::bridge::{self, HostRequest};
@@ -29,7 +30,11 @@ use std::sync::{Arc, Mutex};
 /// The listening socket; dropping it stops the listener, disconnects every client and removes
 /// the socket.
 pub(crate) struct McpListener {
+    #[cfg(unix)]
     path: PathBuf,
+    /// The named pipe (Windows).
+    #[cfg(windows)]
+    pipe: String,
     stop: Arc<AtomicBool>,
     #[cfg(unix)]
     clients: Clients,
@@ -40,11 +45,14 @@ impl Drop for McpListener {
         self.stop.store(true, Ordering::SeqCst);
         // Wakes the blocking accept so the thread sees `stop`.
         #[cfg(unix)]
-        let _ = UnixStream::connect(&self.path);
-        let _ = std::fs::remove_file(&self.path);
-        // A client thread blocked reading its stream ends once the stream is shut down.
-        #[cfg(unix)]
-        self.clients.shut_down();
+        {
+            let _ = UnixStream::connect(&self.path);
+            let _ = std::fs::remove_file(&self.path);
+            // A client thread blocked reading its stream ends once the stream is shut down.
+            self.clients.shut_down();
+        }
+        #[cfg(windows)]
+        dt_mod_mcp_server::poke(&self.pipe);
     }
 }
 
@@ -207,6 +215,32 @@ fn serve_client(stream: UnixStream, requests: &UnboundedSender<HostRequest>, sto
     }
 }
 
+/// Windows: reads one sender's harness event line and passes it to the UI thread. Anything
+/// else is dropped, as MCP sessions do not come through the pipe.
+#[cfg(windows)]
+fn serve_event(stream: std::fs::File, requests: &UnboundedSender<HostRequest>) {
+    use std::io::{BufRead as _, Read as _};
+    let limit = u64::try_from(dt_mod_mcp_server::MAX_EVENT_LINE).unwrap_or(u64::MAX);
+    let mut first = String::new();
+    if BufReader::new(stream.take(limit))
+        .read_line(&mut first)
+        .is_err()
+    {
+        return;
+    }
+    #[cfg(feature = "harness")]
+    if let Some(event) = dt_mod_mcp_server::harness_event(&first) {
+        let _ = requests.unbounded_send(HostRequest::HarnessEvent {
+            harness: event.harness,
+            pane: event.pane,
+            payload: event.payload,
+        });
+        return;
+    }
+    let _ = requests;
+    tracing::debug!("the MCP pipe takes harness events only");
+}
+
 impl Workspace {
     /// Starts or stops the listener to follow the module; cheap when nothing changes.
     pub(crate) fn sync_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -228,11 +262,51 @@ impl Workspace {
         self.listen_mcp(window, cx);
     }
 
-    /// Windows has no listener yet: the bridge and the app talk over a Unix socket.
-    #[cfg(not(unix))]
+    /// No listener on this system yet.
+    #[cfg(not(any(unix, windows)))]
     #[allow(clippy::unused_self, reason = "same signature as the Unix listener")]
     fn listen_mcp(&mut self, _: &mut Window, _: &mut Context<Self>) {
         tracing::warn!("the MCP server is not available on this system yet");
+    }
+
+    /// Windows: the named pipe for harness events, each sender read on its own thread.
+    #[cfg(windows)]
+    fn listen_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pipe = dt_mod_mcp_server::pipe_name();
+        let mut listener = match dt_mod_mcp_server::PipeListener::bind(&pipe) {
+            Ok(listener) => listener,
+            Err(error) => {
+                tracing::warn!(%error, %pipe, "MCP server cannot listen");
+                return;
+            }
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let (requests, incoming) = unbounded::<HostRequest>();
+        let stopped = stop.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mcp-server".to_owned())
+            .spawn(move || {
+                loop {
+                    let stream = listener.accept();
+                    if stopped.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(stream) = stream else {
+                        // A sender that left at once; never a busy loop if the pipe fails.
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        continue;
+                    };
+                    let requests = requests.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("mcp-client".to_owned())
+                        .spawn(move || serve_event(stream, &requests));
+                }
+            });
+        if spawned.is_err() {
+            return;
+        }
+        self.mcp.listener = Some(McpListener { pipe, stop });
+        self.serve_incoming(incoming, window, cx);
     }
 
     /// Binds the socket and serves each client on its own thread.
@@ -284,6 +358,17 @@ impl Workspace {
             stop,
             clients,
         });
+        self.serve_incoming(incoming, window, cx);
+    }
+
+    /// Passes the listener's requests to the UI thread until the listener goes away.
+    #[cfg(any(unix, windows))]
+    fn serve_incoming(
+        &mut self,
+        incoming: UnboundedReceiver<HostRequest>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.mcp.incoming = Some(incoming);
         if let Some(mut incoming) = self.mcp.incoming.take() {
             cx.spawn_in(window, async move |this, cx| {

@@ -37,7 +37,8 @@ a new tab", and offers to turn this module on. `<duskterm>` is the path of the D
 | Gemini CLI | `gemini mcp add duskterm <duskterm> mcp` |
 | pi | `pi mcp add duskterm -- <duskterm> mcp` |
 
-The same socket carries harness hook events: `duskterm harness-event --harness <id>` sends one
+The same socket carries harness hook events (on Windows, where `duskterm mcp` is not available
+yet, a named pipe carries them alone): `duskterm harness-event --harness <id>` sends one
 line (`{"method": "duskterm/harnessEvent", "params": {"harness", "pane", "payload"}}`, no `id`)
 and closes; the app reads it as an event, never as an MCP session, and drops it while the
 `harness` module is off. See `docs/harnesses.md`, "Hooks, usage and notices".
@@ -50,3 +51,8 @@ and closes; the app reads it as an event, never as an MCP session, and drops it 
 - Reading a pane asks once per client and pane, as sharing a pane with the chat.
 - Every command asks, with the exact text and the pane, Deny first so a stray Enter refuses.
 - A socket left by a crash is replaced at the next start.
+- Windows: the events pipe `\\.\pipe\duskterm-mcp-<USERNAME>` is inbound only, refuses remote
+  clients and keeps a named pipe's default security (only this user, administrators and the
+  system may write). The app creates its first instance with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so
+  it never serves a pipe someone else created; the sender connects at identification level and
+  writes only when the process serving the pipe runs as the same user.

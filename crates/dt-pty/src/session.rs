@@ -234,11 +234,10 @@ impl PtySession {
         let pair = native_pty_system()
             .openpty(size(config.cols, config.rows))
             .map_err(|error| PtyError::Open(error.to_string()))?;
-        let command = build_command(&config);
-        let limits = config
-            .command
-            .as_ref()
-            .map_or_else(crate::ProcessLimits::default, |spec| spec.limits);
+        let mut command = build_command(&config);
+        if let Some(spec) = &config.command {
+            crate::limits::before_resume(&mut command, &spec.limits);
+        }
         let program = command
             .get_argv()
             .first()
@@ -252,11 +251,6 @@ impl PtySession {
             })?;
         drop(pair.slave);
         let pid = child.process_id();
-        if let Some(pid) = pid {
-            for error in crate::limits::apply(pid, &limits) {
-                tracing::warn!(%error, "process limit not applied");
-            }
-        }
         let killer = child.clone_killer();
         let read = pair
             .master

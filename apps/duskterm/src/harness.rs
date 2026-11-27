@@ -65,35 +65,21 @@ fn installed() -> Vec<(Harness, PathBuf)> {
     let Some(path) = std::env::var_os("PATH") else {
         return Vec::new();
     };
-    let pathext = cfg!(windows).then(|| std::env::var_os("PATHEXT")).flatten();
-    dt_mod_harness::detect(&path, pathext.as_deref())
+    dt_mod_harness::detect(&path, dt_mod_harness::pathext_from_env().as_deref())
 }
 
 /// A program on `PATH` (with `PATHEXT` on Windows), for the documented commands whose first
 /// word is a bare name such as `npm`; the name itself when not found, so the tab shows the
 /// error.
 fn resolve(program: &str) -> String {
-    let Some(path) = std::env::var_os("PATH") else {
-        return program.to_owned();
-    };
-    let extensions: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned())
-            .split(';')
-            .filter(|ext| !ext.is_empty())
-            .map(str::to_owned)
-            .collect()
-    } else {
-        vec![String::new()]
-    };
-    std::env::split_paths(&path)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .flat_map(|dir| {
-            extensions
-                .iter()
-                .map(move |ext| dir.join(format!("{program}{ext}")))
+    std::env::var_os("PATH")
+        .and_then(|path| {
+            dt_mod_harness::find_program(
+                &path,
+                dt_mod_harness::pathext_from_env().as_deref(),
+                program,
+            )
         })
-        .find(|candidate| candidate.is_file())
         .and_then(|found| found.to_str().map(str::to_owned))
         .unwrap_or_else(|| program.to_owned())
 }
