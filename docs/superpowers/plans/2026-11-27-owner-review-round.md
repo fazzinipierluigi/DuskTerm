@@ -37,9 +37,9 @@ commit only after `verify: ok`. Each task records its owner decision row in
 
 - [x] Step 1: Check what Tabby's settings sidebar does at narrow window widths and match it (replace the icon-only rail under 720 px if Tabby differs).
 - [x] Step 2: Write failing tests: create a custom theme from any theme, edit each of the ten colors (color picker and hex field, reusing the tab color picker), live preview, save writes a valid `themes/<name>.toml`, rename, delete, invalid hex refused.
-- [ ] Step 3: Implement the editor in Settings (Window > Theme: "Customize…").
-- [ ] Step 4: Run the tests and a flow: create, edit, save, reload, delete.
-- [ ] Step 5: Commit `feat(appearance): edit custom UI themes in settings`.
+- [x] Step 3: Implement the editor in Settings (Window > Theme: "Customize…").
+- [x] Step 4: Run the tests and a flow: create, edit, save, reload, delete.
+- [x] Step 5: Commit `feat(appearance): edit custom UI themes in settings`.
 
 ### Task 4: Known issues: tmux
 
