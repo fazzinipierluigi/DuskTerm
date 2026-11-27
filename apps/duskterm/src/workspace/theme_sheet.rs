@@ -85,6 +85,54 @@ fn dump() -> String {
     )
 }
 
+/// Every UI theme against every built-in color scheme, in the dark slot and in the light slot,
+/// for the settings explorer page. Which slot applies (mode Dark, Light, or Auto with the system
+/// preference) is the page's own choice, as in `theme_for`.
+fn explorer_dump() -> String {
+    let names: Vec<&str> = std::iter::once(FOLLOW_SCHEME)
+        .chain(builtin_ui_themes().iter().map(|theme| theme.name.as_str()))
+        .collect();
+    let schemes: Vec<&str> = dt_core::schemes::builtin_schemes()
+        .iter()
+        .map(|scheme| scheme.name)
+        .collect();
+    let mut cases = Vec::new();
+    for name in &names {
+        for scheme in &schemes {
+            for (mode, slot) in [(SchemeMode::Dark, "dark"), (SchemeMode::Light, "light")] {
+                let mut config = Config::default();
+                config.appearance.theme = (*name).to_owned();
+                config.appearance.color_scheme_mode = mode;
+                (*scheme).clone_into(&mut config.appearance.color_scheme);
+                (*scheme).clone_into(&mut config.appearance.light_color_scheme);
+                let theme = theme_for(&config, mode == SchemeMode::Dark, &[]);
+                cases.push(format!(
+                    "[\"{name}\",\"{}\",\"{slot}\",{}]",
+                    scheme.replace('"', "\\\""),
+                    theme_json(&theme),
+                ));
+            }
+        }
+    }
+    let default = Config::default();
+    format!(
+        "{{\"default_ui_theme\":\"{}\",\"default_dark_scheme\":\"{}\",\"default_light_scheme\":\"{}\",\"cases\":[\n{}\n]}}\n",
+        default.appearance.theme,
+        default.appearance.color_scheme,
+        default.appearance.light_color_scheme,
+        cases.join(",\n"),
+    )
+}
+
+#[test]
+fn theme_explorer() -> std::io::Result<()> {
+    let json = explorer_dump();
+    if let Some(path) = std::env::var_os("DUSKTERM_THEME_EXPLORER") {
+        std::fs::write(path, json)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn theme_sheet() -> std::io::Result<()> {
     let json = dump();
