@@ -159,15 +159,31 @@ printf 'version = 1\nname = "Broken"\nchrome = "#12345"\n' > "$THEMES/broken.tom
 status_names() { sed -n 's/^status=//p' $T/dump.txt | grep -o 'broken.toml' | head -1; }
 check broken_theme_file_notice "$(wait_for broken.toml status_names)" broken.toml
 goto 'Theme'
+# "Follow the system theme" (2026-11-27), before Dusk Term: Dark theme and Light theme rows
+# appear under Theme, and the tab bar is Dusk Term's or Light Raccoon's by the system preference.
+key Left
+check theme_follow_system_saved "$(wait_for 1 count 'theme = "Follow the system theme"')" 1
+SYSTEM_PIXEL=$(tab_bar_upper)
+check follow_system_tab_bar "$(case $SYSTEM_PIXEL in 131313|F4F8FA) echo yes ;; *) echo "no:$SYSTEM_PIXEL" ;; esac)" yes
+echo "follow_system_tab_bar_pixel: $SYSTEM_PIXEL"
+move_to Down 'Dark theme'
+check follow_system_dark_row "$(row)" 'Dark theme'
+move_to Down 'Light theme'
+check follow_system_light_row "$(row)" 'Light theme'
+[ -d /out ] && import -window root /out/theme-follow-system.png
+move_to Up 'Theme'
 key Left
 check theme_follow_saved "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
 FOLLOW_PIXEL=$(tab_bar_upper)
+key Right
+check theme_follow_system_again "$(wait_for 1 count 'theme = "Follow the system theme"')" 1
 OWNER=("Dusk Term" "Dusk Raccoon" "Light Raccoon" "Charcoal" "Warm Paper" "Deep Raccoon" "Shallow Raccoon" "Focus Dark" "Focus Light")
 BARS=(131313 0A1924 F4F8FA 1C1B19 F5F2EB 0B1D2B F4F7F9 1C2026 F3EFE6)
 for i in "${!OWNER[@]}"; do
   name=${OWNER[$i]}; slug=$(echo "$name" | tr 'A-Z ' 'a-z-')
   key Right
-  check "theme_${slug//-/_}_saved" "$(wait_for 1 count "theme = \"$name\"")" 1
+  # Anchored: dark_theme and light_theme hold "Dusk Term" and "Light Raccoon" too.
+  check "theme_${slug//-/_}_saved" "$(wait_for 1 count "^theme = \"$name\"")" 1
   check "theme_${slug//-/_}_tab_bar" "$(wait_for "${BARS[$i]}" tab_bar_upper)" "${BARS[$i]}"
   sleep 0.5
   [ -d /out ] && import -window root "/out/theme-$slug.png"
@@ -179,21 +195,22 @@ for i in "${!OWNER[@]}"; do
 done
 check theme_changes_tab_bar "$([ -n "$FOLLOW_PIXEL" ] && [ "$FOLLOW_PIXEL" != F4F8FA ] && echo yes || echo "no:$FOLLOW_PIXEL")" yes
 for _ in "${OWNER[@]}"; do key Left; done
+key Left
 check theme_back_to_follow "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
 # Custom UI themes: a file in the themes folder joins the dropdown after the built-ins, a broken
 # file is named in a notice, and editing the chosen theme repaints the tab bar without a restart.
 printf 'version = 1\nname = "Forest"\nchrome = "#204020"\n' > "$THEMES/forest.toml"
 choices() { sed -n 's/^choices=//p' $T/dump.txt; }
-ALL='Follow the color scheme|Dusk Term|Dusk Raccoon|Light Raccoon|Charcoal|Warm Paper|Deep Raccoon|Shallow Raccoon|Focus Dark|Focus Light|Forest'
+ALL='Follow the color scheme|Follow the system theme|Dusk Term|Dusk Raccoon|Light Raccoon|Charcoal|Warm Paper|Deep Raccoon|Shallow Raccoon|Focus Dark|Focus Light|Forest'
 key Return
 check custom_theme_in_dropdown "$(wait_for "$ALL" choices)" "$ALL"
-for _ in $(seq 1 10); do key Down; done; key Return
+for _ in $(seq 1 11); do key Down; done; key Return
 check custom_theme_saved "$(wait_for 1 count 'theme = "Forest"')" 1
 check custom_theme_colors_tab_bar "$(wait_for 204020 tab_bar_upper)" 204020
 [ -d /out ] && import -window root /out/theme-custom.png
 printf 'version = 1\nname = "Forest"\nchrome = "#602060"\n' > "$THEMES/forest.toml"
 check custom_theme_live_reload "$(wait_for 602060 tab_bar_upper)" 602060
-for _ in $(seq 1 10); do key Left; done
+for _ in $(seq 1 11); do key Left; done
 check custom_theme_back_to_follow "$(wait_for 1 count 'theme = "Follow the color scheme"')" 1
 rm -f "$THEMES/forest.toml" "$THEMES/broken.toml"
 check broken_theme_notice_cleared "$(wait_for '' status_names)" ''

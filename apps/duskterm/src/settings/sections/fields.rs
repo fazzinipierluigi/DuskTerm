@@ -49,7 +49,7 @@ impl Settings {
                 };
                 set(&mut self.config, next);
             }
-            Kind::Choice { .. } | Kind::UiTheme => {
+            Kind::Choice { .. } | Kind::UiTheme(_) => {
                 let (labels, current) = self.choice_labels(&field.kind);
                 if step == 0 {
                     // Enter or a click opens the dropdown, as a select does.
@@ -92,7 +92,7 @@ impl Settings {
             return;
         };
         if let Some(field) = self.current_fields().get(index)
-            && matches!(field.kind, Kind::Choice { .. } | Kind::UiTheme)
+            && matches!(field.kind, Kind::Choice { .. } | Kind::UiTheme(_))
         {
             self.set_choice(&field.kind, choice);
             cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
@@ -108,15 +108,15 @@ impl Settings {
                 options.iter().map(|label| tr(label).to_owned()).collect(),
                 get(&self.config),
             ),
-            Kind::UiTheme => {
-                let options = ui_theme_options(&self.ui_themes);
-                let builtin = builtin_ui_theme_count();
+            Kind::UiTheme(slot) => {
+                let options = ui_theme_options(*slot, &self.ui_themes);
+                let builtin = builtin_ui_theme_count(*slot);
                 let labels = options
                     .iter()
                     .enumerate()
                     .map(|(choice, name)| if choice < builtin { tr(name) } else { name }.to_owned())
                     .collect();
-                (labels, ui_theme_index(&self.config, &options))
+                (labels, ui_theme_index(&self.config, *slot, &options))
             }
             _ => (Vec::new(), 0),
         }
@@ -126,9 +126,14 @@ impl Settings {
     fn set_choice(&mut self, kind: &Kind, choice: usize) {
         match kind {
             Kind::Choice { set, .. } => set(&mut self.config, choice),
-            Kind::UiTheme => {
+            Kind::UiTheme(slot) => {
                 let names = self.ui_themes.clone();
-                set_ui_theme(&mut self.config, &ui_theme_options(&names), choice);
+                set_ui_theme(
+                    &mut self.config,
+                    *slot,
+                    &ui_theme_options(*slot, &names),
+                    choice,
+                );
             }
             _ => {}
         }
@@ -240,7 +245,7 @@ impl Settings {
                         ),
                     )
                 }
-                Kind::Choice { .. } | Kind::UiTheme => {
+                Kind::Choice { .. } | Kind::UiTheme(_) => {
                     let (labels, current) = self.choice_labels(&field.kind);
                     let label = labels.get(current).cloned().unwrap_or_default();
                     let button = select_button(("select", index), label, true, theme).on_click(

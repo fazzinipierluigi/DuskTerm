@@ -127,7 +127,9 @@ fn tabby_default_schemes_are_built_in() {
         0xff_ffff
     );
     let names: Vec<&str> = builtin_schemes().iter().take(3).map(|s| s.name).collect();
-    assert_eq!(names, ["Dusk", "Tabby Default", "Tabby Default Light"]);
+    assert_eq!(names, ["Dusk", "Dusk Term", "Dusk Raccoon"]);
+    // Tabby's defaults follow Dusk and the nine UI theme schemes.
+    assert_eq!(builtin_schemes()[10].name, "Tabby Default");
 }
 
 #[test]
@@ -205,7 +207,8 @@ fn custom_theme_is_found_before_builtins() {
 }
 
 /// The owner's themes, in the order of the owner's table: background, surface, primary, accent,
-/// text, success, warning, error, info, text muted. Dusk Term (2026-11-27) comes first, then the
+/// text, success, warning, error, info, text muted, with the muted, warning and success values
+/// raised on 2026-11-27. Dusk Term (2026-11-27) comes first, then the
 /// eight of 2026-11-26.
 const OWNER_THEMES: [(&str, [u32; 10]); 9] = [
     (
@@ -219,14 +222,14 @@ const OWNER_THEMES: [(&str, [u32; 10]); 9] = [
         "Dusk Raccoon",
         [
             0x0A1924, 0x113E5D, 0x4EA8DE, 0x95FEA2, 0xE2EDF5, 0x6EE7B7, 0xFCD34D, 0xF87171,
-            0x7DD3FC, 0x7FA3BE,
+            0x7DD3FC, 0x87A9C2,
         ],
     ),
     (
         "Light Raccoon",
         [
-            0xF4F8FA, 0xE3EEF5, 0x113E5D, 0x15803D, 0x0F2537, 0x16A34A, 0xD97706, 0xDC2626,
-            0x0284C7, 0x56748B,
+            0xF4F8FA, 0xE3EEF5, 0x113E5D, 0x15803D, 0x0F2537, 0x117B38, 0xA15804, 0xDC2626,
+            0x0284C7, 0x526E84,
         ],
     ),
     (
@@ -239,8 +242,8 @@ const OWNER_THEMES: [(&str, [u32; 10]); 9] = [
     (
         "Warm Paper",
         [
-            0xF5F2EB, 0xEAE5D9, 0x3D5A80, 0x588157, 0x2B2A27, 0x4A7C59, 0xB57F1D, 0xBC4749,
-            0x457B9D, 0x78736A,
+            0xF5F2EB, 0xEAE5D9, 0x3D5A80, 0x588157, 0x2B2A27, 0x437050, 0x885F16, 0xBC4749,
+            0x457B9D, 0x6A665E,
         ],
     ),
     (
@@ -391,7 +394,7 @@ fn semantic_colors_follow_theme() {
             light.error,
             light.info
         ],
-        [0x113E5D, 0x16A34A, 0xD97706, 0xDC2626, 0x0284C7]
+        [0x113E5D, 0x117B38, 0xA15804, 0xDC2626, 0x0284C7]
     );
     // Following the scheme, the semantic colors come from the matching base theme.
     let followed_dark = Theme::dusk().with_scheme(find_scheme("Tabby Default").unwrap());
@@ -461,4 +464,223 @@ fn active_tab_stands_out_from_the_bar() {
         true,
     );
     assert_eq!(followed.active_tab(), followed.background);
+}
+
+/// The ten owner colors of a built-in theme, in the owner's table order.
+fn owner_row(theme: &dt_core::theme::UiTheme) -> [u32; 10] {
+    [
+        theme.background,
+        theme.panel,
+        theme.primary,
+        theme.accent,
+        theme.chrome_text,
+        theme.success,
+        theme.warning,
+        theme.error,
+        theme.info,
+        theme.muted,
+    ]
+}
+
+fn builtin(name: &str) -> &'static dt_core::theme::UiTheme {
+    dt_core::theme::builtin_ui_themes()
+        .iter()
+        .find(|theme| theme.name == name)
+        .unwrap()
+}
+
+#[test]
+fn dusk_term_stays_as_the_owner_gave_it() {
+    // Owner decision 1 of 2026-11-27: Dusk Term is kept exactly, below-threshold contrast accepted.
+    let theme = builtin("Dusk Term");
+    assert_eq!(
+        owner_row(theme),
+        [
+            0x131313, 0x242424, 0x1D4669, 0x1D4669, 0xD6DBE5, 0x6EE7B7, 0xFCD34D, 0xF87171,
+            0x7DD3FC, 0x74767B
+        ]
+    );
+    assert_eq!(theme.violet, Theme::dusk().violet);
+}
+
+#[test]
+fn status_colors_reach_aa_in_the_eight_themes() {
+    for theme in dt_core::theme::builtin_ui_themes() {
+        if theme.name == "Dusk Term" {
+            continue;
+        }
+        for (what, color) in [
+            ("muted", theme.muted),
+            ("warning", theme.warning),
+            ("success", theme.success),
+        ] {
+            for (on, bg) in [("background", theme.background), ("surface", theme.panel)] {
+                let ratio = contrast_ratio(color, bg);
+                assert!(ratio >= 4.5, "{}: {what} on {on} {ratio:.2}", theme.name);
+            }
+        }
+    }
+}
+
+/// HSL hue in degrees and saturation of a color.
+#[allow(clippy::cast_precision_loss, reason = "color channels")]
+fn hue_saturation(color: u32) -> (f32, f32) {
+    let [r, g, b] = [16, 8, 0].map(|shift| ((color >> shift) & 0xff) as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let delta = max - min;
+    if delta == 0.0 {
+        return (0.0, 0.0);
+    }
+    let light = f32::midpoint(max, min);
+    let saturation = delta / (1.0 - (2.0 * light - 1.0).abs());
+    let hue = if (max - r).abs() < f32::EPSILON {
+        ((g - b) / delta).rem_euclid(6.0)
+    } else if (max - g).abs() < f32::EPSILON {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    (hue * 60.0, saturation)
+}
+
+#[test]
+fn status_fixes_change_lightness_only() {
+    // The owner's values of 2026-11-26 that were below 4.5:1.
+    for (name, what, before) in [
+        ("Dusk Raccoon", "muted", 0x7FA3BE),
+        ("Light Raccoon", "success", 0x16A34A),
+        ("Light Raccoon", "warning", 0xD97706),
+        ("Light Raccoon", "muted", 0x56748B),
+        ("Warm Paper", "success", 0x4A7C59),
+        ("Warm Paper", "warning", 0xB57F1D),
+        ("Warm Paper", "muted", 0x78736A),
+    ] {
+        let theme = builtin(name);
+        let after = match what {
+            "muted" => theme.muted,
+            "success" => theme.success,
+            _ => theme.warning,
+        };
+        assert_ne!(after, before, "{name} {what} was not raised");
+        let (hue_before, sat_before) = hue_saturation(before);
+        let (hue_after, sat_after) = hue_saturation(after);
+        assert!((hue_before - hue_after).abs() < 3.0, "{name} {what} hue");
+        assert!(
+            (sat_before - sat_after).abs() < 0.05,
+            "{name} {what} saturation"
+        );
+    }
+}
+
+#[test]
+fn every_builtin_theme_has_a_readable_coordinated_scheme() {
+    use dt_core::schemes::{find_scheme, theme_scheme};
+    for theme in dt_core::theme::builtin_ui_themes() {
+        let scheme = theme_scheme(&theme.name).unwrap();
+        assert_eq!(scheme.background, theme.background, "{}", theme.name);
+        // Selectable as any other scheme.
+        assert_eq!(find_scheme(scheme.name), Some(scheme), "{}", theme.name);
+        let fg = contrast_ratio(scheme.foreground, scheme.background);
+        assert!(fg >= 7.0, "{}: foreground {fg:.2}", theme.name);
+        for (index, color) in scheme.ansi.iter().enumerate() {
+            if index == 0 || index == 8 {
+                continue;
+            }
+            let ratio = contrast_ratio(*color, scheme.background);
+            assert!(ratio >= 3.0, "{}: ANSI {index} {ratio:.2}", theme.name);
+        }
+    }
+}
+
+#[test]
+fn follow_the_ui_theme_resolves_the_coordinated_scheme() {
+    use dt_core::schemes::theme_scheme;
+    use dt_core::theme::{FOLLOW_SCHEME, coordinated_scheme};
+    let charcoal = coordinated_scheme("Charcoal", &[], false);
+    assert_eq!(charcoal, *theme_scheme("Charcoal").unwrap());
+    // Following the color scheme has no scheme of its own: Dusk Term's in the dark slot, Light
+    // Raccoon's in the light one.
+    assert_eq!(
+        coordinated_scheme(FOLLOW_SCHEME, &[], false),
+        *theme_scheme("Dusk Term").unwrap()
+    );
+    assert_eq!(
+        coordinated_scheme(FOLLOW_SCHEME, &[], true),
+        *theme_scheme("Light Raccoon").unwrap()
+    );
+    // A custom theme keeps its own background and text over its base's palette.
+    let custom = dt_core::theme::UiTheme {
+        name: "Mine".to_owned(),
+        background: 0xFAFAF0,
+        chrome_text: 0x202020,
+        ..dt_core::theme::light_base().clone()
+    };
+    let mine = coordinated_scheme("Mine", std::slice::from_ref(&custom), false);
+    assert_eq!((mine.background, mine.foreground), (0xFAFAF0, 0x202020));
+    assert_eq!(mine.ansi, theme_scheme("Light Raccoon").unwrap().ansi);
+}
+
+#[test]
+fn follow_the_ui_theme_is_the_default_scheme() {
+    use dt_core::theme::FOLLOW_UI_THEME;
+    let config = dt_config::Config::default();
+    assert_eq!(config.appearance.color_scheme, FOLLOW_UI_THEME);
+    assert_eq!(config.appearance.light_color_scheme, FOLLOW_UI_THEME);
+    // A scheme saved by an earlier build is kept.
+    let saved: dt_config::Config =
+        toml::from_str("[appearance]\ncolor_scheme = \"Brogrammer\"\n").unwrap();
+    assert_eq!(saved.appearance.color_scheme, "Brogrammer");
+}
+
+#[test]
+fn follow_the_system_theme_picks_a_dark_and_a_light_theme() {
+    use dt_core::theme::{FOLLOW_SYSTEM, effective_ui_theme};
+    let mut appearance = dt_config::Config::default().appearance;
+    assert_eq!(appearance.dark_theme, "Dusk Term");
+    assert_eq!(appearance.light_theme, "Light Raccoon");
+    FOLLOW_SYSTEM.clone_into(&mut appearance.theme);
+    assert_eq!(effective_ui_theme(&appearance, true), "Dusk Term");
+    assert_eq!(effective_ui_theme(&appearance, false), "Light Raccoon");
+    "Charcoal".clone_into(&mut appearance.dark_theme);
+    "Focus Light".clone_into(&mut appearance.light_theme);
+    assert_eq!(effective_ui_theme(&appearance, true), "Charcoal");
+    assert_eq!(effective_ui_theme(&appearance, false), "Focus Light");
+    // Another theme ignores the system.
+    "Warm Paper".clone_into(&mut appearance.theme);
+    assert_eq!(effective_ui_theme(&appearance, true), "Warm Paper");
+}
+
+#[test]
+fn follow_scheme_light_accent_is_light_raccoons() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::light_base;
+    let light = Theme::dusk().with_scheme(find_scheme("Tabby Default Light").unwrap());
+    assert_eq!(light.accent, light_base().accent);
+    assert_eq!(light.accent, 0x15803D);
+    assert_ne!(light.accent, light_base().primary);
+}
+
+#[test]
+fn violet_is_a_readable_per_theme_token() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::{builtin_ui_themes, ui_theme};
+    let scheme = find_scheme("Dusk").unwrap();
+    let mut seen = Vec::new();
+    for fixed in builtin_ui_themes() {
+        let ratio = contrast_ratio(fixed.violet, fixed.panel);
+        assert!(ratio >= 4.5, "{}: violet on surface {ratio:.2}", fixed.name);
+        assert!(
+            !seen.contains(&fixed.violet),
+            "{}: violet repeated",
+            fixed.name
+        );
+        seen.push(fixed.violet);
+        assert_eq!(
+            ui_theme(&fixed.name, &[], scheme, true).violet,
+            fixed.violet
+        );
+    }
+    // Following a light scheme, the violet is Light Raccoon's, readable on light surfaces.
+    let light = Theme::dusk().with_scheme(find_scheme("Tabby Default Light").unwrap());
+    assert_eq!(light.violet, dt_core::theme::light_base().violet);
 }

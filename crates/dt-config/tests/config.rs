@@ -508,7 +508,7 @@ fn serial_stream_modes_use_tabby_values() {
 }
 
 #[test]
-fn follow_scheme_saved_by_the_old_default_becomes_dusk_raccoon_once() {
+fn follow_scheme_saved_by_the_old_default_becomes_dusk_term_once() {
     // Version 1 wrote the old default, "Follow the color scheme", into every saved config.
     let path = dir();
     fs::write(
@@ -518,9 +518,9 @@ fn follow_scheme_saved_by_the_old_default_becomes_dusk_raccoon_once() {
     .unwrap();
     let (store, report) = ConfigStore::open(&path).unwrap();
     assert_eq!(report.config, LoadStatus::Migrated { from: 1 });
-    assert_eq!(store.config().appearance.theme, "Dusk Raccoon");
+    assert_eq!(store.config().appearance.theme, "Dusk Term");
     let text = fs::read_to_string(path.join("config.toml")).unwrap();
-    assert!(text.contains("theme = \"Dusk Raccoon\""), "{text}");
+    assert!(text.contains("theme = \"Dusk Term\""), "{text}");
     assert!(text.contains("version = 2"), "{text}");
     // Another theme saved by version 1 is kept.
     let path = dir();

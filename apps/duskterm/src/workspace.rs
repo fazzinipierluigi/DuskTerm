@@ -16,7 +16,6 @@ use dt_core::commands::actions;
 use dt_core::hotkeys::{HotkeyMap, HotkeyMatcher, HotkeyResult};
 use dt_core::i18n::tr;
 use dt_core::profiles::{Profile, all_profiles, detect_shells, system_probe};
-use dt_core::schemes::find_scheme_in;
 use dt_core::theme::{Theme, UiTheme};
 use dt_core::ui_themes::themes_dir;
 use dt_module_api::{CommandOutcome, Registry};
@@ -272,24 +271,20 @@ fn protected_message(reason: &str) -> String {
 }
 
 /// The scheme the configuration selects for the desktop's appearance, as Tabby's
-/// `colorSchemeMode`, with the generated 256-color palette when enabled.
+/// `colorSchemeMode`, with the generated 256-color palette when enabled. "Follow the system
+/// theme" picks the dark or light UI theme from `system_dark`, and "Follow the UI theme" gives
+/// the terminal that theme's own scheme.
 fn theme_for(config: &Config, system_dark: bool, custom: &[UiTheme]) -> Theme {
     let light = match config.appearance.color_scheme_mode {
         SchemeMode::Auto => !system_dark,
         SchemeMode::Dark => false,
         SchemeMode::Light => true,
     };
-    let name = if light {
-        &config.appearance.light_color_scheme
-    } else {
-        &config.appearance.color_scheme
-    };
-    // Tabby's `appearance.theme`: fixed chrome, or chrome derived from the scheme.
     // A scheme that is gone falls back to Dusk, still under the chosen UI theme.
-    let scheme = find_scheme_in(config, name).or_else(|| dt_core::schemes::find_scheme("Dusk"));
-    let mut theme = scheme.map_or_else(Theme::dusk, |scheme| {
-        dt_core::theme::ui_theme(&config.appearance.theme, custom, scheme, !light)
-    });
+    let scheme = dt_core::theme::slot_scheme(config, custom, light, system_dark);
+    // Tabby's `appearance.theme`: fixed chrome, or chrome derived from the scheme.
+    let ui = dt_core::theme::effective_ui_theme(&config.appearance, system_dark);
+    let mut theme = dt_core::theme::ui_theme(ui, custom, &scheme, !light);
     theme.bold_is_bright = config.terminal.bold_is_bright;
     // Tabby's window opacity: 0.1 to 1.0, as an alpha on the window's backgrounds.
     #[allow(

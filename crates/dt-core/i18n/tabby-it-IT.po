@@ -613,7 +613,7 @@ msgid "Focus the pane on the right"
 msgstr "Evidenzia il riquadro a destra"
 
 msgid "Follow the color scheme"
-msgstr "Segui il tema di sistema"
+msgstr "Segui lo schema colori"
 
 msgid "Font"
 msgstr "Carattere"

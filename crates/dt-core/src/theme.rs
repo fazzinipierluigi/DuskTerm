@@ -4,12 +4,16 @@ use crate::schemes::Scheme;
 
 /// The accent on dark backgrounds: mint (owner, 2026-11-25).
 pub const ACCENT_DARK: u32 = 0x95_FE_A2;
-/// The accent on light backgrounds: deep blue (owner, 2026-11-25).
-pub const ACCENT_LIGHT: u32 = 0x11_3E_5D;
+/// The accent on light backgrounds: Light Raccoon's green accent (owner, 2026-11-27; Light
+/// Raccoon's deep blue primary before).
+pub const ACCENT_LIGHT: u32 = 0x15_80_3D;
 /// Primary, success, warning, error and info of Dusk Raccoon, for dark backgrounds.
 const SEMANTIC_DARK: [u32; 5] = [0x4E_A8_DE, 0x6E_E7_B7, 0xFC_D3_4D, 0xF8_71_71, 0x7D_D3_FC];
 /// Primary, success, warning, error and info of Light Raccoon, for light backgrounds.
-const SEMANTIC_LIGHT: [u32; 5] = [0x11_3E_5D, 0x16_A3_4A, 0xD9_77_06, 0xDC_26_26, 0x02_84_C7];
+const SEMANTIC_LIGHT: [u32; 5] = [0x11_3E_5D, 0x11_7B_38, 0xA1_58_04, 0xDC_26_26, 0x02_84_C7];
+/// The AI violet of Dusk Raccoon and of Light Raccoon, used when following the scheme.
+const VIOLET_DARK: u32 = 0xC4_B5_FD;
+const VIOLET_LIGHT: u32 = 0x6D_28_D9;
 
 /// Colors as `0xRRGGBB`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,7 +129,7 @@ impl Theme {
             warning,
             error,
             info,
-            violet: self.violet,
+            violet: if dark { VIOLET_DARK } else { VIOLET_LIGHT },
             terminal_background: scheme.background,
             terminal_foreground: scheme.foreground,
             cursor: scheme.cursor,
@@ -187,7 +191,7 @@ impl Theme {
     }
 }
 
-pub use dt_config::FOLLOW_SCHEME;
+pub use dt_config::{FOLLOW_SCHEME, FOLLOW_SYSTEM, FOLLOW_UI_THEME};
 
 /// A UI theme with fixed chrome colors that do not follow the terminal color scheme.
 /// Only the interface tokens: the terminal colors always come from the scheme.
@@ -205,15 +209,18 @@ pub struct UiTheme {
     pub warning: u32,
     pub error: u32,
     pub info: u32,
+    /// The AI assistant's labels, readable on `panel`.
+    pub violet: u32,
 }
 
 /// The default UI theme (owner, 2026-11-26).
 pub use dt_config::DEFAULT_UI_THEME;
 
 /// One of the owner's themes from its ten colors, in the order of the owner's table:
-/// background, surface, primary, accent, text, success, warning, error, info, text muted.
-/// The background is also the tab bar and title bar.
-fn owner_theme(name: &str, colors: [u32; 10]) -> UiTheme {
+/// background, surface, primary, accent, text, success, warning, error, info, text muted; then
+/// the AI violet, which the owner's table has not. The background is also the tab bar and title
+/// bar.
+fn owner_theme(name: &str, colors: [u32; 10], violet: u32) -> UiTheme {
     let [
         background,
         surface,
@@ -239,37 +246,51 @@ fn owner_theme(name: &str, colors: [u32; 10]) -> UiTheme {
         warning,
         error,
         info,
+        violet,
     }
 }
 
+/// Index of Dusk Term in [`builtin_ui_themes`], the dark theme of [`FOLLOW_SYSTEM`] by default.
+const DEFAULT_DARK: usize = 0;
 /// Index of Dusk Raccoon in [`builtin_ui_themes`], the dark base of theme files.
 const DARK_BASE: usize = 1;
 /// Index of Light Raccoon in [`builtin_ui_themes`], the light base of theme files.
 const LIGHT_BASE: usize = 2;
 
+/// The owner's themes. In the eight themes after Dusk Term, muted, warning and success were
+/// raised to 4.5:1 on background and surface by HSL lightness only (owner, 2026-11-27).
+#[allow(
+    clippy::mistyped_literal_suffixes,
+    reason = "0x88_5F_16 is a color, not a u16"
+)]
 static THEMES: std::sync::LazyLock<[UiTheme; 9]> = std::sync::LazyLock::new(|| {
     [
-        // The owner's default (2026-11-27).
+        // The owner's default (2026-11-27), kept exactly (decision 1 of 2026-11-27).
         owner_theme(
             "Dusk Term",
             [
                 0x13_13_13, 0x24_24_24, 0x1D_46_69, 0x1D_46_69, 0xD6_DB_E5, 0x6E_E7_B7, 0xFC_D3_4D,
                 0xF8_71_71, 0x7D_D3_FC, 0x74_76_7B,
             ],
+            0xB3_9D_F5,
         ),
+        // Muted raised from #7FA3BE (2026-11-27).
         owner_theme(
             "Dusk Raccoon",
             [
                 0x0A_19_24, 0x11_3E_5D, 0x4E_A8_DE, 0x95_FE_A2, 0xE2_ED_F5, 0x6E_E7_B7, 0xFC_D3_4D,
-                0xF8_71_71, 0x7D_D3_FC, 0x7F_A3_BE,
+                0xF8_71_71, 0x7D_D3_FC, 0x87_A9_C2,
             ],
+            0xC4_B5_FD,
         ),
+        // Success, warning and muted darkened from #16A34A, #D97706 and #56748B (2026-11-27).
         owner_theme(
             "Light Raccoon",
             [
-                0xF4_F8_FA, 0xE3_EE_F5, 0x11_3E_5D, 0x15_80_3D, 0x0F_25_37, 0x16_A3_4A, 0xD9_77_06,
-                0xDC_26_26, 0x02_84_C7, 0x56_74_8B,
+                0xF4_F8_FA, 0xE3_EE_F5, 0x11_3E_5D, 0x15_80_3D, 0x0F_25_37, 0x11_7B_38, 0xA1_58_04,
+                0xDC_26_26, 0x02_84_C7, 0x52_6E_84,
             ],
+            0x6D_28_D9,
         ),
         owner_theme(
             "Charcoal",
@@ -277,13 +298,16 @@ static THEMES: std::sync::LazyLock<[UiTheme; 9]> = std::sync::LazyLock::new(|| {
                 0x1C_1B_19, 0x26_25_22, 0xD4_A3_73, 0x8A_B1_7D, 0xDF_DC_D6, 0x8A_B1_7D, 0xE9_C4_6A,
                 0xE0_7A_5F, 0x7F_9E_B2, 0x96_91_88,
             ],
+            0xB8_A1_D9,
         ),
+        // Success, warning and muted darkened from #4A7C59, #B57F1D and #78736A (2026-11-27).
         owner_theme(
             "Warm Paper",
             [
-                0xF5_F2_EB, 0xEA_E5_D9, 0x3D_5A_80, 0x58_81_57, 0x2B_2A_27, 0x4A_7C_59, 0xB5_7F_1D,
-                0xBC_47_49, 0x45_7B_9D, 0x78_73_6A,
+                0xF5_F2_EB, 0xEA_E5_D9, 0x3D_5A_80, 0x58_81_57, 0x2B_2A_27, 0x43_70_50, 0x88_5F_16,
+                0xBC_47_49, 0x45_7B_9D, 0x6A_66_5E,
             ],
+            0x6B_4E_8A,
         ),
         owner_theme(
             "Deep Raccoon",
@@ -291,6 +315,7 @@ static THEMES: std::sync::LazyLock<[UiTheme; 9]> = std::sync::LazyLock::new(|| {
                 0x0B_1D_2B, 0x11_3E_5D, 0x6C_B4_E0, 0xB9_A3_F0, 0xD8_E3_EB, 0x7F_D1_A0, 0xE8_C1_70,
                 0xF2_84_8A, 0x6F_D0_D8, 0x93_A9_BA,
             ],
+            0xD4_C4_FA,
         ),
         owner_theme(
             "Shallow Raccoon",
@@ -298,6 +323,7 @@ static THEMES: std::sync::LazyLock<[UiTheme; 9]> = std::sync::LazyLock::new(|| {
                 0xF4_F7_F9, 0xE2_EA_F0, 0x11_3E_5D, 0x6B_45_B8, 0x16_29_3A, 0x1C_6E_43, 0x8A_57_00,
                 0xB0_26_2C, 0x0B_6A_80, 0x4C_63_76,
             ],
+            0x7C_3A_ED,
         ),
         owner_theme(
             "Focus Dark",
@@ -305,6 +331,7 @@ static THEMES: std::sync::LazyLock<[UiTheme; 9]> = std::sync::LazyLock::new(|| {
                 0x1C_20_26, 0x25_2B_33, 0x86_B3_CC, 0xCD_AA_80, 0xC8_CE_D5, 0x93_BF_98, 0xD6_B4_70,
                 0xDB_8E_8E, 0xA3_AD_E0, 0x8F_98_A2,
             ],
+            0xB4_A7_D6,
         ),
         owner_theme(
             "Focus Light",
@@ -312,12 +339,14 @@ static THEMES: std::sync::LazyLock<[UiTheme; 9]> = std::sync::LazyLock::new(|| {
                 0xF3_EF_E6, 0xE7_E1_D4, 0x2E_5A_78, 0x8A_4F_33, 0x2C_30_36, 0x3B_6E_48, 0x7A_57_12,
                 0x9E_3B_3B, 0x4A_5F_A0, 0x5C_60_66,
             ],
+            0x5E_4A_8C,
         ),
     ]
 });
 
-/// The fixed themes `DuskTerm` ships, after Tabby's "Follow the color scheme": Dusk Term, the
-/// default (owner, 2026-11-27), then the owner's eight of 2026-11-26.
+/// The fixed themes `DuskTerm` ships, after Tabby's "Follow the color scheme" and "Follow the
+/// system theme": Dusk Term, the default (owner, 2026-11-27), then the owner's eight of
+/// 2026-11-26.
 #[must_use]
 pub fn builtin_ui_themes() -> &'static [UiTheme] {
     &*THEMES
@@ -335,25 +364,99 @@ pub fn light_base() -> &'static UiTheme {
     &THEMES[LIGHT_BASE]
 }
 
+/// The UI theme in effect: under [`FOLLOW_SYSTEM`], the dark or light theme of the system
+/// preference; any other name as it is.
+#[must_use]
+pub fn effective_ui_theme(appearance: &dt_config::Appearance, system_dark: bool) -> &str {
+    if appearance.theme != FOLLOW_SYSTEM {
+        &appearance.theme
+    } else if system_dark {
+        &appearance.dark_theme
+    } else {
+        &appearance.light_theme
+    }
+}
+
+/// The terminal scheme of [`FOLLOW_UI_THEME`] under the UI theme `name` (already resolved with
+/// [`effective_ui_theme`]). A built-in theme has its own scheme. A custom theme keeps its
+/// background and text over the palette of Dusk Raccoon or Light Raccoon, whichever matches its
+/// background. [`FOLLOW_SCHEME`] or an unknown name has no scheme of its own: Dusk Term's in the
+/// dark slot, Light Raccoon's when `light`.
+#[must_use]
+pub fn coordinated_scheme(name: &str, custom: &[UiTheme], light: bool) -> Scheme {
+    let fallback = if light {
+        &THEMES[LIGHT_BASE]
+    } else {
+        &THEMES[DEFAULT_DARK]
+    };
+    let scheme_of = |theme: &UiTheme| crate::schemes::theme_scheme(&theme.name).copied();
+    if let Some(own) = custom.iter().find(|theme| theme.name == name) {
+        let base = if luminance(own.background) < 0.5 {
+            &THEMES[DARK_BASE]
+        } else {
+            &THEMES[LIGHT_BASE]
+        };
+        if let Some(scheme) = scheme_of(base) {
+            return Scheme {
+                name: FOLLOW_UI_THEME,
+                background: own.background,
+                foreground: own.chrome_text,
+                ..scheme
+            };
+        }
+    }
+    builtin_ui_themes()
+        .iter()
+        .find(|theme| theme.name == name)
+        .and_then(scheme_of)
+        .or_else(|| scheme_of(fallback))
+        .unwrap_or_else(|| *crate::schemes::dusk_scheme())
+}
+
+/// The terminal scheme of one slot of the configuration: the light one when `light`, as Tabby's
+/// `colorSchemeMode` picks it. [`FOLLOW_UI_THEME`] takes the [`coordinated_scheme`] of the UI
+/// theme in effect on a dark (`system_dark`) or light system; a scheme that is gone is Dusk.
+#[must_use]
+pub fn slot_scheme(
+    config: &dt_config::Config,
+    custom: &[UiTheme],
+    light: bool,
+    system_dark: bool,
+) -> Scheme {
+    let appearance = &config.appearance;
+    let name = if light {
+        &appearance.light_color_scheme
+    } else {
+        &appearance.color_scheme
+    };
+    if name == FOLLOW_UI_THEME {
+        return coordinated_scheme(effective_ui_theme(appearance, system_dark), custom, light);
+    }
+    crate::schemes::find_scheme_in(config, name)
+        .copied()
+        .unwrap_or_else(|| *crate::schemes::dusk_scheme())
+}
+
 /// Resolves the UI theme `name` over the terminal `scheme`, as Tabby's `appearance.theme`.
 /// [`FOLLOW_SCHEME`] derives the chrome from the scheme; a custom theme, then a built-in one,
-/// keeps its fixed chrome; an unknown name follows the scheme.
+/// keeps its fixed chrome; an unknown name follows the scheme. [`FOLLOW_SYSTEM`], when the caller
+/// did not resolve it with [`effective_ui_theme`], takes the default dark or light theme.
 ///
 /// A fixed theme colors only the interface: its `background`, `panel`, `chrome`, `muted`,
-/// `accent`, `primary` and status colors, with `chrome_text` as the interface text, so text is always read against the
-/// theme's own colors. The terminal keeps the scheme's background, foreground, palette, cursor
-/// and selection.
+/// `accent`, `primary`, status colors and violet, with `chrome_text` as the interface text, so
+/// text is always read against the theme's own colors. The terminal keeps the scheme's
+/// background, foreground, palette, cursor and selection.
 ///
-/// `dark` is the appearance mode in effect: true while the dark scheme slot is used. It is
-/// reserved: no theme varies with the mode yet, and it stays in the signature so theme sources
-/// that do (custom theme files) need no change at the call site.
+/// `dark` is the appearance mode in effect: true while the dark scheme slot is used.
 #[must_use]
 pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> Theme {
-    let _ = dark;
     let followed = Theme::dusk().with_scheme(scheme);
-    if name == FOLLOW_SCHEME {
-        return followed;
-    }
+    let name = match name {
+        FOLLOW_SCHEME => return followed,
+        FOLLOW_SYSTEM if dark => THEMES[DEFAULT_DARK].name.as_str(),
+        FOLLOW_SYSTEM => THEMES[LIGHT_BASE].name.as_str(),
+        name => name,
+    };
     let Some(fixed) = custom
         .iter()
         .chain(builtin_ui_themes())
@@ -374,6 +477,7 @@ pub fn ui_theme(name: &str, custom: &[UiTheme], scheme: &Scheme, dark: bool) -> 
         warning: fixed.warning,
         error: fixed.error,
         info: fixed.info,
+        violet: fixed.violet,
         selected_bg: fixed.accent,
         selected_fg: fixed.background,
         ..followed

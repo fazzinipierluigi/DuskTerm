@@ -336,7 +336,7 @@ mod tests {
         let light = dt_core::theme::ui_theme("Light Raccoon", &[], scheme, true);
         assert_eq!(status_dot(ConnState::Open, &dark), 0x6E_E7_B7);
         assert_eq!(status_dot(ConnState::Closed, &dark), 0xF8_71_71);
-        assert_eq!(status_dot(ConnState::Open, &light), 0x16_A3_4A);
+        assert_eq!(status_dot(ConnState::Open, &light), 0x11_7B_38);
         assert_eq!(status_dot(ConnState::Connecting, &light), 0xDC_26_26);
     }
     use dt_config::{SerialProfile, SessionEnd, SshProfile, TelnetProfile};

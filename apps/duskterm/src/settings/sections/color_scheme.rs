@@ -4,7 +4,7 @@
 use super::super::{Settings, SettingsEvent};
 use crate::settings_model::COLOR_SCHEME;
 use crate::settings_ui::{any, nav_tab, nav_tabs};
-use dt_config::SchemeMode;
+use dt_config::{FOLLOW_UI_THEME, SchemeMode};
 use dt_core::i18n::tr;
 use dt_core::schemes::{Scheme, builtin_schemes, custom_schemes, find_scheme_in};
 use gpui::{
@@ -131,7 +131,20 @@ impl Settings {
             ),
         ]);
         let current_name = self.scheme_name().to_owned();
-        let current = find_scheme_in(&self.config, &current_name);
+        let light = self.scheme_tab == 1;
+        // "Follow the UI theme" previews the scheme of the theme this tab's system would use.
+        let followed = dt_core::theme::slot_scheme(&self.config, &[], light, !light);
+        let following = current_name == FOLLOW_UI_THEME;
+        let current = if following {
+            Some(followed)
+        } else {
+            find_scheme_in(&self.config, &current_name).copied()
+        };
+        let shown_name = if following {
+            tr(FOLLOW_UI_THEME).to_owned()
+        } else {
+            current_name.clone()
+        };
         let head = div()
             .flex()
             .flex_col()
@@ -145,9 +158,9 @@ impl Settings {
                             .font_weight(FontWeight::BOLD)
                             .child(tr("Current color scheme")),
                     )
-                    .child(current_name.clone()),
+                    .child(shown_name),
             )
-            .children(current.map(preview))
+            .children(current.as_ref().map(preview))
             .child(
                 div()
                     .mt_3()
@@ -156,39 +169,40 @@ impl Settings {
                     .bg(Hsla::from(rgb(theme.foreground)).opacity(0.1)),
             )
             .child(div().mb_3().child(self.scheme_filter.clone()));
-        let rows: Vec<AnyElement> = self
-            .filtered_schemes(cx)
+        let filter = self.scheme_filter.read(cx).text().to_lowercase();
+        let follow_label = tr(FOLLOW_UI_THEME);
+        // The scheme of the UI theme first, as the default of new configurations.
+        let follow_row =
+            (filter.is_empty() || follow_label.to_lowercase().contains(&filter)).then(|| {
+                any(scheme_row(
+                    div().id("scheme-follow"),
+                    follow_label.to_owned(),
+                    &followed,
+                    following,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.select_scheme(FOLLOW_UI_THEME, cx);
+                })))
+            });
+        let rows: Vec<AnyElement> = follow_row
             .into_iter()
-            .enumerate()
-            .map(|(index, scheme)| {
-                let active = scheme.name == current_name;
-                let name = scheme.name;
-                any(div()
-                    .id(("scheme-row", index))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py(px(6.0))
-                    .cursor_pointer()
-                    .border_b_1()
-                    .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.06))
-                    .when(active, |row| {
-                        row.bg(rgb(theme.selected_bg))
-                            .text_color(rgb(theme.selected_fg))
-                    })
-                    .when(!active, |row| {
-                        row.hover(|row| row.bg(Hsla::from(rgb(theme.foreground)).opacity(0.05)))
-                    })
-                    .child(
-                        div()
-                            .w(px(16.0))
-                            .child(if active { "\u{2713}" } else { "" }),
-                    )
-                    .child(div().flex_1().min_w_0().child(name))
-                    .child(swatches(scheme))
-                    .on_click(cx.listener(move |this, _, _, cx| this.select_scheme(name, cx))))
-            })
+            .chain(
+                self.filtered_schemes(cx)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, scheme)| {
+                        let name = scheme.name;
+                        any(scheme_row(
+                            div().id(("scheme-row", index)),
+                            name.to_owned(),
+                            scheme,
+                            name == current_name,
+                            theme,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.select_scheme(name, cx))))
+                    }),
+            )
             .collect();
         div()
             .flex()
@@ -199,4 +213,36 @@ impl Settings {
             .child(head)
             .child(div().flex().flex_col().mb_3().children(rows))
     }
+}
+
+/// One row of the scheme list: check mark, name and swatches.
+fn scheme_row(
+    row: gpui::Stateful<Div>,
+    name: String,
+    scheme: &Scheme,
+    active: bool,
+    theme: dt_core::theme::Theme,
+) -> gpui::Stateful<Div> {
+    row.flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py(px(6.0))
+        .cursor_pointer()
+        .border_b_1()
+        .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.06))
+        .when(active, |row| {
+            row.bg(rgb(theme.selected_bg))
+                .text_color(rgb(theme.selected_fg))
+        })
+        .when(!active, |row| {
+            row.hover(|row| row.bg(Hsla::from(rgb(theme.foreground)).opacity(0.05)))
+        })
+        .child(
+            div()
+                .w(px(16.0))
+                .child(if active { "\u{2713}" } else { "" }),
+        )
+        .child(div().flex_1().min_w_0().child(name))
+        .child(swatches(scheme))
 }

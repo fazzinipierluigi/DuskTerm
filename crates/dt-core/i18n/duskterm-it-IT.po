@@ -1870,3 +1870,21 @@ msgstr "RAM proc"
 
 msgid "Proc net"
 msgstr "Rete proc"
+
+msgid "Follow the system theme"
+msgstr "Segui il tema di sistema"
+
+msgid "Follow the UI theme"
+msgstr "Segui il tema dell'interfaccia"
+
+msgid "Dark theme"
+msgstr "Tema scuro"
+
+msgid "Light theme"
+msgstr "Tema chiaro"
+
+msgid "Used when the system is dark"
+msgstr "Usato quando il sistema è scuro"
+
+msgid "Used when the system is light"
+msgstr "Usato quando il sistema è chiaro"

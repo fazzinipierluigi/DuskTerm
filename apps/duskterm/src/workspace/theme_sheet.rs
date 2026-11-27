@@ -5,7 +5,7 @@
 
 use super::theme_for;
 use dt_config::{Config, SchemeMode};
-use dt_core::theme::{FOLLOW_SCHEME, Theme, builtin_ui_themes};
+use dt_core::theme::{FOLLOW_SCHEME, FOLLOW_SYSTEM, FOLLOW_UI_THEME, Theme, builtin_ui_themes};
 use std::fmt::Write as _;
 
 fn hex(color: u32) -> String {
@@ -49,7 +49,8 @@ fn theme_json(theme: &Theme) -> String {
 /// Every UI theme name the dropdown lists, Follow first, against both system preferences and
 /// both scheme modes that read it (the default fixed dark slot and Auto).
 fn dump() -> String {
-    let names: Vec<&str> = std::iter::once(FOLLOW_SCHEME)
+    let names: Vec<&str> = [FOLLOW_SCHEME, FOLLOW_SYSTEM]
+        .into_iter()
         .chain(builtin_ui_themes().iter().map(|theme| theme.name.as_str()))
         .collect();
     let mut cases = Vec::new();
@@ -66,8 +67,11 @@ fn dump() -> String {
                     &config.appearance.color_scheme
                 };
                 let theme = theme_for(&config, system_dark, &[]);
+                // The scheme "Follow the UI theme" resolves to, or the saved one.
+                let resolved = dt_core::theme::slot_scheme(&config, &[], light, system_dark).name;
+                let shown = dt_core::theme::effective_ui_theme(&config.appearance, system_dark);
                 cases.push(format!(
-                    "{{\"ui_theme\":\"{name}\",\"scheme_mode\":\"{mode_name}\",\"system\":\"{}\",\"scheme\":\"{scheme}\",\"tokens\":{}}}",
+                    "{{\"ui_theme\":\"{name}\",\"effective_ui_theme\":\"{shown}\",\"scheme_mode\":\"{mode_name}\",\"system\":\"{}\",\"scheme\":\"{scheme}\",\"resolved_scheme\":\"{resolved}\",\"tokens\":{}}}",
                     if system_dark { "dark" } else { "light" },
                     theme_json(&theme),
                 ));
@@ -89,12 +93,16 @@ fn dump() -> String {
 /// for the settings explorer page. Which slot applies (mode Dark, Light, or Auto with the system
 /// preference) is the page's own choice, as in `theme_for`.
 fn explorer_dump() -> String {
-    let names: Vec<&str> = std::iter::once(FOLLOW_SCHEME)
+    let names: Vec<&str> = [FOLLOW_SCHEME, FOLLOW_SYSTEM]
+        .into_iter()
         .chain(builtin_ui_themes().iter().map(|theme| theme.name.as_str()))
         .collect();
-    let schemes: Vec<&str> = dt_core::schemes::builtin_schemes()
-        .iter()
-        .map(|scheme| scheme.name)
+    let schemes: Vec<&str> = std::iter::once(FOLLOW_UI_THEME)
+        .chain(
+            dt_core::schemes::builtin_schemes()
+                .iter()
+                .map(|scheme| scheme.name),
+        )
         .collect();
     let mut cases = Vec::new();
     for name in &names {
@@ -134,10 +142,50 @@ fn theme_explorer() -> std::io::Result<()> {
 }
 
 #[test]
+fn new_configs_follow_the_ui_theme_in_the_terminal() {
+    let config = Config::default();
+    let theme = theme_for(&config, true, &[]);
+    // Dusk Term's interface around Dusk Term's own scheme.
+    assert_eq!(
+        (theme.background, theme.terminal_background),
+        (0x13_13_13, 0x13_13_13)
+    );
+    let mut config = Config::default();
+    "Warm Paper".clone_into(&mut config.appearance.theme);
+    let theme = theme_for(&config, true, &[]);
+    assert_eq!(theme.terminal_background, 0xF5_F2_EB);
+    // An explicit scheme is kept under any theme.
+    "Brogrammer".clone_into(&mut config.appearance.color_scheme);
+    let brogrammer = dt_core::schemes::find_scheme("Brogrammer").map(|s| s.background);
+    assert_eq!(
+        Some(theme_for(&config, true, &[]).terminal_background),
+        brogrammer
+    );
+}
+
+#[test]
+fn following_the_system_switches_interface_and_terminal() {
+    let mut config = Config::default();
+    dt_config::FOLLOW_SYSTEM.clone_into(&mut config.appearance.theme);
+    let dark = theme_for(&config, true, &[]);
+    let light = theme_for(&config, false, &[]);
+    assert_eq!(
+        (dark.background, dark.terminal_background),
+        (0x13_13_13, 0x13_13_13)
+    );
+    assert_eq!(
+        (light.background, light.terminal_background),
+        (0xF4_F8_FA, 0xF4_F8_FA)
+    );
+    "Focus Dark".clone_into(&mut config.appearance.dark_theme);
+    assert_eq!(theme_for(&config, true, &[]).background, 0x1C_20_26);
+}
+
+#[test]
 fn theme_sheet() -> std::io::Result<()> {
     let json = dump();
-    // Follow + every built-in theme, two modes, two system preferences.
-    let themes = 1 + builtin_ui_themes().len();
+    // Both Follow entries + every built-in theme, two modes, two system preferences.
+    let themes = 2 + builtin_ui_themes().len();
     assert_eq!(json.matches("\"ui_theme\"").count(), themes * 2 * 2);
     if let Some(path) = std::env::var_os("DUSKTERM_THEME_DUMP") {
         std::fs::write(path, json)?;
