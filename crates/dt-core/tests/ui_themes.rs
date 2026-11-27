@@ -187,7 +187,7 @@ fn theme_file_without_semantic_keys_loads() {
     );
     assert_eq!(
         semantic(&themes[1]),
-        [0x11_3E_5D, 0x16_A3_4A, 0xD9_77_06, 0xDC_26_26, 0x02_84_C7]
+        [0x11_3E_5D, 0x11_7B_38, 0xA1_58_04, 0xDC_26_26, 0x02_84_C7]
     );
 }
 
@@ -223,4 +223,28 @@ fn semantic_keys_and_text_muted_load() {
     );
     let old = themes.iter().find(|t| t.name == "Old").unwrap();
     assert_eq!(old.muted, 0x20_21_22);
+}
+
+#[test]
+fn violet_key_loads_and_defaults_to_the_base() {
+    let dir = Dir::new("violet");
+    dir.write(
+        "mine.toml",
+        "version = 1\nname = \"Mine\"\nviolet = \"#123456\"\n",
+    )
+    .write(
+        "paper.toml",
+        "version = 1\nname = \"Paper\"\nbase = \"light\"\n",
+    )
+    .write(
+        "system.toml",
+        "version = 1\nname = \"Follow the system theme\"\n",
+    );
+    let (themes, errors) = load_ui_themes(dir.path());
+    // The name of a dropdown entry is refused, as "Follow the color scheme" is.
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let mine = themes.iter().find(|t| t.name == "Mine").unwrap();
+    assert_eq!(mine.violet, 0x12_34_56);
+    let paper = themes.iter().find(|t| t.name == "Paper").unwrap();
+    assert_eq!(paper.violet, light_base().violet);
 }

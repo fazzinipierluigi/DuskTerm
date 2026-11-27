@@ -248,7 +248,7 @@ pub enum Kind {
     },
     /// Tabby's Theme dropdown, whose choices include the custom theme files: see
     /// [`ui_theme_options`].
-    UiTheme,
+    UiTheme(ThemeSlot),
     /// Tabby's `h3` between groups of rows; the keyboard skips it.
     Heading,
     /// A Tabby row `DuskTerm` has no control for; the class says what the page does with it.
@@ -1078,12 +1078,32 @@ const SHELL: &[Field] = &[unsupported(
 
 const FRAMES: [WindowFrame; 3] = [WindowFrame::Native, WindowFrame::Thin, WindowFrame::Full];
 
-/// Tabby's Theme dropdown: its one theme first, then `DuskTerm`'s fixed themes, then the custom
-/// theme files by name. A custom theme named as a built-in one replaces it, so every name is
-/// listed once.
-pub fn ui_theme_options(custom: &[String]) -> Vec<&str> {
+/// Which theme setting a theme dropdown edits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ThemeSlot {
+    /// Tabby's Theme dropdown: `appearance.theme`.
+    Main,
+    /// The theme on a dark system under "Follow the system theme".
+    Dark,
+    /// The theme on a light system under "Follow the system theme".
+    Light,
+}
+
+/// The "Follow" entries a dropdown lists before the fixed themes: Tabby's one theme and
+/// "Follow the system theme" in the Theme dropdown, none in the two system slots.
+fn follow_entries(slot: ThemeSlot) -> &'static [&'static str] {
+    match slot {
+        ThemeSlot::Main => &[dt_config::FOLLOW_SCHEME, dt_config::FOLLOW_SYSTEM],
+        ThemeSlot::Dark | ThemeSlot::Light => &[],
+    }
+}
+
+/// A theme dropdown: the "Follow" entries of the slot, then `DuskTerm`'s fixed themes, then the
+/// custom theme files by name. A custom theme named as a built-in one replaces it, so every name
+/// is listed once.
+pub fn ui_theme_options(slot: ThemeSlot, custom: &[String]) -> Vec<&str> {
     let builtin = dt_core::theme::builtin_ui_themes();
-    let mut options = vec![dt_config::FOLLOW_SCHEME];
+    let mut options = follow_entries(slot).to_vec();
     options.extend(builtin.iter().map(|theme| theme.name.as_str()));
     for name in custom {
         if !options.contains(&name.as_str()) {
@@ -1094,31 +1114,85 @@ pub fn ui_theme_options(custom: &[String]) -> Vec<&str> {
 }
 
 /// How many entries of [`ui_theme_options`] are `DuskTerm`'s own, translated in the dropdown.
-pub fn builtin_ui_theme_count() -> usize {
-    1 + dt_core::theme::builtin_ui_themes().len()
+pub fn builtin_ui_theme_count(slot: ThemeSlot) -> usize {
+    follow_entries(slot).len() + dt_core::theme::builtin_ui_themes().len()
 }
 
-/// The chosen entry of [`ui_theme_options`]; a theme that is gone shows the first one, which
-/// is what it falls back to.
-pub fn ui_theme_index(config: &Config, options: &[&str]) -> usize {
+fn slot_value(config: &Config, slot: ThemeSlot) -> &str {
+    match slot {
+        ThemeSlot::Main => &config.appearance.theme,
+        ThemeSlot::Dark => &config.appearance.dark_theme,
+        ThemeSlot::Light => &config.appearance.light_theme,
+    }
+}
+
+/// The chosen entry of [`ui_theme_options`]. A theme that is gone shows what the slot falls back
+/// to: the first entry in the Theme dropdown, the default dark or light theme in the two slots.
+pub fn ui_theme_index(config: &Config, slot: ThemeSlot, options: &[&str]) -> usize {
+    let fallback = match slot {
+        ThemeSlot::Main => None,
+        ThemeSlot::Dark => Some(dt_config::DEFAULT_UI_THEME),
+        ThemeSlot::Light => Some(dt_config::DEFAULT_LIGHT_UI_THEME),
+    };
+    let value = slot_value(config, slot);
     options
         .iter()
-        .position(|name| *name == config.appearance.theme)
+        .position(|name| *name == value)
+        .or_else(|| fallback.and_then(|name| options.iter().position(|option| *option == name)))
         .unwrap_or(0)
 }
 
 /// Chooses entry `index` of [`ui_theme_options`].
-pub fn set_ui_theme(config: &mut Config, options: &[&str], index: usize) {
+pub fn set_ui_theme(config: &mut Config, slot: ThemeSlot, options: &[&str], index: usize) {
     if let Some(name) = options.get(index.min(options.len().saturating_sub(1))) {
-        (*name).clone_into(&mut config.appearance.theme);
+        let target = match slot {
+            ThemeSlot::Main => &mut config.appearance.theme,
+            ThemeSlot::Dark => &mut config.appearance.dark_theme,
+            ThemeSlot::Light => &mut config.appearance.light_theme,
+        };
+        (*name).clone_into(target);
     }
+}
+
+/// The two rows under Theme while it follows the system.
+const SYSTEM_THEMES: &[Field] = &[
+    Field {
+        title: "Dark theme",
+        description: Some("Used when the system is dark"),
+        kind: Kind::UiTheme(ThemeSlot::Dark),
+    },
+    Field {
+        title: "Light theme",
+        description: Some("Used when the system is light"),
+        kind: Kind::UiTheme(ThemeSlot::Light),
+    },
+];
+
+/// The Window page: with "Follow the system theme", the dark and light themes under Theme.
+#[must_use]
+pub fn window_fields(config: &Config) -> &'static [Field] {
+    static FOLLOWING: std::sync::OnceLock<&'static [Field]> = std::sync::OnceLock::new();
+    let base = fields(Section::Window);
+    if config.appearance.theme != dt_config::FOLLOW_SYSTEM {
+        return base;
+    }
+    FOLLOWING.get_or_init(|| {
+        let at = base
+            .iter()
+            .position(|field| field.title == "Theme")
+            .map_or(0, |index| index + 1);
+        let mut page = base[..at].to_vec();
+        page.extend_from_slice(SYSTEM_THEMES);
+        page.extend_from_slice(&base[at..]);
+        Box::leak(page.into_boxed_slice())
+    })
 }
 
 const WINDOW: &[Field] = &[
     Field {
         title: "Theme",
         description: None,
-        kind: Kind::UiTheme,
+        kind: Kind::UiTheme(ThemeSlot::Main),
     },
     Field {
         title: "Spaciness",
@@ -2000,42 +2074,80 @@ mod tests {
         assert_eq!(config.appearance.frame, dt_config::WindowFrame::Native);
     }
 
+    const BUILTIN_THEMES: [&str; 9] = [
+        "Dusk Term",
+        "Dusk Raccoon",
+        "Light Raccoon",
+        "Charcoal",
+        "Warm Paper",
+        "Deep Raccoon",
+        "Shallow Raccoon",
+        "Focus Dark",
+        "Focus Light",
+    ];
+
     #[test]
     fn theme_dropdown_lists_tabbys_theme_and_the_fixed_ones() {
         let mut config = Config::default();
         assert!(matches!(
             field(Section::Window, "Theme").kind,
-            Kind::UiTheme
+            Kind::UiTheme(ThemeSlot::Main)
         ));
-        let options = ui_theme_options(&[]);
-        assert_eq!(
-            options,
-            [
-                "Follow the color scheme",
-                "Dusk Term",
-                "Dusk Raccoon",
-                "Light Raccoon",
-                "Charcoal",
-                "Warm Paper",
-                "Deep Raccoon",
-                "Shallow Raccoon",
-                "Focus Dark",
-                "Focus Light"
-            ]
-        );
-        assert_eq!(builtin_ui_theme_count(), 10);
+        let options = ui_theme_options(ThemeSlot::Main, &[]);
+        let mut expected = vec!["Follow the color scheme", "Follow the system theme"];
+        expected.extend(BUILTIN_THEMES);
+        assert_eq!(options, expected);
+        assert_eq!(builtin_ui_theme_count(ThemeSlot::Main), 11);
         let builtin: Vec<&str> = dt_core::theme::builtin_ui_themes()
             .iter()
             .map(|theme| theme.name.as_str())
             .collect();
-        assert_eq!(options[1..], builtin[..]);
+        assert_eq!(options[2..], builtin[..]);
         // The owner's default (2026-11-27).
-        assert_eq!(ui_theme_index(&config, &options), 1);
-        set_ui_theme(&mut config, &options, 3);
+        assert_eq!(ui_theme_index(&config, ThemeSlot::Main, &options), 2);
+        set_ui_theme(&mut config, ThemeSlot::Main, &options, 4);
         assert_eq!(config.appearance.theme, "Light Raccoon");
-        assert_eq!(ui_theme_index(&config, &options), 3);
-        set_ui_theme(&mut config, &options, 0);
+        assert_eq!(ui_theme_index(&config, ThemeSlot::Main, &options), 4);
+        set_ui_theme(&mut config, ThemeSlot::Main, &options, 0);
         assert_eq!(config.appearance.theme, "Follow the color scheme");
+        set_ui_theme(&mut config, ThemeSlot::Main, &options, 1);
+        assert_eq!(config.appearance.theme, "Follow the system theme");
+    }
+
+    #[test]
+    fn following_the_system_shows_a_dark_and_a_light_theme() {
+        let mut config = Config::default();
+        assert!(
+            !window_fields(&config)
+                .iter()
+                .any(|f| f.title == "Dark theme")
+        );
+        dt_config::FOLLOW_SYSTEM.clone_into(&mut config.appearance.theme);
+        let titles: Vec<&str> = window_fields(&config).iter().map(|f| f.title).collect();
+        assert_eq!(
+            titles[..4],
+            ["Theme", "Dark theme", "Light theme", "Spaciness"]
+        );
+        // Only fixed themes and custom files: no "Follow" entry in the two slots.
+        let custom = ["Forest".to_owned()];
+        for slot in [ThemeSlot::Dark, ThemeSlot::Light] {
+            let options = ui_theme_options(slot, &custom);
+            let mut expected = BUILTIN_THEMES.to_vec();
+            expected.push("Forest");
+            assert_eq!(options, expected);
+            assert_eq!(builtin_ui_theme_count(slot), 9);
+        }
+        let options = ui_theme_options(ThemeSlot::Dark, &custom);
+        assert_eq!(ui_theme_index(&config, ThemeSlot::Dark, &options), 0);
+        assert_eq!(ui_theme_index(&config, ThemeSlot::Light, &options), 2);
+        set_ui_theme(&mut config, ThemeSlot::Dark, &options, 3);
+        assert_eq!(config.appearance.dark_theme, "Charcoal");
+        set_ui_theme(&mut config, ThemeSlot::Light, &options, 9);
+        assert_eq!(config.appearance.light_theme, "Forest");
+        assert_eq!(config.appearance.theme, "Follow the system theme");
+        // A file that is gone shows the slot's default.
+        let builtin_only = ui_theme_options(ThemeSlot::Light, &[]);
+        assert_eq!(ui_theme_index(&config, ThemeSlot::Light, &builtin_only), 2);
     }
 
     #[test]
@@ -2048,29 +2160,17 @@ mod tests {
             "Ocean".to_owned(),
             "Ocean".to_owned(),
         ];
-        let options = ui_theme_options(&custom);
-        assert_eq!(
-            options,
-            [
-                "Follow the color scheme",
-                "Dusk Term",
-                "Dusk Raccoon",
-                "Light Raccoon",
-                "Charcoal",
-                "Warm Paper",
-                "Deep Raccoon",
-                "Shallow Raccoon",
-                "Focus Dark",
-                "Focus Light",
-                "Forest",
-                "Ocean"
-            ]
-        );
-        set_ui_theme(&mut config, &options, 10);
+        let options = ui_theme_options(ThemeSlot::Main, &custom);
+        let mut expected = vec!["Follow the color scheme", "Follow the system theme"];
+        expected.extend(BUILTIN_THEMES);
+        expected.extend(["Forest", "Ocean"]);
+        assert_eq!(options, expected);
+        set_ui_theme(&mut config, ThemeSlot::Main, &options, 11);
         assert_eq!(config.appearance.theme, "Forest");
-        assert_eq!(ui_theme_index(&config, &options), 10);
+        assert_eq!(ui_theme_index(&config, ThemeSlot::Main, &options), 11);
         // The file is gone: the dropdown shows what the theme falls back to.
-        assert_eq!(ui_theme_index(&config, &ui_theme_options(&[])), 0);
+        let builtin_only = ui_theme_options(ThemeSlot::Main, &[]);
+        assert_eq!(ui_theme_index(&config, ThemeSlot::Main, &builtin_only), 0);
     }
 
     #[test]

@@ -183,6 +183,17 @@ pub const FOLLOW_SCHEME: &str = "Follow the color scheme";
 /// stays a choice, and a config that saved another theme keeps it.
 pub const DEFAULT_UI_THEME: &str = "Dusk Term";
 
+/// The UI theme chosen by the desktop's light or dark preference: [`Appearance::dark_theme`] on a
+/// dark system, [`Appearance::light_theme`] on a light one (owner, 2026-11-27).
+pub const FOLLOW_SYSTEM: &str = "Follow the system theme";
+
+/// The light theme of [`FOLLOW_SYSTEM`] by default.
+pub const DEFAULT_LIGHT_UI_THEME: &str = "Light Raccoon";
+
+/// The color scheme that goes with the UI theme in effect, the default of new configs (owner,
+/// 2026-11-27). A scheme saved by name is kept.
+pub const FOLLOW_UI_THEME: &str = "Follow the UI theme";
+
 /// Built-in UI theme names that were renamed: a saved old name loads as the new one.
 const RENAMED_UI_THEMES: [(&str, &str); 2] =
     [("Dusk", "Dusk Raccoon"), ("Dusk Light", "Light Raccoon")];
@@ -194,13 +205,17 @@ const RENAMED_UI_THEMES: [(&str, &str); 2] =
 pub struct Appearance {
     /// The UI theme by name, as Tabby's `appearance.theme`.
     pub theme: String,
+    /// The UI theme on a dark system under [`FOLLOW_SYSTEM`].
+    pub dark_theme: String,
+    /// The UI theme on a light system under [`FOLLOW_SYSTEM`].
+    pub light_theme: String,
     pub tabs_location: TabsLocation,
     pub flex_tabs: bool,
     pub cycle_tabs: bool,
     pub last_tab_closes_window: bool,
-    /// The dark color scheme, as Tabby's `terminal.colorScheme`.
+    /// The dark color scheme, as Tabby's `terminal.colorScheme`, or [`FOLLOW_UI_THEME`].
     pub color_scheme: String,
-    /// The light color scheme, as Tabby's `terminal.lightColorScheme`.
+    /// The light color scheme, as Tabby's `terminal.lightColorScheme`, or [`FOLLOW_UI_THEME`].
     pub light_color_scheme: String,
     pub color_scheme_mode: SchemeMode,
     pub opacity: f32,
@@ -229,12 +244,14 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: DEFAULT_UI_THEME.to_owned(),
+            dark_theme: DEFAULT_UI_THEME.to_owned(),
+            light_theme: DEFAULT_LIGHT_UI_THEME.to_owned(),
             tabs_location: TabsLocation::Top,
             flex_tabs: false,
             cycle_tabs: true,
             last_tab_closes_window: true,
-            color_scheme: "Dusk".to_owned(),
-            light_color_scheme: "Tabby Default Light".to_owned(),
+            color_scheme: FOLLOW_UI_THEME.to_owned(),
+            light_color_scheme: FOLLOW_UI_THEME.to_owned(),
             color_scheme_mode: SchemeMode::Dark,
             opacity: 1.0,
             blur: false,

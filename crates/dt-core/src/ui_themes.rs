@@ -4,7 +4,7 @@
 //! the color scheme, so a theme file cannot recolor the terminal. See `docs/ui-themes.md`.
 
 use crate::i18n::{tr, tr_with};
-use crate::theme::{FOLLOW_SCHEME, UiTheme, dark_base, light_base};
+use crate::theme::{FOLLOW_SCHEME, FOLLOW_SYSTEM, UiTheme, dark_base, light_base};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -43,6 +43,7 @@ struct ThemeFile {
     warning: Option<String>,
     error: Option<String>,
     info: Option<String>,
+    violet: Option<String>,
 }
 
 /// Reads every `*.toml` file of `dir` as a UI theme, sorted by name. Files that cannot be read
@@ -92,7 +93,7 @@ fn load_file(file: &Path) -> Result<UiTheme, String> {
     }
     let name = parsed.name.map(|name| name.trim().to_owned());
     let name = match name {
-        Some(name) if !name.is_empty() && name != FOLLOW_SCHEME => name,
+        Some(name) if !name.is_empty() && name != FOLLOW_SCHEME && name != FOLLOW_SYSTEM => name,
         _ => return Err(tr("The theme file needs a name").to_owned()),
     };
     let base = match parsed.base.as_deref() {
@@ -121,6 +122,7 @@ fn load_file(file: &Path) -> Result<UiTheme, String> {
         warning: token("warning", parsed.warning.as_ref(), base.warning)?,
         error: token("error", parsed.error.as_ref(), base.error)?,
         info: token("info", parsed.info.as_ref(), base.info)?,
+        violet: token("violet", parsed.violet.as_ref(), base.violet)?,
     })
 }
 

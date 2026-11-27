@@ -32,6 +32,10 @@ fn italian_uses_tabby_wording_and_falls_back_to_english() {
         ),
         "\"vim\" è ancora in esecuzione. Chiudere?"
     );
+    // Tabby's label promised the system theme; the owner's wording (2026-11-27).
+    assert_eq!(tr("Follow the color scheme"), "Segui lo schema colori");
+    assert_eq!(tr("Follow the system theme"), "Segui il tema di sistema");
+    assert_eq!(tr("Follow the UI theme"), "Segui il tema dell'interfaccia");
     set_language(Language::English);
     assert_eq!(tr("Abort all"), "Abort all");
 }

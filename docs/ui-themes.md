@@ -5,17 +5,24 @@ menus and settings. It is chosen in **Settings > Window > Theme**, as Tabby's Th
 
 The dropdown lists, in this order:
 
-1. **Follow the color scheme**: the interface colors are derived from the terminal color scheme,
-   as in Tabby.
-2. **Dusk Term**, the default (owner, 2026-11-27).
-3. The eight built-in themes of 2026-11-26, below.
-4. Your custom themes, one per file, sorted by name.
+1. **Follow the color scheme** (Italian "Segui lo schema colori"): the interface colors are
+   derived from the terminal color scheme, as in Tabby. It follows the light or dark system
+   preference only when the color scheme mode is Auto.
+2. **Follow the system theme** (Italian "Segui il tema di sistema"): the interface takes one
+   theme on a dark system and another on a light one, read from the desktop's light or dark
+   preference (the XDG desktop portal on Linux). Two more rows appear under Theme: **Dark theme**,
+   **Dusk Term** by default, and **Light theme**, **Light Raccoon** by default. Each lists the
+   built-in and custom themes (config keys `appearance.dark_theme` and `appearance.light_theme`).
+3. **Dusk Term**, the default (owner, 2026-11-27).
+4. The eight built-in themes of 2026-11-26, below.
+5. Your custom themes, one per file, sorted by name.
 
 A configuration saved with the earlier provisional names keeps working: `"Dusk"` loads as
 **Dusk Raccoon** and `"Dusk Light"` as **Light Raccoon**. Earlier builds saved their default,
 **Follow the color scheme**, in every configuration: on the first start of this build (schema
-version 1 to 2) that value becomes **Dusk Raccoon** once, and the old file is kept as
-`config.toml.v1.bak`. Choosing **Follow the color scheme** again afterwards is kept.
+version 1 to 2) that value becomes **Dusk Term** once (owner, 2026-11-27; the builds of
+2026-11-26 moved it to Dusk Raccoon), and the old file is kept as `config.toml.v1.bak`. Choosing
+**Follow the color scheme** again afterwards is kept.
 
 **Dusk Term** became the default on 2026-11-27. It applies to new configurations, and to
 configurations that never saved a theme. A configuration that saved a theme, including
@@ -27,17 +34,25 @@ The settings sidebar and settings cards use the surface under every theme.
 
 ## Built-in themes
 
-| Theme | Kind | background | surface | primary | accent | text | success | warning | error | info | text muted |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Dusk Term | dark | #131313 | #242424 | #1D4669 | #1D4669 | #D6DBE5 | #6EE7B7 | #FCD34D | #F87171 | #7DD3FC | #74767B |
-| Dusk Raccoon | dark | #0A1924 | #113E5D | #4EA8DE | #95FEA2 | #E2EDF5 | #6EE7B7 | #FCD34D | #F87171 | #7DD3FC | #7FA3BE |
-| Light Raccoon | light | #F4F8FA | #E3EEF5 | #113E5D | #15803D | #0F2537 | #16A34A | #D97706 | #DC2626 | #0284C7 | #56748B |
-| Charcoal | dark | #1C1B19 | #262522 | #D4A373 | #8AB17D | #DFDCD6 | #8AB17D | #E9C46A | #E07A5F | #7F9EB2 | #969188 |
-| Warm Paper | light | #F5F2EB | #EAE5D9 | #3D5A80 | #588157 | #2B2A27 | #4A7C59 | #B57F1D | #BC4749 | #457B9D | #78736A |
-| Deep Raccoon | dark | #0B1D2B | #113E5D | #6CB4E0 | #B9A3F0 | #D8E3EB | #7FD1A0 | #E8C170 | #F2848A | #6FD0D8 | #93A9BA |
-| Shallow Raccoon | light | #F4F7F9 | #E2EAF0 | #113E5D | #6B45B8 | #16293A | #1C6E43 | #8A5700 | #B0262C | #0B6A80 | #4C6376 |
-| Focus Dark | dark | #1C2026 | #252B33 | #86B3CC | #CDAA80 | #C8CED5 | #93BF98 | #D6B470 | #DB8E8E | #A3ADE0 | #8F98A2 |
-| Focus Light | light | #F3EFE6 | #E7E1D4 | #2E5A78 | #8A4F33 | #2C3036 | #3B6E48 | #7A5712 | #9E3B3B | #4A5FA0 | #5C6066 |
+| Theme | Kind | background | surface | primary | accent | text | success | warning | error | info | text muted | violet |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dusk Term | dark | #131313 | #242424 | #1D4669 | #1D4669 | #D6DBE5 | #6EE7B7 | #FCD34D | #F87171 | #7DD3FC | #74767B | #B39DF5 |
+| Dusk Raccoon | dark | #0A1924 | #113E5D | #4EA8DE | #95FEA2 | #E2EDF5 | #6EE7B7 | #FCD34D | #F87171 | #7DD3FC | #87A9C2 | #C4B5FD |
+| Light Raccoon | light | #F4F8FA | #E3EEF5 | #113E5D | #15803D | #0F2537 | #117B38 | #A15804 | #DC2626 | #0284C7 | #526E84 | #6D28D9 |
+| Charcoal | dark | #1C1B19 | #262522 | #D4A373 | #8AB17D | #DFDCD6 | #8AB17D | #E9C46A | #E07A5F | #7F9EB2 | #969188 | #B8A1D9 |
+| Warm Paper | light | #F5F2EB | #EAE5D9 | #3D5A80 | #588157 | #2B2A27 | #437050 | #885F16 | #BC4749 | #457B9D | #6A665E | #6B4E8A |
+| Deep Raccoon | dark | #0B1D2B | #113E5D | #6CB4E0 | #B9A3F0 | #D8E3EB | #7FD1A0 | #E8C170 | #F2848A | #6FD0D8 | #93A9BA | #D4C4FA |
+| Shallow Raccoon | light | #F4F7F9 | #E2EAF0 | #113E5D | #6B45B8 | #16293A | #1C6E43 | #8A5700 | #B0262C | #0B6A80 | #4C6376 | #7C3AED |
+| Focus Dark | dark | #1C2026 | #252B33 | #86B3CC | #CDAA80 | #C8CED5 | #93BF98 | #D6B470 | #DB8E8E | #A3ADE0 | #8F98A2 | #B4A7D6 |
+| Focus Light | light | #F3EFE6 | #E7E1D4 | #2E5A78 | #8A4F33 | #2C3036 | #3B6E48 | #7A5712 | #9E3B3B | #4A5FA0 | #5C6066 | #5E4A8C |
+
+On 2026-11-27, in the eight themes after Dusk Term, text muted, warning and success were raised to
+at least 4.5:1 on both background and surface, by moving only their HSL lightness (hue and
+saturation kept). The owner's values were: Dusk Raccoon text muted #7FA3BE; Light Raccoon success
+#16A34A, warning #D97706, text muted #56748B; Warm Paper success #4A7C59, warning #B57F1D, text
+muted #78736A. The other themes already reached 4.5:1. Dusk Term is kept exactly as the owner gave
+it. The violet column (added the same day; the owner's table has none) is the AI assistant's
+color, at least 4.5:1 on the surface.
 
 Where each color goes:
 
@@ -52,16 +67,35 @@ Where each color goes:
   indicator.
 - **success**, **warning**, **error**, **info**: status dots, notices, validation messages and
   badges.
+- **violet**: the AI assistant's labels.
 
-When the interface follows the color scheme, primary and the four status colors come from
-Dusk Raccoon on a dark scheme and from Light Raccoon on a light one.
+When the interface follows the color scheme, primary, the four status colors and violet come
+from Dusk Raccoon on a dark scheme and from Light Raccoon on a light one. The accent is mint
+(#95FEA2) on a dark scheme and Light Raccoon's accent (#15803D) on a light one.
+
+## Terminal schemes of the built-in themes
+
+Every built-in theme has a terminal color scheme of the same name, listed on the Color scheme page
+after Dusk: its background is the theme's background, its text the theme's text (at least 7:1),
+and ANSI colors 1 to 7 and 9 to 15 reach at least 3:1 on the background. They take the theme's
+error, success, warning, primary, violet and info hues for red, green, yellow, blue, magenta and
+cyan.
+
+The first entry of each scheme list is **Follow the UI theme** (Italian "Segui il tema
+dell'interfaccia"), the default of new configurations for both the dark and the light scheme: the
+terminal takes the scheme of the UI theme in effect, including the dark or light theme chosen by
+**Follow the system theme**. Under a custom theme it is the theme's background and text over the
+palette of Dusk Raccoon (dark background) or Light Raccoon (light background). Under **Follow the
+color scheme** it is Dusk Term's scheme in the dark slot and Light Raccoon's in the light slot.
+A scheme saved by name in an existing configuration, such as `Brogrammer`, is kept.
 
 ## What a UI theme cannot change
 
-A UI theme colors **only the interface**. The terminal always keeps the colors of the color
-scheme chosen on the Color scheme page: its background, text, the 16 ANSI colors, the cursor and
-the selection. A theme file has no keys for them, and a file that names one (for example
-`terminal_background` or `foreground`) is refused as invalid.
+A UI theme colors **only the interface**. The terminal keeps the colors of the color scheme chosen
+on the Color scheme page: its background, text, the 16 ANSI colors, the cursor and the selection;
+with **Follow the UI theme** that scheme is the theme's own, above. A theme file has no keys for
+them, and a file that names one (for example `terminal_background` or `foreground`) is refused as
+invalid.
 
 ## Where the files go
 
@@ -85,7 +119,7 @@ the window, with no restart.
 | Key           | Type                         | Required | Meaning |
 |---------------|------------------------------|----------|---------|
 | `version`     | integer                      | yes      | File format version. Must be `1`. |
-| `name`        | string                       | yes      | Name shown in the Theme dropdown and saved in `config.toml` as `appearance.theme`. Cannot be empty or `Follow the color scheme`. |
+| `name`        | string                       | yes      | Name shown in the Theme dropdown and saved in `config.toml` as `appearance.theme`. Cannot be empty, `Follow the color scheme` or `Follow the system theme`. |
 | `base`        | string, `"dark"` or `"light"`| no       | Theme that gives the colors this file leaves out: `"dark"` is **Dusk Raccoon** (the default), `"light"` is **Light Raccoon**. |
 | `background`  | color                        | no       | Window and interface background, under the tabs and in settings. |
 | `panel`       | color                        | no       | Raised surfaces: menus, dropdowns, side panels, dialogs. |
@@ -99,11 +133,12 @@ the window, with no restart.
 | `warning`     | color                        | no       | Warning status and badges. |
 | `error`       | color                        | no       | Errors: notices, validation messages, disconnected dot, delete actions. |
 | `info`        | color                        | no       | Information badges. |
+| `violet`      | color                        | no       | The AI assistant's labels. Keep it readable on `panel`. |
 
 A color is a string `"#RRGGBB"` (hexadecimal, either case), such as `"#1A2E1A"`. Short forms,
 alpha and color names are not accepted. A key left out takes the value of the `base` theme, so
-files written before `primary`, `success`, `warning`, `error` and `info` existed still load,
-with those five colors from the base. The format stays `version = 1`.
+files written before `primary`, `success`, `warning`, `error`, `info` and `violet` existed still
+load, with those colors from the base. The format stays `version = 1`.
 Unknown keys are refused.
 
 If a custom theme has the same name as a built-in one, the custom theme replaces it and the

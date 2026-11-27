@@ -20,7 +20,7 @@ pub(crate) fn migrate(table: &mut Table, from: u32) {
     while version < CURRENT_VERSION {
         // Version 0 to 1 only introduces the version field.
         if version == 1 {
-            default_theme_became_dusk_raccoon(table);
+            follow_scheme_saved_by_v1_becomes_the_default(table);
         }
         version += 1;
     }
@@ -30,15 +30,17 @@ pub(crate) fn migrate(table: &mut Table, from: u32) {
     );
 }
 
-/// Version 1 to 2: the default UI theme became Dusk Raccoon (owner, 2026-11-26). Version 1
-/// saved its default, "Follow the color scheme", in every config, so that value moves to the new
-/// default once. Choosing "Follow the color scheme" again is kept by later loads. The value stays
-/// Dusk Raccoon after the default moved to Dusk Term (2026-11-27), so a migration never changes.
-fn default_theme_became_dusk_raccoon(table: &mut Table) {
+/// Version 1 to 2: version 1 saved its default, "Follow the color scheme", in every config, so
+/// that value moves to the default UI theme once: Dusk Term (owner, 2026-11-27; Dusk Raccoon in
+/// the builds of 2026-11-26). Choosing "Follow the color scheme" again is kept by later loads.
+fn follow_scheme_saved_by_v1_becomes_the_default(table: &mut Table) {
     let Some(appearance) = table.get_mut("appearance").and_then(Value::as_table_mut) else {
         return;
     };
     if appearance.get("theme").and_then(Value::as_str) == Some(crate::schema::FOLLOW_SCHEME) {
-        appearance.insert("theme".to_owned(), Value::String("Dusk Raccoon".to_owned()));
+        appearance.insert(
+            "theme".to_owned(),
+            Value::String(crate::schema::DEFAULT_UI_THEME.to_owned()),
+        );
     }
 }

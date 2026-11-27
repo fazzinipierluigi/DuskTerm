@@ -422,8 +422,12 @@ impl Settings {
     }
 
     /// The typed fields of the current page, including the Advanced tab of profiles and the
-    /// Application page's Updates block while the updater is on.
+    /// Application page's Updates block while the updater is on, and the Window page's dark and
+    /// light themes while the theme follows the system.
     fn current_fields(&self) -> &'static [Field] {
+        if self.current() == Section::Window {
+            return crate::settings_model::window_fields(&self.config);
+        }
         #[cfg(feature = "updater")]
         if self.current() == Section::Application
             && self
