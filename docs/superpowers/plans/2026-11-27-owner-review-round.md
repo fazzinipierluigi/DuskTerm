@@ -35,8 +35,8 @@ commit only after `verify: ok`. Each task records its owner decision row in
 
 ### Task 3: In-app theme customization
 
-- [ ] Step 1: Check what Tabby's settings sidebar does at narrow window widths and match it (replace the icon-only rail under 720 px if Tabby differs).
-- [ ] Step 2: Write failing tests: create a custom theme from any theme, edit each of the ten colors (color picker and hex field, reusing the tab color picker), live preview, save writes a valid `themes/<name>.toml`, rename, delete, invalid hex refused.
+- [x] Step 1: Check what Tabby's settings sidebar does at narrow window widths and match it (replace the icon-only rail under 720 px if Tabby differs).
+- [x] Step 2: Write failing tests: create a custom theme from any theme, edit each of the ten colors (color picker and hex field, reusing the tab color picker), live preview, save writes a valid `themes/<name>.toml`, rename, delete, invalid hex refused.
 - [ ] Step 3: Implement the editor in Settings (Window > Theme: "Customize…").
 - [ ] Step 4: Run the tests and a flow: create, edit, save, reload, delete.
 - [ ] Step 5: Commit `feat(appearance): edit custom UI themes in settings`.
@@ -53,9 +53,9 @@ commit only after `verify: ok`. Each task records its owner decision row in
 
 - [x] Step 1: Write failing tests: the restored window fits the monitor work area (panels and docks excluded: X11 `_NET_WORKAREA`, Windows `SPI_GETWORKAREA`, macOS `visibleFrame`); a second instance opens offset from the first instead of on top of it; the Windows Job Object applies before the child runs (suspended spawn, assign, resume); harness hook events work on Windows (named pipe for the mcp-server socket); `PATHEXT` handling.
 - [x] Step 2: Run the tests. Expected: FAIL.
-- [ ] Step 3: Implement.
-- [ ] Step 4: Run the tests, the window flows and the Windows check; run the Windows paths under Wine where possible and say which were not run.
-- [ ] Step 5: Commit `fix(window): work area, second instance, Windows job and hook events`.
+- [x] Step 3: Implement.
+- [x] Step 4: Run the tests, the window flows and the Windows check; run the Windows paths under Wine where possible and say which were not run.
+- [x] Step 5: Commit `fix(window): work area, second instance, Windows job and hook events`.
 
 ### Task 6: Close the round
 
