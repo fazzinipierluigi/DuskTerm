@@ -108,6 +108,7 @@ mod updater_ui;
 #[cfg(feature = "vault")]
 mod vault;
 mod welcome;
+mod window_memory;
 pub mod workspace;
 #[cfg(feature = "zmodem")]
 mod zmodem;

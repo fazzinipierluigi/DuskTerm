@@ -1,6 +1,7 @@
 //! Stored tabs and layouts, restored at startup.
 
 use crate::split::Axis;
+use crate::window_state::WindowState;
 use dt_config::{ConfigError, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -70,6 +71,13 @@ pub struct SessionSnapshot {
     pub version: u32,
     #[serde(default)]
     pub active: usize,
+    /// The window's last size and state; anything invalid there is dropped on its own.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::window_state::lenient"
+    )]
+    pub window: Option<WindowState>,
     #[serde(default)]
     pub tabs: Vec<TabState>,
 }
@@ -79,6 +87,7 @@ impl Default for SessionSnapshot {
         Self {
             version: SESSION_VERSION,
             active: 0,
+            window: None,
             tabs: Vec::new(),
         }
     }

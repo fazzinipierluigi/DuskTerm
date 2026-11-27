@@ -80,16 +80,26 @@ pub fn run() -> anyhow::Result<()> {
                 tracing::error!(%error, "continuing with system fonts");
             }
             crate::probe::mark("fonts_registered");
-            let (width, height) = crate::probe::window_size().unwrap_or((1280.0, 800.0));
-            let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+            // A benchmark asks for an exact size; otherwise the window opens as it last closed.
+            let window_bounds = crate::probe::window_size().map_or_else(
+                || {
+                    let session = dt_config::config_dir().join(crate::workspace::SESSION_FILE);
+                    crate::window_memory::initial_bounds(Some(&session), cx)
+                },
+                |(width, height)| {
+                    WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))
+                },
+            );
+            crate::probe::mark("window_bounds");
+            let (min_width, min_height) = crate::window_memory::MIN_SIZE;
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
                 titlebar: Some(TitlebarOptions {
                     title: Some("DuskTerm".into()),
                     ..TitlebarOptions::default()
                 }),
                 app_id: Some("duskterm".to_owned()),
-                window_min_size: Some(size(px(240.0), px(120.0))),
+                window_min_size: Some(size(px(min_width), px(min_height))),
                 // DuskTerm draws Tabby's thin frame. Compositors without server decorations need it.
                 window_decorations: Some(WindowDecorations::Client),
                 ..WindowOptions::default()

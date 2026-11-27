@@ -35,6 +35,7 @@ fn session_round_trip() {
     let snapshot = SessionSnapshot {
         version: 1,
         active: 0,
+        window: None,
         tabs: vec![TabState {
             title: Some("work".to_owned()),
             color: None,
@@ -83,6 +84,7 @@ fn invalid_layouts_are_dropped() {
     let snapshot = SessionSnapshot {
         version: 1,
         active: 9,
+        window: None,
         tabs: vec![
             TabState {
                 title: None,

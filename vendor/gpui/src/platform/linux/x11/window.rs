@@ -273,6 +273,11 @@ pub struct X11WindowState {
     edge_constraints: Option<EdgeConstraints>,
     pub handle: AnyWindowHandle,
     last_insets: [u32; 4],
+    /// DuskTerm patch: whether the window manager has mapped the window. Before that it does
+    /// not manage the window and ignores `_NET_WM_STATE` messages, so they wait in
+    /// `pending_wm_state` until the window's first `MapNotify`.
+    mapped: bool,
+    pending_wm_state: Vec<(u32, u32)>,
 }
 
 impl X11WindowState {
@@ -468,7 +473,10 @@ impl X11WindowState {
                 visual.depth,
                 x_window,
                 visual_set.root,
-                (bounds.origin.x.0 + 2) as i16,
+                // DuskTerm patch: at the asked position, without GPUI's 2 px nudge, so a restored
+                // window does not drift right at every start (the nudge for a window at 0,0 is
+                // still applied below).
+                bounds.origin.x.0 as i16,
                 bounds.origin.y.0 as i16,
                 bounds.size.width.0 as u16,
                 bounds.size.height.0 as u16,
@@ -493,10 +501,22 @@ impl X11WindowState {
                 ),
             )?;
 
-            if let Some(size) = params.window_min_size {
+            {
                 let mut size_hints = WmSizeHints::new();
-                let min_size = (size.width.0 as i32, size.height.0 as i32);
-                size_hints.min_size = Some(min_size);
+                let min_size = params
+                    .window_min_size
+                    .map(|size| (size.width.0 as i32, size.height.0 as i32));
+                size_hints.min_size = min_size;
+                // DuskTerm patch: the position the window was created at is the program's choice
+                // (a restored position), which window managers such as openbox otherwise ignore.
+                size_hints.position = Some((
+                    x11rb::properties::WmSizeHintsSpecification::ProgramSpecified,
+                    bounds.origin.x.0,
+                    bounds.origin.y.0,
+                ));
+                // The position is the client window's own, not its frame's (ICCCM static
+                // gravity), so a window reopens where it was rather than one frame lower.
+                size_hints.win_gravity = Some(xproto::Gravity::STATIC);
                 check_reply(
                     || {
                         format!(
@@ -692,6 +712,8 @@ impl X11WindowState {
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
+                mapped: false,
+                pending_wm_state: Vec::new(),
                 edge_constraints: None,
                 counter_id: sync_request_counter,
                 last_sync_counter: None,
@@ -812,6 +834,16 @@ impl X11Window {
         prop1: u32,
         prop2: u32,
     ) -> anyhow::Result<()> {
+        // DuskTerm patch: a window the window manager has not mapped yet asks for its maximized
+        // or fullscreen state once it is mapped (see `mapped`).
+        if !self.0.state.borrow().mapped {
+            self.0
+                .state
+                .borrow_mut()
+                .pending_wm_state
+                .push((prop1, prop2));
+            return Ok(());
+        }
         let state = self.0.state.borrow();
         let message = ClientMessageEvent::new(
             32,
@@ -888,6 +920,43 @@ impl X11Window {
 }
 
 impl X11WindowStatePtr {
+    /// DuskTerm patch: the window manager mapped the window; sends the state changes asked for
+    /// before (see `X11WindowState::mapped`).
+    pub fn mapped(&self) {
+        let pending = {
+            let mut state = self.state.borrow_mut();
+            if state.mapped {
+                return;
+            }
+            state.mapped = true;
+            std::mem::take(&mut state.pending_wm_state)
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let state = self.state.borrow();
+        for (prop1, prop2) in pending {
+            let message = ClientMessageEvent::new(
+                32,
+                self.x_window,
+                state.atoms._NET_WM_STATE,
+                [WmHintPropertyState::Toggle as u32, prop1, prop2, 1, 0],
+            );
+            check_reply(
+                || "X11 SendEvent for the initial window state failed.",
+                self.xcb.send_event(
+                    false,
+                    state.x_root_window,
+                    xproto::EventMask::SUBSTRUCTURE_REDIRECT
+                        | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+                    message,
+                ),
+            )
+            .log_err();
+        }
+        xcb_flush(&self.xcb);
+    }
+
     pub fn should_close(&self) -> bool {
         let mut cb = self.callbacks.borrow_mut();
         if let Some(mut should_close) = cb.should_close.take() {
@@ -1413,22 +1482,23 @@ impl PlatformWindow for X11Window {
     }
 
     fn zoom(&self) {
-        let state = self.0.state.borrow();
+        // DuskTerm patch: the state is not held, as `set_wm_hints` may update it.
+        let atoms = self.0.state.borrow().atoms;
         self.set_wm_hints(
             || "X11 SendEvent to maximize a window failed.",
             WmHintPropertyState::Toggle,
-            state.atoms._NET_WM_STATE_MAXIMIZED_VERT,
-            state.atoms._NET_WM_STATE_MAXIMIZED_HORZ,
+            atoms._NET_WM_STATE_MAXIMIZED_VERT,
+            atoms._NET_WM_STATE_MAXIMIZED_HORZ,
         )
         .log_err();
     }
 
     fn toggle_fullscreen(&self) {
-        let state = self.0.state.borrow();
+        let atoms = self.0.state.borrow().atoms;
         self.set_wm_hints(
             || "X11 SendEvent to fullscreen a window failed.",
             WmHintPropertyState::Toggle,
-            state.atoms._NET_WM_STATE_FULLSCREEN,
+            atoms._NET_WM_STATE_FULLSCREEN,
             xproto::AtomEnum::NONE.into(),
         )
         .log_err();

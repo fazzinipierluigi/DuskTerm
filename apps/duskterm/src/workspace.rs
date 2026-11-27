@@ -44,7 +44,7 @@ const MAX_FONT_SIZE: f32 = 48.0;
 const DIVIDER_WIDTH: f32 = 6.0;
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(120);
 const SESSION_DEBOUNCE: Duration = Duration::from_millis(400);
-const SESSION_FILE: &str = "session.toml";
+pub(crate) const SESSION_FILE: &str = "session.toml";
 const MODULE_PREFIX: &str = "module:";
 /// Actions without a handler yet, hidden from the palette.
 const NOT_IN_PALETTE: [&str; 18] = [
@@ -128,6 +128,12 @@ pub struct Workspace {
     system_dark: bool,
     /// Kept alive to follow the desktop's light or dark appearance.
     appearance_watch: Option<Subscription>,
+    /// The window's bounds and state as they change, saved with the session on close.
+    window_tracker: dt_ui::window_state::WindowTracker,
+    /// Whether the platform honors a saved position (not Wayland).
+    keep_position: bool,
+    /// Kept alive to follow the window's bounds, and to save them when the window goes away.
+    window_watch: Vec<Subscription>,
     font_size: f32,
     pub(crate) content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
@@ -464,6 +470,9 @@ impl Workspace {
             theme_notice,
             system_dark,
             appearance_watch: None,
+            window_tracker: dt_ui::window_state::WindowTracker::default(),
+            keep_position: crate::window_memory::keeps_position(cx),
+            window_watch: Vec::new(),
             font_size,
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
@@ -558,6 +567,7 @@ impl Workspace {
         }
         workspace.watch_config(window, cx);
         workspace.watch_appearance(window, cx);
+        workspace.watch_window(window, cx);
         #[cfg(feature = "bench-telemetry")]
         workspace.start_bench_driver(window, cx);
         #[cfg(feature = "sync")]
@@ -570,6 +580,36 @@ impl Workspace {
             workspace.start_updater(window, cx);
         }
         workspace
+    }
+
+    /// Follows the window's size and state, and saves them with the session when the window
+    /// closes or the app quits. Only the session's owner saves.
+    fn watch_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (mode, rect) = crate::window_memory::current(window);
+        self.window_tracker.observe(mode, rect);
+        self.window_watch = vec![
+            cx.observe_window_bounds(window, |this, window, _| {
+                let (mode, rect) = crate::window_memory::current(window);
+                this.window_tracker.observe(mode, rect);
+            }),
+            cx.on_release(|this, cx| this.save_on_close(cx)),
+            cx.on_app_quit(|this, cx| {
+                this.save_on_close(cx);
+                async {}
+            }),
+        ];
+    }
+
+    /// Writes the session one last time, with the window's state, when the window goes away.
+    /// A pending debounced save is replaced by this one.
+    fn save_on_close(&mut self, cx: &gpui::App) {
+        self.save_task = None;
+        let Some(path) = self.session_path.take() else {
+            return;
+        };
+        if let Err(error) = self.session_snapshot(cx).save(&path) {
+            tracing::warn!(%error, "could not save the session");
+        }
     }
 
     /// Re-applies the color scheme when the desktop switches between light and dark.
@@ -1584,8 +1624,12 @@ impl Workspace {
     pub(crate) fn on_no_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.appearance.last_tab_closes_window {
             self.save_task = None;
+            let cleared = SessionSnapshot {
+                window: self.window_tracker.state(self.keep_position),
+                ..SessionSnapshot::default()
+            };
             if let Some(path) = &self.session_path
-                && let Err(error) = SessionSnapshot::default().save(path)
+                && let Err(error) = cleared.save(path)
             {
                 tracing::warn!(%error, "could not clear the session");
             }
@@ -1727,6 +1771,7 @@ impl Workspace {
                 .filter(|(_, tab)| tab.is_saved())
                 .filter_map(|(_, tab)| tab_state(tab, cx))
                 .collect(),
+            window: self.window_tracker.state(self.keep_position),
             ..SessionSnapshot::default()
         }
     }

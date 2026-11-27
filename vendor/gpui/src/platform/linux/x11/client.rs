@@ -750,6 +750,11 @@ impl X11Client {
                     window_ref.is_mapped = true;
                 }
                 state.update_refresh_loop(event.window);
+                drop(state);
+                // DuskTerm patch: state changes asked for before the window was mapped.
+                if let Some(window) = self.get_window(event.window) {
+                    window.mapped();
+                }
             }
             Event::VisibilityNotify(event) => {
                 let mut state = self.0.borrow_mut();
@@ -764,11 +769,15 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
 
                 if atom == state.atoms.WM_DELETE_WINDOW {
+                    // DuskTerm patch: the close callbacks reach the app, which may quit and
+                    // borrow the client state again, so it is released first.
+                    drop(state);
                     // window "x" button clicked by user
                     if window.should_close() {
                         // Rest of the close logic is handled in drop_window()
                         window.close();
                     }
+                    return Some(());
                 } else if atom == state.atoms._NET_WM_SYNC_REQUEST {
                     window.state.borrow_mut().last_sync_counter =
                         Some(x11rb::protocol::sync::Int64 {
