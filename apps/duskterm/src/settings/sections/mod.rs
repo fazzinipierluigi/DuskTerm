@@ -1,6 +1,7 @@
 //! The content of each settings page.
 
 mod color_scheme;
+mod custom_themes;
 mod fields;
 mod font_picker;
 #[cfg(feature = "harness")]

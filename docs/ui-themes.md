@@ -62,7 +62,9 @@ Where each color goes:
   `panel`).
 - **text**: interface text (file key `chrome_text`); **text muted**: secondary text and borders.
 - **accent**: highlights, headings and icons, and the selected item of lists, menus and button
-  groups (its text in the background color).
+  groups (its text in the background color; where that is below 4.5:1 on the accent, the text
+  moves toward white or black until it reaches 4.5:1, as in Warm Paper, where it is black. Dusk
+  Term keeps its background color, as the owner gave it).
 - **primary**: primary buttons, links, focus rings, toggles that are on and the current-tab
   indicator.
 - **success**, **warning**, **error**, **info**: status dots, notices, validation messages and
@@ -71,7 +73,11 @@ Where each color goes:
 
 When the interface follows the color scheme, primary, the four status colors and violet come
 from Dusk Raccoon on a dark scheme and from Light Raccoon on a light one. The accent is mint
-(#95FEA2) on a dark scheme and Light Raccoon's accent (#15803D) on a light one.
+(#95FEA2) on a dark scheme and Light Raccoon's accent (#15803D) on a light one. Text muted is the
+scheme's text mixed 30% toward its background; when that is below 4.5:1 on the background or
+the panel, only its HSL lightness moves (darker on a light scheme, lighter on a dark one) until
+it reaches 4.5:1 on both. On Tabby Default Light it was #828282 (about 3.8:1) and is now #6B6B6B
+(5.33:1 on the background, 4.55:1 on the panel).
 
 ## Terminal schemes of the built-in themes
 
@@ -96,6 +102,42 @@ on the Color scheme page: its background, text, the 16 ANSI colors, the cursor a
 with **Follow the UI theme** that scheme is the theme's own, above. A theme file has no keys for
 them, and a file that names one (for example `terminal_background` or `foreground`) is refused as
 invalid.
+
+## Making a theme in the app
+
+**Settings > Window > Custom theme > Customize…** (Italian "Tema personalizzato",
+"Personalizza…") opens the theme editor in a panel at the right of the settings page. The rest
+of the window shows the colors while you edit them.
+
+- **Start from** picks the colors to begin with: the current look (also when it follows the color
+  scheme), any built-in theme or any custom theme. Left and Right, or a click, change it. A
+  built-in theme is never edited in place: starting from one makes a copy named
+  "<theme> copy". A custom theme is edited as it is. When the editor opens, it starts from the
+  theme in effect.
+- **Name** is the name shown in the Theme dropdown. It cannot be empty, the name of a built-in
+  theme, of another custom theme, `Follow the color scheme` or `Follow the system theme`.
+- One row per color, in the order of the table above: background, surface, primary, accent, text,
+  success, warning, error, info, text muted, then violet. Each row has a swatch that opens the
+  color picker of the tab colors and a hex field (`#RRGGBB` or `RRGGBB`, either case). A value
+  that is not a color is marked "Invalid hex value" and refused: the theme keeps the last valid
+  color, and Save waits until it is fixed. The background also colors the tab bar and the title
+  bar.
+- Under each color, its contrast: for background and surface, the text on them; for the other
+  colors, the color on the background and on the surface, the lower of the two. Below 4.5:1 it
+  reads "Low contrast", as a warning only: the color is kept.
+- **Save** (or Enter, or Ctrl+S) writes `themes/<name>.toml` in the configuration folder, with
+  `version = 1`, `base` from the background and every key above, and selects the theme: as
+  `appearance.theme`, or, while the theme follows the system, as the dark or light theme. Nothing
+  else in `config.toml` changes. A file of the same name that holds another theme is kept: the new
+  one takes `<name>-2.toml`.
+- Saving under a new name renames the theme: the old file is replaced by the new one and
+  `config.toml` follows the new name.
+- **Duplicate** starts an unsaved copy of the colors on screen.
+- **Delete** (custom themes only) asks inside the window first, then removes the file. Where the
+  configuration selected the theme, the default (Dusk Term, or Light Raccoon for the light theme)
+  comes back.
+- **Close** or Escape closes the editor; unsaved changes are dropped and the window shows the
+  selected theme again.
 
 ## Where the files go
 

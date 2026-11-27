@@ -353,6 +353,8 @@ pub enum Picker {
     /// An AI harness, by its index in `dt_mod_harness::ALL`: Enter lists its actions.
     #[cfg_attr(not(feature = "harness"), allow(dead_code))]
     Harness(u8),
+    /// Window > "Customize…": the custom UI theme editor.
+    ThemeEditor,
 }
 
 /// One `form-line` of a page.
@@ -1195,6 +1197,14 @@ const WINDOW: &[Field] = &[
         kind: Kind::UiTheme(ThemeSlot::Main),
     },
     Field {
+        title: "Custom theme",
+        description: Some("Make your own theme from any theme and choose its colors"),
+        kind: Kind::Picker {
+            picker: Picker::ThemeEditor,
+            get: |_| dt_core::i18n::tr("Customize…").to_owned(),
+        },
+    },
+    Field {
         title: "Spaciness",
         description: Some("Controls the amount of space between elements"),
         kind: Kind::Number {
@@ -1962,6 +1972,8 @@ mod tests {
             titles(Section::Window),
             [
                 "Theme",
+                // DuskTerm's theme editor, which Tabby has not.
+                "Custom theme",
                 "Spaciness",
                 "Acrylic background",
                 "Opacity",
@@ -2115,6 +2127,18 @@ mod tests {
     }
 
     #[test]
+    fn theme_is_followed_by_customize() {
+        let page = window_fields(&Config::default());
+        assert_eq!(page[0].title, "Theme");
+        assert_eq!(page[1].title, "Custom theme");
+        let Kind::Picker { picker, get } = &page[1].kind else {
+            panic!("Custom theme is a button");
+        };
+        assert_eq!(*picker, Picker::ThemeEditor);
+        assert_eq!(get(&Config::default()), "Customize…");
+    }
+
+    #[test]
     fn following_the_system_shows_a_dark_and_a_light_theme() {
         let mut config = Config::default();
         assert!(
@@ -2125,8 +2149,14 @@ mod tests {
         dt_config::FOLLOW_SYSTEM.clone_into(&mut config.appearance.theme);
         let titles: Vec<&str> = window_fields(&config).iter().map(|f| f.title).collect();
         assert_eq!(
-            titles[..4],
-            ["Theme", "Dark theme", "Light theme", "Spaciness"]
+            titles[..5],
+            [
+                "Theme",
+                "Dark theme",
+                "Light theme",
+                "Custom theme",
+                "Spaciness"
+            ]
         );
         // Only fixed themes and custom files: no "Follow" entry in the two slots.
         let custom = ["Forest".to_owned()];

@@ -23,16 +23,21 @@ use gpui::{
     div, font, prelude::FluentBuilder, px, rgb, svg,
 };
 
-/// Below this window width the sidebar shows icons only.
-const COMPACT_BELOW: f32 = 720.0;
-/// The icons-only sidebar: Tabby's padding around one 16 px icon.
-const COMPACT_SIDEBAR: f32 = 60.0;
+/// Tabby's `.nav` width, kept at every window width as Tabby does: its settings tab has no
+/// breakpoint, the sidebar scrolls on its own and the page takes what is left.
+const SIDEBAR_WIDTH: f32 = 222.0;
 
 /// What the settings overlay asks of the workspace.
 #[derive(Clone, Debug)]
 pub enum SettingsEvent {
     Close,
     Changed(Box<Config>),
+    /// The theme editor's draft, shown by the whole window while it is edited; `None` when the
+    /// editor closes.
+    PreviewTheme(Option<Box<dt_core::ui_themes::ThemeDraft>>),
+    /// A theme file was written or removed: read the theme files again, then apply the
+    /// configuration, whose theme selection may have changed.
+    ThemesChanged(Box<Config>),
     /// Config file: "Save and apply" with the editor's text, already checked.
     SaveConfigText(String),
     ToggleModule(String),
@@ -153,6 +158,10 @@ pub struct Settings {
     open_choice: Option<usize>,
     /// Names of the custom UI themes, for the Theme dropdown.
     ui_themes: Vec<String>,
+    /// The custom UI themes themselves, for the theme editor.
+    custom_themes: Vec<dt_core::theme::UiTheme>,
+    /// Window > Custom theme: the theme editor, while open.
+    theme_editor: Option<(Entity<crate::theme_editor::ThemeEditor>, Subscription)>,
     menu_index: usize,
     /// Color scheme: the Dark mode (0) or Light mode (1) list, and its search.
     scheme_tab: usize,
@@ -280,6 +289,8 @@ impl Settings {
             base_selector: None,
             open_choice: None,
             ui_themes: Vec::new(),
+            custom_themes: Vec::new(),
+            theme_editor: None,
             menu_index: 0,
             scheme_tab: 0,
             preview: None,
@@ -354,15 +365,27 @@ impl Settings {
         if let Some(focus) = self.install_focus(cx) {
             return focus;
         }
+        if let Some((editor, _)) = &self.theme_editor
+            && self.message.is_none()
+        {
+            return editor.read(cx).focus_handle(cx);
+        }
         self.editor.as_ref().map_or_else(
             || self.focus.clone(),
             |(editor, _)| editor.read(cx).focus_handle(),
         )
     }
 
-    /// The custom UI themes the Theme dropdown lists after the built-in ones.
-    pub(crate) fn set_ui_themes(&mut self, names: Vec<String>) {
-        self.ui_themes = names;
+    /// The custom UI themes: the Theme dropdown lists them after the built-in ones, and the
+    /// theme editor starts from or edits them.
+    pub(crate) fn set_custom_themes(
+        &mut self,
+        themes: Vec<dt_core::theme::UiTheme>,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui_themes = themes.iter().map(|theme| theme.name.clone()).collect();
+        self.custom_themes = themes;
+        self.sync_theme_editor(cx);
     }
 
     /// Shows a configuration that changed elsewhere.
@@ -390,6 +413,7 @@ impl Settings {
         self.config_stale = true;
         #[cfg(feature = "stats")]
         self.sync_stats_editor(cx);
+        self.sync_theme_editor(cx);
         self.dump(cx);
         cx.notify();
     }
@@ -544,6 +568,7 @@ impl Settings {
             || self.message.is_some()
             || self.group_editor.is_some()
             || self.base_selector.is_some()
+            || self.theme_editor.is_some()
         {
             return;
         }
@@ -721,23 +746,32 @@ impl Settings {
         if let Some((editor, _)) = &self.editor {
             lines.push(format!("editor_focus={}", editor.read(cx).focused_label()));
         }
+        if let Some((editor, _)) = &self.theme_editor {
+            lines.extend(editor.read(cx).dump_lines());
+        }
+        if self.message.is_some() {
+            lines.push("message=open".to_owned());
+        }
+        lines.push(format!("ui_theme={}", self.config.appearance.theme));
         let _ = std::fs::write(path, lines.join("\n"));
     }
 
-    /// `compact` (a narrow window) shows the pages' icons only, so the page keeps room for its
-    /// rows; each page still shows its title as its heading.
-    fn render_sidebar(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
+    /// Tabby's sidebar: the same at every window width, scrolling on its own when the window is
+    /// too short for it; a label too long for one line wraps, as a Bootstrap nav link does.
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let theme = self.theme;
-        // Tabby's `.nav`: 222 px wide, 20 px by 10 px of padding, a gap after the prioritized pages.
+        // Tabby's `.nav`: 222 px wide, 20 px by 10 px of padding, `overflow-y: auto`, a gap after
+        // the prioritized pages.
         let mut nav = div()
+            .id("settings-sidebar")
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(if compact { COMPACT_SIDEBAR } else { 222.0 }))
+            .w(px(SIDEBAR_WIDTH))
             .px(px(10.0))
             .py(px(20.0))
             .gap(px(2.0))
-            .overflow_hidden()
+            .overflow_y_scroll()
             // The UI theme's surface, as the brief maps it: sidebar and cards.
             .bg(crate::chrome::surface(theme.panel, &theme))
             .children(crate::layout_probe::probe("settings-sidebar", 10.0));
@@ -783,16 +817,7 @@ impl Settings {
                                 theme.foreground
                             })),
                     )
-                    // One line, ending in an ellipsis when the sidebar is too narrow for it.
-                    .when(!compact, |item| {
-                        item.child(
-                            div()
-                                .flex_shrink()
-                                .min_w_0()
-                                .truncate()
-                                .child(tr(section.title())),
-                        )
-                    })
+                    .child(div().flex_1().min_w_0().child(tr(section.title())))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_section(index);
                         this.dump(cx);
@@ -808,7 +833,6 @@ impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let current = self.current();
-        let compact = window.viewport_size().width < px(COMPACT_BELOW);
         if current == Section::ConfigFile && self.config_stale {
             self.load_config_text(cx);
         }
@@ -858,7 +882,7 @@ impl Render for Settings {
             .flex()
             .flex_col()
             .py(px(20.0))
-            .px(px(if compact { 12.0 } else { 30.0 }))
+            .px(px(30.0))
             .child(crate::settings_ui::section_header(tr(current.page_title()), theme).mt_0())
             .children(current.note().map(tr).map(|note| {
                 div()
@@ -893,9 +917,10 @@ impl Render for Settings {
             .bg(crate::chrome::surface(theme.background, &theme))
             .font(font(FONT_FAMILY))
             .text_size(px(14.0))
-            .child(self.render_sidebar(compact, cx))
+            .child(self.render_sidebar(cx))
             .child(body)
             .children(self.editor.as_ref().map(|(editor, _)| editor.clone()))
+            .children(self.theme_editor.as_ref().map(|(editor, _)| editor.clone()))
             .children(self.profile_overlays())
     }
 }

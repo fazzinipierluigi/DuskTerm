@@ -59,6 +59,12 @@ impl TextField {
         self.focus.clone()
     }
 
+    /// Repaints the field in another theme, as the theme editor's live preview does.
+    pub(crate) fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
     fn previous_boundary(&self) -> usize {
         self.text[..self.cursor]
             .char_indices()

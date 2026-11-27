@@ -102,6 +102,7 @@ impl Settings {
             Picker::Harness(index) => self.harness_actions(index, cx),
             #[cfg(not(feature = "harness"))]
             Picker::Harness(_) => {}
+            Picker::ThemeEditor => self.open_theme_editor(window, cx),
             Picker::UpdateUrl => {
                 let options = vec![
                     SelectorOption {
@@ -383,6 +384,7 @@ impl Settings {
                     }
                     Picker::UpdateCheck
                     | Picker::Harness(_)
+                    | Picker::ThemeEditor
                     | Picker::StatsBar
                     | Picker::StatsReset
                     | Picker::SyncToken

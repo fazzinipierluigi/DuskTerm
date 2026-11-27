@@ -101,6 +101,7 @@ mod telnet;
 mod test_hooks;
 mod text_area;
 mod text_field;
+mod theme_editor;
 #[cfg(feature = "tmux")]
 mod tmux;
 #[cfg(feature = "tmux")]

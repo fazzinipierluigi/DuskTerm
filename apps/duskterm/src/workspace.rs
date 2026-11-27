@@ -125,6 +125,8 @@ pub struct Workspace {
     ui_themes: Vec<UiTheme>,
     /// One line per theme file that was not loaded, shown on the settings page.
     theme_notice: Option<String>,
+    /// The theme editor's draft, shown in place of the configured theme while it is open.
+    theme_preview: Option<Box<dt_core::ui_themes::ThemeDraft>>,
     /// The desktop's appearance, for `SchemeMode::Auto`.
     system_dark: bool,
     /// Kept alive to follow the desktop's light or dark appearance.
@@ -466,6 +468,7 @@ impl Workspace {
             theme,
             ui_themes,
             theme_notice,
+            theme_preview: None,
             system_dark,
             appearance_watch: None,
             window_tracker: dt_ui::window_state::WindowTracker::default(),
@@ -701,7 +704,7 @@ impl Workspace {
         if (config.terminal.font_size - self.config.terminal.font_size).abs() > f32::EPSILON {
             self.font_size = config.terminal.font_size;
         }
-        self.theme = theme_for(&config, self.system_dark, &self.ui_themes);
+        self.theme = self.look(&config);
         apply_language(&config);
         if config.terminal.font_family != self.config.terminal.font_family
             || config.terminal.fallback_font != self.config.terminal.fallback_font
@@ -854,9 +857,9 @@ impl Workspace {
         if let Some((settings, _)) = &self.settings {
             let (config, theme, status) = (self.config.clone(), self.theme, self.settings_status());
             let rows = self.module_rows();
-            let names = self.ui_theme_names();
+            let custom = self.ui_themes.clone();
             settings.update(cx, |settings, cx| {
-                settings.set_ui_themes(names);
+                settings.set_custom_themes(custom, cx);
                 settings.sync(config, theme, rows, status, cx);
             });
         }
@@ -881,11 +884,35 @@ impl Workspace {
         }
     }
 
-    fn ui_theme_names(&self) -> Vec<String> {
-        self.ui_themes
-            .iter()
-            .map(|theme| theme.name.clone())
-            .collect()
+    /// The look of `config`, or of the theme editor's draft while it is open: the draft takes
+    /// the place of the theme it edits and is shown as the theme.
+    fn look(&self, config: &Config) -> Theme {
+        let Some(draft) = &self.theme_preview else {
+            return theme_for(config, self.system_dark, &self.ui_themes);
+        };
+        let custom = dt_core::ui_themes::with_preview(&self.ui_themes, draft);
+        let mut previewed = config.clone();
+        previewed.appearance.theme.clone_from(&draft.theme.name);
+        theme_for(&previewed, self.system_dark, &custom)
+    }
+
+    /// Shows the theme editor's draft in the whole window, or the configured theme again.
+    fn preview_theme(
+        &mut self,
+        draft: Option<Box<dt_core::ui_themes::ThemeDraft>>,
+        cx: &mut Context<Self>,
+    ) {
+        if draft == self.theme_preview {
+            return;
+        }
+        self.theme_preview = draft;
+        let theme = self.look(&self.config);
+        if theme != self.theme {
+            self.theme = theme;
+            self.apply_panes(cx);
+            self.sync_settings(cx);
+            cx.notify();
+        }
     }
 
     /// Reads the theme files again and repaints when they changed.
@@ -896,7 +923,7 @@ impl Workspace {
         }
         self.ui_themes = themes;
         self.theme_notice = notice;
-        self.theme = theme_for(&self.config, self.system_dark, &self.ui_themes);
+        self.theme = self.look(&self.config);
         self.apply_panes(cx);
         self.sync_settings(cx);
         cx.notify();
@@ -1074,11 +1101,11 @@ impl Workspace {
             .store
             .as_ref()
             .map_or_else(Vec::new, |store| store.local().collapsed_groups.clone());
-        let names = self.ui_theme_names();
+        let custom = self.ui_themes.clone();
         let settings = cx.new(|cx| {
             let mut settings =
                 Settings::new(config, theme, path, rows, status, builtin, collapsed, cx);
-            settings.set_ui_themes(names);
+            settings.set_custom_themes(custom, cx);
             settings
         });
         let events = cx.subscribe_in(&settings, window, Self::on_settings_event);
@@ -1113,6 +1140,8 @@ impl Workspace {
     pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings = None;
         self.settings_selected = false;
+        // An open theme editor goes with the tab: the configured theme comes back.
+        self.preview_theme(None, cx);
         self.after_change(window, cx);
     }
 
@@ -1130,6 +1159,17 @@ impl Workspace {
                 self.commit_config((**config).clone(), cx);
                 #[cfg(feature = "sync")]
                 self.schedule_auto_sync(window, cx);
+            }
+            SettingsEvent::PreviewTheme(draft) => self.preview_theme(draft.clone(), cx),
+            SettingsEvent::ThemesChanged(config) => {
+                // The new file is read before the configuration selects it: no frame falls
+                // back to the color scheme in between.
+                self.reload_ui_themes(cx);
+                if **config != self.config {
+                    self.commit_config((**config).clone(), cx);
+                    #[cfg(feature = "sync")]
+                    self.schedule_auto_sync(window, cx);
+                }
             }
             #[cfg(feature = "sync")]
             SettingsEvent::SyncNow => {
