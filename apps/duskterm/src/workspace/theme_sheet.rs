@@ -136,8 +136,9 @@ fn theme_explorer() -> std::io::Result<()> {
 #[test]
 fn theme_sheet() -> std::io::Result<()> {
     let json = dump();
-    // Follow + eight built-in themes, two modes, two system preferences.
-    assert_eq!(json.matches("\"ui_theme\"").count(), 9 * 2 * 2);
+    // Follow + every built-in theme, two modes, two system preferences.
+    let themes = 1 + builtin_ui_themes().len();
+    assert_eq!(json.matches("\"ui_theme\"").count(), themes * 2 * 2);
     if let Some(path) = std::env::var_os("DUSKTERM_THEME_DUMP") {
         std::fs::write(path, json)?;
     }
