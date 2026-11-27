@@ -46,8 +46,8 @@ commit only after `verify: ok`. Each task records its owner decision row in
 - [x] Step 1: Write failing tests: control-mode tabs are restored after a restart (re-attach to the same session, local and over SSH); pause-after flow control keeps up with a 500 MB `cat` inside a control pane without stalls or lost output.
 - [x] Step 2: Run the tests. Expected: FAIL.
 - [x] Step 3: Implement.
-- [ ] Step 4: Run the tests and `tmux_ui.sh`; measure the 500 MB `cat` in a control pane against a plain pane.
-- [ ] Step 5: Commit `fix(tmux): restore control tabs and keep up under heavy output`.
+- [x] Step 4: Run the tests and `tmux_ui.sh`; measure the 500 MB `cat` in a control pane against a plain pane.
+- [x] Step 5: Commit `fix(tmux): restore control tabs and keep up under heavy output`.
 
 ### Task 5: Known issues: window and Windows
 
