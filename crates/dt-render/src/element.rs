@@ -159,9 +159,19 @@ fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
     let (term_cols, term_rows) = term.size();
     let visible_rows = rows.min(term_rows);
     let live = term.scroll_offset() == 0;
-    let cursor = term.cursor();
-    let show_cursor =
-        live && cursor.visible && (element.cursor_on || !cursor.blinking || !element.focused);
+    let mut cursor = term.cursor();
+    // While a resize settles the grid can be taller than the view: the view shows the rows up
+    // to the cursor's, like the bottom-anchored screen the reflow will give.
+    let first = if live {
+        (cursor.y + 1).saturating_sub(visible_rows)
+    } else {
+        0
+    };
+    cursor.y -= first;
+    let show_cursor = live
+        && cursor.visible
+        && cursor.x < cols
+        && (element.cursor_on || !cursor.blinking || !element.focused);
     let range = element
         .selection
         .as_ref()
@@ -169,7 +179,7 @@ fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
         .and_then(|s| term.selection_range(s));
     let reverse = term.modes().reverse_video;
     let mut snapshots = Vec::with_capacity(usize::from(visible_rows));
-    for y in 0..visible_rows {
+    for y in first..first + visible_rows {
         let selected = range.and_then(|range| {
             let line = term.point_at(0, y).line;
             if line < range.start.line || line > range.end.line {
@@ -187,9 +197,11 @@ fn capture(element: &TerminalElement, cols: u16, rows: u16) -> Option<Frame> {
             };
             Some((start.min(term_cols), end))
         });
-        let block_cursor =
-            (show_cursor && element.focused && cursor.shape == CursorShape::Block && cursor.y == y)
-                .then_some(cursor.x);
+        let block_cursor = (show_cursor
+            && element.focused
+            && cursor.shape == CursorShape::Block
+            && cursor.y + first == y)
+            .then_some(cursor.x);
         let marks = RowMarks {
             selected,
             block_cursor,
