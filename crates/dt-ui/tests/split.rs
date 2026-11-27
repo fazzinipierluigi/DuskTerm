@@ -451,3 +451,20 @@ fn the_drop_zone_highlight_covers_the_half_it_docks_to() {
         }
     );
 }
+
+#[test]
+fn fold_layout_combines_the_tree_bottom_up() {
+    let mut tree = SplitTree::new(1u32);
+    let first = tree.ids()[0];
+    let second = tree.split(first, Direction::Right, 2).unwrap();
+    tree.split(second, Direction::Down, 3).unwrap();
+    // Leaves as their values, splits as "axis(children)".
+    let text = tree.fold_layout(
+        &mut |value: &u32| value.to_string(),
+        &mut |axis, children: Vec<String>| {
+            let name = if axis == Axis::Horizontal { "h" } else { "v" };
+            format!("{name}({})", children.join(","))
+        },
+    );
+    assert_eq!(text.as_deref(), Some("h(1,v(2,3))"));
+}

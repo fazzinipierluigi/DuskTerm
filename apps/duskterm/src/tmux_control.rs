@@ -505,6 +505,9 @@ pub(crate) struct TmuxClient {
     current_window: Option<u32>,
     active_panes: HashMap<u32, u32>,
     sent_size: Option<(u16, u16)>,
+    /// The last laid-out pane's cell size and padding: what a layout's fit needs before its
+    /// panes are laid out.
+    cell_box: Option<((f32, f32), f32)>,
     /// The next window list is the first since control mode started.
     first_list: bool,
     /// The user closed a tab: the coming `%exit` is no news.
@@ -518,8 +521,100 @@ pub(crate) struct TmuxClient {
     _events: Task<()>,
 }
 
-/// Which pane of a layout keeps or gets which slot.
-fn shape_of(node: &LayoutNode, slot_for: &mut impl FnMut(u32) -> PaneSlot) -> Shape<PaneSlot> {
+/// How tmux's cells and the tab's pixels meet, so that a control pane is as big there as here.
+/// tmux gives each border between two panes a cell; here the dividers lie over the panes, and
+/// every pane spends pixels on its padding and, when shown, its header bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CellFit {
+    /// A cell's width and height.
+    pub(crate) cell: (f32, f32),
+    /// Padding on each side of a pane's grid.
+    pub(crate) padding: f32,
+    /// The header bar's height, 0 while hidden.
+    pub(crate) bar: f32,
+}
+
+/// Pixels each pane of a split gets beyond its cells, so that laying the panes out to whole
+/// pixels never takes a row from one.
+const FIT_MARGIN: f32 = 1.0;
+
+impl CellFit {
+    /// The pixels a lone pane spends beyond its cells, across and down.
+    pub(crate) fn leaf(&self) -> (f32, f32) {
+        let padding = 2.0 * self.padding;
+        (padding, padding + self.bar)
+    }
+
+    /// The pixels a split spends beyond its cells: along the split, its children's with a
+    /// margin each, less the cells tmux's borders take; across it, its widest child's.
+    pub(crate) fn split(&self, side_by_side: bool, children: &[(f32, f32)]) -> (f32, f32) {
+        let borders = f32::from(u16::try_from(children.len().saturating_sub(1)).unwrap_or(0));
+        let along = |pick: fn(&(f32, f32)) -> f32, cell: f32| {
+            children
+                .iter()
+                .map(|child| pick(child) + FIT_MARGIN)
+                .sum::<f32>()
+                - borders * cell
+        };
+        let across = |pick: fn(&(f32, f32)) -> f32| children.iter().map(pick).fold(0.0, f32::max);
+        if side_by_side {
+            (along(|child| child.0, self.cell.0), across(|child| child.1))
+        } else {
+            (across(|child| child.0), along(|child| child.1, self.cell.1))
+        }
+    }
+
+    /// The pixels a split's child with `overhead` takes along the split for `cells` of tmux's.
+    pub(crate) fn weight(&self, side_by_side: bool, cells: u16, overhead: (f32, f32)) -> f32 {
+        if side_by_side {
+            f32::from(cells) * self.cell.0 + overhead.0 + FIT_MARGIN
+        } else {
+            f32::from(cells) * self.cell.1 + overhead.1 + FIT_MARGIN
+        }
+    }
+
+    /// The client size that fits `area` (width, height) once a layout spent `overhead`.
+    pub(crate) fn grid(&self, area: (f32, f32), overhead: (f32, f32)) -> (u16, u16) {
+        let cells = |available: f32, cell: f32| {
+            let cells = if cell > 0.0 {
+                (available / cell).floor()
+            } else {
+                1.0
+            };
+            // Clamped to u16 first: the cast cannot truncate.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let cells = cells.clamp(1.0, f32::from(u16::MAX)) as u16;
+            cells
+        };
+        (
+            cells(area.0 - overhead.0, self.cell.0),
+            cells(area.1 - overhead.1, self.cell.1),
+        )
+    }
+}
+
+/// The pixels a tmux layout spends beyond its cells under `fit`.
+fn layout_overhead(node: &LayoutNode, fit: &CellFit) -> (f32, f32) {
+    match node {
+        LayoutNode::Pane { .. } => fit.leaf(),
+        LayoutNode::Split { vertical, children } => {
+            let parts: Vec<_> = children
+                .iter()
+                .map(|(child, _)| layout_overhead(child, fit))
+                .collect();
+            fit.split(*vertical, &parts)
+        }
+    }
+}
+
+/// Which pane of a layout keeps or gets which slot. With a fit, each child of a split takes
+/// the pixels its tmux cells need, bar and padding included, so the tab's panes hold tmux's
+/// grids; without one, tmux's cells are the ratios.
+fn shape_of<T>(
+    node: &LayoutNode,
+    fit: Option<&CellFit>,
+    slot_for: &mut impl FnMut(u32) -> T,
+) -> Shape<T> {
     match node {
         LayoutNode::Pane { id, .. } => Shape::Leaf(slot_for(*id)),
         LayoutNode::Split { vertical, children } => Shape::Split {
@@ -529,10 +624,17 @@ fn shape_of(node: &LayoutNode, slot_for: &mut impl FnMut(u32) -> PaneSlot) -> Sh
             } else {
                 Axis::Vertical
             },
-            ratios: children.iter().map(|(_, size)| f32::from(*size)).collect(),
+            ratios: children
+                .iter()
+                .map(|(child, size)| {
+                    fit.map_or(f32::from(*size), |fit| {
+                        fit.weight(*vertical, *size, layout_overhead(child, fit))
+                    })
+                })
+                .collect(),
             children: children
                 .iter()
-                .map(|(child, _)| shape_of(child, slot_for))
+                .map(|(child, _)| shape_of(child, fit, slot_for))
                 .collect(),
         },
     }
@@ -593,6 +695,19 @@ fn dump_tabs(workspace: &Workspace, cx: &gpui::App) {
     if gateway_shown {
         text.push_str("gateway\n");
     }
+    // Beside it, each control pane's grid here: `%id colsxrows`, to compare with tmux's.
+    let mut sizes = String::new();
+    for (_, tab) in workspace.tabs.iter().filter(|(_, tab)| tab.tmux.is_some()) {
+        for slot in tab.tree.ids().iter().filter_map(|id| tab.tree.get(*id)) {
+            let pane = slot.pane.read(cx);
+            if let (Some(id), Some((cols, rows))) = (pane.tmux_pane(), pane.cell_size()) {
+                let _ = writeln!(sizes, "%{id} {cols}x{rows}");
+            }
+        }
+    }
+    let mut sizes_path = path.clone();
+    sizes_path.push(".sizes");
+    let _ = std::fs::write(sizes_path, sizes);
     let _ = std::fs::write(path, text);
 }
 
@@ -632,6 +747,7 @@ impl Workspace {
             current_window: None,
             active_panes: HashMap::new(),
             sent_size: None,
+            cell_box: None,
             first_list: true,
             detaching: false,
             name: name.to_owned(),
@@ -845,7 +961,10 @@ impl Workspace {
             Event::Started => self.tmux_started(id, cx),
             Event::Windows(windows) => self.tmux_windows(id, &windows, window, cx),
             Event::Notify(notification) => self.tmux_notify(id, notification, window, cx),
-            Event::PaneResized => self.tmux_sync_size(id, cx),
+            Event::PaneResized => {
+                self.tmux_sync_size(id, cx);
+                dump_tabs(self, cx);
+            }
             Event::Exit(reason) => self.end_tmux(id, Some(reason), window, cx),
             Event::Failed(reason) => self.tmux_failed(id, reason, window, cx),
         }
@@ -856,12 +975,15 @@ impl Workspace {
         let Some(gateway) = self.tmux_gateway_of(id) else {
             return;
         };
-        let size = self
-            .tmux_gateway_pane(&gateway, cx)
+        let shown = self.tmux_gateway_pane(&gateway, cx);
+        let size = shown
+            .as_ref()
             .and_then(|(_, _, pane)| pane.read(cx).cell_size());
+        let cell_box = shown.and_then(|(_, _, pane)| pane.read(cx).cell_box());
         if let Some(client) = self.tmux_client(id) {
             client.first_list = true;
             client.sent_size = size;
+            client.cell_box = client.cell_box.or(cell_box);
         }
         let mut commands = Vec::new();
         if let Some((cols, rows)) = size {
@@ -1024,7 +1146,17 @@ impl Workspace {
                 Some((pane, slot))
             })
             .collect();
-        let shape = shape_of(layout, &mut |pane| {
+        let cell_box = kept
+            .values()
+            .find_map(|slot| slot.pane.read(cx).cell_box())
+            .or_else(|| {
+                self.tmux_clients
+                    .iter()
+                    .find(|client| client.id == id)
+                    .and_then(|client| client.cell_box)
+            });
+        let fit = cell_box.map(|cell_box| self.cell_fit(cell_box, layout.panes().len()));
+        let shape = shape_of(layout, fit.as_ref(), &mut |pane| {
             kept.remove(&pane)
                 .unwrap_or_else(|| self.spawn_tmux_pane(gateway, pane, window, cx))
         });
@@ -1527,9 +1659,24 @@ impl Workspace {
         self.tmux_sync_size(link.client, cx);
     }
 
+    /// The fit of a control tab of `panes` panes whose cells and padding are `cell_box`.
+    fn cell_fit(&self, cell_box: ((f32, f32), f32), panes: usize) -> CellFit {
+        let bar = crate::pane_bar::shown(self.config.terminal.pane_header, panes);
+        CellFit {
+            cell: cell_box.0,
+            padding: cell_box.1,
+            bar: if bar {
+                crate::pane_bar::BAR_HEIGHT
+            } else {
+                0.0
+            },
+        }
+    }
+
     /// Gives tmux the shown control tab's size, when it changed: the grid the whole tab area
-    /// holds, as tmux lays a window out in the client's size. It depends on the area and the
-    /// font only, never on the splits, so tmux's answer cannot start another resize.
+    /// holds once its panes' bars, padding and tmux's borders are counted ([`CellFit`]), as
+    /// tmux lays a window out in the client's size. It depends on the area, the font and the
+    /// shape of the splits, never on their sizes, so tmux's answer cannot start another resize.
     fn tmux_sync_size(&mut self, id: u64, cx: &gpui::App) {
         let Some(tab) = self.tabs.active() else {
             return;
@@ -1538,15 +1685,31 @@ impl Workspace {
             return;
         }
         let area = self.content.get();
-        let Some(size) = tab
+        let Some(cell_box) = tab
             .tree
             .focused()
             .and_then(|pane| tab.tree.get(pane))
-            .and_then(|slot| slot.pane.read(cx).grid_for(area))
+            .and_then(|slot| slot.pane.read(cx).cell_box())
         else {
             return;
         };
+        let fit = self.cell_fit(cell_box, tab.tree.len());
+        let Some(overhead) = tab
+            .tree
+            .fold_layout(&mut |_| fit.leaf(), &mut |axis, parts| {
+                fit.split(axis == Axis::Horizontal, &parts)
+            })
+        else {
+            return;
+        };
+        let size = fit.grid(
+            (f32::from(area.size.width), f32::from(area.size.height)),
+            overhead,
+        );
         let gateway = self.tmux_gateway_of(id);
+        if let Some(client) = self.tmux_client(id) {
+            client.cell_box = Some(cell_box);
+        }
         if let (Some(client), Some(gateway)) = (self.tmux_client(id), gateway)
             && client.sent_size != Some(size)
         {
@@ -1558,19 +1721,13 @@ impl Workspace {
         }
     }
 
-    /// A divider of a control tab moved by hand: tmux gets the pane's new size, and its
-    /// layout then sets every pane of the window.
+    /// A divider of a control tab moved by hand: tmux gets the grid the pane now holds under
+    /// its bar, and its layout then sets every pane of the window.
     pub(crate) fn tmux_pane_resized(&mut self, pane: PaneId, cx: &gpui::App) {
-        let Some((link, gateway)) = self.active_tmux() else {
+        let Some((_, gateway)) = self.active_tmux() else {
             return;
         };
         let Some(tab_id) = self.tabs.active_id() else {
-            return;
-        };
-        let Some((cols, rows)) = self
-            .tmux_client(link.client)
-            .and_then(|client| client.sent_size)
-        else {
             return;
         };
         let Some(tab) = self.tabs.get(tab_id) else {
@@ -1579,19 +1736,32 @@ impl Workspace {
         let Some((_, rect)) = tab.tree.layout().into_iter().find(|(id, _)| *id == pane) else {
             return;
         };
+        let Some(slot) = tab.tree.get(pane) else {
+            return;
+        };
+        let bar = if crate::pane_bar::shown(self.config.terminal.pane_header, tab.tree.len()) {
+            crate::pane_bar::BAR_HEIGHT
+        } else {
+            0.0
+        };
+        let area = self.content.get().size;
+        let bounds = gpui::Bounds::new(
+            gpui::Point::default(),
+            gpui::size(
+                area.width * rect.w,
+                (area.height * rect.h - gpui::px(bar)).max(gpui::px(0.0)),
+            ),
+        );
+        let Some((cols, rows)) = slot.pane.read(cx).grid_for(bounds) else {
+            return;
+        };
         let Some(tmux_pane) = self.tmux_pane_of(tab_id, pane, cx) else {
             return;
         };
-        let cells = |share: f32, total: u16| {
-            // A share of at most the whole, in cells: the cast cannot truncate.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let cells = (share.clamp(0.0, 1.0) * f32::from(total)).round() as u16;
-            cells.max(1)
-        };
         gateway.send(vec![ControlCommand::ResizePane {
             pane: tmux_pane,
-            cols: cells(rect.w, cols),
-            rows: cells(rect.h, rows),
+            cols,
+            rows,
         }]);
     }
 }
@@ -1937,5 +2107,132 @@ display-message -p -t %4 '#{cursor_x} #{cursor_y}'
         let rig = rig();
         rig.gateway.send(vec![ControlCommand::Detach]);
         assert_eq!(sent(&rig), "");
+    }
+
+    /// tmux's and the tab's cells for two panes split along one axis, `extent` pixels long
+    /// there: tmux lays out the client size the fit asks for, the tab lays out the weights the
+    /// fit gives, each pane losing half a pixel to rounding.
+    fn two_panes(fit: &CellFit, extent: f32, side_by_side: bool) -> [(u16, u16); 2] {
+        let leaf = fit.leaf();
+        let root = fit.split(side_by_side, &[leaf, leaf]);
+        let area = if side_by_side {
+            (extent, 600.0)
+        } else {
+            (800.0, extent)
+        };
+        let grid = fit.grid(area, root);
+        let total = if side_by_side { grid.0 } else { grid.1 };
+        // tmux gives the border between the two a cell.
+        let first = (total - 1) / 2;
+        let tmux = [first, total - 1 - first];
+        let weights = tmux.map(|cells| fit.weight(side_by_side, cells, leaf));
+        let sum: f32 = weights.iter().sum();
+        let (cell, spent) = if side_by_side {
+            (fit.cell.0, leaf.0)
+        } else {
+            (fit.cell.1, leaf.1)
+        };
+        let local = weights.map(|weight| {
+            let pixels = extent * weight / sum - 0.5;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let cells = ((pixels - spent) / cell).floor() as u16;
+            cells
+        });
+        [(tmux[0], local[0]), (tmux[1], local[1])]
+    }
+
+    const FITS: [CellFit; 4] = [
+        CellFit {
+            cell: (8.4, 17.0),
+            padding: 4.0,
+            bar: 24.0,
+        },
+        CellFit {
+            cell: (9.0, 18.6),
+            padding: 0.0,
+            bar: 24.0,
+        },
+        CellFit {
+            cell: (7.8, 15.0),
+            padding: 6.0,
+            bar: 0.0,
+        },
+        CellFit {
+            cell: (8.0, 16.0),
+            padding: 0.0,
+            bar: 0.0,
+        },
+    ];
+
+    #[test]
+    fn a_lone_pane_asks_tmux_for_the_rows_under_its_bar() {
+        for fit in FITS {
+            for height in 200..1400 {
+                #[allow(clippy::cast_precision_loss)]
+                let height = height as f32 + 0.25;
+                let (_, rows) = fit.grid((800.0, height), fit.leaf());
+                let local = dt_render::grid_size(
+                    gpui::size(gpui::px(800.0), gpui::px(height - fit.bar)),
+                    gpui::size(gpui::px(fit.cell.0), gpui::px(fit.cell.1)),
+                    fit.padding,
+                )
+                .1;
+                assert_eq!(rows, local, "{fit:?} at {height} px");
+            }
+        }
+    }
+
+    #[test]
+    fn stacked_panes_are_as_tall_in_tmux_as_in_the_tab() {
+        for fit in FITS {
+            for height in 200..1400 {
+                #[allow(clippy::cast_precision_loss)]
+                let height = height as f32;
+                for (tmux, local) in two_panes(&fit, height, false) {
+                    assert_eq!(tmux, local, "{fit:?} at {height} px");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn side_by_side_panes_are_as_wide_in_tmux_as_in_the_tab() {
+        for fit in FITS {
+            for width in 300..2000 {
+                #[allow(clippy::cast_precision_loss)]
+                let width = width as f32;
+                for (tmux, local) in two_panes(&fit, width, true) {
+                    assert_eq!(tmux, local, "{fit:?} at {width} px");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_spends_its_children_pixels_less_the_border_cells() {
+        let fit = FITS[0];
+        let leaf = fit.leaf();
+        assert_eq!(leaf, (8.0, 32.0));
+        let stack = fit.split(false, &[leaf, leaf, leaf]);
+        assert_eq!(stack, (8.0, 3.0 * (32.0 + 1.0) - 2.0 * 17.0));
+        let row = fit.split(true, &[leaf, stack]);
+        assert_eq!(row, (2.0 * (8.0 + 1.0) - 8.4, 32.0_f32.max(stack.1)));
+    }
+
+    #[test]
+    fn tmux_layout_weights_follow_the_fit() {
+        let layout = parse_layout("129a,80x24,0,0[80x11,0,0,1,80x12,0,12,2]").unwrap();
+        let fit = FITS[0];
+        let shape = shape_of(&layout, Some(&fit), &mut |pane| pane);
+        let Shape::Split { axis, ratios, .. } = shape else {
+            panic!("not a split");
+        };
+        assert_eq!(axis, Axis::Vertical);
+        assert_eq!(ratios, vec![11.0 * 17.0 + 33.0, 12.0 * 17.0 + 33.0]);
+        let raw = shape_of(&layout, None, &mut |pane| pane);
+        let Shape::Split { ratios, .. } = raw else {
+            panic!("not a split");
+        };
+        assert_eq!(ratios, vec![11.0, 12.0]);
     }
 }

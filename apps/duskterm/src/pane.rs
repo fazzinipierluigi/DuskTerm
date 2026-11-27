@@ -1027,6 +1027,16 @@ impl TerminalPane {
         Some((full.cols, full.rows))
     }
 
+    /// A cell's width and height and the padding on each side, once the pane was laid out.
+    #[cfg(feature = "tmux")]
+    pub(crate) fn cell_box(&self) -> Option<((f32, f32), f32)> {
+        let geometry = self.geometry.get()?;
+        Some((
+            (geometry.metrics.width, geometry.metrics.height),
+            geometry.padding,
+        ))
+    }
+
     /// The terminal's size in cells.
     #[cfg(feature = "tmux")]
     pub(crate) fn cell_size(&self) -> Option<(u16, u16)> {

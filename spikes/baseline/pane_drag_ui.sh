@@ -18,8 +18,8 @@ key() { xdotool key --clearmodifiers "$1"; sleep 0.8; }
 run() { xdotool type --delay 15 "$1"; xdotool key Return; sleep 0.5; }
 start() {
   # No cursor blink: frames come only from changes, so the layout file holds still between them.
-  printf 'version = 1\n[terminal]\ncursor_blink = false\n[modules]\ntmux = true\n' > $DUSKTERM_CONFIG_DIR/config.toml
-  rm -f $DUSKTERM_CONFIG_DIR/session.json $T/layout.txt
+  printf 'version = 1\n[terminal]\ncursor_blink = false\npane_header = "%s"\n[modules]\ntmux = true\n' "${HEADER:-split}" > $DUSKTERM_CONFIG_DIR/config.toml
+  rm -f $DUSKTERM_CONFIG_DIR/session.json $DUSKTERM_CONFIG_DIR/session.toml $T/layout.txt
   duskterm >>$T/app.log 2>&1 & APP=$!
   for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done
   xdotool windowfocus "$W"; sleep 1.5
@@ -65,6 +65,22 @@ row_colors() {
   import -window "$W" -crop 150x14+$((X + 8))+$((Y + 42)) $T/row.png; convert $T/row.png -format %k info:
 }
 focus_y() { box pane-bar-focused 0 | cut -d' ' -f2; }
+# Whether every control pane is as big in tmux as here (`$1`: `height` or `width`): the app
+# dumps each pane's grid (`%id colsxrows`) beside the control tabs; waits for the layout to settle.
+tmux_fits() {
+  local ok id size
+  for _ in $(seq 1 40); do
+    ok=yes
+    [ -s $T/cc.txt.sizes ] || ok=no
+    while read -r id size; do
+      if [ "$1" = height ]; then want=${size#*x}; got=$($L display -p -t "$id" '#{pane_height}')
+      else want=${size%x*}; got=$($L display -p -t "$id" '#{pane_width}'); fi
+      [ "$got" = "$want" ] || ok="no ($id $got here $want)"
+    done < $T/cc.txt.sizes
+    [ "$ok" = yes ] && break; sleep 0.25
+  done
+  echo "$ok"
+}
 
 start
 run 'echo MARK-A-$((6*7))'
@@ -156,6 +172,8 @@ check cc_two_panes "$(cat $T/cc.txt)" "one:2"
 sleep 1
 check cc_left_pane_shown_on_attach "$(( $(row_colors 0) > 2 ))" 1
 check cc_right_pane_shown_on_attach "$(( $(row_colors 1) > 2 ))" 1
+check cc_side_by_side_rows_fit_tmux "$(tmux_fits height)" yes
+check cc_side_by_side_cols_fit_tmux "$(tmux_fits width)" yes
 shot 10-tmux-attached
 # The left pane dropped under the right one: tmux stacks them, the left pane at the bottom.
 drag 0 1 0.5 0.92
@@ -166,12 +184,33 @@ sleep 0.8
 read P0X P0Y _ _ <<< "$(box pane 0)"; read P1X P1Y _ _ <<< "$(box pane 1)"
 check cc_layout_follows_tmux "$(( P0X == P1X && P0Y < P1Y ))" 1
 check cc_still_two_panes "$(cat $T/cc.txt)" "one:2"
+check cc_stacked_rows_fit_tmux "$(tmux_fits height)" yes
 shot 11-tmux-docked
 # Swap at the center: the moved pane goes back to the top.
 drag 1 0 0.5 0.5
 for _ in $(seq 1 50); do [ "$($L list-panes -t ctl:one -F '#{pane_top} #{pane_id}' | sort -n | head -1 | cut -d' ' -f2)" = "$LEFT" ] && break; sleep 0.2; done
 check cc_swap_in_tmux "$($L list-panes -t ctl:one -F '#{pane_top} #{pane_id}' | sort -n | head -1 | cut -d' ' -f2)" "$LEFT"
 shot 12-tmux-swapped
+check cc_swapped_rows_fit_tmux "$(tmux_fits height)" yes
+stop
+
+# 9. The bar never shown: the stacked panes still fit. Always shown: a lone pane too.
+HEADER=never start
+key ctrl+shift+p; xdotool type --delay 20 'tmux: Attach in control mode'; sleep 0.4; key Return; sleep 0.8
+xdotool type --delay 20 'ctl'; sleep 0.3; key Return
+for _ in $(seq 1 100); do grep -q '^one:2' $T/cc.txt 2>/dev/null && break; sleep 0.2; done
+check cc_never_bar_rows_fit_tmux "$(tmux_fits height)" yes
+check cc_never_bar_no_bar "$(grep -c '^pane-bar-title#' $T/layout.txt)" 0
+stop
+$L kill-pane -t "$LEFT"
+HEADER=always start
+key ctrl+shift+p; xdotool type --delay 20 'tmux: Attach in control mode'; sleep 0.4; key Return; sleep 0.8
+xdotool type --delay 20 'ctl'; sleep 0.3; key Return
+for _ in $(seq 1 100); do grep -q '^one:1' $T/cc.txt 2>/dev/null && break; sleep 0.2; done
+check cc_always_bar_shown "$(grep -c '^pane-bar-title#' $T/layout.txt)" 1
+check cc_always_lone_rows_fit_tmux "$(tmux_fits height)" yes
+check cc_always_lone_cols_fit_tmux "$(tmux_fits width)" yes
+shot 13-tmux-lone-with-bar
 stop
 $L kill-server 2>/dev/null
 check no_panics "$(grep -c panicked $T/app.log)" 0

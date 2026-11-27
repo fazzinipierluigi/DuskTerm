@@ -769,6 +769,32 @@ impl<T> SplitTree<T> {
         }
     }
 
+    /// Combines the tree bottom up: `leaf` maps each pane's value, `split` a split's axis and
+    /// its children's results. `None` for an empty tree.
+    pub fn fold_layout<R>(
+        &self,
+        leaf: &mut impl FnMut(&T) -> R,
+        split: &mut impl FnMut(Axis, Vec<R>) -> R,
+    ) -> Option<R> {
+        fn walk<T, R>(
+            node: &Node<T>,
+            leaf: &mut impl FnMut(&T) -> R,
+            split: &mut impl FnMut(Axis, Vec<R>) -> R,
+        ) -> R {
+            match node {
+                Node::Leaf { value, .. } => leaf(value),
+                Node::Split { axis, children, .. } => {
+                    let parts = children
+                        .iter()
+                        .map(|child| walk(child, leaf, split))
+                        .collect();
+                    split(*axis, parts)
+                }
+            }
+        }
+        self.root.as_ref().map(|root| walk(root, leaf, split))
+    }
+
     /// Takes every value out in layout order, leaving the tree empty.
     pub fn take_values(&mut self) -> Vec<T> {
         fn drain<T>(node: Node<T>, out: &mut Vec<T>) {
