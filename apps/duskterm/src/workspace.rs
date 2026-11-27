@@ -140,6 +140,8 @@ pub struct Workspace {
     font_size: f32,
     pub(crate) content: Rc<Cell<Bounds<Pixels>>>,
     divider: Option<DividerDrag>,
+    /// A pane held by its header bar, while the button is down.
+    pub(crate) pane_drag: Option<crate::pane_bar::PaneDrag>,
     pub(crate) overlay: Option<(Entity<Palette>, Subscription)>,
     /// Questions another overlay covered, shown again once it closes.
     covered_overlays: Vec<(Entity<Palette>, Subscription)>,
@@ -498,6 +500,7 @@ impl Workspace {
             font_size,
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
+            pane_drag: None,
             overlay: None,
             covered_overlays: Vec::new(),
             selector: None,
@@ -2645,6 +2648,11 @@ impl Workspace {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Escape drops a held pane where it was.
+        if event.keystroke.key == "escape" && self.cancel_pane_drag(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.on_tab_menu_key(event, window, cx) {
             return;
         }
@@ -2703,6 +2711,9 @@ impl Workspace {
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.on_pane_drag_move(event, cx) {
+            return;
+        }
         let Some(mut drag) = self.divider else {
             return;
         };
@@ -2734,7 +2745,10 @@ impl Workspace {
         cx.notify();
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_pane_drag_up(window, cx) {
+            return;
+        }
         if let Some(drag) = self.divider.take() {
             #[cfg(feature = "tmux")]
             self.tmux_pane_resized(drag.pane, cx);
@@ -2892,13 +2906,15 @@ impl Workspace {
                         .pt(px(top))
                         .child(slot.pane.clone())
                         .children(sftp_button)
-                        .children(bar),
+                        .children(bar)
+                        .children(crate::layout_probe::probe("pane", 0.0)),
                 );
             }
         }
         if tab.tree.maximized().is_some() {
             return root;
         }
+        let drop_zone = self.render_drop_zone();
         let border = rgb(self.theme.panel);
         for (id, rect) in layout {
             if tab.tree.resize_extent(id, Direction::Right).is_some() {
@@ -2944,7 +2960,7 @@ impl Workspace {
                 );
             }
         }
-        root
+        root.children(drop_zone)
     }
 }
 

@@ -408,6 +408,19 @@ pub enum ControlCommand {
         vertical: bool,
     },
     KillPane(u32),
+    /// `pane` moved beside `target` (`move-pane`): side by side when `vertical` (tmux's `-h`,
+    /// as [`Self::SplitPane`]), else stacked; before it (left or above) when `before`.
+    MovePane {
+        pane: u32,
+        target: u32,
+        vertical: bool,
+        before: bool,
+    },
+    /// `pane` and `target` trade places.
+    SwapPane {
+        pane: u32,
+        target: u32,
+    },
     KillWindow(u32),
     RenameWindow {
         window: u32,
@@ -464,6 +477,19 @@ pub fn command(cmd: ControlCommand) -> Vec<u8> {
             )
         }
         ControlCommand::KillPane(pane) => format!("kill-pane -t %{pane}"),
+        ControlCommand::MovePane {
+            pane,
+            target,
+            vertical,
+            before,
+        } => format!(
+            "move-pane {}{} -s %{pane} -t %{target}",
+            if vertical { "-h" } else { "-v" },
+            if before { " -b" } else { "" }
+        ),
+        ControlCommand::SwapPane { pane, target } => {
+            format!("swap-pane -s %{pane} -t %{target}")
+        }
         ControlCommand::KillWindow(window) => format!("kill-window -t @{window}"),
         ControlCommand::RenameWindow { window, name } => {
             format!("rename-window -t @{window} {}", quote(&name))

@@ -57,6 +57,64 @@ impl Rect {
     };
 }
 
+/// Where a pane dragged over another lands: docked on one of its sides, or swapped with it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DropZone {
+    Edge(Direction),
+    Center,
+}
+
+/// How far from an edge, as a share of the pane, the pointer still docks to that edge.
+const EDGE_ZONE: f32 = 0.25;
+
+impl DropZone {
+    /// The part of `pane` the dropped pane would take, to highlight while dragging: the half on
+    /// its side, or the whole pane for a swap.
+    #[must_use]
+    pub fn area(self, pane: Rect) -> Rect {
+        let (half_w, half_h) = (pane.w * 0.5, pane.h * 0.5);
+        match self {
+            Self::Center => pane,
+            Self::Edge(Direction::Left) => Rect { w: half_w, ..pane },
+            Self::Edge(Direction::Right) => Rect {
+                x: pane.x + half_w,
+                w: half_w,
+                ..pane
+            },
+            Self::Edge(Direction::Up) => Rect { h: half_h, ..pane },
+            Self::Edge(Direction::Down) => Rect {
+                y: pane.y + half_h,
+                h: half_h,
+                ..pane
+            },
+        }
+    }
+}
+
+/// The drop zone under the pointer at (`x`, `y`), as shares of the target pane's width and
+/// height: the nearest edge within a quarter of the pane, else the center.
+#[must_use]
+pub fn drop_zone(x: f32, y: f32) -> DropZone {
+    let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+    let edges = [
+        (x, Direction::Left),
+        (1.0 - x, Direction::Right),
+        (y, Direction::Up),
+        (1.0 - y, Direction::Down),
+    ];
+    let mut nearest = edges[0];
+    for edge in &edges[1..] {
+        if edge.0 < nearest.0 {
+            nearest = *edge;
+        }
+    }
+    if nearest.0 < EDGE_ZONE {
+        DropZone::Edge(nearest.1)
+    } else {
+        DropZone::Center
+    }
+}
+
 /// A layout node.
 #[derive(Clone, Debug)]
 pub enum Node<T> {
@@ -219,6 +277,52 @@ fn remove<T>(node: Node<T>, target: PaneId) -> (Option<Node<T>>, Option<T>) {
                     }),
                     value,
                 )
+            }
+        }
+    }
+}
+
+/// Splices every child split that runs along its parent's axis into the parent, so moves never
+/// pile up nested splits of one axis. Rectangles stay the same.
+fn flatten<T>(node: &mut Node<T>) {
+    let Node::Split {
+        axis,
+        ratios,
+        children,
+    } = node
+    else {
+        return;
+    };
+    let mut flat_ratios = Vec::with_capacity(ratios.len());
+    let mut flat_children = Vec::with_capacity(children.len());
+    for (mut child, ratio) in std::mem::take(children).into_iter().zip(ratios.iter()) {
+        flatten(&mut child);
+        match child {
+            Node::Split {
+                axis: inner,
+                ratios: inner_ratios,
+                children: inner_children,
+            } if inner == *axis => {
+                flat_ratios.extend(inner_ratios.iter().map(|share| share * ratio));
+                flat_children.extend(inner_children);
+            }
+            other => {
+                flat_ratios.push(*ratio);
+                flat_children.push(other);
+            }
+        }
+    }
+    *ratios = flat_ratios;
+    *children = flat_children;
+}
+
+/// Every leaf of the tree, in layout order, each borrowed on its own.
+fn leaves_mut<'a, T>(node: &'a mut Node<T>, out: &mut Vec<&'a mut Node<T>>) {
+    match node {
+        Node::Leaf { .. } => out.push(node),
+        Node::Split { children, .. } => {
+            for child in children {
+                leaves_mut(child, out);
             }
         }
     }
@@ -600,6 +704,69 @@ impl<T> SplitTree<T> {
             self.maximized = Some(id);
         }
         true
+    }
+
+    /// Moves pane `moved` to the `side` of pane `target`, where it takes half of the target's
+    /// place; the place it leaves goes to its neighbor, as when it closes. The pane keeps its id
+    /// and value and takes the focus. Returns `false`, changing nothing, when `moved` is
+    /// `target` or either is missing.
+    pub fn dock(&mut self, moved: PaneId, target: PaneId, side: Direction) -> bool {
+        if moved == target || self.get(moved).is_none() || self.get(target).is_none() {
+            return false;
+        }
+        let Some(root) = self.root.take() else {
+            return false;
+        };
+        // Both panes exist and differ, so the rest of the tree holds at least `target`.
+        let (Some(mut rest), Some(value)) = remove(root, moved) else {
+            return false;
+        };
+        let mut leaf = Some(Node::Leaf { id: moved, value });
+        let docked = insert(&mut rest, target, side.axis(), side.is_before(), &mut leaf);
+        flatten(&mut rest);
+        self.root = Some(rest);
+        if docked {
+            self.focused = Some(moved);
+            self.maximized = None;
+        }
+        docked
+    }
+
+    /// Swaps the places of panes `a` and `b`, each keeping its id, value and the other's size.
+    /// `a` takes the focus. Returns `false`, changing nothing, when `a` is `b` or either is
+    /// missing.
+    pub fn swap(&mut self, a: PaneId, b: PaneId) -> bool {
+        if a == b {
+            return false;
+        }
+        let Some(root) = self.root.as_mut() else {
+            return false;
+        };
+        let mut leaves = Vec::new();
+        leaves_mut(root, &mut leaves);
+        let at = |id: PaneId, leaves: &[&mut Node<T>]| {
+            leaves
+                .iter()
+                .position(|leaf| matches!(leaf, Node::Leaf { id: own, .. } if *own == id))
+        };
+        let (Some(first), Some(second)) = (at(a, &leaves), at(b, &leaves)) else {
+            return false;
+        };
+        let (low, high) = (first.min(second), first.max(second));
+        let (head, tail) = leaves.split_at_mut(high);
+        std::mem::swap(&mut *head[low], &mut *tail[0]);
+        self.focused = Some(a);
+        self.maximized = None;
+        true
+    }
+
+    /// A drop of pane `moved` on `zone` of pane `target`: [`Self::dock`] on an edge,
+    /// [`Self::swap`] at the center.
+    pub fn move_pane(&mut self, moved: PaneId, target: PaneId, zone: DropZone) -> bool {
+        match zone {
+            DropZone::Edge(side) => self.dock(moved, target, side),
+            DropZone::Center => self.swap(moved, target),
+        }
     }
 
     /// Takes every value out in layout order, leaving the tree empty.

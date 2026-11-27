@@ -6,7 +6,7 @@
     clippy::assert_is_empty
 )]
 
-use dt_ui::split::{Axis, Direction, Rect, Shape, SplitTree};
+use dt_ui::split::{Axis, Direction, DropZone, Node, Rect, Shape, SplitTree, drop_zone};
 
 fn rect(tree: &SplitTree<u32>, id: u64) -> Rect {
     tree.layout()
@@ -242,4 +242,212 @@ fn maximize_any_pane_and_restore_the_exact_layout() {
     // An unknown pane changes nothing.
     assert!(!tree.maximize(99));
     assert_eq!(tree.maximized(), None);
+}
+
+/// Every split has two or more children, no child splits along its parent's axis, and ratios
+/// sum to one.
+fn assert_normalized(tree: &SplitTree<u32>) {
+    fn walk(node: &Node<u32>, parent: Option<Axis>) {
+        if let Node::Split {
+            axis,
+            ratios,
+            children,
+        } = node
+        {
+            assert!(children.len() >= 2, "a split of {} child", children.len());
+            assert_eq!(ratios.len(), children.len());
+            assert!(near(ratios.iter().sum(), 1.0), "{ratios:?}");
+            assert_ne!(Some(*axis), parent, "a split inside a split of its axis");
+            for child in children {
+                walk(child, Some(*axis));
+            }
+        }
+    }
+    if let Some(root) = tree.root() {
+        walk(root, None);
+    }
+    let area: f32 = tree.layout().iter().map(|(_, r)| r.w * r.h).sum();
+    assert!(near(area, 1.0), "{area}");
+}
+
+/// Three panes side by side: a | b | c.
+fn three_columns() -> (SplitTree<u32>, u64, u64, u64) {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    let c = tree.split(b, Direction::Right, 3).unwrap();
+    (tree, a, b, c)
+}
+
+#[test]
+fn a_pane_docks_on_each_side_of_another() {
+    for side in [
+        Direction::Left,
+        Direction::Right,
+        Direction::Up,
+        Direction::Down,
+    ] {
+        let (mut tree, a, _, c) = three_columns();
+        tree.focus(c);
+        assert!(tree.dock(a, c, side), "{side:?}");
+        assert_normalized(&tree);
+        assert_eq!(tree.len(), 3);
+        // The moved pane keeps its id and value, and takes the focus.
+        assert_eq!(tree.get(a), Some(&1));
+        assert_eq!(tree.focused(), Some(a));
+        let (moved, target) = (rect(&tree, a), rect(&tree, c));
+        // It takes half of its target, on the side it was dropped on.
+        match side {
+            Direction::Left | Direction::Right => {
+                assert!(near(moved.w, target.w) && near(moved.h, target.h));
+                assert!(near(moved.y, target.y));
+                assert_eq!(moved.x < target.x, side == Direction::Left, "{side:?}");
+                // Side by side, touching.
+                let (first, second) = if moved.x < target.x {
+                    (moved, target)
+                } else {
+                    (target, moved)
+                };
+                assert!(near(first.x + first.w, second.x));
+            }
+            Direction::Up | Direction::Down => {
+                assert!(near(moved.w, target.w) && near(moved.h, 0.5) && near(target.h, 0.5));
+                assert!(near(moved.x, target.x));
+                assert_eq!(moved.y < target.y, side == Direction::Up, "{side:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn docking_beside_a_sibling_reorders_the_split() {
+    let (mut tree, a, b, c) = three_columns();
+    // a | b | c, a dropped right of c: b | c | a, still one split of three.
+    assert!(tree.dock(a, c, Direction::Right));
+    assert_normalized(&tree);
+    let order: Vec<f32> = [b, c, a].iter().map(|id| rect(&tree, *id).x).collect();
+    assert!(order[0] < order[1] && order[1] < order[2], "{order:?}");
+    assert!(near(rect(&tree, a).h, 1.0) && near(rect(&tree, b).h, 1.0));
+    match tree.root().unwrap() {
+        Node::Split { children, .. } => assert_eq!(children.len(), 3),
+        Node::Leaf { .. } => panic!("a leaf root"),
+    }
+}
+
+#[test]
+fn moving_out_of_a_split_leaves_no_single_child_split() {
+    // a | (b / c): c moved left of a leaves b alone on the right, not a split of one.
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    let c = tree.split(b, Direction::Down, 3).unwrap();
+    assert!(tree.dock(c, a, Direction::Left));
+    assert_normalized(&tree);
+    assert!(near(rect(&tree, b).h, 1.0));
+    assert!(rect(&tree, c).x < rect(&tree, a).x);
+    // (a / b) | c with d under c, then c moved under a: the vertical splits do not nest.
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let c = tree.split(a, Direction::Right, 3).unwrap();
+    let b = tree.split(a, Direction::Down, 2).unwrap();
+    let d = tree.split(c, Direction::Down, 4).unwrap();
+    assert!(tree.dock(c, b, Direction::Down));
+    assert_normalized(&tree);
+    assert!(near(rect(&tree, d).h, 1.0));
+    assert!(rect(&tree, c).y > rect(&tree, b).y);
+}
+
+#[test]
+fn dropping_on_the_center_swaps_two_panes() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    let c = tree.split(b, Direction::Down, 3).unwrap();
+    tree.resize(a, Direction::Right, 0.2);
+    let (ra, rc) = (rect(&tree, a), rect(&tree, c));
+    assert!(tree.swap(a, c));
+    assert_normalized(&tree);
+    // Each pane takes the other's place and size, its value with it.
+    assert_eq!(rect(&tree, a), rc);
+    assert_eq!(rect(&tree, c), ra);
+    assert_eq!(tree.get(a), Some(&1));
+    assert_eq!(tree.get(c), Some(&3));
+    assert_eq!(tree.focused(), Some(a));
+}
+
+#[test]
+fn dropping_a_pane_on_itself_changes_nothing() {
+    let (mut tree, a, b, _) = three_columns();
+    tree.resize(a, Direction::Right, 0.1);
+    let before = tree.layout();
+    let focused = tree.focused();
+    for zone in [
+        DropZone::Center,
+        DropZone::Edge(Direction::Left),
+        DropZone::Edge(Direction::Down),
+    ] {
+        assert!(!tree.move_pane(a, a, zone));
+    }
+    assert!(!tree.dock(b, b, Direction::Up));
+    assert!(!tree.swap(b, b));
+    // Unknown panes neither.
+    assert!(!tree.dock(99, a, Direction::Up));
+    assert!(!tree.dock(a, 99, Direction::Up));
+    assert!(!tree.swap(a, 99));
+    assert_eq!(tree.layout(), before);
+    assert_eq!(tree.focused(), focused);
+}
+
+#[test]
+fn a_move_restores_a_maximized_tab() {
+    let (mut tree, a, b, _) = three_columns();
+    tree.maximize(b);
+    assert!(tree.move_pane(a, b, DropZone::Edge(Direction::Down)));
+    assert_eq!(tree.maximized(), None);
+    assert_eq!(tree.visible_layout().len(), 3);
+}
+
+#[test]
+fn the_drop_zone_follows_the_pointer_inside_the_pane() {
+    // The middle is the swap zone; around it, the nearest edge docks.
+    assert_eq!(drop_zone(0.5, 0.5), DropZone::Center);
+    assert_eq!(drop_zone(0.35, 0.65), DropZone::Center);
+    assert_eq!(drop_zone(0.05, 0.5), DropZone::Edge(Direction::Left));
+    assert_eq!(drop_zone(0.95, 0.4), DropZone::Edge(Direction::Right));
+    assert_eq!(drop_zone(0.5, 0.1), DropZone::Edge(Direction::Up));
+    assert_eq!(drop_zone(0.6, 0.9), DropZone::Edge(Direction::Down));
+    // In a corner the nearer edge wins.
+    assert_eq!(drop_zone(0.1, 0.02), DropZone::Edge(Direction::Up));
+    assert_eq!(drop_zone(0.02, 0.1), DropZone::Edge(Direction::Left));
+    // Outside the pane, clamped to it.
+    assert_eq!(drop_zone(-1.0, 0.5), DropZone::Edge(Direction::Left));
+}
+
+#[test]
+fn the_drop_zone_highlight_covers_the_half_it_docks_to() {
+    let pane = Rect {
+        x: 0.5,
+        y: 0.0,
+        w: 0.5,
+        h: 1.0,
+    };
+    assert_eq!(DropZone::Center.area(pane), pane);
+    assert_eq!(
+        DropZone::Edge(Direction::Left).area(pane),
+        Rect {
+            x: 0.5,
+            y: 0.0,
+            w: 0.25,
+            h: 1.0
+        }
+    );
+    assert_eq!(
+        DropZone::Edge(Direction::Down).area(pane),
+        Rect {
+            x: 0.5,
+            y: 0.5,
+            w: 0.5,
+            h: 0.5
+        }
+    );
 }

@@ -37,7 +37,7 @@ use dt_mod_tmux::control::{
 use dt_mod_tmux::layout::{LayoutNode, parse_layout};
 use dt_pty::{PtySink, TerminalBackend};
 use dt_ui::session::{PaneState, TabState, TmuxAttach};
-use dt_ui::split::{Axis, Direction, PaneId, Shape, SplitTree};
+use dt_ui::split::{Axis, Direction, DropZone, PaneId, Shape, SplitTree};
 use dt_ui::tabs::TabId;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -535,6 +535,19 @@ fn shape_of(node: &LayoutNode, slot_for: &mut impl FnMut(u32) -> PaneSlot) -> Sh
                 .map(|(child, _)| shape_of(child, slot_for))
                 .collect(),
         },
+    }
+}
+
+/// The tmux command for tmux pane `pane` dropped on `zone` of tmux pane `target`.
+pub(crate) const fn move_command(pane: u32, target: u32, zone: DropZone) -> ControlCommand {
+    match zone {
+        DropZone::Edge(side) => ControlCommand::MovePane {
+            pane,
+            target,
+            vertical: matches!(side, Direction::Left | Direction::Right),
+            before: matches!(side, Direction::Left | Direction::Up),
+        },
+        DropZone::Center => ControlCommand::SwapPane { pane, target },
     }
 }
 
@@ -1292,6 +1305,30 @@ impl Workspace {
         true
     }
 
+    /// A pane of a control tab dropped on another asks tmux to move or swap it; the
+    /// `%layout-change` that follows rebuilds the tab. Returns whether `tab` is a control tab.
+    pub(crate) fn tmux_move_pane(
+        &mut self,
+        tab: TabId,
+        moved: PaneId,
+        target: PaneId,
+        zone: DropZone,
+        cx: &gpui::App,
+    ) -> bool {
+        let Some(link) = self.tabs.get(tab).and_then(|tab| tab.tmux) else {
+            return false;
+        };
+        if let (Some(gateway), Some(pane), Some(target)) = (
+            self.tmux_gateway_of(link.client),
+            self.tmux_pane_of(tab, moved, cx),
+            self.tmux_pane_of(tab, target, cx),
+        ) && pane != target
+        {
+            gateway.send(vec![move_command(pane, target, zone)]);
+        }
+        true
+    }
+
     /// Closing a control pane kills it in tmux. Returns whether `tab` is a control tab.
     pub(crate) fn tmux_close_pane(&mut self, tab: TabId, pane: PaneId, cx: &gpui::App) -> bool {
         let Some(link) = self.tabs.get(tab).and_then(|tab| tab.tmux) else {
@@ -1520,6 +1557,57 @@ mod tests {
 
     fn sent(rig: &Rig) -> String {
         String::from_utf8(std::mem::take(&mut *rig.wire.sent.lock().unwrap())).unwrap()
+    }
+
+    #[test]
+    fn a_pane_drop_is_the_matching_tmux_command() {
+        use dt_ui::split::DropZone;
+        let dock = |side| move_command(1, 4, DropZone::Edge(side));
+        assert_eq!(
+            dock(Direction::Left),
+            ControlCommand::MovePane {
+                pane: 1,
+                target: 4,
+                vertical: true,
+                before: true
+            }
+        );
+        assert_eq!(
+            dock(Direction::Right),
+            ControlCommand::MovePane {
+                pane: 1,
+                target: 4,
+                vertical: true,
+                before: false
+            }
+        );
+        assert_eq!(
+            dock(Direction::Up),
+            ControlCommand::MovePane {
+                pane: 1,
+                target: 4,
+                vertical: false,
+                before: true
+            }
+        );
+        assert_eq!(
+            dock(Direction::Down),
+            ControlCommand::MovePane {
+                pane: 1,
+                target: 4,
+                vertical: false,
+                before: false
+            }
+        );
+        assert_eq!(
+            move_command(1, 4, DropZone::Center),
+            ControlCommand::SwapPane { pane: 1, target: 4 }
+        );
+        // The wire form of each.
+        assert_eq!(
+            command(dock(Direction::Up)),
+            b"move-pane -v -b -s %1 -t %4\n"
+        );
     }
 
     #[test]

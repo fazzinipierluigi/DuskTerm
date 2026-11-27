@@ -1,19 +1,25 @@
 //! The header bar on top of each pane (owner, 2026-11-27): the pane title, then split right,
 //! split down, maximize or restore, and close. The bar itself is the handle that later moves the
-//! pane: a press on it focuses the pane through [`Workspace::on_pane_bar_down`], where a drag
-//! starts.
+//! pane: a press on it focuses the pane through [`Workspace::on_pane_bar_down`] and a drag past
+//! a few pixels moves it. Over another pane of the tab the drop zone under the pointer is
+//! highlighted: near an edge the pane docks on that side, at the center the two swap. Escape
+//! cancels. The pane's terminal moves as it is, PTY and scrollback included; in a tmux control
+//! tab the drop asks tmux (`move-pane`, `swap-pane`), whose layout then rebuilds the tab.
+//!
+//! The drag costs nothing until a press on a bar: [`PaneDrag`] lives in the workspace only
+//! while the button is held, with no timer.
 
 use crate::icons;
 use crate::tab_bar::{TitleRules, apply_title_rules};
 use crate::workspace::{Tab, Workspace};
 use dt_config::PaneHeader;
 use dt_render::FONT_FAMILY;
-use dt_ui::split::{Direction, PaneId};
+use dt_ui::split::{Direction, DropZone, PaneId, Rect, drop_zone};
 use dt_ui::tabs::TabId;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, font, px, rgb,
-    svg,
+    AnyElement, Bounds, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, font, px, relative, rgb, svg,
 };
 
 /// Bar height in pixels: a line of 12 px text with room for 20 px buttons, small enough for
@@ -23,6 +29,54 @@ const BUTTON_SIZE: f32 = 20.0;
 const ICON_SIZE: f32 = 14.0;
 /// The title keeps this much room, an ellipsis at least, before the buttons.
 const TITLE_MIN_WIDTH: f32 = 24.0;
+
+/// How far the pointer travels, in pixels, before a press on a bar becomes a drag.
+const DRAG_THRESHOLD: f32 = 4.0;
+
+/// Where a dragged pane lands if released now. Only panes of its own tab so far; the tab bar,
+/// another tab and the outside of the window join here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DropTarget {
+    /// A zone of another pane of the same tab.
+    Pane { pane: PaneId, zone: DropZone },
+}
+
+/// A press on a pane's bar, held. It moves the pane once the pointer leaves the threshold.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PaneDrag {
+    tab: TabId,
+    pane: PaneId,
+    origin: Point<Pixels>,
+    moving: bool,
+    target: Option<DropTarget>,
+}
+
+/// The target under the pointer at `point` (window pixels) over the tab area `content`, whose
+/// visible panes are `layout`. The dragged pane itself is no target.
+pub(crate) fn target_at(
+    layout: &[(PaneId, Rect)],
+    dragged: PaneId,
+    content: Bounds<Pixels>,
+    point: Point<Pixels>,
+) -> Option<DropTarget> {
+    let (width, height) = (
+        f32::from(content.size.width),
+        f32::from(content.size.height),
+    );
+    if width <= 0.0 || height <= 0.0 || !content.contains(&point) {
+        return None;
+    }
+    let x = f32::from(point.x - content.origin.x) / width;
+    let y = f32::from(point.y - content.origin.y) / height;
+    let (pane, rect) = layout.iter().find(|(_, rect)| {
+        x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h
+    })?;
+    if *pane == dragged || rect.w <= 0.0 || rect.h <= 0.0 {
+        return None;
+    }
+    let zone = drop_zone((x - rect.x) / rect.w, (y - rect.y) / rect.h);
+    Some(DropTarget::Pane { pane: *pane, zone })
+}
 
 /// A button of the bar, in the order they are drawn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -93,6 +147,18 @@ pub(crate) fn title(raw: &str) -> String {
 #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
 pub(crate) const fn close_asks(warn_on_close: bool, live_ssh: bool) -> bool {
     warn_on_close && live_ssh
+}
+
+/// The tab bar's 2 px primary indicator, on the focused pane's bar.
+fn focus_indicator(primary: u32) -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(2.0))
+        .bg(rgb(primary))
+        .children(crate::layout_probe::probe("pane-bar-focused", 0.0))
 }
 
 /// What one pane's bar shows.
@@ -175,15 +241,7 @@ impl Workspace {
                 }),
             );
         if focused {
-            row = row.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(2.0))
-                    .bg(rgb(theme.primary)),
-            );
+            row = row.child(focus_indicator(theme.primary));
         }
         // In a narrow pane the buttons that do not fit wrap to a hidden second line, split right
         // first and close last: they are laid out right to left, close at the right edge.
@@ -237,21 +295,148 @@ impl Workspace {
         row.into_any_element()
     }
 
-    /// A press on a pane's bar focuses that pane. Moving a pane by its bar starts here.
+    /// A press on a pane's bar focuses that pane and holds it, ready to move.
     fn on_pane_bar_down(
         &mut self,
         tab: TabId,
         pane: PaneId,
-        _event: &MouseDownEvent,
+        event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.tabs.active_id() == Some(tab)
-            && let Some(tab) = self.tabs.active_mut()
+            && let Some(active) = self.tabs.active_mut()
         {
-            tab.tree.focus(pane);
+            active.tree.focus(pane);
+            self.pane_drag = Some(PaneDrag {
+                tab,
+                pane,
+                origin: event.position,
+                moving: false,
+                target: None,
+            });
         }
         self.after_change(window, cx);
+    }
+
+    /// The pointer moved while a bar is held: past the threshold the pane is dragged, and the
+    /// drop zone under the pointer is drawn again when it changes. Returns whether a bar is
+    /// held, so the move is the drag's alone.
+    pub(crate) fn on_pane_drag_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(mut drag) = self.pane_drag else {
+            return false;
+        };
+        // The button went up where the window did not see it, or the tab changed under the
+        // drag: it ends without a move.
+        if !event.dragging() || self.tabs.active_id() != Some(drag.tab) {
+            self.cancel_pane_drag(cx);
+            return true;
+        }
+        if !drag.moving {
+            let delta = event.position - drag.origin;
+            let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+            if dx.hypot(dy) < DRAG_THRESHOLD {
+                return true;
+            }
+            drag.moving = true;
+            cx.notify();
+        }
+        let target = self.tabs.get(drag.tab).and_then(|tab| {
+            target_at(
+                &tab.tree.visible_layout(),
+                drag.pane,
+                self.content.get(),
+                event.position,
+            )
+        });
+        if target != drag.target {
+            drag.target = target;
+            cx.notify();
+        }
+        self.pane_drag = Some(drag);
+        true
+    }
+
+    /// The button went up while a bar is held: a drag drops its pane on the zone under the
+    /// pointer, a press without a drag was only a focus. Returns whether a bar was held.
+    pub(crate) fn on_pane_drag_up(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.pane_drag.take() else {
+            return false;
+        };
+        if !drag.moving {
+            return true;
+        }
+        cx.notify();
+        if let Some(DropTarget::Pane { pane, zone }) = drag.target {
+            self.drop_pane(drag.tab, drag.pane, pane, zone, window, cx);
+        }
+        true
+    }
+
+    /// Escape, or a lost button: the drag ends and the layout stays.
+    pub(crate) fn cancel_pane_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.pane_drag.take() else {
+            return false;
+        };
+        if drag.moving {
+            cx.notify();
+        }
+        true
+    }
+
+    /// Pane `moved` of tab `tab` dropped on `zone` of pane `target`. The pane's slot moves in
+    /// the tree, so its terminal, PTY and scrollback stay as they are.
+    fn drop_pane(
+        &mut self,
+        tab: TabId,
+        moved: PaneId,
+        target: PaneId,
+        zone: DropZone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(feature = "tmux")]
+        if self.tmux_move_pane(tab, moved, target, zone, cx) {
+            return;
+        }
+        if let Some(tab) = self.tabs.get_mut(tab)
+            && tab.tree.move_pane(moved, target, zone)
+        {
+            self.after_change(window, cx);
+        }
+    }
+
+    /// The highlight of the drop zone under a dragged pane, over the tab area.
+    pub(crate) fn render_drop_zone(&self) -> Option<AnyElement> {
+        let drag = self.pane_drag.filter(|drag| drag.moving)?;
+        let Some(DropTarget::Pane { pane, zone }) = drag.target else {
+            return None;
+        };
+        let tab = self.tabs.get(drag.tab)?;
+        let (_, rect) = tab
+            .tree
+            .visible_layout()
+            .into_iter()
+            .find(|(id, _)| *id == pane)?;
+        let area = zone.area(rect);
+        let primary = gpui::Hsla::from(rgb(self.theme.primary));
+        Some(
+            div()
+                .absolute()
+                .left(relative(area.x))
+                .top(relative(area.y))
+                .w(relative(area.w))
+                .h(relative(area.h))
+                .bg(primary.opacity(0.25))
+                .border_2()
+                .border_color(primary)
+                .children(crate::layout_probe::probe("pane-drop-zone", 0.0))
+                .into_any_element(),
+        )
     }
 
     /// A button of a pane's bar acts on that pane, focused or not.
@@ -282,9 +467,63 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{PaneBarAction, close_asks, icon_of, shown, split_direction, title};
+    use super::{
+        DropTarget, PaneBarAction, close_asks, icon_of, shown, split_direction, target_at, title,
+    };
     use dt_config::PaneHeader;
-    use dt_ui::split::Direction;
+    use dt_ui::split::{Direction, DropZone, Rect};
+    use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn the_target_is_the_zone_of_the_pane_under_the_pointer() {
+        // Two panes side by side in a 400x200 tab area at (10, 50).
+        let layout = [
+            (
+                1,
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.5,
+                    h: 1.0,
+                },
+            ),
+            (
+                2,
+                Rect {
+                    x: 0.5,
+                    y: 0.0,
+                    w: 0.5,
+                    h: 1.0,
+                },
+            ),
+        ];
+        let content = Bounds::new(point(px(10.0), px(50.0)), size(px(400.0), px(200.0)));
+        let at = |x: f32, y: f32| target_at(&layout, 1, content, point(px(x), px(y)));
+        assert_eq!(
+            at(220.0, 150.0),
+            Some(DropTarget::Pane {
+                pane: 2,
+                zone: DropZone::Edge(Direction::Left)
+            })
+        );
+        assert_eq!(
+            at(310.0, 150.0),
+            Some(DropTarget::Pane {
+                pane: 2,
+                zone: DropZone::Center
+            })
+        );
+        assert_eq!(
+            at(310.0, 240.0),
+            Some(DropTarget::Pane {
+                pane: 2,
+                zone: DropZone::Edge(Direction::Down)
+            })
+        );
+        // Over the dragged pane itself, or outside the tab area, nothing.
+        assert_eq!(at(100.0, 150.0), None);
+        assert_eq!(at(310.0, 20.0), None);
+    }
 
     #[test]
     fn the_bar_shows_with_two_panes_by_default() {

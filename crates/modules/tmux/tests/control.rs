@@ -237,6 +237,29 @@ fn commands_encode() {
         b"split-window -v -t %3\n"
     );
     assert_eq!(command(ControlCommand::KillPane(3)), b"kill-pane -t %3\n");
+    // A pane dragged onto another: docked beside it, before or after, or swapped with it.
+    assert_eq!(
+        command(ControlCommand::MovePane {
+            pane: 1,
+            target: 4,
+            vertical: true,
+            before: true
+        }),
+        b"move-pane -h -b -s %1 -t %4\n"
+    );
+    assert_eq!(
+        command(ControlCommand::MovePane {
+            pane: 1,
+            target: 4,
+            vertical: false,
+            before: false
+        }),
+        b"move-pane -v -s %1 -t %4\n"
+    );
+    assert_eq!(
+        command(ControlCommand::SwapPane { pane: 1, target: 4 }),
+        b"swap-pane -s %1 -t %4\n"
+    );
     assert_eq!(command(ControlCommand::Detach), b"detach-client\n");
     let list = command(ControlCommand::ListWindows);
     assert!(list.starts_with(b"list-windows -F "), "{list:?}");
