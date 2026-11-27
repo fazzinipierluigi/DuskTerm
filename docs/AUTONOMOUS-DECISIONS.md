@@ -408,3 +408,18 @@ Owner request: the window reopens with the size it had when it closed. Flow `win
 | While the window is open its windowed bounds are followed (`WindowTracker`); reports on the way to maximized whose width or height is within 32 px of the maximized one are stepped over, so the restore size survives X11 reporting the maximized size as windowed first and window managers that maximize one direction at a time | Measured in openbox | Read the size only at close | Low |
 | `DT_PROBE_WINDOW` (benchmarks, `bench-probe` builds only) still wins over the saved size | Benchmarks need an exact size | — | Low |
 | GPUI patches 16 to 18 (`vendor/gpui/DUSKTERM-PATCHES.md`): closing the window from the window manager (Alt+F4, its close button) aborted with "RefCell already borrowed" on X11 before this change; a window opened maximized is maximized once mapped; the creation position is a program-specified position with static gravity, without GPUI's 2 px nudge | Found by the flow | — | Low |
+
+## Small windows (2026-11-27)
+
+Owner request: labels overflowed their containers in small windows. Audit at 800×500, 640×400 and the minimum size, in English and Italian, with the `ui_small_ui.sh` flow; screenshots before and after in `.superpowers/sdd/2026-11-27-ui-small/`.
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| The window's minimum size is Tabby's, 400×300 (`minWidth`, `minHeight` in `app/lib/window.ts`), instead of 240×120 | Below it the sidebar, dialogs and toolbars have no room for their labels | Keep 240×120 | Low |
+| One rule set: a single-line label (sidebar page, row title, select value, button, tab, profile name and description, palette and selector rows, section headings, toolbar target and buttons, notice title) ends in an ellipsis inside its container; descriptions and messages wrap; containers clip what is left (`overflow_hidden`) | Owner's rules | Scroll horizontally | Low |
+| Dialog detail lines (install, connect and acceleration commands, sync diffs, plugin permissions) wrap instead of running off the card, so a command is always shown whole; the card keeps a 16 px margin from the window, fits in its height (the lines scroll) and its buttons wrap to a second row when they do not fit | A cut command would hide what runs | Truncate the lines | Low |
+| Under 720 px of window width the settings sidebar shows the page icons only (60 px) and the page padding drops from 30 to 12 px; a settings row moves its control under its title and description when the text would get narrower than 180 px | At 400 px the 222 px sidebar left the page 118 px | Shrink the sidebar | Low |
+| The stats bar shows an item whole or not at all: items that do not fit wrap to a hidden second line; the server name ends in an ellipsis | A number cut at the edge reads as another number | Clip | Low |
+| The palette and the selector are never wider or taller than the window (8 px margin); the pane notice shrinks with a narrow pane | They ran off the window at 640×400 | — | Low |
+| GPUI patch 19: a truncated text is truncated again to the width it is drawn in. Taffy could lay a flex item's text out wider than the item, so a sidebar label was clipped through its ellipsis ("Profiles & connect:") | Found by the audit | Fixed label widths | Low |
+| `DUSKTERM_TEST_LAYOUT` (test hook): the bounds and inner padding of the probed containers of the last frame, for the flow's check that no text crosses a container's right inner padding | A pixel check needs the containers' places | Fixed coordinates | Low |

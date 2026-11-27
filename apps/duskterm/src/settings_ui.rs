@@ -18,6 +18,8 @@ use gpui::{
 pub(crate) const CONTENT_WIDTH: f32 = 600.0;
 /// Inner padding of a settings card.
 const CARD_PADDING: f32 = 8.0;
+/// The narrowest a `form_line`'s title and description get before the control wraps under them.
+const FORM_TEXT_MIN: f32 = 180.0;
 pub(crate) const NOT_SUPPORTED: &str = "Not supported yet";
 
 fn faded(color: u32, opacity: f32) -> Hsla {
@@ -32,9 +34,13 @@ pub(crate) fn form_line(
     selected: bool,
     theme: Theme,
 ) -> Div {
+    // On a narrow page the control moves under the text instead of squeezing it into a column
+    // of single words: the text never gets narrower than `FORM_TEXT_MIN`.
     div()
         .flex()
+        .flex_wrap()
         .items_center()
+        .gap_y_2()
         .min_h(px(64.0))
         .py(px(10.0))
         .px_2()
@@ -44,10 +50,17 @@ pub(crate) fn form_line(
             div()
                 .flex()
                 .flex_col()
-                .flex_1()
+                .flex_grow()
+                .flex_shrink()
+                .flex_basis(px(FORM_TEXT_MIN))
                 .min_w_0()
                 .mr_4()
-                .child(div().text_color(rgb(theme.foreground)).child(title.into()))
+                .child(
+                    div()
+                        .text_color(rgb(theme.foreground))
+                        .truncate()
+                        .child(title.into()),
+                )
                 .children(description.map(|text| {
                     div()
                         .text_size(px(13.0))
@@ -55,7 +68,7 @@ pub(crate) fn form_line(
                         .child(text)
                 })),
         )
-        .child(div().flex_none().child(control))
+        .child(div().flex_none().max_w_full().child(control))
 }
 
 /// The description of a control `DuskTerm` does not support yet.
@@ -128,10 +141,12 @@ pub(crate) fn select_button(
         .text_color(rgb(theme.foreground))
         .when(enabled, Styled::cursor_pointer)
         .when(!enabled, |button| button.opacity(0.5))
-        .child(label.into())
+        .max_w_full()
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
         .child(
             svg()
                 .path(icons::CHEVRON_DOWN)
+                .flex_none()
                 .size(px(14.0))
                 .text_color(faded(theme.foreground, 0.6)),
         )
@@ -289,13 +304,15 @@ pub(crate) fn radio_button(
         })
         .when(enabled, Styled::cursor_pointer)
         .when(!enabled, |button| button.opacity(0.5))
+        .min_w_0()
         .children(icon.map(|path| {
             svg()
                 .path(path)
+                .flex_none()
                 .size(px(14.0))
                 .text_color(rgb(theme.foreground))
         }))
-        .child(label.into())
+        .child(div().min_w_0().truncate().child(label.into()))
 }
 
 /// The buttons of a `btn-group`, joined with rounded outer corners.
@@ -326,6 +343,7 @@ pub(crate) fn section_header(text: impl Into<SharedString>, theme: Theme) -> Div
         .text_size(px(20.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rgb(theme.foreground))
+        .truncate()
         .child(text.into())
 }
 
@@ -379,6 +397,7 @@ pub(crate) fn content_box(content: impl IntoElement, theme: Theme) -> Div {
         .rounded(px(6.0))
         .bg(crate::chrome::surface(theme.panel, &theme))
         .child(content)
+        .children(crate::layout_probe::probe("settings-card", CARD_PADDING))
 }
 
 /// Erases a builder's concrete type for lists of mixed rows.

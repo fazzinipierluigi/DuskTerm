@@ -41,6 +41,7 @@ mod import;
 #[cfg(feature = "tabby-import")]
 mod import_keychain;
 mod keys;
+mod layout_probe;
 #[cfg(any(feature = "ssh", feature = "telnet", feature = "serial"))]
 mod login_tee;
 mod message_box;

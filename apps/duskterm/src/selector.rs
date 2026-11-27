@@ -275,8 +275,10 @@ impl Selector {
 
 impl Render for Selector {
     #[allow(clippy::too_many_lines, reason = "one declarative element tree")]
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        // Never taller than the window below its top margin.
+        let max_height = (f32::from(window.viewport_size().height) - 36.0).max(80.0);
         let query = self.state.query().to_owned();
         let has_groups = self
             .state
@@ -287,8 +289,11 @@ impl Render for Selector {
             .id("selector-list")
             .flex()
             .flex_col()
+            .flex_shrink()
+            .min_h_0()
             .max_h(px(480.0))
             .overflow_y_scroll()
+            .overflow_x_hidden()
             .px(px(15.0))
             .py(px(10.0));
         let mut previous_group: Option<Option<String>> = None;
@@ -304,6 +309,7 @@ impl Render for Selector {
                         .mb(px(10.0))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(rgb(theme.foreground))
+                        .truncate()
                         .child(option.group.clone().unwrap_or_default()),
                 );
             }
@@ -350,13 +356,22 @@ impl Render for Selector {
                             .size(px(14.0))
                             .text_color(rgb(icon_color)),
                     )
-                    .child(div().flex_none().ml(px(10.0)).mr_2().child(title))
+                    // The name gives way to nothing but the badges; both lines end in an
+                    // ellipsis when the row is too narrow.
+                    .child(
+                        div()
+                            .flex_shrink()
+                            .min_w_0()
+                            .ml(px(10.0))
+                            .mr_2()
+                            .truncate()
+                            .child(title),
+                    )
                     .children(description.map(|text| {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
+                            .truncate()
                             .text_color(rgb(theme.muted))
                             .child(text)
                     }))
@@ -396,6 +411,8 @@ impl Render for Selector {
             .justify_center()
             .items_start()
             .pt(px(28.0))
+            .px_2()
+            .pb_2()
             .bg(gpui::Hsla::from(rgb(0x00_00_00)).opacity(0.5))
             .on_mouse_down(
                 MouseButton::Left,
@@ -407,6 +424,8 @@ impl Render for Selector {
                     .on_key_down(cx.listener(Self::on_key))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .w(px(WIDTH))
+                    .max_w_full()
+                    .max_h(px(max_height))
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -420,9 +439,12 @@ impl Render for Selector {
                             .py(px(10.0))
                             .text_size(px(18.0))
                             .bg(rgb(theme.background))
+                            .flex_none()
+                            .truncate()
                             .child(input),
                     )
-                    .when(!self.state.shown.is_empty(), |dialog| dialog.child(list)),
+                    .when(!self.state.shown.is_empty(), |dialog| dialog.child(list))
+                    .children(crate::layout_probe::probe("selector", 15.0)),
             )
     }
 }

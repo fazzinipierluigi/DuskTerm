@@ -7,8 +7,9 @@ use dt_ui::window_state::{Mode, Rect, WindowState};
 use gpui::{App, Bounds, Pixels, Window, WindowBounds, point, px, size};
 use std::path::Path;
 
-/// The smallest window.
-pub(crate) const MIN_SIZE: (f32, f32) = (240.0, 120.0);
+/// The smallest window, as Tabby's (`minWidth: 400, minHeight: 300` in `app/lib/window.ts`):
+/// below it the settings sidebar, dialogs and toolbars have no room left for their labels.
+pub(crate) const MIN_SIZE: (f32, f32) = (400.0, 300.0);
 /// The size of a first start, or when nothing valid was saved.
 const DEFAULT_SIZE: (f32, f32) = (1280.0, 800.0);
 

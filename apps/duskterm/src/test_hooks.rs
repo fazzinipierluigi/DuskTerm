@@ -27,6 +27,7 @@
 //! | `DUSKTERM_TEST_STATS` | the stats bar: side, source, state, hidden, items, history and text |
 //! | `DUSKTERM_TEST_STATS_LAYOUT` | bounds of the stats bar's items, the editor preview's and its controls |
 //! | `DUSKTERM_TEST_STATS_EDITOR` | the stats bar editor: items, selection, keyboard place and mode |
+//! | `DUSKTERM_TEST_LAYOUT` | bounds and inner padding of the containers drawn in the last frame |
 
 use std::ffi::OsString;
 

@@ -120,6 +120,7 @@ impl MessageBox {
                         .child(
                             div()
                                 .size(px(14.0))
+                                .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -137,7 +138,7 @@ impl MessageBox {
                                         .child("\u{2713}")
                                 }),
                         )
-                        .child(label.clone())
+                        .child(div().flex_1().min_w_0().child(label.clone()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.row = index;
                             this.toggle(index);
@@ -170,7 +171,8 @@ impl MessageBox {
 impl Render for MessageBox {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let mut buttons = div().flex().justify_end().gap_2();
+        // Buttons that do not fit side by side wrap to a second row.
+        let mut buttons = div().flex().flex_wrap().justify_end().gap_2();
         for (index, label) in self.buttons.iter().enumerate() {
             let selected = index == self.selected;
             buttons = buttons.child(
@@ -192,6 +194,8 @@ impl Render for MessageBox {
                             .text_color(rgb(theme.background))
                     })
                     .when(!selected, |button| button.text_color(rgb(theme.foreground)))
+                    .max_w_full()
+                    .truncate()
                     .child(label.clone())
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(MessageBoxEvent(index)))),
             );
@@ -202,8 +206,11 @@ impl Render for MessageBox {
                 .id("message-lines")
                 .flex()
                 .flex_col()
+                .flex_shrink()
+                .min_h(px(48.0))
                 .max_h(px(360.0))
                 .overflow_y_scroll()
+                .overflow_x_hidden()
                 .p_2()
                 .rounded(px(4.0))
                 .border_1()
@@ -211,7 +218,8 @@ impl Render for MessageBox {
                 .bg(rgb(theme.background))
                 .text_size(px(12.0));
             for (text, tone) in &self.lines {
-                let line = div().whitespace_nowrap().child(text.clone());
+                // A long line wraps: commands and diffs are shown whole, never cut.
+                let line = div().flex_none().child(text.clone());
                 list = list.child(match tone {
                     Tone::Plain => line.text_color(rgb(theme.muted)),
                     Tone::Heading => line.text_color(rgb(theme.accent)).pt_1(),
@@ -223,7 +231,7 @@ impl Render for MessageBox {
                         .bg(gpui::Hsla::from(rgb(theme.success)).opacity(0.15)),
                 });
             }
-            list
+            list.children(crate::layout_probe::probe("message-lines", 8.0))
         });
         let checks = self.render_checks(cx);
         let width = if self.lines.is_empty() && self.checks.is_empty() {
@@ -238,6 +246,8 @@ impl Render for MessageBox {
             .flex()
             .items_center()
             .justify_center()
+            // The card keeps a margin from the window's edges and fits in it.
+            .p_4()
             .bg(gpui::Hsla::from(rgb(0x00_00_00)).opacity(0.5))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -246,6 +256,8 @@ impl Render for MessageBox {
                     .on_key_down(cx.listener(Self::on_key))
                     .w(px(width))
                     .max_w_full()
+                    .max_h_full()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -255,10 +267,11 @@ impl Render for MessageBox {
                     .font(font(FONT_FAMILY))
                     .text_size(px(14.0))
                     .text_color(rgb(theme.foreground))
-                    .child(self.message.clone())
+                    .child(div().flex_none().child(self.message.clone()))
                     .children(detail)
-                    .children(checks)
-                    .child(buttons),
+                    .children(checks.map(Styled::flex_none))
+                    .child(buttons.flex_none())
+                    .children(crate::layout_probe::probe("message-card", 16.0)),
             )
     }
 }

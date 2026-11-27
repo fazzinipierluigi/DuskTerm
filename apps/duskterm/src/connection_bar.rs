@@ -221,6 +221,7 @@ fn bar_button(
         .gap_1()
         .px_2()
         .h(px(BAR_HEIGHT - 6.0))
+        .min_w_0()
         .rounded(px(3.0))
         .cursor_pointer()
         .text_color(rgb(theme.accent))
@@ -229,11 +230,12 @@ fn bar_button(
         button = button.child(
             svg()
                 .path(icon)
+                .flex_none()
                 .size(px(12.0))
                 .text_color(rgb(theme.accent)),
         );
     }
-    button.child(label).child(
+    button.child(div().min_w_0().truncate().child(label)).child(
         canvas(
             |_, _, _| (),
             move |bounds, (), _, _| dump_button(name, bounds),
@@ -261,7 +263,8 @@ pub(crate) fn render(
     on_click: BarHandler,
 ) -> Div {
     let dot = status_dot(state, theme);
-    let mut buttons = div().flex().items_center().gap_1();
+    // On a narrow pane the buttons keep their icons and their labels end in an ellipsis.
+    let mut buttons = div().flex().items_center().gap_1().min_w_0();
     for button in bar_buttons(connection.kind, state) {
         if button == BarButton::Sftp && !cfg!(feature = "sftp") {
             continue;
@@ -307,15 +310,17 @@ pub(crate) fn render(
         .text_size(px(12.0))
         // Clicks on the bar never reach the terminal below.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(div().size(px(8.0)).rounded_full().bg(rgb(dot)))
+        .child(div().flex_none().size(px(8.0)).rounded_full().bg(rgb(dot)))
         .child(
             div()
                 .flex_1()
-                .overflow_hidden()
+                .min_w_0()
+                .truncate()
                 .font_weight(gpui::FontWeight::BOLD)
                 .child(connection.label.clone()),
         )
         .child(buttons)
+        .children(crate::layout_probe::probe("connection-bar", 8.0))
 }
 
 #[cfg(test)]

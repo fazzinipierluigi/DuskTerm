@@ -20,6 +20,7 @@ use dt_core::i18n::tr;
 use dt_core::theme::Theme;
 pub(crate) use dt_mod_stats::Metric;
 use dt_mod_stats::{Needs, Snapshot, Stats};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Styled, Task,
     Window, canvas, div, fill, point, px, rgb, size,
@@ -1016,26 +1017,35 @@ pub(crate) fn strip(side: Side, theme: &Theme) -> Div {
             .px(px(8.0))
             .py(px(6.0))
             .gap(px(4.0))
+            .children(crate::layout_probe::probe("stats-strip", 8.0))
     } else {
+        // Items that do not fit on the bar wrap to a second line, which the bar hides: an item
+        // is shown whole or not at all, never cut at the edge.
         strip
             .flex_row()
+            .flex_wrap()
             .items_center()
             .h(px(BAR_HEIGHT))
             .w_full()
             .px(px(10.0))
             .gap(px(14.0))
+            .children(crate::layout_probe::probe("stats-strip", 10.0))
     }
 }
 
 /// The server's name first, and "Not available" in place of the items when the source failed.
 pub(crate) fn bar_contents(strip: Div, data: &BarData, side: Side, theme: &Theme) -> Div {
-    let _ = side;
     strip
-        .children(
-            data.label
-                .clone()
-                .map(|label| div().text_color(rgb(theme.foreground)).child(label)),
-        )
+        .children(data.label.clone().map(|label| {
+            div()
+                .text_color(rgb(theme.foreground))
+                .min_w_0()
+                .max_w_full()
+                .when(!side.vertical(), |label| {
+                    label.h(px(BAR_HEIGHT)).flex().items_center()
+                })
+                .child(div().min_w_0().truncate().child(label))
+        }))
         .children(
             (data.view == Some(View::NotAvailable))
                 .then(|| div().whitespace_nowrap().child(tr("Not available"))),
@@ -1082,7 +1092,12 @@ pub(crate) fn render_item(
     element = if side.vertical() {
         element.flex_col().gap(px(2.0))
     } else {
-        element.flex_row().items_center().gap(px(4.0))
+        // A full-height line each, so an item that wraps lands below the bar, hidden.
+        element
+            .flex_row()
+            .items_center()
+            .h(px(BAR_HEIGHT))
+            .gap(px(4.0))
     };
     if side.vertical() && parts.number && item.metric == Metric::Net {
         // A side bar is narrow: download and upload on their own lines.

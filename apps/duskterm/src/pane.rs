@@ -1988,29 +1988,39 @@ impl TerminalPane {
 
     fn notice_element(&self) -> Option<gpui::Div> {
         let (title, body) = self.notice.as_ref()?;
+        // A strip across the pane's top holds the notice on its right, so a narrow pane shrinks
+        // the notice (its body wraps, its title ends in an ellipsis) instead of cutting it.
+        let notice = div()
+            .max_w(px(420.0))
+            .min_w_0()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(self.theme.accent))
+            .bg(rgb(self.theme.panel))
+            .text_color(rgb(self.theme.foreground))
+            .font(font(FONT_FAMILY))
+            .text_size(px(13.0))
+            .flex()
+            .flex_col()
+            .children((!title.is_empty()).then(|| {
+                div()
+                    .text_color(rgb(self.theme.accent))
+                    .truncate()
+                    .child(title.clone())
+            }))
+            .children((!body.is_empty()).then(|| div().child(body.clone())))
+            .children(crate::layout_probe::probe("pane-notice", 12.0));
         Some(
             div()
                 .absolute()
                 .top_2()
+                .left_2()
                 .right_2()
-                .max_w(px(420.0))
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(self.theme.accent))
-                .bg(rgb(self.theme.panel))
-                .text_color(rgb(self.theme.foreground))
-                .font(font(FONT_FAMILY))
-                .text_size(px(13.0))
                 .flex()
-                .flex_col()
-                .children((!title.is_empty()).then(|| {
-                    div()
-                        .text_color(rgb(self.theme.accent))
-                        .child(title.clone())
-                }))
-                .children((!body.is_empty()).then(|| div().child(body.clone()))),
+                .justify_end()
+                .child(notice),
         )
     }
 

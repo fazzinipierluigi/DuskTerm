@@ -651,6 +651,8 @@ impl Settings {
         Some(
             div()
                 .ml_1()
+                .flex_none()
+                .whitespace_nowrap()
                 .px(px(6.0))
                 .rounded(px(4.0))
                 .bg(rgb(color))
@@ -679,6 +681,7 @@ impl Settings {
         let icon_button = |id: (&'static str, usize), icon: &'static str| {
             div()
                 .id(id)
+                .flex_none()
                 .p(px(4.0))
                 .rounded(px(3.0))
                 .cursor_pointer()
@@ -727,10 +730,18 @@ impl Settings {
                             } else {
                                 icons::FOLDER_OPEN
                             })
+                            .flex_none()
                             .size(px(16.0))
                             .text_color(rgb(theme.foreground)),
                     )
-                    .child(div().ml_3().flex_1().child(name.clone()))
+                    .child(
+                        div()
+                            .ml_3()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(name.clone()),
+                    )
                     .when(*editable, |row| {
                         row.child(
                             reveal(icon_button(("group-edit", index), icons::PENCIL)).on_click(
@@ -795,18 +806,28 @@ impl Settings {
                         svg()
                             .path(icons::for_font_awesome(profile.icon.as_deref()))
                             .ml_1()
+                            .flex_none()
                             .size(px(14.0))
                             .text_color(rgb(icon_color)),
                     )
-                    .child(div().ml_3().whitespace_nowrap().child(profile.name.clone()))
+                    // Name and description share the row and end in an ellipsis when narrow.
+                    .child(
+                        div()
+                            .ml_3()
+                            .flex_shrink()
+                            .min_w_0()
+                            .truncate()
+                            .child(profile.name.clone()),
+                    )
                     .child(
                         div()
                             .ml_2()
-                            .whitespace_nowrap()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_color(muted)
                             .child(describe(&profile)),
                     )
-                    .child(div().flex_1())
                     .child(
                         reveal(icon_button(("profile-run", index), icons::RUN))
                             .ml_1()
@@ -830,6 +851,7 @@ impl Settings {
                         row.child(
                             svg()
                                 .path(icons::EYE_OFF)
+                                .flex_none()
                                 .ml_1()
                                 .size(px(14.0))
                                 .text_color(rgb(theme.error)),
@@ -1002,6 +1024,7 @@ impl Settings {
             .flex_col()
             .my_3()
             .p_2()
+            .overflow_hidden()
             .rounded(px(4.0))
             .border_1()
             .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.1));

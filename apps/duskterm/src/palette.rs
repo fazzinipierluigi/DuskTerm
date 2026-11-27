@@ -323,10 +323,13 @@ impl Palette {
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    #[allow(clippy::too_many_lines, reason = "one declarative element tree")]
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        // Never taller than the window below its top margin, nor than 420 px.
+        let max_height = (f32::from(window.viewport_size().height) - 56.0).clamp(80.0, 420.0);
         let first = self.selected.saturating_sub(VISIBLE_ROWS - 1);
-        let mut list = div().flex().flex_col();
+        let mut list = div().flex().flex_col().min_h_0().overflow_hidden();
         for (row, &index) in self
             .matches
             .iter()
@@ -347,12 +350,22 @@ impl Render for Palette {
                 .py_1()
                 .cursor_pointer()
                 .text_color(rgb(theme.foreground))
-                .child(item.title.clone())
-                .children(
-                    item.detail
-                        .clone()
-                        .map(|detail| div().text_color(rgb(theme.muted)).child(detail)),
+                // One line each: the title ends in an ellipsis before the shortcut does.
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(item.title.clone()),
                 )
+                .children(item.detail.clone().map(|detail| {
+                    div()
+                        .flex_shrink()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(theme.muted))
+                        .child(detail)
+                }))
                 .on_click(
                     cx.listener(move |_, _, _, cx| cx.emit(PaletteEvent::Chosen(chosen.clone()))),
                 );
@@ -387,6 +400,8 @@ impl Render for Palette {
             .justify_center()
             .items_start()
             .pt(px(48.0))
+            .px_2()
+            .pb_2()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.emit(PaletteEvent::Dismissed)),
@@ -397,8 +412,9 @@ impl Render for Palette {
                     .on_key_down(cx.listener(Self::on_key))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .w(px(WIDTH))
+                    .max_w_full()
                     .h_auto()
-                    .max_h(px(420.0))
+                    .max_h(px(max_height))
                     .overflow_hidden()
                     .flex()
                     .flex_col()
@@ -419,7 +435,8 @@ impl Render for Palette {
                         matches!(self.kind, PaletteKind::Password | PaletteKind::VaultUnlock)
                             .then(|| self.render_remember(cx)),
                     )
-                    .child(list),
+                    .child(list)
+                    .children(crate::layout_probe::probe("palette", 12.0)),
             )
     }
 }

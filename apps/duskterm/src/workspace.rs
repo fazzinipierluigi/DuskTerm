@@ -2757,6 +2757,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::layout_probe::frame_start();
         self.apply_frame(window, cx);
         self.apply_background(window);
         #[cfg(feature = "mcp-server")]
