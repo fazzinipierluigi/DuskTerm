@@ -65,5 +65,5 @@ commit only after `verify: ok`. Each task records its owner decision row in
 - [x] Bug last tab: Xvfb flow check (Settings stays, closing it exits) and verify: ok
 - [x] Bug last tab: commit fix(tabs): close the window only with its last tab of any kind
 - [x] Step 2: Optimization round (idle memory, cold start, latency, 500 MB `cat`, binary size) against the budgets.
-- [ ] Step 3: Rebuild both Windows kits (gnu and msvc-xwin) from the final commit, each with its own zip name.
-- [ ] Step 4: Report to the owner in Italian.
+- [x] Step 3: Rebuild both Windows kits (gnu and msvc-xwin) from the final commit, each with its own zip name.
+- [x] Step 4: Report to the owner in Italian.
