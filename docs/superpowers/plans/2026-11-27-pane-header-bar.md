@@ -35,11 +35,11 @@ while not dragging), latency and 500 MB `cat` unchanged. tmux control panes map 
 
 ### Task 3: Drag to the tab bar and out of the window
 
-- [ ] Step 1: Failing tests: drop on the empty tab bar makes the pane its own tab; drop on another tab moves it into that tab (docked on the right of its focused pane); the last pane of a tab moved away closes that tab (last-tab rule kept); drop outside the window opens a new window with that pane (check first whether the app supports several windows in one process; if not, add it for this case and say so).
-- [ ] Step 2: Run the tests. Expected: FAIL.
-- [ ] Step 3: Implement (tmux: `break-pane` for a new tab, `join-pane` into another tab of the same session; a pane cannot move between different tmux sessions or into a local tab, refuse with a notice).
-- [ ] Step 4: Run the tests and a flow (tab bar, other tab, outside the window); session.toml restores the new layout.
-- [ ] Step 5: Commit `feat(panes): drag a pane into another tab or a new window`.
+- [x] Step 1: Failing tests: drop on the empty tab bar makes the pane its own tab; drop on another tab moves it into that tab (docked on the right of its focused pane); the last pane of a tab moved away closes that tab (last-tab rule kept); drop outside the window opens a new window with that pane (check first whether the app supports several windows in one process; if not, add it for this case and say so).
+- [x] Step 2: Run the tests. Expected: FAIL.
+- [x] Step 3: Implement (tmux: `break-pane` for a new tab, `join-pane` into another tab of the same session; a pane cannot move between different tmux sessions or into a local tab, refuse with a notice).
+- [x] Step 4: Run the tests and a flow (tab bar, other tab, outside the window); session.toml restores the new layout.
+- [x] Step 5: Commit `feat(panes): drag a pane into another tab or a new window`.
 
 ### Task 4: Close
 
