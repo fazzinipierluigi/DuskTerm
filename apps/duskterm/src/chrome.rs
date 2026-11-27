@@ -5,8 +5,8 @@ use crate::icons;
 use dt_core::theme::Theme;
 use gpui::{
     AnyElement, CursorStyle, Decorations, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, ResizeEdge, StatefulInteractiveElement, Styled, Tiling, Window, black, div, px,
-    rgb, svg,
+    ParentElement, ResizeEdge, StatefulInteractiveElement, Styled, Tiling, Window,
+    WindowControlArea, black, div, px, rgb, svg,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -76,6 +76,9 @@ pub fn resize_handles(window: &Window) -> Vec<AnyElement> {
     let Decorations::Client { tiling } = window.window_decorations() else {
         return Vec::new();
     };
+    if hit_test() {
+        return Vec::new();
+    }
     let (edge_size, corner) = (px(RESIZE_BORDER), px(RESIZE_CORNER));
     resize_edges(tiling, window.is_maximized())
         .into_iter()
@@ -122,6 +125,35 @@ impl Os {
             Self::Linux
         }
     }
+}
+
+/// Whether the window opens without the system title bar. GPUI's Windows window keeps the
+/// system caption and frame unless the title bar "appears transparent", whatever decorations
+/// are asked for; Linux and macOS keep their own paths.
+pub(crate) const fn hides_system_title_bar(os: Os) -> bool {
+    matches!(os, Os::Windows)
+}
+
+/// How the drawn chrome moves, resizes and controls the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChromeInput {
+    /// Mouse handlers ask the compositor (`start_window_move`, `start_window_resize`).
+    Pointer,
+    /// The elements are hit-test areas (`WM_NCHITTEST`): the system moves the window from the
+    /// drag area (with snap, double click and the system menu), runs the caption buttons
+    /// (with snap layouts) and resizes from its invisible frame, so no strips are drawn.
+    HitTest,
+}
+
+pub(crate) const fn chrome_input(os: Os) -> ChromeInput {
+    match os {
+        Os::Windows => ChromeInput::HitTest,
+        Os::Linux | Os::MacOs => ChromeInput::Pointer,
+    }
+}
+
+fn hit_test() -> bool {
+    chrome_input(Os::current()) == ChromeInput::HitTest
 }
 
 /// The window corner holding the controls.
@@ -213,41 +245,44 @@ static MOVE_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Empty bar space: drag moves the window, double click maximizes, right click opens the
 /// compositor's window menu. The move starts on the first motion, as GTK does, so the
-/// compositor does not take the pointer before a double click completes.
+/// compositor does not take the pointer before a double click completes. On Windows the system
+/// does all of it from a caption hit-test area (`ChromeInput::HitTest`).
 pub fn drag_area(id: &'static str) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex_1()
-        .h_full()
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            let double = event.click_count >= 2;
-            MOVE_PENDING.store(!double, Ordering::Relaxed);
-            if double {
-                window.zoom_window();
-            }
-        })
-        .on_mouse_move(|event, window, _| {
-            if event.pressed_button == Some(MouseButton::Left)
-                && MOVE_PENDING.swap(false, Ordering::Relaxed)
-            {
-                window.start_window_move();
-            }
-        })
-        .on_mouse_up(MouseButton::Left, |_, _, _| {
-            MOVE_PENDING.store(false, Ordering::Relaxed);
-        })
-        .on_mouse_down(MouseButton::Right, |event, window, _| {
-            window.show_window_menu(event.position);
-        })
+    let area = div().id(id).flex_1().h_full();
+    if hit_test() {
+        // The system handles the press: a GPUI double click here would maximize twice.
+        return area.window_control_area(WindowControlArea::Drag);
+    }
+    area.on_mouse_down(MouseButton::Left, |event, window, _| {
+        let double = event.click_count >= 2;
+        MOVE_PENDING.store(!double, Ordering::Relaxed);
+        if double {
+            window.zoom_window();
+        }
+    })
+    .on_mouse_move(|event, window, _| {
+        if event.pressed_button == Some(MouseButton::Left)
+            && MOVE_PENDING.swap(false, Ordering::Relaxed)
+        {
+            window.start_window_move();
+        }
+    })
+    .on_mouse_up(MouseButton::Left, |_, _, _| {
+        MOVE_PENDING.store(false, Ordering::Relaxed);
+    })
+    .on_mouse_down(MouseButton::Right, |event, window, _| {
+        window.show_window_menu(event.position);
+    })
 }
 
 fn control(
     id: &'static str,
     icon: &'static str,
     theme: Theme,
+    area: WindowControlArea,
     action: fn(&mut Window),
 ) -> AnyElement {
-    div()
+    let button = div()
         .id(id)
         .flex()
         .flex_none()
@@ -256,9 +291,16 @@ fn control(
         .w(px(CONTROL_WIDTH))
         .h_full()
         .cursor_pointer()
-        .hover(|style| style.bg(hover_overlay()))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, window, _| action(window))
+        .hover(|style| style.bg(hover_overlay()));
+    let button = if hit_test() {
+        // A caption button: the system runs it on release, as its own buttons.
+        button.window_control_area(area)
+    } else {
+        button
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, _| action(window))
+    };
+    button
         .child(
             svg()
                 .path(icon)
@@ -297,19 +339,32 @@ pub fn window_controls(window: &Window, theme: Theme) -> AnyElement {
         .flex_none()
         .h_full()
         .children(offered.minimize.then(|| {
-            control("window-minimize", icons::MINIMIZE, theme, |window| {
-                window.minimize_window();
-            })
+            control(
+                "window-minimize",
+                icons::MINIMIZE,
+                theme,
+                WindowControlArea::Min,
+                |window| {
+                    window.minimize_window();
+                },
+            )
         }))
         .children(offered.maximize.then(|| {
-            control("window-maximize", maximize_icon, theme, |window| {
-                window.zoom_window();
-            })
+            control(
+                "window-maximize",
+                maximize_icon,
+                theme,
+                WindowControlArea::Max,
+                |window| {
+                    window.zoom_window();
+                },
+            )
         }))
         .child(control(
             "window-close",
             icons::CLOSE,
             theme,
+            WindowControlArea::Close,
             Window::remove_window,
         ))
         .into_any_element()
@@ -504,6 +559,20 @@ mod tests {
             controls_layout(Os::Linux),
             (Side::Right, Order::MinMaxClose, Style::Flat)
         );
+    }
+
+    #[test]
+    fn windows_hides_system_title_bar() {
+        assert!(hides_system_title_bar(Os::Windows));
+        assert!(!hides_system_title_bar(Os::Linux));
+        assert!(!hides_system_title_bar(Os::MacOs));
+    }
+
+    #[test]
+    fn windows_chrome_uses_hit_test() {
+        assert_eq!(chrome_input(Os::Windows), ChromeInput::HitTest);
+        assert_eq!(chrome_input(Os::Linux), ChromeInput::Pointer);
+        assert_eq!(chrome_input(Os::MacOs), ChromeInput::Pointer);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     num::NonZeroIsize,
     path::PathBuf,
     rc::{Rc, Weak},
@@ -67,7 +67,8 @@ pub(crate) struct WindowsWindowInner {
     pub(crate) state: RefCell<WindowsWindowState>,
     pub(crate) system_settings: RefCell<WindowsSystemSettings>,
     pub(crate) handle: AnyWindowHandle,
-    pub(crate) hide_title_bar: bool,
+    // DuskTerm patch: a `Cell`, so `request_decorations` can switch the system title bar.
+    pub(crate) hide_title_bar: Cell<bool>,
     pub(crate) is_movable: bool,
     pub(crate) executor: ForegroundExecutor,
     pub(crate) windows_version: WindowsVersion,
@@ -224,7 +225,7 @@ impl WindowsWindowInner {
             drop_target_helper: context.drop_target_helper.clone(),
             state,
             handle: context.handle,
-            hide_title_bar: context.hide_title_bar,
+            hide_title_bar: Cell::new(context.hide_title_bar),
             is_movable: context.is_movable,
             executor: context.executor.clone(),
             windows_version: context.windows_version,
@@ -865,6 +866,32 @@ impl PlatformWindow for WindowsWindow {
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {
         // There is no such thing on Windows.
+    }
+
+    // DuskTerm patch: a window whose title bar is hidden draws its own chrome, so it reports
+    // client decorations, and asking for server or client ones shows or hides the system title
+    // bar. The frame change runs from the event loop: `SetWindowPos` sends `WM_NCCALCSIZE` and
+    // `WM_SIZE` at once, and their handlers must not run inside the caller's window update.
+    fn window_decorations(&self) -> Decorations {
+        if self.0.hide_title_bar.get() {
+            Decorations::Client {
+                tiling: Tiling::default(),
+            }
+        } else {
+            Decorations::Server
+        }
+    }
+
+    fn request_decorations(&self, decorations: WindowDecorations) {
+        let hide = decorations == WindowDecorations::Client;
+        if self.0.hide_title_bar.replace(hide) == hide {
+            return;
+        }
+        let hwnd = self.0.hwnd;
+        self.0
+            .executor
+            .spawn(async move { notify_frame_changed(hwnd) })
+            .detach();
     }
 }
 
