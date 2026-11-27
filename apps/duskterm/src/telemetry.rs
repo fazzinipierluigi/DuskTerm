@@ -10,8 +10,9 @@
 //! Lines, one JSON object each, all with `t_ms` since start:
 //! - `start`: version, OS, architecture and the sampling interval.
 //! - `gpu`: adapter name, driver and whether it is a software renderer (WARP, llvmpipe).
-//! - `sample`: private and working-set bytes, process CPU milliseconds, and the paint time of
-//!   every pane painted since the previous sample, in microseconds.
+//! - `sample`: private and working-set bytes, process CPU milliseconds, the paint time of
+//!   every pane painted since the previous sample, in microseconds, and `pty`: the PTY output
+//!   stages since the previous sample, summed over every pane (see [`PtyStages`]).
 //! - `ack`: a bench driver command finished (see [`driver_file`]); only its sequence number
 //!   is written, never the command text, so paths typed into the shell stay out of the file.
 //! - `modules`: the built-in module ids and whether each is on.
@@ -23,14 +24,59 @@ mod enabled {
     use std::fs::{File, OpenOptions};
     use std::io::Write;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    /// Read sizes are counted in these buckets: below 1 KiB, 4 KiB, 16 KiB, 64 KiB, and 64 KiB
+    /// or more (a full read buffer).
+    const SIZE_BUCKETS: [usize; 4] = [1024, 4096, 16 * 1024, 64 * 1024];
+    /// A wait for the next read longer than this is the shell being idle, not the pipe.
+    const IDLE_GAP: Duration = Duration::from_millis(100);
+
+    /// What the PTY reader threads did, summed over every pane since the previous sample.
+    ///
+    /// - `bytes`, `reads`, `max_read` and `sizes`: what each read returned.
+    /// - `wait_us`: time a reader waited for its next read, gaps over 100 ms left out.
+    /// - `sink_us`: time spent handing a read to the terminal, when the reader does not read
+    ///   (the backpressure the pseudo console sees); `lock_us` and `parse_us` are its parts
+    ///   spent waiting for the terminal lock (held by a frame) and parsing.
+    #[derive(Default)]
+    struct PtyStages {
+        bytes: AtomicU64,
+        reads: AtomicU64,
+        max_read: AtomicU64,
+        sizes: [AtomicU64; 5],
+        wait_us: AtomicU64,
+        sink_us: AtomicU64,
+        lock_us: AtomicU64,
+        parse_us: AtomicU64,
+    }
+
+    impl PtyStages {
+        fn take(&self) -> String {
+            let take = |value: &AtomicU64| value.swap(0, Ordering::Relaxed);
+            let sizes: Vec<String> = self.sizes.iter().map(|s| take(s).to_string()).collect();
+            format!(
+                "{{\"bytes\":{},\"reads\":{},\"max_read\":{},\"sizes\":[{}],\"wait_us\":{},\"sink_us\":{},\"lock_us\":{},\"parse_us\":{}}}",
+                take(&self.bytes),
+                take(&self.reads),
+                take(&self.max_read),
+                sizes.join(","),
+                take(&self.wait_us),
+                take(&self.sink_us),
+                take(&self.lock_us),
+                take(&self.parse_us),
+            )
+        }
+    }
 
     struct Telemetry {
         file: Mutex<File>,
         start: Instant,
         paints: Mutex<Vec<u32>>,
+        pty: PtyStages,
     }
 
     static TELEMETRY: OnceLock<Option<Telemetry>> = OnceLock::new();
@@ -82,6 +128,7 @@ mod enabled {
                 file: Mutex::new(file),
                 start: Instant::now(),
                 paints: Mutex::new(Vec::with_capacity(256)),
+                pty: PtyStages::default(),
             })
         });
         let Some(telemetry) = telemetry.as_ref() else {
@@ -131,8 +178,9 @@ mod enabled {
                 let _ = write!(list, "{us}");
             }
             paints.clear();
+            let pty = telemetry.pty.take();
             telemetry.line(&format!(
-                "\"event\":\"sample\",\"private_bytes\":{private},\"working_set_bytes\":{working_set},\"cpu_ms\":{cpu_ms},\"paint_us\":[{list}]"
+                "\"event\":\"sample\",\"private_bytes\":{private},\"working_set_bytes\":{working_set},\"cpu_ms\":{cpu_ms},\"paint_us\":[{list}],\"pty\":{pty}"
             ));
         }
     }
@@ -156,6 +204,87 @@ mod enabled {
 
     thread_local! {
         static PAINT_START: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+        /// When this PTY reader thread last finished handing a read to the terminal.
+        static READ_END: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn micros(duration: Duration) -> u64 {
+        u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+    }
+
+    /// One PTY read on its way into the terminal, timed on the reader thread. Inert (no clock
+    /// reads) while telemetry is off.
+    pub struct PtyRead {
+        started: Option<Instant>,
+        locked: Option<Instant>,
+        parsed: Option<Instant>,
+        len: usize,
+    }
+
+    impl PtyRead {
+        pub fn begin(len: usize) -> Self {
+            let started = get().map(|telemetry| {
+                let now = Instant::now();
+                if let Some(end) = READ_END.get() {
+                    let gap = now.saturating_duration_since(end);
+                    if gap < IDLE_GAP {
+                        telemetry
+                            .pty
+                            .wait_us
+                            .fetch_add(micros(gap), Ordering::Relaxed);
+                    }
+                }
+                now
+            });
+            Self {
+                started,
+                locked: None,
+                parsed: None,
+                len,
+            }
+        }
+
+        /// The terminal lock is held: parsing starts.
+        pub fn locked(&mut self) {
+            if self.started.is_some() {
+                self.locked = Some(Instant::now());
+            }
+        }
+
+        /// Parsing ended.
+        pub fn parsed(&mut self) {
+            if self.started.is_some() {
+                self.parsed = Some(Instant::now());
+            }
+        }
+
+        pub fn end(self) {
+            let (Some(telemetry), Some(started)) = (get(), self.started) else {
+                return;
+            };
+            let now = Instant::now();
+            READ_END.set(Some(now));
+            let pty = &telemetry.pty;
+            let len = self.len as u64;
+            pty.bytes.fetch_add(len, Ordering::Relaxed);
+            pty.reads.fetch_add(1, Ordering::Relaxed);
+            pty.max_read.fetch_max(len, Ordering::Relaxed);
+            let bucket = SIZE_BUCKETS
+                .iter()
+                .position(|&limit| self.len < limit)
+                .unwrap_or(SIZE_BUCKETS.len());
+            pty.sizes[bucket].fetch_add(1, Ordering::Relaxed);
+            pty.sink_us
+                .fetch_add(micros(now - started), Ordering::Relaxed);
+            if let Some(locked) = self.locked {
+                pty.lock_us
+                    .fetch_add(micros(locked - started), Ordering::Relaxed);
+                if let Some(parsed) = self.parsed {
+                    pty.parse_us
+                        .fetch_add(micros(parsed - locked), Ordering::Relaxed);
+                }
+            }
+        }
     }
 
     pub fn paint_start() {
@@ -227,7 +356,9 @@ mod enabled {
 }
 
 #[cfg(feature = "bench-telemetry")]
-pub(crate) use enabled::{ack, driver_file, gpu, mark, modules, paint_end, paint_start, start};
+pub(crate) use enabled::{
+    PtyRead, ack, driver_file, gpu, mark, modules, paint_end, paint_start, start,
+};
 
 #[cfg(not(feature = "bench-telemetry"))]
 mod disabled {

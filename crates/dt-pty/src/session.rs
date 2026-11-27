@@ -180,7 +180,11 @@ fn build_command(config: &SpawnConfig) -> CommandBuilder {
     command
 }
 
-fn reader_loop(mut reader: Box<dyn Read + Send>, sink: &dyn PtySink) {
+/// Reads `reader` until it ends and hands each chunk to `sink`: the PTY reader thread's loop.
+///
+/// It waits for nothing but the next read and the sink, so the sink alone sets the
+/// backpressure. Each read asks for up to 64 KiB.
+pub fn pump(mut reader: impl Read, sink: &dyn PtySink) {
     let mut buffer = vec![0; READ_BUFFER];
     loop {
         match reader.read(&mut buffer) {
@@ -271,7 +275,7 @@ impl PtySession {
         let reader = std::thread::Builder::new()
             .name("dt-pty-reader".into())
             .spawn(move || {
-                reader_loop(read, &*reader_sink);
+                pump(read, &*reader_sink);
                 done.store(true, Ordering::Release);
             })?;
         let (input, pending) = channel();

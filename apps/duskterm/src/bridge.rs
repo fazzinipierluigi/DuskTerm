@@ -103,6 +103,8 @@ impl TerminalBridge {
 
 impl PtySink for TerminalBridge {
     fn output(&self, bytes: &[u8]) {
+        #[cfg(feature = "bench-telemetry")]
+        let mut stage = crate::telemetry::PtyRead::begin(bytes.len());
         #[cfg(feature = "save-output")]
         if let Ok(mut slot) = self.tap.lock()
             && let Some(tap) = slot.as_mut()
@@ -112,7 +114,11 @@ impl PtySink for TerminalBridge {
         }
         let replies = match self.terminal.lock() {
             Ok(mut terminal) => {
+                #[cfg(feature = "bench-telemetry")]
+                stage.locked();
                 terminal.feed(bytes);
+                #[cfg(feature = "bench-telemetry")]
+                stage.parsed();
                 terminal.take_replies()
             }
             Err(_) => Vec::new(),
@@ -121,6 +127,8 @@ impl PtySink for TerminalBridge {
         crate::probe::output_seen();
         self.send_replies(replies);
         self.request_wake();
+        #[cfg(feature = "bench-telemetry")]
+        stage.end();
     }
 
     fn exited(&self, code: Option<i32>) {

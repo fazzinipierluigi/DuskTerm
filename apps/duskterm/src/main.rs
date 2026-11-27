@@ -16,6 +16,11 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("harness-event") {
         return harness_event(std::env::args().skip(2));
     }
+    // `duskterm bench-pty <file>`: PTY output throughput with no window (benchmark kit).
+    #[cfg(feature = "bench-telemetry")]
+    if std::env::args().nth(1).as_deref() == Some("bench-pty") {
+        return duskterm_app::bench_pty::run(std::env::args().skip(2));
+    }
     duskterm_app::run()
 }
 
