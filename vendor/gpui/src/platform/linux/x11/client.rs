@@ -889,10 +889,25 @@ impl X11Client {
                 }
             }
             Event::ConfigureNotify(event) => {
+                // DuskTerm patch: a real (not synthetic) ConfigureNotify of a window the window
+                // manager reparented into its frame gives the place inside the frame, such as
+                // (1, 20). The position on the root window is asked for instead.
+                let (x, y) = if event.response_type & 0x80 == 0 {
+                    let state = self.0.borrow();
+                    let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+                    state
+                        .xcb_connection
+                        .translate_coordinates(event.window, root, 0, 0)
+                        .ok()
+                        .and_then(|cookie| cookie.reply().ok())
+                        .map_or((event.x, event.y), |reply| (reply.dst_x, reply.dst_y))
+                } else {
+                    (event.x, event.y)
+                };
                 let bounds = Bounds {
                     origin: Point {
-                        x: event.x.into(),
-                        y: event.y.into(),
+                        x: x.into(),
+                        y: y.into(),
                     },
                     size: Size {
                         width: event.width.into(),
@@ -1411,7 +1426,8 @@ impl LinuxClient for X11Client {
             .enumerate()
             .filter_map(|(root_id, _)| {
                 Some(Rc::new(
-                    X11Display::new(&state.xcb_connection, state.scale_factor, root_id).ok()?,
+                    X11Display::with_work_area(&state.xcb_connection, state.scale_factor, root_id)
+                        .ok()?,
                 ) as Rc<dyn PlatformDisplay>)
             })
             .collect()
@@ -1419,7 +1435,7 @@ impl LinuxClient for X11Client {
 
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         let state = self.0.borrow();
-        X11Display::new(
+        X11Display::with_work_area(
             &state.xcb_connection,
             state.scale_factor,
             state.x_root_index,

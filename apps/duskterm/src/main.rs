@@ -10,8 +10,9 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         return dt_mod_mcp_server::bridge_stdio().map_err(anyhow::Error::from);
     }
-    // `duskterm harness-event`: what a harness's hook runs, to pass its payload to the app.
-    #[cfg(all(unix, feature = "mcp-server", feature = "harness"))]
+    // `duskterm harness-event`: what a harness's hook runs, to pass its payload to the app
+    // (the socket on Unix, a named pipe on Windows).
+    #[cfg(all(any(unix, windows), feature = "mcp-server", feature = "harness"))]
     if std::env::args().nth(1).as_deref() == Some("harness-event") {
         return harness_event(std::env::args().skip(2));
     }
@@ -22,7 +23,7 @@ fn main() -> anyhow::Result<()> {
 /// argument (Codex `notify`) or stdin (the other harnesses' hooks). The pane defaults to
 /// `$DUSKTERM_PANE`, which `DuskTerm` exports to its panes' processes. Prints nothing on
 /// stdout, so a status line command shows nothing of its own.
-#[cfg(all(unix, feature = "mcp-server", feature = "harness"))]
+#[cfg(all(any(unix, windows), feature = "mcp-server", feature = "harness"))]
 fn harness_event(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     use std::io::Read as _;
     let (mut harness, mut pane, mut payload) = (None, std::env::var("DUSKTERM_PANE").ok(), None);

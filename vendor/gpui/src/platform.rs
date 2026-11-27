@@ -296,6 +296,13 @@ pub trait PlatformDisplay: Send + Sync + Debug {
     /// Get the bounds for this display
     fn bounds(&self) -> Bounds<Pixels>;
 
+    /// DuskTerm patch: the display's work area, the part panels, docks and the taskbar leave
+    /// free, in the same coordinates as [`Self::bounds`]. The whole display where the platform
+    /// does not tell (Wayland).
+    fn visible_bounds(&self) -> Bounds<Pixels> {
+        self.bounds()
+    }
+
     /// Get the default bounds for this display to place a window
     fn default_bounds(&self) -> Bounds<Pixels> {
         let bounds = self.bounds();

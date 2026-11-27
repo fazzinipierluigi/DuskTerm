@@ -12,5 +12,22 @@ dt-mod-ai = { path = "../ai" }
 dt-module-api = { path = "../../dt-module-api" }
 serde_json = "1"
 
-[lints]
-workspace = true
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+# The workspace lints, except that `unsafe_code` is "deny" rather than "forbid": the Windows
+# named pipe calls Win32 through `windows-sys`, the only place allowed to use `unsafe`.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"

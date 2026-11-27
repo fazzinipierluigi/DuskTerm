@@ -1,11 +1,16 @@
 //! The window opens at the size and state it had when it last closed.
 //!
 //! The state lives in the session file (`dt_ui::window_state`). It is read once before the
-//! window opens and written by the workspace when the window closes.
+//! window opens and written by the workspace when the window closes. A second instance opens
+//! cascaded from where the first one opens, not on top of it.
 
-use dt_ui::window_state::{Mode, Rect, WindowState};
+use dt_ui::window_state::{Mode, Rect, Screen, WindowState};
 use gpui::{App, Bounds, Pixels, Window, WindowBounds, point, px, size};
 use std::path::Path;
+use std::sync::OnceLock;
+
+/// This instance's cascade slot lock (`window-<n>.lock`), held until the process ends.
+static SLOT_LOCK: OnceLock<std::fs::File> = OnceLock::new();
 
 /// The smallest window, as Tabby's (`minWidth: 400, minHeight: 300` in `app/lib/window.ts`):
 /// below it the settings sidebar, dialogs and toolbars have no room left for their labels.
@@ -27,27 +32,43 @@ pub(crate) fn keeps_position(cx: &App) -> bool {
     cx.compositor_name() != "Wayland"
 }
 
-/// The bounds the window opens with: the saved ones fitted to today's displays, else the
-/// default size centered.
+/// The bounds the window opens with: the saved ones (else the default size) fitted to the
+/// work areas of today's displays, cascaded when another instance is running.
 pub(crate) fn initial_bounds(session: Option<&Path>, cx: &App) -> WindowBounds {
     let saved = session.and_then(WindowState::load);
-    let mut displays: Vec<Rect> = cx
+    let slot = session.and_then(Path::parent).map_or(0, |dir| {
+        let (slot, lock) = dt_ui::window_state::claim_instance_slot(dir);
+        if let Some(lock) = lock {
+            let _ = SLOT_LOCK.set(lock);
+        }
+        slot
+    });
+    let mut screens: Vec<Screen> = cx
         .displays()
         .iter()
-        .map(|display| rect(display.bounds()))
+        .map(|display| Screen {
+            bounds: rect(display.bounds()),
+            work_area: rect(display.visible_bounds()),
+        })
         .collect();
     if let Some(primary) = cx.primary_display().map(|display| rect(display.bounds()))
-        && let Some(at) = displays.iter().position(|display| *display == primary)
+        && let Some(at) = screens.iter().position(|screen| screen.bounds == primary)
     {
-        displays.swap(0, at);
+        screens.swap(0, at);
     }
-    let Some(saved) = saved else {
-        let (width, height) = DEFAULT_SIZE;
-        return WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx));
-    };
-    let placed = saved.place(&displays, MIN_SIZE);
+    let (width, height) = DEFAULT_SIZE;
+    let state = saved.unwrap_or(WindowState {
+        width,
+        height,
+        x: None,
+        y: None,
+        maximized: false,
+        fullscreen: false,
+    });
+    let placed = state.place(&screens, MIN_SIZE, slot);
     let window_size = size(px(placed.rect.width), px(placed.rect.height));
-    let bounds = if placed.positioned && keeps_position(cx) {
+    // Without a display there is no origin to give; on Wayland the compositor places windows.
+    let bounds = if !screens.is_empty() && keeps_position(cx) {
         Bounds::new(point(px(placed.rect.x), px(placed.rect.y)), window_size)
     } else {
         Bounds::centered(None, window_size, cx)

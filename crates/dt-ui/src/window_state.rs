@@ -27,6 +27,76 @@ impl Rect {
     }
 }
 
+/// A display: its whole area and its work area, the part panels, docks and the taskbar leave
+/// free (X11 `_NET_WORKAREA`, Windows' monitor work area, macOS `visibleFrame`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub bounds: Rect,
+    pub work_area: Rect,
+}
+
+impl Screen {
+    /// A display whose work area is all of it (none reported, as on Wayland).
+    #[must_use]
+    pub const fn full(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            work_area: bounds,
+        }
+    }
+}
+
+/// How far each further instance's window is moved right and down from the first one's, in
+/// logical pixels: about a title bar, as window managers cascade.
+pub const CASCADE_STEP: f32 = 32.0;
+
+/// Instance slots tried after the first; more instances than this share the last offset.
+const MAX_SLOTS: usize = 32;
+
+/// Which of this user's running instances this one is, for [`WindowState::place`]'s cascade.
+///
+/// Slot 0 when no other instance holds the session lock (`session.lock` in `dir`, which the
+/// workspace takes next): nothing is held then. Otherwise the first `window-<n>.lock` this
+/// process can lock, returned so the caller holds it while it runs; the slot is free again when
+/// the process ends, whatever way it ends. Without a writable `dir` it is slot 0.
+#[must_use]
+pub fn claim_instance_slot(dir: &Path) -> (usize, Option<std::fs::File>) {
+    let open = |name: &str| {
+        std::fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.join(name))
+            .ok()
+    };
+    let Some(session) = open("session.lock") else {
+        return (0, None);
+    };
+    if session.try_lock().is_ok() {
+        return (0, None);
+    }
+    for slot in 1..=MAX_SLOTS {
+        if let Some(file) = open(&format!("window-{slot}.lock"))
+            && file.try_lock().is_ok()
+        {
+            return (slot, Some(file));
+        }
+    }
+    (MAX_SLOTS, None)
+}
+
+/// `start` moved by `offset` along one side of `area` (`area_start`, `area_len`) for a window
+/// side of `len`: forward when it fits, else backward, and always inside the area.
+fn cascade(start: f32, offset: f32, len: f32, area_start: f32, area_len: f32) -> f32 {
+    let end = area_start + area_len - len;
+    let moved = if start + offset <= end {
+        start + offset
+    } else {
+        start - offset
+    };
+    moved.min(end).max(area_start)
+}
+
 /// What is saved: the windowed size (the restore size while maximized or fullscreen), the
 /// windowed position where known, and the state.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -46,9 +116,11 @@ pub struct WindowState {
 /// Where and how the window opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
-    /// The windowed bounds. The origin is meaningful only when `positioned`.
+    /// The windowed bounds. The origin is the saved position (or its cascade) when
+    /// `positioned`; otherwise the window centered in the work area, or zero with no display.
     pub rect: Rect,
-    /// The saved position is used; otherwise the platform or the caller centers the window.
+    /// The origin is a place to keep: the saved position, or a cascade from it or from the
+    /// center. Otherwise the window may as well be centered by the platform.
     pub positioned: bool,
     pub maximized: bool,
     pub fullscreen: bool,
@@ -82,36 +154,56 @@ impl WindowState {
         (only.version <= SESSION_VERSION).then_some(only.window)?
     }
 
-    /// Fits the saved window to the displays there are now: on the display that holds its
-    /// center or, failing that, its top left corner (else unpositioned, for the platform to place), never larger than that display
-    /// nor smaller than `min`, and moved back inside it when it hangs over an edge.
+    /// Fits the saved window to the displays there are now: on the display whose whole area
+    /// holds its center or, failing that, its top left corner (else on the first display,
+    /// centered), never larger than that display's work area nor smaller than `min`, and moved
+    /// back inside the work area when it hangs over its edge or under a panel.
     ///
-    /// `displays` lists the displays' areas, the primary first. No display work area is known
-    /// to GPUI, so this is the display's full area.
+    /// `screens` lists the displays, the primary first. `slot` is this instance's
+    /// ([`claim_instance_slot`]): a further instance opens [`CASCADE_STEP`] right and down per
+    /// slot from where the first one opens (up and left where there is no room), so it is not
+    /// exactly on top of it.
     #[must_use]
-    pub fn place(&self, displays: &[Rect], min: (f32, f32)) -> Placement {
+    pub fn place(&self, screens: &[Screen], min: (f32, f32), slot: usize) -> Placement {
         let saved = self.x.zip(self.y);
         let home = saved.and_then(|(x, y)| {
             let (cx, cy) = (x + self.width / 2.0, y + self.height / 2.0);
-            displays
+            screens
                 .iter()
-                .find(|display| display.contains(cx, cy))
-                .or_else(|| displays.iter().find(|display| display.contains(x, y)))
+                .find(|screen| screen.bounds.contains(cx, cy))
+                .or_else(|| screens.iter().find(|screen| screen.bounds.contains(x, y)))
         });
-        let area = home.or_else(|| displays.first());
+        let area = home
+            .or_else(|| screens.first())
+            .map(|screen| screen.work_area);
         let fit = |side: f32, room: Option<f32>, least: f32| {
             room.map_or(side, |room| side.min(room)).max(least)
         };
         let width = fit(self.width, area.map(|area| area.width), min.0);
         let height = fit(self.height, area.map(|area| area.height), min.1);
-        let (x, y, positioned) = match (saved, home) {
+        let (mut x, mut y, mut positioned) = match (saved, home.map(|home| home.work_area)) {
             (Some((x, y)), Some(home)) => (
                 x.min(home.x + home.width - width).max(home.x),
                 y.min(home.y + home.height - height).max(home.y),
                 true,
             ),
-            _ => (0.0, 0.0, false),
+            _ => area.map_or((0.0, 0.0, false), |area| {
+                (
+                    area.x + (area.width - width) / 2.0,
+                    area.y + (area.height - height) / 2.0,
+                    false,
+                )
+            }),
         };
+        if slot > 0
+            && let Some(area) = area
+        {
+            #[allow(clippy::cast_precision_loss, reason = "a slot is at most MAX_SLOTS")]
+            let offset = CASCADE_STEP * slot as f32;
+            x = cascade(x, offset, width, area.x, area.width);
+            y = cascade(y, offset, height, area.y, area.height);
+            positioned = true;
+        }
         Placement {
             rect: Rect {
                 x,

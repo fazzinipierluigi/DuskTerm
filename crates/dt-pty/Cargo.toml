@@ -20,6 +20,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 # The workspace lints, except that `unsafe_code` is "deny" rather than "forbid": the Windows
 # process limits call Win32 through `windows-sys`, the only place allowed to use `unsafe`.
 [lints.rust]

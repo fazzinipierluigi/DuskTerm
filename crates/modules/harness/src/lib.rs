@@ -258,20 +258,10 @@ pub fn command_line<S: AsRef<str>>(argv: &[S]) -> String {
 }
 
 /// The harnesses found on `path_var` with their binaries, in [`ALL`] order, the first match on
-/// `PATH` for each. With `pathext` (Windows `PATHEXT`), a file named the binary plus one of its
-/// extensions, matched without case, counts; without it, an executable file named the binary.
-/// Starts no process.
+/// `PATH` for each, found as [`find_program`] finds them. Starts no process.
 #[must_use]
 pub fn detect(path_var: &OsStr, pathext: Option<&OsStr>) -> Vec<(Harness, PathBuf)> {
-    let extensions: Option<Vec<String>> = pathext.map(|value| {
-        value
-            .to_string_lossy()
-            .split(';')
-            .map(str::trim)
-            .filter(|ext| ext.starts_with('.') && ext.len() > 1)
-            .map(str::to_owned)
-            .collect()
-    });
+    let extensions = pathext.map(extensions);
     let dirs: Vec<PathBuf> = std::env::split_paths(path_var)
         .filter(|dir| !dir.as_os_str().is_empty())
         .collect();
@@ -285,17 +275,60 @@ pub fn detect(path_var: &OsStr, pathext: Option<&OsStr>) -> Vec<(Harness, PathBu
         .collect()
 }
 
+/// `PATHEXT` as Windows uses it when it starts a bare program name. An unset `PATHEXT` is
+/// `None` elsewhere and its default list on Windows.
+#[must_use]
+pub fn pathext_from_env() -> Option<std::ffi::OsString> {
+    cfg!(windows)
+        .then(|| std::env::var_os("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into()))
+}
+
+/// `program` on `path_var`, the first directory that has it: with `pathext` (Windows
+/// `PATHEXT`), the name as given when it already ends in one of the extensions, else the name
+/// plus each extension in order, matched without case; without it, an executable file of that
+/// exact name. Starts no process.
+#[must_use]
+pub fn find_program(path_var: &OsStr, pathext: Option<&OsStr>, program: &str) -> Option<PathBuf> {
+    let extensions = pathext.map(extensions);
+    std::env::split_paths(path_var)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .find_map(|dir| find_in(&dir, program, extensions.as_deref()))
+}
+
+/// The entries of a `PATHEXT` value: trimmed, each a `.` and at least one character.
+fn extensions(value: &OsStr) -> Vec<String> {
+    value
+        .to_string_lossy()
+        .split(';')
+        .map(str::trim)
+        .filter(|ext| ext.starts_with('.') && ext.len() > 1)
+        .map(str::to_owned)
+        .collect()
+}
+
 fn find_in(dir: &Path, binary: &str, extensions: Option<&[String]>) -> Option<PathBuf> {
     match extensions {
-        Some(extensions) => extensions.iter().find_map(|ext| {
-            [
-                format!("{binary}{ext}"),
-                format!("{binary}{}", ext.to_lowercase()),
-            ]
-            .into_iter()
-            .map(|name| dir.join(name))
-            .find(|candidate| candidate.is_file())
-        }),
+        Some(extensions) => {
+            let lower = binary.to_ascii_lowercase();
+            let named = extensions
+                .iter()
+                .any(|ext| lower.ends_with(&ext.to_ascii_lowercase()))
+                .then(|| dir.join(binary))
+                .filter(|candidate| candidate.is_file());
+            // The lower case spelling first: it is how the files are named on disk, and on a
+            // file system that ignores case (Windows) it is the spelling the path keeps.
+            named.or_else(|| {
+                extensions.iter().find_map(|ext| {
+                    [
+                        format!("{binary}{}", ext.to_ascii_lowercase()),
+                        format!("{binary}{ext}"),
+                    ]
+                    .into_iter()
+                    .map(|name| dir.join(name))
+                    .find(|candidate| candidate.is_file())
+                })
+            })
+        }
         None => Some(dir.join(binary)).filter(|candidate| is_executable(candidate)),
     }
 }

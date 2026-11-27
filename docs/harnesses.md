@@ -83,9 +83,9 @@ on `PATH`.
 "Send events to DuskTerm" on a harness shows the hook configuration to add to the harness's own
 settings file, with Copy. DuskTerm never writes it there. Each hook runs
 `duskterm harness-event --harness <id>`, which reads the payload (stdin, or the last argument for
-Codex) and passes it to the running app over the MCP server's private socket, then exits; it
-prints nothing on stdout. The `mcp-server` module must be on (the card offers to turn it on);
-the socket exists on Linux and macOS only, so on Windows harness events are not available yet.
+Codex) and passes it to the running app over the MCP server's private socket (Linux, macOS) or
+its named pipe `\\.\pipe\duskterm-mcp-<USERNAME>` (Windows), then exits; it prints nothing on
+stdout. The `mcp-server` module must be on (the card offers to turn it on).
 
 The payload names its pane through `DUSKTERM_PANE`, which DuskTerm exports to its panes'
 processes while the `harness` module is on (nothing is exported while it is off). A payload
@@ -143,9 +143,9 @@ notes), Cancel highlighted; Run saves the confirmation in
 
 | Setting | Linux | Windows |
 |---|---|---|
-| CPU priority: Above normal / High | `nice -n -2` / `nice -n -5` before the harness. A negative niceness needs `CAP_SYS_NICE`: without it `nice` prints its refusal and the harness runs at normal priority. DuskTerm never adds `sudo` | `SetPriorityClass` `ABOVE_NORMAL_PRIORITY_CLASS` / `HIGH_PRIORITY_CLASS` right after the spawn |
+| CPU priority: Above normal / High | `nice -n -2` / `nice -n -5` before the harness. A negative niceness needs `CAP_SYS_NICE`: without it `nice` prints its refusal and the harness runs at normal priority. DuskTerm never adds `sudo` | `SetPriorityClass` `ABOVE_NORMAL_PRIORITY_CLASS` / `HIGH_PRIORITY_CLASS` while the harness is still suspended |
 | IO priority | `ionice -c2 -n0` (best effort, highest level, allowed unprivileged) | not available (needs administrator rights) |
-| Memory limit (2048, 4096 or 8192 MiB) | `systemd-run --user --scope -p MemoryMax=<n>M --quiet` first, only with `systemd-run` on `PATH` and a user session bus; otherwise a note says it is not available | a Job Object with `JOB_OBJECT_LIMIT_JOB_MEMORY`, the harness assigned right after the spawn (its later children are in the job) |
+| Memory limit (2048, 4096 or 8192 MiB) | `systemd-run --user --scope -p MemoryMax=<n>M --quiet` first, only with `systemd-run` on `PATH` and a user session bus; otherwise a note says it is not available | a Job Object with `JOB_OBJECT_LIMIT_JOB_MEMORY`: the harness starts suspended (`CREATE_SUSPENDED`), is assigned to the job and only then resumed, so the limit holds from its first instruction and every child it starts is in the job |
 | Cache folders | `NODE_COMPILE_CACHE`, `npm_config_cache`, `PIP_CACHE_DIR` under `~/.cache/duskterm/harness/`, and `TMPDIR` under `$XDG_RUNTIME_DIR/duskterm-harness-tmp` (RAM-backed, mode 0700) when it exists | the same three under `%LOCALAPPDATA%\duskterm\cache\harness\`; no RAM-backed folder, so `TEMP` stays |
 
 macOS uses `nice` as Linux; it has no `ionice` or `systemd-run`, so those are notes. DuskTerm's
