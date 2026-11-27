@@ -23,7 +23,7 @@ while not dragging), latency and 500 MB `cat` unchanged. tmux control panes map 
 - [x] Step 2: Run the tests. Expected: FAIL.
 - [x] Step 3: Implement (theme tokens: surface bar, text title, muted icons, primary for the focused pane; height fits the 400×300 minimum; labels truncate with an ellipsis; Italian strings).
 - [x] Step 4: Run the tests and a flow (split, maximize, restore, close from the bar; screenshots).
-- [ ] Step 5: Commit `feat(panes): header bar with split, maximize and close`.
+- [x] Step 5: Commit `feat(panes): header bar with split, maximize and close`.
 
 ### Task 2: Drag to rearrange inside a tab
 

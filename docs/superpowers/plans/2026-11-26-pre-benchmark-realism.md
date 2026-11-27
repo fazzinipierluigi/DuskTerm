@@ -302,6 +302,11 @@ With client-drawn decorations, the window buttons sit flush in the right corner 
 - [x] **Step 3: Implement** the layout and the macOS traffic-light buttons (round 12 px close, minimize, zoom in macOS colors, glyphs on hover), behind `cfg(target_os = "macos")` for the macOS path. No macOS run is available: the macOS path is compiled only (`cargo check --target aarch64-apple-darwin` if the toolchain target is installed, else recorded as unchecked).
 - [x] **Step 4: Run** the tests. Expected: PASS. Flow pixel check on Linux: with `frame = thin`, the close button's hover color reaches the last pixel column of the window (x = width − 1) and no tab pixel lies right of the controls.
 - [x] **Step 5: Commit** `feat(chrome): window controls per platform` after `verify: ok`.
+- [x] **Step 6 (bug, owner 2026-11-27): Root cause** of the native Windows title bar and frame in the benchmark kit, with evidence in `.superpowers/sdd/2026-11-27-windows-chrome/`.
+- [x] **Step 7: Write the failing tests** for the per-platform chrome policy (Windows hides the system title bar and uses hit-test areas; Linux and macOS unchanged). Run: FAIL.
+- [x] **Step 8: Implement** (GPUI Windows patch: client decorations and `request_decorations`; chrome hit-test areas for drag and window controls; no client resize strips on Windows). Run the tests: PASS.
+- [x] **Step 9: Windows check** in `duskterm-wincross-gnu` and a Wine run before and after the fix.
+- [x] **Step 10: Commit** `fix(windows): custom window chrome on Windows` after `verify: ok`.
 
 ### Task 10: Removed (owner, 2026-11-26)
 
