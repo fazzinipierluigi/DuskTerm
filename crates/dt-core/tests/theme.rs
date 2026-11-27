@@ -204,9 +204,17 @@ fn custom_theme_is_found_before_builtins() {
     );
 }
 
-/// The owner's eight themes (2026-11-26), in the order of the owner's table: background,
-/// surface, primary, accent, text, success, warning, error, info, text muted.
-const OWNER_THEMES: [(&str, [u32; 10]); 8] = [
+/// The owner's themes, in the order of the owner's table: background, surface, primary, accent,
+/// text, success, warning, error, info, text muted. Dusk Term (2026-11-27) comes first, then the
+/// eight of 2026-11-26.
+const OWNER_THEMES: [(&str, [u32; 10]); 9] = [
+    (
+        "Dusk Term",
+        [
+            0x131313, 0x242424, 0x1D4669, 0x1D4669, 0xD6DBE5, 0x6EE7B7, 0xFCD34D, 0xF87171,
+            0x7DD3FC, 0x74767B,
+        ],
+    ),
     (
         "Dusk Raccoon",
         [
@@ -323,13 +331,33 @@ fn text_contrast_is_readable() {
 }
 
 #[test]
+fn dusk_term_is_the_default() {
+    use dt_core::schemes::find_scheme;
+    use dt_core::theme::ui_theme;
+    // The owner's default (2026-11-27).
+    assert_eq!(dt_config::DEFAULT_UI_THEME, "Dusk Term");
+    assert_eq!(dt_config::Config::default().appearance.theme, "Dusk Term");
+    let theme = ui_theme("Dusk Term", &[], find_scheme("Dusk").unwrap(), true);
+    assert_eq!((theme.background, theme.chrome), (0x131313, 0x131313));
+    assert_eq!((theme.panel, theme.active_tab()), (0x242424, 0x242424));
+    assert_eq!((theme.selected_bg, theme.selected_fg), (0x1D4669, 0x131313));
+}
+
+#[test]
+fn theme_file_bases_stay_the_raccoons() {
+    use dt_core::theme::{dark_base, light_base};
+    assert_eq!(dark_base().name, "Dusk Raccoon");
+    assert_eq!(light_base().name, "Light Raccoon");
+}
+
+#[test]
 fn old_names_migrate() {
     let mut config = dt_config::Config::default();
-    assert_eq!(config.appearance.theme, "Dusk Raccoon");
     for (old, new) in [
         ("Dusk", "Dusk Raccoon"),
         ("Dusk Light", "Light Raccoon"),
         ("Charcoal", "Charcoal"),
+        ("Dusk Raccoon", "Dusk Raccoon"),
         ("Follow the color scheme", "Follow the color scheme"),
     ] {
         old.clone_into(&mut config.appearance.theme);
@@ -398,9 +426,9 @@ fn list_selection_follows_the_ui_theme() {
 #[test]
 fn fixed_theme_text_is_readable_and_terminal_keeps_the_scheme() {
     use dt_core::schemes::find_scheme;
-    use dt_core::theme::{builtin_ui_themes, ui_theme};
+    use dt_core::theme::{light_base, ui_theme};
     let scheme = find_scheme("Dusk").unwrap();
-    let light = &builtin_ui_themes()[1];
+    let light = light_base();
     let theme = ui_theme("Light Raccoon", &[], scheme, true);
     // Interface text comes from the theme, readable on its own panel and background.
     assert_eq!(theme.foreground, light.chrome_text);

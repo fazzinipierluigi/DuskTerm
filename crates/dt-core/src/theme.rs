@@ -242,71 +242,97 @@ fn owner_theme(name: &str, colors: [u32; 10]) -> UiTheme {
     }
 }
 
-/// The fixed themes `DuskTerm` ships, after Tabby's "Follow the color scheme": the owner's eight
-/// (2026-11-26). The first is the dark base of theme files, the second the light one.
+/// Index of Dusk Raccoon in [`builtin_ui_themes`], the dark base of theme files.
+const DARK_BASE: usize = 1;
+/// Index of Light Raccoon in [`builtin_ui_themes`], the light base of theme files.
+const LIGHT_BASE: usize = 2;
+
+static THEMES: std::sync::LazyLock<[UiTheme; 9]> = std::sync::LazyLock::new(|| {
+    [
+        // The owner's default (2026-11-27).
+        owner_theme(
+            "Dusk Term",
+            [
+                0x13_13_13, 0x24_24_24, 0x1D_46_69, 0x1D_46_69, 0xD6_DB_E5, 0x6E_E7_B7, 0xFC_D3_4D,
+                0xF8_71_71, 0x7D_D3_FC, 0x74_76_7B,
+            ],
+        ),
+        owner_theme(
+            "Dusk Raccoon",
+            [
+                0x0A_19_24, 0x11_3E_5D, 0x4E_A8_DE, 0x95_FE_A2, 0xE2_ED_F5, 0x6E_E7_B7, 0xFC_D3_4D,
+                0xF8_71_71, 0x7D_D3_FC, 0x7F_A3_BE,
+            ],
+        ),
+        owner_theme(
+            "Light Raccoon",
+            [
+                0xF4_F8_FA, 0xE3_EE_F5, 0x11_3E_5D, 0x15_80_3D, 0x0F_25_37, 0x16_A3_4A, 0xD9_77_06,
+                0xDC_26_26, 0x02_84_C7, 0x56_74_8B,
+            ],
+        ),
+        owner_theme(
+            "Charcoal",
+            [
+                0x1C_1B_19, 0x26_25_22, 0xD4_A3_73, 0x8A_B1_7D, 0xDF_DC_D6, 0x8A_B1_7D, 0xE9_C4_6A,
+                0xE0_7A_5F, 0x7F_9E_B2, 0x96_91_88,
+            ],
+        ),
+        owner_theme(
+            "Warm Paper",
+            [
+                0xF5_F2_EB, 0xEA_E5_D9, 0x3D_5A_80, 0x58_81_57, 0x2B_2A_27, 0x4A_7C_59, 0xB5_7F_1D,
+                0xBC_47_49, 0x45_7B_9D, 0x78_73_6A,
+            ],
+        ),
+        owner_theme(
+            "Deep Raccoon",
+            [
+                0x0B_1D_2B, 0x11_3E_5D, 0x6C_B4_E0, 0xB9_A3_F0, 0xD8_E3_EB, 0x7F_D1_A0, 0xE8_C1_70,
+                0xF2_84_8A, 0x6F_D0_D8, 0x93_A9_BA,
+            ],
+        ),
+        owner_theme(
+            "Shallow Raccoon",
+            [
+                0xF4_F7_F9, 0xE2_EA_F0, 0x11_3E_5D, 0x6B_45_B8, 0x16_29_3A, 0x1C_6E_43, 0x8A_57_00,
+                0xB0_26_2C, 0x0B_6A_80, 0x4C_63_76,
+            ],
+        ),
+        owner_theme(
+            "Focus Dark",
+            [
+                0x1C_20_26, 0x25_2B_33, 0x86_B3_CC, 0xCD_AA_80, 0xC8_CE_D5, 0x93_BF_98, 0xD6_B4_70,
+                0xDB_8E_8E, 0xA3_AD_E0, 0x8F_98_A2,
+            ],
+        ),
+        owner_theme(
+            "Focus Light",
+            [
+                0xF3_EF_E6, 0xE7_E1_D4, 0x2E_5A_78, 0x8A_4F_33, 0x2C_30_36, 0x3B_6E_48, 0x7A_57_12,
+                0x9E_3B_3B, 0x4A_5F_A0, 0x5C_60_66,
+            ],
+        ),
+    ]
+});
+
+/// The fixed themes `DuskTerm` ships, after Tabby's "Follow the color scheme": Dusk Term, the
+/// default (owner, 2026-11-27), then the owner's eight of 2026-11-26.
 #[must_use]
 pub fn builtin_ui_themes() -> &'static [UiTheme] {
-    static THEMES: std::sync::LazyLock<[UiTheme; 8]> = std::sync::LazyLock::new(|| {
-        [
-            owner_theme(
-                "Dusk Raccoon",
-                [
-                    0x0A_19_24, 0x11_3E_5D, 0x4E_A8_DE, 0x95_FE_A2, 0xE2_ED_F5, 0x6E_E7_B7,
-                    0xFC_D3_4D, 0xF8_71_71, 0x7D_D3_FC, 0x7F_A3_BE,
-                ],
-            ),
-            owner_theme(
-                "Light Raccoon",
-                [
-                    0xF4_F8_FA, 0xE3_EE_F5, 0x11_3E_5D, 0x15_80_3D, 0x0F_25_37, 0x16_A3_4A,
-                    0xD9_77_06, 0xDC_26_26, 0x02_84_C7, 0x56_74_8B,
-                ],
-            ),
-            owner_theme(
-                "Charcoal",
-                [
-                    0x1C_1B_19, 0x26_25_22, 0xD4_A3_73, 0x8A_B1_7D, 0xDF_DC_D6, 0x8A_B1_7D,
-                    0xE9_C4_6A, 0xE0_7A_5F, 0x7F_9E_B2, 0x96_91_88,
-                ],
-            ),
-            owner_theme(
-                "Warm Paper",
-                [
-                    0xF5_F2_EB, 0xEA_E5_D9, 0x3D_5A_80, 0x58_81_57, 0x2B_2A_27, 0x4A_7C_59,
-                    0xB5_7F_1D, 0xBC_47_49, 0x45_7B_9D, 0x78_73_6A,
-                ],
-            ),
-            owner_theme(
-                "Deep Raccoon",
-                [
-                    0x0B_1D_2B, 0x11_3E_5D, 0x6C_B4_E0, 0xB9_A3_F0, 0xD8_E3_EB, 0x7F_D1_A0,
-                    0xE8_C1_70, 0xF2_84_8A, 0x6F_D0_D8, 0x93_A9_BA,
-                ],
-            ),
-            owner_theme(
-                "Shallow Raccoon",
-                [
-                    0xF4_F7_F9, 0xE2_EA_F0, 0x11_3E_5D, 0x6B_45_B8, 0x16_29_3A, 0x1C_6E_43,
-                    0x8A_57_00, 0xB0_26_2C, 0x0B_6A_80, 0x4C_63_76,
-                ],
-            ),
-            owner_theme(
-                "Focus Dark",
-                [
-                    0x1C_20_26, 0x25_2B_33, 0x86_B3_CC, 0xCD_AA_80, 0xC8_CE_D5, 0x93_BF_98,
-                    0xD6_B4_70, 0xDB_8E_8E, 0xA3_AD_E0, 0x8F_98_A2,
-                ],
-            ),
-            owner_theme(
-                "Focus Light",
-                [
-                    0xF3_EF_E6, 0xE7_E1_D4, 0x2E_5A_78, 0x8A_4F_33, 0x2C_30_36, 0x3B_6E_48,
-                    0x7A_57_12, 0x9E_3B_3B, 0x4A_5F_A0, 0x5C_60_66,
-                ],
-            ),
-        ]
-    });
     &*THEMES
+}
+
+/// Dusk Raccoon: the colors a theme file with `base = "dark"`, or no `base`, leaves out.
+#[must_use]
+pub fn dark_base() -> &'static UiTheme {
+    &THEMES[DARK_BASE]
+}
+
+/// Light Raccoon: the colors a theme file with `base = "light"` leaves out.
+#[must_use]
+pub fn light_base() -> &'static UiTheme {
+    &THEMES[LIGHT_BASE]
 }
 
 /// Resolves the UI theme `name` over the terminal `scheme`, as Tabby's `appearance.theme`.

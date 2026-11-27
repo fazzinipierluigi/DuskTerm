@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use dt_core::schemes::find_scheme;
-use dt_core::theme::{UiTheme, builtin_ui_themes, ui_theme};
+use dt_core::theme::{UiTheme, dark_base, light_base, ui_theme};
 use dt_core::ui_themes::load_ui_themes;
 use std::path::{Path, PathBuf};
 
@@ -59,7 +59,7 @@ fn theme_file_loads() {
             chrome_text: 0x9F_B5_9F,
             muted: 0x7A_90_7A,
             accent: 0xE0_C0_60,
-            ..builtin_ui_themes()[0].clone()
+            ..dark_base().clone()
         }]
     );
 }
@@ -112,9 +112,9 @@ fn missing_tokens_take_the_base() {
     .write("dark.toml", "version = 1\nname = \"Dark mine\"\n");
     let (themes, errors) = load_ui_themes(dir.path());
     assert!(errors.is_empty(), "{errors:?}");
-    let light = &builtin_ui_themes()[1];
+    let light = light_base();
     assert_eq!(light.name, "Light Raccoon");
-    let dark = &builtin_ui_themes()[0];
+    let dark = dark_base();
     // Sorted by name: "Dark mine" before "Mine".
     assert_eq!(
         themes,

@@ -2012,6 +2012,7 @@ mod tests {
             options,
             [
                 "Follow the color scheme",
+                "Dusk Term",
                 "Dusk Raccoon",
                 "Light Raccoon",
                 "Charcoal",
@@ -2022,17 +2023,17 @@ mod tests {
                 "Focus Light"
             ]
         );
-        assert_eq!(builtin_ui_theme_count(), 9);
+        assert_eq!(builtin_ui_theme_count(), 10);
         let builtin: Vec<&str> = dt_core::theme::builtin_ui_themes()
             .iter()
             .map(|theme| theme.name.as_str())
             .collect();
         assert_eq!(options[1..], builtin[..]);
-        // The owner's default (2026-11-26).
+        // The owner's default (2026-11-27).
         assert_eq!(ui_theme_index(&config, &options), 1);
-        set_ui_theme(&mut config, &options, 2);
+        set_ui_theme(&mut config, &options, 3);
         assert_eq!(config.appearance.theme, "Light Raccoon");
-        assert_eq!(ui_theme_index(&config, &options), 2);
+        assert_eq!(ui_theme_index(&config, &options), 3);
         set_ui_theme(&mut config, &options, 0);
         assert_eq!(config.appearance.theme, "Follow the color scheme");
     }
@@ -2052,6 +2053,7 @@ mod tests {
             options,
             [
                 "Follow the color scheme",
+                "Dusk Term",
                 "Dusk Raccoon",
                 "Light Raccoon",
                 "Charcoal",
@@ -2064,9 +2066,9 @@ mod tests {
                 "Ocean"
             ]
         );
-        set_ui_theme(&mut config, &options, 9);
+        set_ui_theme(&mut config, &options, 10);
         assert_eq!(config.appearance.theme, "Forest");
-        assert_eq!(ui_theme_index(&config, &options), 9);
+        assert_eq!(ui_theme_index(&config, &options), 10);
         // The file is gone: the dropdown shows what the theme falls back to.
         assert_eq!(ui_theme_index(&config, &ui_theme_options(&[])), 0);
     }

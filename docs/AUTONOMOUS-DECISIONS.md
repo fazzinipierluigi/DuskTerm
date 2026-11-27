@@ -143,6 +143,7 @@ Format: decision, reason, alternative, cost to reverse.
 
 | Topic | Decision |
 |---|---|
+| Default UI theme | New built-in theme **Dusk Term** (dark: background and chrome #131313, surface #242424, primary and accent #1D4669, text #D6DBE5, success #6EE7B7, warning #FCD34D, error #F87171, info #7DD3FC, text muted #74767B), first in the Theme dropdown after "Follow the color scheme", and the default for new configs. Configs that saved a theme keep it; the v1 to v2 migration still writes "Dusk Raccoon"; the `base` of theme files stays Dusk Raccoon / Light Raccoon. No schema version change. Values kept as given: #1D4669 is 1.89:1 on #131313 and 1.58:1 on #242424 (accent headings, primary links and toggles), and selected items draw #131313 on #1D4669 (1.89:1) |
 | Shell start size | DuskTerm does **not** delay the shell spawn: the shell keeps starting at `INITIAL_COLS` (`apps/duskterm/src/pane.rs`) and gets the real size at the first layout. What matters is that growing, shrinking, maximizing or restoring the window or a split behaves well and smartly, at least as well as Tabby (xterm.js) |
 
 ## Tabby window chrome (after the 2026-11-24 review)

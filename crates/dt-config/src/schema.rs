@@ -179,8 +179,9 @@ pub enum SchemeMode {
 /// Tabby's only built-in UI theme: the interface colors follow the terminal color scheme.
 pub const FOLLOW_SCHEME: &str = "Follow the color scheme";
 
-/// The default UI theme (owner, 2026-11-26). "Follow the color scheme" stays a choice.
-pub const DEFAULT_UI_THEME: &str = "Dusk Raccoon";
+/// The default UI theme (owner, 2026-11-27; Dusk Raccoon before). "Follow the color scheme"
+/// stays a choice, and a config that saved another theme keeps it.
+pub const DEFAULT_UI_THEME: &str = "Dusk Term";
 
 /// Built-in UI theme names that were renamed: a saved old name loads as the new one.
 const RENAMED_UI_THEMES: [(&str, &str); 2] =

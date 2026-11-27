@@ -7,14 +7,20 @@ The dropdown lists, in this order:
 
 1. **Follow the color scheme**: the interface colors are derived from the terminal color scheme,
    as in Tabby.
-2. The eight built-in themes (owner, 2026-11-26), below. **Dusk Raccoon** is the default.
-3. Your custom themes, one per file, sorted by name.
+2. **Dusk Term**, the default (owner, 2026-11-27).
+3. The eight built-in themes of 2026-11-26, below.
+4. Your custom themes, one per file, sorted by name.
 
 A configuration saved with the earlier provisional names keeps working: `"Dusk"` loads as
 **Dusk Raccoon** and `"Dusk Light"` as **Light Raccoon**. Earlier builds saved their default,
 **Follow the color scheme**, in every configuration: on the first start of this build (schema
 version 1 to 2) that value becomes **Dusk Raccoon** once, and the old file is kept as
 `config.toml.v1.bak`. Choosing **Follow the color scheme** again afterwards is kept.
+
+**Dusk Term** became the default on 2026-11-27. It applies to new configurations, and to
+configurations that never saved a theme. A configuration that saved a theme, including
+**Dusk Raccoon** or **Follow the color scheme**, keeps it: choose **Dusk Term** in the dropdown
+to switch.
 
 Under a built-in theme the tab bar has the theme's background and the active tab its surface.
 The settings sidebar and settings cards use the surface under every theme.
@@ -23,6 +29,7 @@ The settings sidebar and settings cards use the surface under every theme.
 
 | Theme | Kind | background | surface | primary | accent | text | success | warning | error | info | text muted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
+| Dusk Term | dark | #131313 | #242424 | #1D4669 | #1D4669 | #D6DBE5 | #6EE7B7 | #FCD34D | #F87171 | #7DD3FC | #74767B |
 | Dusk Raccoon | dark | #0A1924 | #113E5D | #4EA8DE | #95FEA2 | #E2EDF5 | #6EE7B7 | #FCD34D | #F87171 | #7DD3FC | #7FA3BE |
 | Light Raccoon | light | #F4F8FA | #E3EEF5 | #113E5D | #15803D | #0F2537 | #16A34A | #D97706 | #DC2626 | #0284C7 | #56748B |
 | Charcoal | dark | #1C1B19 | #262522 | #D4A373 | #8AB17D | #DFDCD6 | #8AB17D | #E9C46A | #E07A5F | #7F9EB2 | #969188 |

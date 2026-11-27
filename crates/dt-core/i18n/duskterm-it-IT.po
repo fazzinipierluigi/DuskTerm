@@ -103,6 +103,9 @@ msgstr "Mostra l'albero completo dei profili nella barra laterale."
 msgid "Dusk"
 msgstr "Dusk"
 
+msgid "Dusk Term"
+msgstr "Dusk Term"
+
 msgid "Dusk Raccoon"
 msgstr "Dusk Raccoon"
 

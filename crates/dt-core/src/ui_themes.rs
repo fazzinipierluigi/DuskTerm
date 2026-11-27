@@ -4,7 +4,7 @@
 //! the color scheme, so a theme file cannot recolor the terminal. See `docs/ui-themes.md`.
 
 use crate::i18n::{tr, tr_with};
-use crate::theme::{FOLLOW_SCHEME, UiTheme, builtin_ui_themes};
+use crate::theme::{FOLLOW_SCHEME, UiTheme, dark_base, light_base};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -96,8 +96,8 @@ fn load_file(file: &Path) -> Result<UiTheme, String> {
         _ => return Err(tr("The theme file needs a name").to_owned()),
     };
     let base = match parsed.base.as_deref() {
-        None | Some("dark") => &builtin_ui_themes()[0],
-        Some("light") => &builtin_ui_themes()[1],
+        None | Some("dark") => dark_base(),
+        Some("light") => light_base(),
         Some(_) => return Err(tr("base must be \"dark\" or \"light\"").to_owned()),
     };
     let token = |key: &str, value: Option<&String>, fallback: u32| {
