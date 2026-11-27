@@ -1646,7 +1646,7 @@ mod tests {
         rig.gateway.send(vec![ControlCommand::ListWindows]);
         assert_eq!(
             sent(&rig),
-            "capture-pane -p -e -t %4\ndisplay-message -p -t %4 '#{cursor_x} #{cursor_y}'\n\
+            "capture-pane -p -e -J -t %4\ndisplay-message -p -t %4 '#{cursor_x} #{cursor_y}'\n\
              list-windows -F '#{window_id} #{window_active} #{pane_id} #{window_layout} #{window_name}'\n"
         );
         // Output that comes between the replies goes to its pane at once.
@@ -1682,7 +1682,7 @@ mod tests {
         // A resized pane is redrawn from tmux's screen, once.
         assert_eq!(
             sent(&rig),
-            "capture-pane -p -e -t %4
+            "capture-pane -p -e -J -t %4
 display-message -p -t %4 '#{cursor_x} #{cursor_y}'
 "
         );
@@ -1698,7 +1698,7 @@ display-message -p -t %4 '#{cursor_x} #{cursor_y}'
         rig.sink.output(b"%begin 3 15 1\n%end 3 15 1\n%pause %4\n");
         assert_eq!(
             sent(&rig),
-            "refresh-client -A '%4:continue'\ncapture-pane -p -e -t %4\n\
+            "refresh-client -A '%4:continue'\ncapture-pane -p -e -J -t %4\n\
              display-message -p -t %4 '#{cursor_x} #{cursor_y}'\n"
         );
     }

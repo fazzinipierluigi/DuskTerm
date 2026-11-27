@@ -58,6 +58,12 @@ shot() { [ -d /out ] && import -window "$W" /out/$1.png; }
 # The focused pane's text still holds `$1` once something new is printed in it.
 holds() { run "echo probe-$RANDOM"; grep -c "$1" $T/screen.txt 2>/dev/null | awk '{print ($1 > 0) ? "yes" : "no"}'; }
 focus_x() { box pane-bar-focused 0 | cut -d' ' -f1; }
+# Distinct colors at the start of the first text row of pane $1 (left of a prompt-end cursor):
+# more than 2 once text is drawn there.
+row_colors() {
+  read X Y _ _ <<< "$(box pane "$1")"
+  import -window "$W" -crop 150x14+$((X + 8))+$((Y + 42)) $T/row.png; convert $T/row.png -format %k info:
+}
 focus_y() { box pane-bar-focused 0 | cut -d' ' -f2; }
 
 start
@@ -139,6 +145,8 @@ mkdir -p $T/local-tmux
 L="env TMUX_TMPDIR=$T/local-tmux tmux"
 $L new -d -s ctl -x 120 -y 40 -n one; $L split-window -h -t ctl:one
 LEFT=$($L list-panes -t ctl:one -F '#{pane_left} #{pane_id}' | sort -n | head -1 | cut -d' ' -f2)
+# Both panes print before the attach: their screens must show at once, before any new output.
+sleep 0.5; $L send-keys -t ctl:one.0 'echo SHOWN-$((6*7))' Enter; $L send-keys -t ctl:one.1 'clear' Enter; sleep 0.5
 export TMUX_TMPDIR=$T/local-tmux
 start
 key ctrl+shift+p; xdotool type --delay 20 'tmux: Attach in control mode'; sleep 0.4; key Return; sleep 0.8
@@ -146,6 +154,9 @@ xdotool type --delay 20 'ctl'; sleep 0.3; key Return
 for _ in $(seq 1 100); do grep -q '^one:2' $T/cc.txt 2>/dev/null && break; sleep 0.2; done
 check cc_two_panes "$(cat $T/cc.txt)" "one:2"
 sleep 1
+check cc_left_pane_shown_on_attach "$(( $(row_colors 0) > 2 ))" 1
+check cc_right_pane_shown_on_attach "$(( $(row_colors 1) > 2 ))" 1
+shot 10-tmux-attached
 # The left pane dropped under the right one: tmux stacks them, the left pane at the bottom.
 drag 0 1 0.5 0.92
 for _ in $(seq 1 50); do [ "$($L list-panes -t ctl:one -F '#{pane_left}' | sort -u | wc -l)" = 1 ] && break; sleep 0.2; done
@@ -155,12 +166,12 @@ sleep 0.8
 read P0X P0Y _ _ <<< "$(box pane 0)"; read P1X P1Y _ _ <<< "$(box pane 1)"
 check cc_layout_follows_tmux "$(( P0X == P1X && P0Y < P1Y ))" 1
 check cc_still_two_panes "$(cat $T/cc.txt)" "one:2"
-shot 10-tmux-docked
+shot 11-tmux-docked
 # Swap at the center: the moved pane goes back to the top.
 drag 1 0 0.5 0.5
 for _ in $(seq 1 50); do [ "$($L list-panes -t ctl:one -F '#{pane_top} #{pane_id}' | sort -n | head -1 | cut -d' ' -f2)" = "$LEFT" ] && break; sleep 0.2; done
 check cc_swap_in_tmux "$($L list-panes -t ctl:one -F '#{pane_top} #{pane_id}' | sort -n | head -1 | cut -d' ' -f2)" "$LEFT"
-shot 11-tmux-swapped
+shot 12-tmux-swapped
 stop
 $L kill-server 2>/dev/null
 check no_panics "$(grep -c panicked $T/app.log)" 0

@@ -499,7 +499,7 @@ pub fn command(cmd: ControlCommand) -> Vec<u8> {
         }
         ControlCommand::Detach => "detach-client".to_owned(),
         ControlCommand::ListWindows => format!("list-windows -F {}", quote(WINDOW_FORMAT)),
-        ControlCommand::CapturePane(pane) => format!("capture-pane -p -e -t %{pane}"),
+        ControlCommand::CapturePane(pane) => format!("capture-pane -p -e -J -t %{pane}"),
         ControlCommand::PaneCursor(pane) => {
             format!(
                 "display-message -p -t %{pane} {}",
@@ -568,14 +568,25 @@ pub fn parse_cursor(lines: &[String]) -> Option<(u16, u16)> {
 }
 
 /// What to write into a fresh terminal so it shows a [`ControlCommand::CapturePane`] reply with
-/// the cursor at `cursor`: the screen is cleared, each line drawn from its start.
+/// the cursor at `cursor`: the screen is cleared, each line drawn from its start. Blank rows at
+/// the bottom are left out: tmux's pane may be taller than this one, and writing them would
+/// scroll the top rows out. The spaces `-J` keeps at a line's end are dropped, so a line never
+/// wraps on them in a narrower pane; spaces before a color change stay.
 #[must_use]
 pub fn repaint(lines: &[String], cursor: Option<(u16, u16)>) -> Vec<u8> {
     let mut out = b"\x1b[0m\x1b[H\x1b[2J".to_vec();
-    for (row, line) in lines.iter().enumerate() {
+    let lines: Vec<&str> = lines
+        .iter()
+        .map(|line| line.trim_end_matches(' '))
+        .collect();
+    let shown = lines
+        .iter()
+        .rposition(|line| !line.is_empty())
+        .map_or(0, |last| last + 1);
+    for (row, line) in lines[..shown].iter().enumerate() {
         out.extend_from_slice(b"\x1b[0m");
         out.extend_from_slice(line.as_bytes());
-        if row + 1 < lines.len() {
+        if row + 1 < shown {
             out.extend_from_slice(b"\r\n");
         }
     }

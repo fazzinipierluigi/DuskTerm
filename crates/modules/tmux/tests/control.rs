@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use dt_mod_tmux::control::{
-    ControlCommand, ControlParser, Notification, WindowInfo, command, parse_window_line,
+    ControlCommand, ControlParser, Notification, WindowInfo, command, parse_window_line, repaint,
 };
 
 /// A recorded `tmux -C attach` stream (tmux 3.8), with lines of every kind.
@@ -195,6 +195,32 @@ fn window_and_layout_notifications_parse() {
     );
     assert!(parse_window_line(lines[0]).is_some_and(|info| info.active));
     assert_eq!(parse_window_line("garbage"), None);
+}
+
+#[test]
+fn a_captured_screen_is_drawn_from_the_top() {
+    // A pane's screen as tmux holds it, wrapped lines joined, so it wraps again at this pane's
+    // width.
+    assert_eq!(
+        command(ControlCommand::CapturePane(3)),
+        b"capture-pane -p -e -J -t %3\n"
+    );
+    // tmux's pane can be taller than this one (the pane bar takes a row): its blank rows at the
+    // bottom are not written, so they cannot scroll the top rows out of the screen, and the
+    // spaces `-J` keeps at line ends cannot wrap a line.
+    let mut screen = vec!["[root@x /]# echo hi   ".to_owned(), "hi".to_owned()];
+    screen.extend(std::iter::repeat_n(String::new(), 38));
+    screen.push("   ".to_owned());
+    assert_eq!(
+        repaint(&screen, Some((12, 2))),
+        b"\x1b[0m\x1b[H\x1b[2J\x1b[0m[root@x /]# echo hi\r\n\x1b[0mhi\x1b[0m\x1b[3;13H"
+    );
+    // Colors at a line's end are kept.
+    let colored = ["\x1b[44m  \x1b[0m".to_owned()];
+    assert_eq!(
+        repaint(&colored, None),
+        b"\x1b[0m\x1b[H\x1b[2J\x1b[0m\x1b[44m  \x1b[0m\x1b[0m"
+    );
 }
 
 #[test]
