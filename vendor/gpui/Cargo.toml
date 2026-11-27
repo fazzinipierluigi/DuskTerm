@@ -52,6 +52,9 @@ macos-blade = [
     "objc2-metal",
 ]
 runtime_shaders = []
+# DuskTerm patch 23: `DUSKTERM_TEST_DX_FAULTS` makes the Windows renderer's Present and
+# ResizeBuffers fail on demand. Test builds only.
+dx-fault-injection = []
 screen-capture = ["scap"]
 test-support = [
     "leak-detection",

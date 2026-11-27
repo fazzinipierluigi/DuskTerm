@@ -400,24 +400,48 @@ impl DirectWriteState {
             &self.custom_font_collection
         };
         let fontset = unsafe { collection.GetFontSet().log_err()? };
-        let font = unsafe {
-            fontset
-                .GetMatchingFonts(
-                    &HSTRING::from(family_name),
-                    font_weight.into(),
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    font_style.into(),
-                )
-                .log_err()?
+        let matching = unsafe {
+            fontset.GetMatchingFonts(
+                &HSTRING::from(family_name),
+                font_weight.into(),
+                DWRITE_FONT_STRETCH_NORMAL,
+                font_style.into(),
+            )
         };
-        let total_number = unsafe { font.GetFontCount() };
+        // DuskTerm patch 23, test builds only: Wine does not implement GetMatchingFonts, so the
+        // fault-injection runs under Wine take the family's first matching font (or the
+        // collection's first family) through the older IDWriteFontCollection calls.
+        #[cfg(feature = "dx-fault-injection")]
+        let mut wine_face = None;
+        #[cfg(feature = "dx-fault-injection")]
+        if matching.is_err() {
+            wine_face =
+                unsafe { wine_font_face(collection, family_name, font_weight, font_style) };
+        }
+        #[cfg(not(feature = "dx-fault-injection"))]
+        let wine_face: Option<IDWriteFontFace3> = None;
+        let font = match (matching.log_err(), wine_face.is_some()) {
+            (Some(font), _) => Some(font),
+            (None, true) => None,
+            (None, false) => return None,
+        };
+        let total_number = font.as_ref().map_or(1, |font| unsafe { font.GetFontCount() });
+        let mut wine_face = wine_face;
         for index in 0..total_number {
-            let Some(font_face_ref) = (unsafe { font.GetFontFaceReference(index).log_err() })
-            else {
-                continue;
-            };
-            let Some(font_face) = (unsafe { font_face_ref.CreateFontFace().log_err() }) else {
-                continue;
+            let font_face = if let Some(font) = font.as_ref() {
+                let Some(font_face_ref) = (unsafe { font.GetFontFaceReference(index).log_err() })
+                else {
+                    continue;
+                };
+                let Some(font_face) = (unsafe { font_face_ref.CreateFontFace().log_err() }) else {
+                    continue;
+                };
+                font_face
+            } else {
+                let Some(font_face) = wine_face.take() else {
+                    continue;
+                };
+                font_face
             };
             let Some(identifier) = get_font_identifier(&font_face, &self.components.locale) else {
                 continue;
@@ -1691,6 +1715,34 @@ fn get_font_identifier_and_font_struct(
 }
 
 #[inline]
+/// Test builds only (patch 23): a font face through `IDWriteFontCollection`, for Wine.
+#[cfg(feature = "dx-fault-injection")]
+unsafe fn wine_font_face(
+    collection: &IDWriteFontCollection1,
+    family_name: &str,
+    font_weight: FontWeight,
+    font_style: FontStyle,
+) -> Option<IDWriteFontFace3> {
+    let mut index = 0u32;
+    let mut exists = BOOL(0);
+    unsafe { collection.FindFamilyName(&HSTRING::from(family_name), &mut index, &mut exists) }
+        .ok()?;
+    if !exists.as_bool() {
+        index = 0;
+    }
+    let family = unsafe { collection.GetFontFamily(index) }.ok()?;
+    let font = unsafe {
+        family.GetFirstMatchingFont(
+            font_weight.into(),
+            DWRITE_FONT_STRETCH_NORMAL,
+            font_style.into(),
+        )
+    }
+    .ok()?;
+    let face = unsafe { font.CreateFontFace() }.ok()?;
+    face.cast().ok()
+}
+
 fn get_font_identifier(font_face: &IDWriteFontFace3, locale: &str) -> Option<FontIdentifier> {
     let weight = unsafe { font_face.GetWeight().0 };
     let style = unsafe { font_face.GetStyle().0 };

@@ -204,7 +204,8 @@ impl WindowsWindowInner {
         let mut lock = self.state.borrow_mut();
         lock.logical_size = new_logical_size;
         if should_resize_renderer {
-            lock.renderer.resize(device_size).log_err();
+            // DuskTerm patch 23: only recorded; the next frame resizes the swap chain.
+            lock.renderer.resize(device_size);
         }
         if let Some(mut callback) = lock.callbacks.resize.take() {
             drop(lock);
