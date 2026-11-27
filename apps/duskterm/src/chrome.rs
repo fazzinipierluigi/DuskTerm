@@ -240,6 +240,12 @@ pub(crate) fn slot_spans(
         .collect()
 }
 
+/// The drag area's place while a pane is dragged: plain space that takes the pane's drop. On
+/// Windows it is no caption then, so the system cannot start a window move from it.
+pub fn plain_area(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    div().id(id).flex_1().h_full()
+}
+
 /// A press on the drag area that may still become a window move.
 static MOVE_PENDING: AtomicBool = AtomicBool::new(false);
 

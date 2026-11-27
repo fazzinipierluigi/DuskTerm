@@ -4,6 +4,9 @@
 mod bench_driver;
 #[cfg(test)]
 mod theme_sheet;
+mod windows;
+
+pub(crate) use windows::WindowSeed;
 
 use crate::connection_bar::{BarButton, ConnKind, EndAction};
 use crate::file_watch::{Change, change_of};
@@ -33,7 +36,7 @@ use gpui::{
     Render, Styled, Subscription, Task, Window, canvas, div, px, relative, rgb,
 };
 use notify::{RecursiveMode, Watcher};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -85,7 +88,28 @@ pub(crate) struct Tab {
     pub(crate) tmux: Option<crate::tmux_control::TmuxTab>,
 }
 
+impl dt_ui::pane_move::PaneTab<PaneSlot> for Tab {
+    fn tree(&self) -> &SplitTree<PaneSlot> {
+        &self.tree
+    }
+
+    fn tree_mut(&mut self) -> &mut SplitTree<PaneSlot> {
+        &mut self.tree
+    }
+}
+
 impl Tab {
+    /// A tab of one tree, with no title or color of its own.
+    pub(crate) const fn of(tree: SplitTree<PaneSlot>) -> Self {
+        Self {
+            tree,
+            custom_title: None,
+            color: None,
+            #[cfg(feature = "tmux")]
+            tmux: None,
+        }
+    }
+
     /// Whether the session file keeps this tab: a tmux window is tmux's to keep.
     #[cfg(feature = "tmux")]
     const fn is_saved(&self) -> bool {
@@ -142,6 +166,14 @@ pub struct Workspace {
     divider: Option<DividerDrag>,
     /// A pane held by its header bar, while the button is down.
     pub(crate) pane_drag: Option<crate::pane_bar::PaneDrag>,
+    /// Where the tab bar and its tabs are, measured only while a pane is dragged.
+    pub(crate) drop_bar: Rc<RefCell<crate::pane_bar::BarGeometry>>,
+    /// Another window of the app, opened by a pane dragged out of a window: it neither restores
+    /// nor owns the session (the first window saves it, this window's tabs included), and it
+    /// leaves the docking hotkey, the updater and the automatic sync to the first window.
+    pub(crate) secondary: bool,
+    /// This window, to tell it from the app's other windows.
+    window_handle: gpui::AnyWindowHandle,
     pub(crate) overlay: Option<(Entity<Palette>, Subscription)>,
     /// Questions another overlay covered, shown again once it closes.
     covered_overlays: Vec<(Entity<Palette>, Subscription)>,
@@ -432,9 +464,28 @@ fn profile_options(profile: Profile, cwd: Option<PathBuf>) -> PaneOptions {
 
 impl Workspace {
     /// Opens the first tab. `command` replaces the shell in that tab only.
-    #[allow(clippy::too_many_lines, reason = "one initializer per workspace part")]
     pub fn new(command: Option<CommandSpec>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(command, None, window, cx)
+    }
+
+    /// Another window of the app, with the tabs `seed` gives it.
+    pub(crate) fn new_window(
+        seed: WindowSeed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(None, Some(seed), window, cx)
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one initializer per workspace part")]
+    fn build(
+        command: Option<CommandSpec>,
+        seed: Option<WindowSeed>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let command_mode = command.is_some();
+        let secondary = seed.is_some();
         let dir = config_dir();
         let (store, first_run) = match ConfigStore::open(&dir) {
             Ok((store, report)) => (Some(store), report.config == LoadStatus::Missing),
@@ -443,7 +494,7 @@ impl Workspace {
                 (None, false)
             }
         };
-        let session_lock = if command_mode || store.is_none() {
+        let session_lock = if command_mode || secondary || store.is_none() {
             None
         } else {
             acquire_session_lock(&dir)
@@ -464,7 +515,7 @@ impl Workspace {
         let (theme, system_dark) = startup_look(&config, &ui_themes, window, cx);
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
-        let welcome = first_run && !command_mode && config.general.enable_welcome_tab;
+        let welcome = first_run && !command_mode && !secondary && config.general.enable_welcome_tab;
         let modules = match Registry::new(crate::modules::builtin()) {
             Ok(mut registry) => {
                 crate::modules::apply_config(&mut registry, &config);
@@ -501,6 +552,9 @@ impl Workspace {
             content: Rc::new(Cell::new(Bounds::default())),
             divider: None,
             pane_drag: None,
+            drop_bar: Rc::default(),
+            secondary,
+            window_handle: window.window_handle(),
             overlay: None,
             covered_overlays: Vec::new(),
             selector: None,
@@ -583,6 +637,13 @@ impl Workspace {
             command,
             ..PaneOptions::default()
         };
+        workspace.watch_config(window, cx);
+        workspace.watch_appearance(window, cx);
+        workspace.watch_window(window, cx);
+        if let Some(seed) = seed {
+            workspace.plant(seed, window, cx);
+            return workspace;
+        }
         let restored = !command_mode
             && workspace.config.general.recover_tabs
             && workspace.restore_session(window, cx);
@@ -590,9 +651,6 @@ impl Workspace {
         if !restored && (command_mode || workspace.config.terminal.auto_open) {
             workspace.open_tab(options, window, cx);
         }
-        workspace.watch_config(window, cx);
-        workspace.watch_appearance(window, cx);
-        workspace.watch_window(window, cx);
         #[cfg(feature = "bench-telemetry")]
         workspace.start_bench_driver(window, cx);
         #[cfg(feature = "sync")]
@@ -617,9 +675,12 @@ impl Workspace {
                 let (mode, rect) = crate::window_memory::current(window);
                 this.window_tracker.observe(mode, rect);
             }),
-            cx.on_release(|this, cx| this.save_on_close(cx)),
+            cx.on_release(Self::release_session),
             cx.on_app_quit(|this, cx| {
-                this.save_on_close(cx);
+                // Only the session's owner saves: the other windows are in its file.
+                if this.session_path.is_some() {
+                    this.save_on_close(cx);
+                }
                 async {}
             }),
         ];
@@ -627,9 +688,13 @@ impl Workspace {
 
     /// Writes the session one last time, with the window's state, when the window goes away.
     /// A pending debounced save is replaced by this one.
-    fn save_on_close(&mut self, cx: &gpui::App) {
+    fn save_on_close(&mut self, cx: &mut gpui::App) {
         self.save_task = None;
         let Some(path) = self.session_path.take() else {
+            // Another window going away: the session's owner saves without it.
+            if self.secondary {
+                Self::save_soon(cx);
+            }
             return;
         };
         if let Err(error) = self.session_snapshot(cx).save(&path) {
@@ -1748,14 +1813,19 @@ impl Workspace {
                 self.settings_selected = true;
                 self.after_change(window, cx);
             }
-            NoTerminalTab::CloseWindow => self.close_window(window),
+            NoTerminalTab::CloseWindow => self.close_window(window, cx),
             NoTerminalTab::OpenTab => self.open_tab(PaneOptions::default(), window, cx),
         }
     }
 
     /// Closes the window with its last tab; the next start opens no tab of this session.
-    fn close_window(&mut self, window: &mut Window) {
+    fn close_window(&mut self, window: &mut Window, cx: &gpui::App) {
         self.save_task = None;
+        // With other windows open, the session goes on with them (see `release_session`).
+        if !self.other_windows(cx).is_empty() {
+            window.remove_window();
+            return;
+        }
         let cleared = SessionSnapshot {
             window: self.window_tracker.state(self.keep_position),
             ..SessionSnapshot::default()
@@ -1888,6 +1958,7 @@ impl Workspace {
         for state in snapshot.tabs {
             self.add_stored_tab(state, window, cx);
         }
+        Self::reopen_windows(snapshot.windows, cx);
         if self.tabs.is_empty() {
             return false;
         }
@@ -1896,9 +1967,17 @@ impl Workspace {
         true
     }
 
+    /// The session file's content: this window's tabs, then the app's other windows.
+    pub(crate) fn session_snapshot(&self, cx: &gpui::App) -> SessionSnapshot {
+        SessionSnapshot {
+            windows: self.other_sessions(cx),
+            ..self.own_snapshot(cx)
+        }
+    }
+
     /// The tabs as the session file keeps them. A tmux control client is one entry, however
     /// many windows it shows; `active` points at the entry of the tab shown.
-    pub(crate) fn session_snapshot(&self, cx: &gpui::App) -> SessionSnapshot {
+    pub(crate) fn own_snapshot(&self, cx: &gpui::App) -> SessionSnapshot {
         let shown = self.tabs.active_id();
         let mut tabs: Vec<TabState> = Vec::new();
         let mut active = 0;
@@ -1947,8 +2026,12 @@ impl Workspace {
     }
 
     /// Saves shortly after the last change, off the UI thread. An idle window schedules nothing.
-    fn schedule_save(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn schedule_save(&mut self, cx: &mut Context<Self>) {
         if self.session_path.is_none() {
+            // The session's owner keeps this window's tabs too.
+            if self.secondary {
+                Self::save_soon(cx);
+            }
             return;
         }
         self.save_task = Some(cx.spawn(async move |this, cx| {
@@ -2710,8 +2793,13 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.on_pane_drag_move(event, cx) {
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.on_pane_drag_move(event, window, cx) {
             return;
         }
         let Some(mut drag) = self.divider else {
@@ -2745,8 +2833,8 @@ impl Workspace {
         cx.notify();
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.on_pane_drag_up(window, cx) {
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_pane_drag_up(event, window, cx) {
             return;
         }
         if let Some(drag) = self.divider.take() {
@@ -2965,6 +3053,7 @@ impl Workspace {
 }
 
 impl Render for Workspace {
+    #[allow(clippy::too_many_lines, reason = "one declarative element tree")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::layout_probe::frame_start();
         self.apply_frame(window, cx);
@@ -3068,6 +3157,7 @@ impl Render for Workspace {
             .children(overlay)
             .children(selector)
             .children(self.render_tab_menu(cx))
+            .children(self.pane_drag_listener(cx))
             .children(crate::chrome::resize_handles(window))
     }
 }

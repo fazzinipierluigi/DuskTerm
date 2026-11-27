@@ -43,6 +43,7 @@ fn session_round_trip() {
             layout,
             tmux: None,
         }],
+        windows: Vec::new(),
     };
     let path = file();
     snapshot.save(&path).unwrap();
@@ -102,6 +103,7 @@ fn invalid_layouts_are_dropped() {
                 tmux: None,
             },
         ],
+        windows: Vec::new(),
     };
     let path = file();
     snapshot.save(&path).unwrap();
@@ -160,6 +162,7 @@ fn control_mode_tabs_keep_their_session_and_host() {
                 }),
             },
         ],
+        windows: Vec::new(),
     };
     let path = file();
     snapshot.save(&path).unwrap();
@@ -195,4 +198,57 @@ fn session_files_with_or_without_tmux_load() {
             host: None,
         })
     );
+}
+
+#[test]
+fn other_windows_keep_their_own_tabs() {
+    use dt_ui::session::WindowSession;
+    use dt_ui::window_state::WindowState;
+    let one = |cwd: &str| LayoutNode::Pane { pane: pane(cwd) };
+    let tab = |cwd: &str| TabState {
+        title: None,
+        color: None,
+        focused: 0,
+        layout: one(cwd),
+        tmux: None,
+    };
+    let snapshot = SessionSnapshot {
+        tabs: vec![tab("/main")],
+        windows: vec![WindowSession {
+            active: 1,
+            window: Some(WindowState {
+                width: 640.0,
+                height: 400.0,
+                x: Some(40.0),
+                y: Some(60.0),
+                maximized: false,
+                fullscreen: false,
+            }),
+            tabs: vec![tab("/a"), tab("/b")],
+        }],
+        ..SessionSnapshot::default()
+    };
+    let path = file();
+    snapshot.save(&path).unwrap();
+    let loaded = SessionSnapshot::load(&path);
+    assert_eq!(loaded, snapshot);
+    // A window left with no valid tab is dropped, an active index past its tabs is reset.
+    fs::write(
+        &path,
+        "version = 1\n[[windows]]\nactive = 5\n[[windows.tabs]]\n[windows.tabs.layout]\nkind = \"pane\"\n[windows.tabs.layout.pane]\ncwd = \"/x\"\n[[windows]]\n[[windows.tabs]]\n[windows.tabs.layout]\nkind = \"split\"\naxis = \"horizontal\"\nratios = [1.0]\nchildren = []\n",
+    )
+    .unwrap();
+    let loaded = SessionSnapshot::load(&path);
+    assert_eq!(loaded.windows.len(), 1);
+    assert_eq!(loaded.windows[0].active, 0);
+    assert_eq!(loaded.windows[0].tabs.len(), 1);
+    // A file without other windows writes no `windows` key, as before.
+    let path = file();
+    SessionSnapshot {
+        tabs: vec![tab("/main")],
+        ..SessionSnapshot::default()
+    }
+    .save(&path)
+    .unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("windows"));
 }

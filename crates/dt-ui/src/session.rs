@@ -95,6 +95,35 @@ pub struct SessionSnapshot {
     pub window: Option<WindowState>,
     #[serde(default)]
     pub tabs: Vec<TabState>,
+    /// The app's other windows, opened by dragging a pane out of a window. Older builds ignore
+    /// it and open the first window only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<WindowSession>,
+}
+
+/// Another window of the app: its tabs, as the first window's.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct WindowSession {
+    #[serde(default)]
+    pub active: usize,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::window_state::lenient"
+    )]
+    pub window: Option<WindowState>,
+    #[serde(default)]
+    pub tabs: Vec<TabState>,
+}
+
+impl WindowSession {
+    /// Drops the invalid layouts and an active index past the tabs.
+    fn sanitize(&mut self) {
+        self.tabs.retain(|tab| tab.layout.is_valid());
+        if self.active >= self.tabs.len() {
+            self.active = 0;
+        }
+    }
 }
 
 impl Default for SessionSnapshot {
@@ -104,6 +133,7 @@ impl Default for SessionSnapshot {
             active: 0,
             window: None,
             tabs: Vec::new(),
+            windows: Vec::new(),
         }
     }
 }
@@ -125,6 +155,10 @@ impl SessionSnapshot {
         if snapshot.active >= snapshot.tabs.len() {
             snapshot.active = 0;
         }
+        for window in &mut snapshot.windows {
+            window.sanitize();
+        }
+        snapshot.windows.retain(|window| !window.tabs.is_empty());
         snapshot
     }
 

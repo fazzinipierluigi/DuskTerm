@@ -538,6 +538,26 @@ fn shape_of(node: &LayoutNode, slot_for: &mut impl FnMut(u32) -> PaneSlot) -> Sh
     }
 }
 
+/// How a pane moves from one tab to another, from the control clients the two tabs belong to
+/// (`None`: a local tab).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CrossMove {
+    /// Two local tabs: the pane moves here.
+    Local,
+    /// Two tabs of one control client, so of one tmux session: tmux moves it.
+    Tmux,
+    /// A tmux pane into another session or a local tab, or a local pane into a tmux tab.
+    Refuse,
+}
+
+pub(crate) const fn cross_tab_move(from: Option<u64>, to: Option<u64>) -> CrossMove {
+    match (from, to) {
+        (None, None) => CrossMove::Local,
+        (Some(from), Some(to)) if from == to => CrossMove::Tmux,
+        _ => CrossMove::Refuse,
+    }
+}
+
 /// The tmux command for tmux pane `pane` dropped on `zone` of tmux pane `target`.
 pub(crate) const fn move_command(pane: u32, target: u32, zone: DropZone) -> ControlCommand {
     match zone {
@@ -1329,6 +1349,95 @@ impl Workspace {
         true
     }
 
+    /// A pane dragged to the tab bar (`to` is `NewTab`) or onto another tab, when a control tab
+    /// is either end: tmux breaks the pane out to a window of its own (`break-pane`) or joins it
+    /// to the other tab's window, right of its active pane (`join-pane`), and its notifications
+    /// rebuild the tabs. A move into another session or between tmux and a local tab is refused
+    /// with a notice. Returns whether the move was handled here.
+    pub(crate) fn tmux_move_to_tab(
+        &mut self,
+        tab: TabId,
+        pane: PaneId,
+        to: dt_ui::pane_move::Destination,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use dt_ui::pane_move::Destination;
+        let client_of = |id: TabId| {
+            self.tabs
+                .get(id)
+                .and_then(|tab| tab.tmux)
+                .map(|link| link.client)
+        };
+        let from = client_of(tab);
+        let dest = match to {
+            Destination::NewTab => from,
+            Destination::Tab(other) => client_of(other),
+        };
+        match cross_tab_move(from, dest) {
+            CrossMove::Local => return false,
+            CrossMove::Refuse => {
+                self.refuse_pane_move(tab, pane, from.is_some(), cx);
+                return true;
+            }
+            CrossMove::Tmux => {}
+        }
+        let (Some(gateway), Some(moved)) = (
+            from.and_then(|client| self.tmux_gateway_of(client)),
+            self.tmux_pane_of(tab, pane, cx),
+        ) else {
+            return true;
+        };
+        let command = match to {
+            Destination::NewTab => self
+                .tabs
+                .get(tab)
+                .is_some_and(|tab| tab.tree.len() >= 2)
+                .then_some(ControlCommand::BreakPane(moved)),
+            Destination::Tab(other) => self
+                .tabs
+                .get(other)
+                .and_then(|other_tab| other_tab.tree.focused())
+                .and_then(|focused| self.tmux_pane_of(other, focused, cx))
+                .map(|target| ControlCommand::JoinPane {
+                    pane: moved,
+                    target,
+                }),
+        };
+        if let Some(command) = command {
+            gateway.send(vec![command]);
+        }
+        true
+    }
+
+    /// A pane of a control tab dropped outside the window: tmux has no window of the app to
+    /// show it in, so the move is refused with a notice. Returns whether it was refused.
+    pub(crate) fn tmux_refuses_window(
+        &mut self,
+        tab: TabId,
+        pane: PaneId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let refused = self.tabs.get(tab).is_some_and(|tab| tab.tmux.is_some());
+        if refused {
+            self.refuse_pane_move(tab, pane, true, cx);
+        }
+        refused
+    }
+
+    /// The notice on a pane whose move was refused.
+    fn refuse_pane_move(&self, tab: TabId, pane: PaneId, from_tmux: bool, cx: &mut Context<Self>) {
+        let body = if from_tmux {
+            tr("A tmux pane moves only between tabs of its own tmux session")
+        } else {
+            tr("Only a pane of the same tmux session can join a tmux tab")
+        };
+        if let Some(slot) = self.tabs.get(tab).and_then(|tab| tab.tree.get(pane)) {
+            slot.pane.update(cx, |pane, cx| {
+                pane.show_notice(tr("Pane not moved").to_owned(), body.to_owned(), cx);
+            });
+        }
+    }
+
     /// Closing a control pane kills it in tmux. Returns whether `tab` is a control tab.
     pub(crate) fn tmux_close_pane(&mut self, tab: TabId, pane: PaneId, cx: &gpui::App) -> bool {
         let Some(link) = self.tabs.get(tab).and_then(|tab| tab.tmux) else {
@@ -1557,6 +1666,17 @@ mod tests {
 
     fn sent(rig: &Rig) -> String {
         String::from_utf8(std::mem::take(&mut *rig.wire.sent.lock().unwrap())).unwrap()
+    }
+
+    #[test]
+    fn a_pane_moves_between_tabs_of_one_client_only() {
+        // Local tabs move locally; tabs of one control client ask tmux; anything else is
+        // refused with a notice.
+        assert_eq!(cross_tab_move(None, None), CrossMove::Local);
+        assert_eq!(cross_tab_move(Some(1), Some(1)), CrossMove::Tmux);
+        assert_eq!(cross_tab_move(Some(1), Some(2)), CrossMove::Refuse);
+        assert_eq!(cross_tab_move(Some(1), None), CrossMove::Refuse);
+        assert_eq!(cross_tab_move(None, Some(1)), CrossMove::Refuse);
     }
 
     #[test]

@@ -3,23 +3,29 @@
 //! pane: a press on it focuses the pane through [`Workspace::on_pane_bar_down`] and a drag past
 //! a few pixels moves it. Over another pane of the tab the drop zone under the pointer is
 //! highlighted: near an edge the pane docks on that side, at the center the two swap. Escape
-//! cancels. The pane's terminal moves as it is, PTY and scrollback included; in a tmux control
-//! tab the drop asks tmux (`move-pane`, `swap-pane`), whose layout then rebuilds the tab.
+//! cancels. Dropped on the tab bar the pane becomes a tab of its own, on another tab it joins
+//! that tab, outside the window it opens in a new window. The pane's terminal moves as it is, PTY
+//! and scrollback included; in a tmux control tab the drop asks tmux (`move-pane`, `swap-pane`,
+//! `break-pane`, `join-pane`), whose layout then rebuilds the tabs.
 //!
 //! The drag costs nothing until a press on a bar: [`PaneDrag`] lives in the workspace only
-//! while the button is held, with no timer.
+//! while the button is held, with no timer. While it moves, the tab bar and its tabs record
+//! where they are ([`BarGeometry`]) and the window reports the pointer even outside itself (the
+//! platforms keep sending a held button's moves to the window it was pressed in: X11's implicit
+//! grab, Windows' `SetCapture` in GPUI's mouse-down handler, `AppKit`'s drag tracking).
 
 use crate::icons;
 use crate::tab_bar::{TitleRules, apply_title_rules};
 use crate::workspace::{Tab, Workspace};
 use dt_config::PaneHeader;
 use dt_render::FONT_FAMILY;
+use dt_ui::pane_move::Destination;
 use dt_ui::split::{Direction, DropZone, PaneId, Rect, drop_zone};
 use dt_ui::tabs::TabId;
 use gpui::{
-    AnyElement, Bounds, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, font, px, relative, rgb, svg,
+    AnyElement, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, SharedString, Size,
+    StatefulInteractiveElement, Styled, Window, canvas, div, font, px, relative, rgb, svg,
 };
 
 /// Bar height in pixels: a line of 12 px text with room for 20 px buttons, small enough for
@@ -33,12 +39,17 @@ const TITLE_MIN_WIDTH: f32 = 24.0;
 /// How far the pointer travels, in pixels, before a press on a bar becomes a drag.
 const DRAG_THRESHOLD: f32 = 4.0;
 
-/// Where a dragged pane lands if released now. Only panes of its own tab so far; the tab bar,
-/// another tab and the outside of the window join here.
+/// Where a dragged pane lands if released now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DropTarget {
     /// A zone of another pane of the same tab.
     Pane { pane: PaneId, zone: DropZone },
+    /// The tab bar's empty space: the pane becomes a tab of its own.
+    TabBar,
+    /// Another tab: the pane joins it, beside its focused pane.
+    Tab(TabId),
+    /// Outside the window: the pane opens in a new window.
+    OutsideWindow,
 }
 
 /// A press on a pane's bar, held. It moves the pane once the pointer leaves the threshold.
@@ -49,6 +60,52 @@ pub(crate) struct PaneDrag {
     origin: Point<Pixels>,
     moving: bool,
     target: Option<DropTarget>,
+}
+
+/// Where the tab bar and its tabs are, in window pixels, recorded while a pane is dragged.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BarGeometry {
+    pub(crate) bar: Option<Bounds<Pixels>>,
+    pub(crate) tabs: Vec<(TabId, Bounds<Pixels>)>,
+}
+
+/// What a drop can land on, for pane `pane` of tab `tab`.
+#[derive(Clone, Copy)]
+pub(crate) struct DropScene<'a> {
+    /// The tab's visible panes.
+    pub(crate) layout: &'a [(PaneId, Rect)],
+    pub(crate) tab: TabId,
+    pub(crate) pane: PaneId,
+    /// The tab area.
+    pub(crate) content: Bounds<Pixels>,
+    pub(crate) bar: &'a BarGeometry,
+    /// The window's size: outside it is the outside of the window.
+    pub(crate) window: Size<Pixels>,
+    pub(crate) panes_in_tab: usize,
+    pub(crate) tabs_in_window: usize,
+}
+
+/// The target under the pointer at `point` (window pixels). The pane's own tab is no target,
+/// nor is the tab bar for a pane alone in its tab (it has its own tab), nor the outside of the
+/// window for the window's only pane.
+pub(crate) fn drop_target(scene: &DropScene, point: Point<Pixels>) -> Option<DropTarget> {
+    let (width, height) = (scene.window.width, scene.window.height);
+    if point.x < px(0.0) || point.y < px(0.0) || point.x >= width || point.y >= height {
+        let alone = scene.panes_in_tab < 2 && scene.tabs_in_window < 2;
+        return (!alone).then_some(DropTarget::OutsideWindow);
+    }
+    if let Some((tab, _)) = scene
+        .bar
+        .tabs
+        .iter()
+        .find(|(_, bounds)| bounds.contains(&point))
+    {
+        return (*tab != scene.tab).then_some(DropTarget::Tab(*tab));
+    }
+    if scene.bar.bar.is_some_and(|bar| bar.contains(&point)) {
+        return (scene.panes_in_tab >= 2).then_some(DropTarget::TabBar);
+    }
+    target_at(scene.layout, scene.pane, scene.content, point)
 }
 
 /// The target under the pointer at `point` (window pixels) over the tab area `content`, whose
@@ -325,6 +382,7 @@ impl Workspace {
     pub(crate) fn on_pane_drag_move(
         &mut self,
         event: &MouseMoveEvent,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(mut drag) = self.pane_drag else {
@@ -345,14 +403,7 @@ impl Workspace {
             drag.moving = true;
             cx.notify();
         }
-        let target = self.tabs.get(drag.tab).and_then(|tab| {
-            target_at(
-                &tab.tree.visible_layout(),
-                drag.pane,
-                self.content.get(),
-                event.position,
-            )
-        });
+        let target = self.drop_target_at(&drag, event.position, window);
         if target != drag.target {
             drag.target = target;
             cx.notify();
@@ -361,9 +412,38 @@ impl Workspace {
         true
     }
 
-    /// The button went up while a bar is held: a drag drops its pane on the zone under the
+    /// The target under `point` for `drag`, from the tab's layout and the tab bar's last
+    /// recorded place.
+    fn drop_target_at(
+        &self,
+        drag: &PaneDrag,
+        point: Point<Pixels>,
+        window: &Window,
+    ) -> Option<DropTarget> {
+        let tab = self.tabs.get(drag.tab)?;
+        let layout = tab.tree.visible_layout();
+        let bar = self.drop_bar.borrow();
+        let scene = DropScene {
+            layout: &layout,
+            tab: drag.tab,
+            pane: drag.pane,
+            content: self.content.get(),
+            bar: &bar,
+            window: window.viewport_size(),
+            panes_in_tab: tab.tree.len(),
+            tabs_in_window: self.tabs.len(),
+        };
+        drop_target(&scene, point)
+    }
+
+    /// The button went up while a bar is held: a drag drops its pane on the target under the
     /// pointer, a press without a drag was only a focus. Returns whether a bar was held.
-    pub(crate) fn on_pane_drag_up(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn on_pane_drag_up(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(drag) = self.pane_drag.take() else {
             return false;
         };
@@ -371,10 +451,75 @@ impl Workspace {
             return true;
         }
         cx.notify();
-        if let Some(DropTarget::Pane { pane, zone }) = drag.target {
-            self.drop_pane(drag.tab, drag.pane, pane, zone, window, cx);
+        // The release point decides: a move event may not have come since the last one seen.
+        let target = self.drop_target_at(&drag, event.position, window);
+        let (tab, moved) = (drag.tab, drag.pane);
+        match target {
+            Some(DropTarget::Pane { pane, zone }) => {
+                self.drop_pane(tab, moved, pane, zone, window, cx);
+            }
+            Some(DropTarget::TabBar) => {
+                self.move_pane_to_tab(tab, moved, Destination::NewTab, window, cx);
+            }
+            Some(DropTarget::Tab(to)) => {
+                self.move_pane_to_tab(tab, moved, Destination::Tab(to), window, cx);
+            }
+            Some(DropTarget::OutsideWindow) => {
+                self.move_pane_to_window(tab, moved, event.position, window, cx);
+            }
+            None => {}
         }
         true
+    }
+
+    /// While a bar is held, the pointer's moves and the release reach the drag wherever they
+    /// happen, over the tab bar or outside the window, before any element sees them. Nothing is
+    /// added while no bar is held.
+    pub(crate) fn pane_drag_listener(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.pane_drag?;
+        let this = cx.entity();
+        Some(
+            canvas(
+                |_, _, _| (),
+                move |_, (), window, _| {
+                    let moved = this.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture {
+                            let held = moved
+                                .update(cx, |this, cx| this.on_pane_drag_move(event, window, cx));
+                            if held {
+                                cx.stop_propagation();
+                            }
+                        }
+                    });
+                    let released = this.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                            let held = released
+                                .update(cx, |this, cx| this.on_pane_drag_up(event, window, cx));
+                            if held {
+                                cx.stop_propagation();
+                            }
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
+    /// The target of the pane being dragged, while it moves.
+    pub(crate) fn pane_drop_target(&self) -> Option<DropTarget> {
+        self.pane_drag
+            .filter(|drag| drag.moving)
+            .and_then(|drag| drag.target)
+    }
+
+    /// Whether a pane is being dragged: the tab bar records where it is and takes drops.
+    pub(crate) fn pane_dragging(&self) -> bool {
+        self.pane_drag.is_some_and(|drag| drag.moving)
     }
 
     /// Escape, or a lost button: the drag ends and the layout stays.
@@ -468,7 +613,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{
-        DropTarget, PaneBarAction, close_asks, icon_of, shown, split_direction, target_at, title,
+        BarGeometry, DropScene, DropTarget, PaneBarAction, close_asks, drop_target, icon_of, shown,
+        split_direction, target_at, title,
     };
     use dt_config::PaneHeader;
     use dt_ui::split::{Direction, DropZone, Rect};
@@ -523,6 +669,89 @@ mod tests {
         // Over the dragged pane itself, or outside the tab area, nothing.
         assert_eq!(at(100.0, 150.0), None);
         assert_eq!(at(310.0, 20.0), None);
+    }
+
+    #[test]
+    fn the_tab_bar_another_tab_and_the_outside_are_targets() {
+        // A 900x560 window: the tab bar on top, tabs 7 (dragged from) and 8 on it, two panes
+        // side by side below.
+        let layout = [
+            (
+                1,
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.5,
+                    h: 1.0,
+                },
+            ),
+            (
+                2,
+                Rect {
+                    x: 0.5,
+                    y: 0.0,
+                    w: 0.5,
+                    h: 1.0,
+                },
+            ),
+        ];
+        let bar = BarGeometry {
+            bar: Some(Bounds::new(
+                point(px(0.0), px(0.0)),
+                size(px(900.0), px(38.0)),
+            )),
+            tabs: vec![
+                (
+                    7,
+                    Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(38.0))),
+                ),
+                (
+                    8,
+                    Bounds::new(point(px(200.0), px(0.0)), size(px(200.0), px(38.0))),
+                ),
+            ],
+        };
+        let scene = DropScene {
+            layout: &layout,
+            tab: 7,
+            pane: 1,
+            content: Bounds::new(point(px(0.0), px(38.0)), size(px(900.0), px(522.0))),
+            bar: &bar,
+            window: size(px(900.0), px(560.0)),
+            panes_in_tab: 2,
+            tabs_in_window: 2,
+        };
+        let at = |scene: &DropScene, x: f32, y: f32| drop_target(scene, point(px(x), px(y)));
+        assert_eq!(at(&scene, 600.0, 20.0), Some(DropTarget::TabBar));
+        assert_eq!(at(&scene, 300.0, 20.0), Some(DropTarget::Tab(8)));
+        // Its own tab is no target.
+        assert_eq!(at(&scene, 100.0, 20.0), None);
+        assert_eq!(at(&scene, 950.0, 200.0), Some(DropTarget::OutsideWindow));
+        assert_eq!(at(&scene, 300.0, -10.0), Some(DropTarget::OutsideWindow));
+        // The panes keep their zones.
+        assert_eq!(
+            at(&scene, 675.0, 300.0),
+            Some(DropTarget::Pane {
+                pane: 2,
+                zone: DropZone::Center
+            })
+        );
+        // The only pane of its tab is its own tab already: the bar is no target, another tab
+        // and the outside still are.
+        let alone = DropScene {
+            panes_in_tab: 1,
+            ..scene
+        };
+        assert_eq!(at(&alone, 600.0, 20.0), None);
+        assert_eq!(at(&alone, 300.0, 20.0), Some(DropTarget::Tab(8)));
+        assert_eq!(at(&alone, 950.0, 200.0), Some(DropTarget::OutsideWindow));
+        // The window's only pane has nowhere new to go outside it.
+        let only = DropScene {
+            panes_in_tab: 1,
+            tabs_in_window: 1,
+            ..scene
+        };
+        assert_eq!(at(&only, 950.0, 200.0), None);
     }
 
     #[test]

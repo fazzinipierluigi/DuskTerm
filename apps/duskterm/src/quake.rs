@@ -146,6 +146,10 @@ impl Workspace {
     /// Applies docking and the global hotkey when the settings change; runs on every render,
     /// so it compares without allocating.
     pub(crate) fn sync_quake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Docking and its hotkey belong to the first window.
+        if self.secondary {
+            return;
+        }
         let first_active = !self.quake.placed_when_active && window.is_window_active();
         if first_active {
             self.quake.placed_when_active = true;

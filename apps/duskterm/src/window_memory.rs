@@ -43,6 +43,13 @@ pub(crate) fn initial_bounds(session: Option<&Path>, cx: &App) -> WindowBounds {
         }
         slot
     });
+    fitted(saved, slot, cx)
+}
+
+/// The bounds of a window with `saved` state (else the default size), fitted to the work areas
+/// of today's displays and cascaded by `slot`: the first window's, another window restored, or
+/// a new window where a pane was dropped.
+pub(crate) fn fitted(saved: Option<WindowState>, slot: usize, cx: &App) -> WindowBounds {
     let mut screens: Vec<Screen> = cx
         .displays()
         .iter()

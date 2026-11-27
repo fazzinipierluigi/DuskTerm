@@ -26,10 +26,10 @@ use dt_term::{MouseMode, Selection, SelectionKind, TermEvent, Terminal, Terminal
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    ClipboardItem, Context, DispatchPhase, ElementInputHandler, EventEmitter, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, PromptLevel, Render, ScrollWheelEvent, Styled,
-    Task, Window, canvas, div, font, px, rgb,
+    AppContext as _, ClipboardItem, Context, DispatchPhase, ElementInputHandler, EventEmitter,
+    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PromptLevel, Render,
+    ScrollWheelEvent, Styled, Task, Window, canvas, div, font, px, rgb,
 };
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -319,6 +319,10 @@ pub struct TerminalPane {
     /// A plugin reads finished commands' output; otherwise nothing is copied.
     report_output: bool,
     wake_watchdog: Option<Task<()>>,
+    /// The window the pane is shown in: a pane dragged to another window follows it there.
+    shown_in: Rc<Cell<gpui::AnyWindowHandle>>,
+    /// Follows the activation of `shown_in`.
+    activation_watch: Option<gpui::Subscription>,
     shaper: Rc<RefCell<GridShaper>>,
     title: String,
     cwd: Option<String>,
@@ -712,10 +716,25 @@ impl TerminalPane {
                 backend.write(bytes);
             }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        // Output wakes the pane in the window it is shown in now, which changes when the pane
+        // is dragged to another window.
+        let shown_in = Rc::new(Cell::new(window.window_handle()));
+        let wake_window = shown_in.clone();
+        cx.spawn(async move |this, cx| {
             while wake_rx.next().await.is_some() {
-                if this.update_in(cx, TerminalPane::on_wake).is_err() {
-                    break;
+                let woke = cx.update_window(wake_window.get(), |_, window, cx| {
+                    this.update(cx, |view, cx| view.on_wake(window, cx))
+                });
+                match woke {
+                    Ok(Ok(())) => {}
+                    // The pane is gone.
+                    Ok(Err(_)) => break,
+                    // Its window closed: the pane is gone with it, or on its way to another.
+                    Err(_) => {
+                        if this.upgrade().is_none() {
+                            break;
+                        }
+                    }
                 }
             }
         })
@@ -791,13 +810,7 @@ impl TerminalPane {
         }
         let focus = cx.focus_handle();
         window.focus(&focus);
-        cx.observe_window_activation(window, |view, window, cx| {
-            let active = window.is_window_active();
-            let _ = view.activity.on_focus(active);
-            view.update_blink(window, cx);
-            cx.notify();
-        })
-        .detach();
+        let activation_watch = Some(Self::watch_activation(window, cx));
         Self {
             terminal,
             geometry: Rc::new(Cell::new(None)),
@@ -830,6 +843,8 @@ impl TerminalPane {
             background: None,
             report_output: false,
             wake_watchdog: None,
+            shown_in,
+            activation_watch,
             shaper: Rc::new(RefCell::new(GridShaper::new())),
             title: options.title.unwrap_or_else(|| "DuskTerm".to_owned()),
             cwd: start_cwd.map(|dir| dir.display().to_string()),
@@ -1369,6 +1384,27 @@ impl TerminalPane {
             }
         }
         true
+    }
+
+    fn watch_activation(window: &mut Window, cx: &mut Context<Self>) -> gpui::Subscription {
+        cx.observe_window_activation(window, |view, window, cx| {
+            let active = window.is_window_active();
+            let _ = view.activity.on_focus(active);
+            view.update_blink(window, cx);
+            cx.notify();
+        })
+    }
+
+    /// The pane was dragged into another window: its output, blink and focus follow it there.
+    /// The PTY, the grid and the scrollback stay as they are.
+    pub(crate) fn move_to_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown_in.set(window.window_handle());
+        self.activation_watch = Some(Self::watch_activation(window, cx));
+        // A watchdog of the old window would never run again: the next wake starts one here.
+        self.wake_watchdog = None;
+        self.blink_task = None;
+        self.update_blink(window, cx);
+        cx.notify();
     }
 
     fn on_wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {

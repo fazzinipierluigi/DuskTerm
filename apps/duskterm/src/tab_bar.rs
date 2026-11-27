@@ -9,8 +9,8 @@ use dt_render::FONT_FAMILY;
 use dt_ui::tabs::TabId;
 use gpui::{
     App, AppContext, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    font, prelude::FluentBuilder, px, rgb, svg,
+    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    canvas, div, font, prelude::FluentBuilder, px, rgb, svg,
 };
 
 /// Tab bar height and tab width, as Tabby at spaciness 1.
@@ -141,6 +141,25 @@ impl Workspace {
         };
         let settings_selected = self.settings_selected && self.settings_open();
         let rules = self.title_rules();
+        // While a pane is dragged the bar and its tabs record where they are, for the drop.
+        let dragging = self.pane_dragging();
+        let drop_target = self.pane_drop_target();
+        let geometry = self.drop_bar.clone();
+        if dragging || geometry.borrow().bar.is_some() {
+            *geometry.borrow_mut() = crate::pane_bar::BarGeometry::default();
+        }
+        let primary = gpui::Hsla::from(rgb(theme.primary));
+        let drop_mark = move |probe: &'static str| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(primary.opacity(0.25))
+                .border_2()
+                .border_color(primary)
+                .children(crate::layout_probe::probe(probe, 0.0))
+        };
         for (position, (id, tab)) in self.tabs.iter().enumerate() {
             let selected = active == Some(id) && !settings_selected;
             let title = tab_title(tab, &rules, cx);
@@ -185,6 +204,22 @@ impl Workspace {
                         cx.stop_propagation();
                         this.open_tab_menu(id, event.position, cx);
                     }),
+                )
+                .children(crate::layout_probe::probe("tab", 0.0))
+                .children(dragging.then(|| {
+                    let geometry = geometry.clone();
+                    canvas(
+                        move |bounds, _, _| geometry.borrow_mut().tabs.push((id, bounds)),
+                        |_, (), _, _| (),
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                }))
+                .children(
+                    (drop_target == Some(crate::pane_bar::DropTarget::Tab(id)))
+                        .then(|| drop_mark("tab-drop")),
                 )
                 .on_drag(dragged, |tab, _, _, cx| cx.new(|_| tab.clone()))
                 .on_drop(cx.listener(move |this, tab: &DraggedTab, _, cx| {
@@ -336,6 +371,7 @@ impl Workspace {
         let controls = (client_drawn && !vertical).then(|| chrome::window_controls(window, theme));
         let mut bar = div()
             .id("tab-bar")
+            .relative()
             .flex()
             .flex_none()
             .bg(crate::chrome::surface(theme.chrome, &theme))
@@ -352,19 +388,22 @@ impl Workspace {
                 .child(div().flex_1())
                 .child(settings.w_full());
         } else {
-            let drag = chrome::drag_area("tab-bar-drag")
+            // A pane dragged over the bar must not start a window move (Windows' caption).
+            let area = move |id| {
+                if dragging {
+                    chrome::plain_area(id)
+                } else {
+                    chrome::drag_area(id)
+                }
+            };
+            let drag = area("tab-bar-drag")
                 .when(client_drawn, |area| area.min_w(px(chrome::DRAG_MIN_WIDTH)));
             // The bar's ends are inset by the terminal padding, so the first tab lines up with
             // the prompt below it. Tabby's bar has no such inset outside macOS; the ends still
             // move the window, as the rest of the empty bar does.
             let inset = self.config.terminal.padding;
             // `drag_area` grows from a zero basis: the ends keep a fixed one.
-            let edge = |id| {
-                chrome::drag_area(id)
-                    .flex_none()
-                    .flex_basis(px(inset))
-                    .w(px(inset))
-            };
+            let edge = |id| area(id).flex_none().flex_basis(px(inset)).w(px(inset));
             // The window controls sit flush in their corner and the insets only frame the tabs
             // and the gear (`chrome::bar_slots`).
             let side = controls.is_some().then(chrome::controls_side);
@@ -399,6 +438,21 @@ impl Workspace {
                     }
                 };
             }
+        }
+        if dragging {
+            bar = bar.child(
+                canvas(
+                    move |bounds, _, _| geometry.borrow_mut().bar = Some(bounds),
+                    |_, (), _, _| (),
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
+        }
+        if drop_target == Some(crate::pane_bar::DropTarget::TabBar) {
+            bar = bar.child(drop_mark("tab-bar-drop"));
         }
         bar
     }

@@ -224,6 +224,15 @@ fn a_captured_screen_is_drawn_from_the_top() {
 }
 
 #[test]
+fn a_pane_breaks_out_or_joins_another_window() {
+    assert_eq!(command(ControlCommand::BreakPane(3)), b"break-pane -s %3\n");
+    assert_eq!(
+        command(ControlCommand::JoinPane { pane: 3, target: 8 }),
+        b"join-pane -h -s %3 -t %8\n"
+    );
+}
+
+#[test]
 fn commands_encode() {
     assert_eq!(
         command(ControlCommand::SendKeys {

@@ -39,7 +39,27 @@ fn parse_args(
     }
 }
 
-/// Runs the application until its window closes.
+/// How every window of the app opens, at `bounds`: the first one, and each one a pane dragged out
+/// of a window opens.
+pub(crate) fn window_options(bounds: WindowBounds) -> WindowOptions {
+    let (min_width, min_height) = crate::window_memory::MIN_SIZE;
+    WindowOptions {
+        window_bounds: Some(bounds),
+        titlebar: Some(TitlebarOptions {
+            title: Some("DuskTerm".into()),
+            // Without it GPUI's Windows window keeps the system caption and frame.
+            appears_transparent: crate::chrome::hides_system_title_bar(crate::chrome::Os::current()),
+            ..TitlebarOptions::default()
+        }),
+        app_id: Some("duskterm".to_owned()),
+        window_min_size: Some(size(px(min_width), px(min_height))),
+        // DuskTerm draws Tabby's thin frame. Compositors without server decorations need it.
+        window_decorations: Some(WindowDecorations::Client),
+        ..WindowOptions::default()
+    }
+}
+
+/// Runs the application until its last window closes.
 ///
 /// # Errors
 /// Returns an error for invalid arguments or when no graphics driver is available.
@@ -91,23 +111,7 @@ pub fn run() -> anyhow::Result<()> {
                 },
             );
             crate::probe::mark("window_bounds");
-            let (min_width, min_height) = crate::window_memory::MIN_SIZE;
-            let options = WindowOptions {
-                window_bounds: Some(window_bounds),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("DuskTerm".into()),
-                    // Without it GPUI's Windows window keeps the system caption and frame.
-                    appears_transparent: crate::chrome::hides_system_title_bar(
-                        crate::chrome::Os::current(),
-                    ),
-                    ..TitlebarOptions::default()
-                }),
-                app_id: Some("duskterm".to_owned()),
-                window_min_size: Some(size(px(min_width), px(min_height))),
-                // DuskTerm draws Tabby's thin frame. Compositors without server decorations need it.
-                window_decorations: Some(WindowDecorations::Client),
-                ..WindowOptions::default()
-            };
+            let options = window_options(window_bounds);
             let opened = cx.open_window(options, |window, cx| {
                 cx.new(|cx| Workspace::new(command, window, cx))
             });

@@ -15,8 +15,10 @@ FAILED=0
 check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got '$2', want '$3')"; FAILED=1; fi; }
 key() { xdotool key --clearmodifiers "$1"; sleep 0.8; }
 run() { xdotool type --delay 15 "$1"; xdotool key Return; sleep 0.5; }
+# No cursor blink: frames come only from changes, so the layout file holds still between them
+# (each pane's cursor blinks on its own, and a frame being written reads as an empty file).
 start() {
-  printf 'version = 1\n%s' "$1" > $DUSKTERM_CONFIG_DIR/config.toml
+  printf 'version = 1\n%s\n[terminal]\ncursor_blink = false\n' "$1" | awk '/^\[terminal\]$/ { if (seen++) next } { print }' > $DUSKTERM_CONFIG_DIR/config.toml
   rm -f $DUSKTERM_CONFIG_DIR/session.json $T/layout.txt
   duskterm >$T/app.log 2>&1 & APP=$!
   for _ in $(seq 1 100); do W=$(xdotool search --onlyvisible --class duskterm 2>/dev/null | head -1); [ -n "$W" ] && break; sleep 0.1; done

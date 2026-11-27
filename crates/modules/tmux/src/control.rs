@@ -421,6 +421,13 @@ pub enum ControlCommand {
         pane: u32,
         target: u32,
     },
+    /// `pane` leaves its window for a new window of its own (`break-pane`), which tmux shows.
+    BreakPane(u32),
+    /// `pane` joins the window of `target`, on its right (`join-pane -h`).
+    JoinPane {
+        pane: u32,
+        target: u32,
+    },
     KillWindow(u32),
     RenameWindow {
         window: u32,
@@ -489,6 +496,10 @@ pub fn command(cmd: ControlCommand) -> Vec<u8> {
         ),
         ControlCommand::SwapPane { pane, target } => {
             format!("swap-pane -s %{pane} -t %{target}")
+        }
+        ControlCommand::BreakPane(pane) => format!("break-pane -s %{pane}"),
+        ControlCommand::JoinPane { pane, target } => {
+            format!("join-pane -h -s %{pane} -t %{target}")
         }
         ControlCommand::KillWindow(window) => format!("kill-window -t @{window}"),
         ControlCommand::RenameWindow { window, name } => {

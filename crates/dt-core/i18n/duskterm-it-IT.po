@@ -2002,3 +2002,12 @@ msgstr "Sempre"
 
 msgid "Never"
 msgstr "Mai"
+
+msgid "Pane not moved"
+msgstr "Riquadro non spostato"
+
+msgid "A tmux pane moves only between tabs of its own tmux session"
+msgstr "Un riquadro tmux si sposta solo tra le schede della sua sessione tmux"
+
+msgid "Only a pane of the same tmux session can join a tmux tab"
+msgstr "In una scheda tmux può entrare solo un riquadro della stessa sessione tmux"
