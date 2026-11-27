@@ -14,12 +14,18 @@
 //! matching tmux command and waits for tmux's notification to change the tabs. The client size
 //! follows the tab area (`refresh-client -C`). Closing a control tab detaches (`detach-client`)
 //! and never kills the session. A dropped connection shows the gateway pane again, whose
-//! reconnect runs the same `tmux -CC attach`.
+//! reconnect runs the same `tmux -CC attach`. The session file keeps one entry per client (the
+//! session's name and the SSH profile of its host): a restart runs the same attach, which never
+//! creates a session, and a session gone meanwhile closes the gateway pane with a notice.
+//!
+//! Under heavy output each read of the stream reaches a pane as one write, however many
+//! `%output` lines it holds.
 //!
 //! `-CC` rather than `-C`: the transport is a terminal (a PTY, or the SSH channel with a PTY
 //! that the login prompts need), and `-CC` turns its echo off and marks where control mode
 //! starts and ends.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, Weak};
@@ -30,6 +36,7 @@ use dt_mod_tmux::control::{
 };
 use dt_mod_tmux::layout::{LayoutNode, parse_layout};
 use dt_pty::{PtySink, TerminalBackend};
+use dt_ui::session::{PaneState, TabState, TmuxAttach};
 use dt_ui::split::{Axis, Direction, PaneId, Shape, SplitTree};
 use dt_ui::tabs::TabId;
 use futures::StreamExt;
@@ -58,6 +65,8 @@ pub(crate) enum Event {
     PaneResized,
     /// tmux left control mode, with its reason.
     Exit(Option<String>),
+    /// The attach failed before control mode, with tmux's last line.
+    Failed(Option<String>),
 }
 
 /// What a sent command's reply is for. tmux answers commands in order, one block per line.
@@ -83,9 +92,15 @@ struct State {
     parser: ControlParser,
     /// The end of the last chunk while waiting, which may hold the start of the DCS.
     tail: Vec<u8>,
+    /// The last line shown while waiting: tmux's message when the attach fails.
+    last_line: Vec<u8>,
+    /// The line shown after it, while it is being written.
+    line: Vec<u8>,
     pending: VecDeque<Pending>,
     /// Captured screens waiting for their cursor reply.
     captures: HashMap<u32, Vec<String>>,
+    /// The error tmux answered the attach itself with, before its `%exit`.
+    attach_error: Option<String>,
 }
 
 impl State {
@@ -94,11 +109,45 @@ impl State {
             mode: Mode::Waiting,
             parser: ControlParser::new(),
             tail: Vec::new(),
+            last_line: Vec::new(),
+            line: Vec::new(),
             pending: VecDeque::new(),
             captures: HashMap::new(),
+            attach_error: None,
         }
     }
+
+    /// Keeps the last line of text shown while waiting, at most [`MAX_MESSAGE`] bytes.
+    fn note_lines(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            match byte {
+                b'\n' => {
+                    let line = self.line.trim_ascii();
+                    if !line.is_empty() {
+                        self.last_line = line.to_vec();
+                    }
+                    self.line.clear();
+                }
+                _ if self.line.len() < MAX_MESSAGE => self.line.push(*byte),
+                _ => {}
+            }
+        }
+    }
+
+    /// What tmux said last before the connection ended.
+    fn message(&self) -> Option<String> {
+        let line = self.line.trim_ascii();
+        let line = if line.is_empty() {
+            self.last_line.as_slice()
+        } else {
+            line
+        };
+        (!line.is_empty()).then(|| String::from_utf8_lossy(line).into_owned())
+    }
 }
+
+/// The longest message kept from a failed attach.
+const MAX_MESSAGE: usize = 512;
 
 /// One control-mode client: the gateway pane's stream read as tmux's control protocol.
 pub(crate) struct Gateway {
@@ -116,8 +165,20 @@ pub(crate) struct Gateway {
 #[derive(Default)]
 struct Effects {
     passthrough: Vec<u8>,
+    /// Each pane's output in this chunk, in order: one write per pane, however many `%output`
+    /// lines the chunk holds.
     outputs: Vec<(u32, Vec<u8>)>,
     events: Vec<Event>,
+}
+
+impl Effects {
+    fn output(&mut self, pane: u32, data: &[u8]) {
+        // A chunk holds lines of very few panes: a scan beats a map.
+        match self.outputs.iter_mut().find(|(own, _)| *own == pane) {
+            Some((_, out)) => out.extend_from_slice(data),
+            None => self.outputs.push((pane, data.to_vec())),
+        }
+    }
 }
 
 impl Gateway {
@@ -220,7 +281,7 @@ impl Gateway {
                 effects.passthrough.extend_from_slice(bytes);
                 return effects;
             }
-            Mode::Control => bytes.to_vec(),
+            Mode::Control => Cow::Borrowed(bytes),
             Mode::Waiting => {
                 let mut seen = std::mem::take(&mut state.tail);
                 seen.extend_from_slice(bytes);
@@ -230,7 +291,7 @@ impl Gateway {
                     state.parser = ControlParser::new();
                     state.pending.clear();
                     effects.events.push(Event::Started);
-                    seen.split_off(at)
+                    Cow::Owned(seen.split_off(at))
                 } else {
                     // Keep what may be the start of the DCS for the next chunk.
                     let keep = (1..DCS_START.len())
@@ -238,6 +299,7 @@ impl Gateway {
                         .find(|n| seen.len() >= *n && seen.ends_with(&DCS_START[..*n]))
                         .unwrap_or(0);
                     state.tail = seen.split_off(seen.len() - keep);
+                    state.note_lines(&seen);
                     effects.passthrough = seen;
                     return effects;
                 }
@@ -257,7 +319,7 @@ impl Gateway {
         match notification {
             Notification::Output { pane, data }
             | Notification::ExtendedOutput { pane, data, .. } => {
-                effects.outputs.push((pane, data));
+                effects.output(pane, &data);
             }
             Notification::Error { flags, lines, .. } if flags & 1 == 1 => {
                 // A failed command still answers in turn; its lines are an error message.
@@ -268,6 +330,8 @@ impl Gateway {
                 tracing::debug!(?pending, error = %lines.join(" "), "tmux command failed");
             }
             Notification::End { flags, lines, .. } if flags & 1 == 1 => {
+                // Our commands are answered: the attach worked.
+                state.attach_error = None;
                 match state.pending.pop_front() {
                     Some(Pending::Windows) => effects.events.push(Event::Windows(
                         lines
@@ -281,16 +345,17 @@ impl Gateway {
                     Some(Pending::Cursor(pane)) => {
                         let screen = state.captures.remove(&pane).unwrap_or_default();
                         let cursor = control::parse_cursor(&lines);
-                        effects
-                            .outputs
-                            .push((pane, control::repaint(&screen, cursor)));
+                        effects.output(pane, &control::repaint(&screen, cursor));
                     }
                     _ => {}
                 }
             }
+            Notification::Error { lines, .. } => {
+                // The attach's own command failed (a missing session): `%exit` follows.
+                state.attach_error = Some(lines.join(" ")).filter(|text| !text.is_empty());
+            }
             Notification::Begin { .. }
             | Notification::End { .. }
-            | Notification::Error { .. }
             | Notification::SessionsChanged
             | Notification::PaneModeChanged(_)
             | Notification::Continue(_) => {}
@@ -298,6 +363,7 @@ impl Gateway {
                 tracing::trace!(%line, "tmux control line not read");
             }
             Notification::Pause(pane) => {
+                tracing::debug!(pane, "tmux paused a pane");
                 // A flooding pane was paused: resume it and redraw it from tmux's screen, as
                 // what it printed meanwhile was dropped.
                 self.send_locked(
@@ -313,7 +379,10 @@ impl Gateway {
                 state.mode = Mode::Ended;
                 state.pending.clear();
                 state.captures.clear();
-                effects.events.push(Event::Exit(reason));
+                effects.events.push(match state.attach_error.take() {
+                    Some(error) => Event::Failed(Some(error)),
+                    None => Event::Exit(reason),
+                });
             }
             other => effects.events.push(Event::Notify(other)),
         }
@@ -345,9 +414,14 @@ impl Gateway {
         }
     }
 
-    /// The gateway's connection ended: the next one starts from the DCS again.
-    fn lost(&self) {
+    /// The gateway's connection ended with `code`: the next one starts from the DCS again. tmux
+    /// failing before control mode (an exit status, not a dropped connection) is reported with
+    /// its message: the session may be gone.
+    fn lost(&self, code: Option<i32>) {
         if let Ok(mut state) = self.state.lock() {
+            if state.mode == Mode::Waiting && code.is_some_and(|code| code != 0) {
+                let _ = self.events.unbounded_send(Event::Failed(state.message()));
+            }
             *state = State::new();
         }
         if let Ok(mut sinks) = self.sinks.lock() {
@@ -371,7 +445,7 @@ impl PtySink for GatewaySink {
     }
 
     fn exited(&self, code: Option<i32>) {
-        self.gateway.lost();
+        self.gateway.lost(code);
         self.inner.exited(code);
     }
 }
@@ -435,6 +509,12 @@ pub(crate) struct TmuxClient {
     first_list: bool,
     /// The user closed a tab: the coming `%exit` is no news.
     detaching: bool,
+    /// The session's name, and the SSH profile of its host: what the session file keeps.
+    name: String,
+    host: Option<String>,
+    /// Restored from the session file and not attached yet: a failed attach closes the gateway
+    /// pane with a notice.
+    restored: bool,
     _events: Task<()>,
 }
 
@@ -521,6 +601,9 @@ impl Workspace {
             sent_size: None,
             first_list: true,
             detaching: false,
+            name: name.to_owned(),
+            host: host.map(str::to_owned),
+            restored: false,
             _events: task,
         });
         let args = dt_mod_tmux::control_args(name, false);
@@ -528,6 +611,113 @@ impl Workspace {
             Some(host) => self.open_host_control(host, &args, gateway, window, cx),
             None => self.open_local_control(args, gateway, window, cx),
         }
+    }
+
+    /// Attaches a control client kept in the session file: to the same session, here or on
+    /// the same SSH profile's host. tmux is never asked to create the session. Returns whether
+    /// a tab opened for it.
+    pub(crate) fn restore_tmux_control(
+        &mut self,
+        attach: &TmuxAttach,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.module_enabled("tmux") {
+            return false;
+        }
+        let before = self.tabs.len();
+        self.attach_tmux_control(&attach.session, attach.host.as_deref(), window, cx);
+        if let Some(client) = self.tmux_clients.last_mut() {
+            client.restored = true;
+        }
+        self.tabs.len() > before
+    }
+
+    /// What the session file keeps for `tab` when it shows a control client: one entry per
+    /// client, with the client's id. A gateway pane in the tab bar (logging in, or after a
+    /// dropped connection) counts as its client; a client being detached is not kept.
+    pub(crate) fn tmux_saved(&self, tab: &Tab, cx: &gpui::App) -> Option<(u64, TabState)> {
+        let client = if let Some(link) = tab.tmux {
+            self.tmux_clients.iter().find(|c| c.id == link.client)?
+        } else {
+            let gateway = tab
+                .tree
+                .ids()
+                .into_iter()
+                .find_map(|pane| tab.tree.get(pane)?.pane.read(cx).tmux_gateway().cloned())?;
+            self.tmux_clients.iter().find(|client| {
+                client
+                    .gateway
+                    .upgrade()
+                    .is_some_and(|own| Arc::ptr_eq(&own, &gateway))
+            })?
+        };
+        if client.detaching {
+            return None;
+        }
+        Some((
+            client.id,
+            TabState {
+                title: None,
+                color: None,
+                focused: 0,
+                // A build that does not restore control tabs opens a shell here instead.
+                layout: dt_ui::session::LayoutNode::Pane {
+                    pane: PaneState::default(),
+                },
+                tmux: Some(TmuxAttach {
+                    session: client.name.clone(),
+                    host: client.host.clone(),
+                }),
+            },
+        ))
+    }
+
+    /// The attach failed with `reason` (tmux's error, before or right after control mode
+    /// started). A restored client's session is gone: its gateway pane closes with a notice.
+    /// Any other attach ends as control mode does, its pane keeping what tmux printed.
+    fn tmux_failed(
+        &mut self,
+        id: u64,
+        reason: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(client) = self.tmux_client(id) else {
+            return;
+        };
+        if !client.restored {
+            self.end_tmux(id, Some(reason), window, cx);
+            return;
+        }
+        let name = dt_mod_tmux::display_name(&client.name);
+        if let Some(gateway) = self.tmux_gateway_of(id)
+            && let Some((tab, _, _)) = self.tmux_gateway_pane(&gateway, cx)
+        {
+            drop(self.tabs.close(tab));
+        }
+        self.end_tmux(id, None, window, cx);
+        let message = match reason {
+            Some(reason) => tr_with(
+                "tmux session {name} could not be restored: {reason}",
+                &[
+                    ("name", &name),
+                    ("reason", &dt_mod_tmux::display_name(&reason)),
+                ],
+            ),
+            None => tr_with(
+                "tmux session {name} could not be restored",
+                &[("name", &name)],
+            ),
+        };
+        // A window left without tabs gets a shell, not closed: it was just opened.
+        if self.tabs.is_empty() {
+            self.open_tab(PaneOptions::default(), window, cx);
+        } else {
+            self.after_change(window, cx);
+        }
+        dump_tabs(self, cx);
+        crate::tmux::notice(self, &message, window, cx);
     }
 
     fn open_local_control(
@@ -624,6 +814,7 @@ impl Workspace {
             Event::Notify(notification) => self.tmux_notify(id, notification, window, cx),
             Event::PaneResized => self.tmux_sync_size(id, cx),
             Event::Exit(reason) => self.end_tmux(id, Some(reason), window, cx),
+            Event::Failed(reason) => self.tmux_failed(id, reason, window, cx),
         }
     }
 
@@ -684,8 +875,16 @@ impl Workspace {
                     client.current_window = Some(info.window);
                 }
             }
+            // The session answered: a later failure is no longer a gone session.
+            client.restored = false;
             std::mem::take(&mut client.first_list)
         });
+        // The tab shown before, and the gateway's tab, which the windows replace.
+        let shown = self.tabs.active_id();
+        let gateway_tab = first
+            .then(|| self.tmux_gateway_pane(&gateway, cx).map(|(tab, _, _)| tab))
+            .flatten();
+        let mut added = Vec::new();
         for (tab, window_id) in self.tmux_tabs(id) {
             if !windows.iter().any(|info| info.window == window_id) {
                 self.drop_tmux_tab(tab, &gateway, cx);
@@ -700,7 +899,7 @@ impl Workspace {
                 tab
             } else {
                 let pane = self.spawn_tmux_pane(&gateway, info.pane, window, cx);
-                self.tabs.add(Tab {
+                let tab = self.tabs.add(Tab {
                     tree: SplitTree::new(pane),
                     custom_title: None,
                     color: None,
@@ -708,7 +907,9 @@ impl Workspace {
                         client: id,
                         window: info.window,
                     }),
-                })
+                });
+                added.push(tab);
+                tab
             };
             if let Some(tab) = self.tabs.get_mut(tab) {
                 tab.custom_title = Some(info.name.clone());
@@ -716,23 +917,37 @@ impl Workspace {
             self.apply_tmux_layout(id, tab, &layout, &gateway, window, cx);
         }
         if first {
-            // The gateway pane leaves the tab bar once the windows are there.
-            if let Some((tab, _, _)) = self.tmux_gateway_pane(&gateway, cx)
+            // The gateway pane leaves the tab bar once the windows are there, which take its
+            // place in it (a restored session keeps its spot among the other tabs).
+            if let Some(tab) = gateway_tab
                 && self.tabs.get(tab).is_some_and(|tab| tab.tree.len() == 1)
-                && let Some(mut gateway_tab) = self.tabs.close(tab)
             {
-                let slot = gateway_tab.tree.take_values().pop();
-                if let Some(client) = self.tmux_client(id) {
-                    client.hidden = slot;
+                for new in &added {
+                    let at = self.tabs.iter().position(|(own, _)| own == tab);
+                    if let Some(at) = at {
+                        self.tabs.move_to(*new, at);
+                    }
+                }
+                if let Some(mut gateway_tab) = self.tabs.close(tab) {
+                    let slot = gateway_tab.tree.take_values().pop();
+                    if let Some(client) = self.tmux_client(id) {
+                        client.hidden = slot;
+                    }
                 }
             }
-            let current = self
-                .tmux_client(id)
-                .and_then(|client| client.current_window);
-            if let Some(tab) = current.and_then(|current| self.tmux_tab_of(id, current)) {
-                self.tabs.activate(tab);
+            // The session's window is shown if the gateway was; otherwise the tab that was.
+            if let Some(shown) = shown.filter(|shown| gateway_tab.is_some_and(|tab| tab != *shown))
+            {
+                self.tabs.activate(shown);
+            } else {
+                let current = self
+                    .tmux_client(id)
+                    .and_then(|client| client.current_window);
+                if let Some(tab) = current.and_then(|current| self.tmux_tab_of(id, current)) {
+                    self.tabs.activate(tab);
+                }
+                self.settings_selected = false;
             }
-            self.settings_selected = false;
         }
         self.after_change(window, cx);
         dump_tabs(self, cx);
@@ -850,10 +1065,14 @@ impl Workspace {
                     dump_tabs(self, cx);
                 }
             }
-            Notification::SessionChanged { session, .. } => {
+            Notification::SessionChanged { session, name } => {
                 let switched = self.tmux_client(id).is_some_and(|client| {
                     let switched = client.session.is_some_and(|old| old != session);
                     client.session = Some(session);
+                    // The session file keeps the session the client is on now.
+                    if !name.is_empty() {
+                        client.name = name;
+                    }
                     if switched {
                         client.first_list = true;
                         client.active_panes.clear();
@@ -890,6 +1109,13 @@ impl Workspace {
                 {
                     self.tabs.activate(tab);
                     self.after_change(window, cx);
+                }
+            }
+            Notification::SessionRenamed(name) => {
+                if let Some(client) = self.tmux_client(id)
+                    && !name.is_empty()
+                {
+                    client.name = name;
                 }
             }
             Notification::WindowPaneChanged {
@@ -1380,6 +1606,115 @@ display-message -p -t %4 '#{cursor_x} #{cursor_y}'
             sent(&rig),
             "refresh-client -A '%4:continue'\ncapture-pane -p -e -t %4\n\
              display-message -p -t %4 '#{cursor_x} #{cursor_y}'\n"
+        );
+    }
+
+    #[test]
+    fn an_attach_that_fails_before_control_mode_says_why() {
+        // tmux's own error ends the connection before its DCS: a restored tab whose session is
+        // gone. A connection that drops (no exit status) or that ran control mode is not that.
+        let mut rig = rig();
+        rig.sink.output(b"\r\ncan't find session: ctl\r\n");
+        rig.sink.exited(Some(1));
+        assert!(
+            matches!(&drain(&mut rig.events)[..], [Event::Failed(Some(reason))] if reason == "can't find session: ctl"),
+        );
+        rig.sink.output(b"no route\r\n");
+        rig.sink.exited(None);
+        assert!(drain(&mut rig.events).is_empty());
+        rig.sink.output(b"\x1bP1000p%exit\n\x1b\\");
+        rig.sink.exited(Some(1));
+        assert!(matches!(
+            &drain(&mut rig.events)[..],
+            [Event::Started, Event::Exit(None)]
+        ));
+        // `tmux -CC attach` to a missing session starts control mode, answers its own attach
+        // with an error, then exits: that is a failed attach too.
+        rig.sink.output(
+            b"\x1bP1000p%begin 17 314 0\r\ncan't find session: ctl\r\n%error 17 314 0\r\n%exit\r\n\x1b\\",
+        );
+        assert!(
+            matches!(&drain(&mut rig.events)[..], [Event::Started, Event::Failed(Some(reason))] if reason == "can't find session: ctl"),
+        );
+    }
+
+    /// `%output` lines as tmux writes them, for `data`, `line` bytes of data per line.
+    fn encode_output(pane: u32, data: &[u8], line: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for part in data.chunks(line) {
+            out.extend_from_slice(format!("%output %{pane} ").as_bytes());
+            for byte in part {
+                if *byte < b' ' || *byte == b'\\' {
+                    out.extend_from_slice(format!("\\{byte:03o}").as_bytes());
+                } else {
+                    out.push(*byte);
+                }
+            }
+            out.push(b'\n');
+        }
+        out
+    }
+
+    #[derive(Default)]
+    struct Counter {
+        out: Mutex<Vec<u8>>,
+        calls: Mutex<usize>,
+    }
+
+    impl PtySink for Counter {
+        fn output(&self, bytes: &[u8]) {
+            self.out.lock().unwrap().extend_from_slice(bytes);
+            *self.calls.lock().unwrap() += 1;
+        }
+
+        fn exited(&self, _: Option<i32>) {}
+    }
+
+    #[test]
+    fn heavy_output_reaches_its_pane_whole_and_in_few_writes() {
+        // A `cat` of a big file: every byte arrives in order, and each read of the stream is at
+        // most one write per pane, however many `%output` lines it holds (tmux writes a line
+        // per pane read, often a few hundred bytes).
+        let mut rig = rig();
+        rig.sink.output(b"\x1bP1000p");
+        let (one, two) = (Arc::new(Counter::default()), Arc::new(Counter::default()));
+        let _ = rig.gateway.attach_pane(1, one.clone());
+        let _ = rig.gateway.attach_pane(2, two.clone());
+        // The two panes' first screens: an empty capture and its cursor each.
+        rig.sink
+            .output(b"%begin 1 1 1\n%end 1 1 1\n%begin 1 2 1\n0 0\n%end 1 2 1\n");
+        rig.sink
+            .output(b"%begin 1 3 1\n%end 1 3 1\n%begin 1 4 1\n0 0\n%end 1 4 1\n");
+        let (start_one, start_two) = (one.out.lock().unwrap().len(), two.out.lock().unwrap().len());
+        let (calls_one, calls_two) = (*one.calls.lock().unwrap(), *two.calls.lock().unwrap());
+        let text: Vec<u8> = (0..8 * 1024 * 1024u32)
+            .map(|i| match i % 120 {
+                118 => b'\r',
+                119 => b'\n',
+                n if n % 37 == 0 => b'\\',
+                n => b'!' + u8::try_from(n % 90).unwrap(),
+            })
+            .collect();
+        let mut stream = encode_output(1, &text[..text.len() / 2], 300);
+        stream.extend(encode_output(2, &text[..4096], 300));
+        stream.extend(encode_output(1, &text[text.len() / 2..], 300));
+        let mut reads = 0;
+        for chunk in stream.chunks(65_536) {
+            rig.sink.output(chunk);
+            reads += 1;
+        }
+        assert!(
+            one.out.lock().unwrap()[start_one..] == text[..],
+            "pane 1 lost output"
+        );
+        assert!(two.out.lock().unwrap()[start_two..] == text[..4096]);
+        let writes =
+            *one.calls.lock().unwrap() - calls_one + *two.calls.lock().unwrap() - calls_two;
+        assert!(writes <= reads + 2, "{writes} writes for {reads} reads");
+        assert!(
+            drain(&mut rig.events)
+                .iter()
+                .all(|e| matches!(e, Event::Started))
         );
     }
 

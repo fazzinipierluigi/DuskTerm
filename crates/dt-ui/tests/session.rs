@@ -1,7 +1,7 @@
 //! Session persistence.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
-use dt_ui::session::{LayoutNode, PaneState, SessionSnapshot, TabState};
+use dt_ui::session::{LayoutNode, PaneState, SessionSnapshot, TabState, TmuxAttach};
 use dt_ui::split::{Axis, Direction, SplitTree};
 use std::fs;
 use std::path::PathBuf;
@@ -41,6 +41,7 @@ fn session_round_trip() {
             color: None,
             focused: tree.focused_index(),
             layout,
+            tmux: None,
         }],
     };
     let path = file();
@@ -91,12 +92,14 @@ fn invalid_layouts_are_dropped() {
                 color: None,
                 focused: 0,
                 layout: empty,
+                tmux: None,
             },
             TabState {
                 title: None,
                 color: None,
                 focused: 7,
                 layout: good,
+                tmux: None,
             },
         ],
     };
@@ -125,4 +128,71 @@ fn bad_ratios_become_equal() {
     for (_, rect) in tree.layout() {
         assert!((rect.h - 0.5).abs() < 0.001);
     }
+}
+
+#[test]
+fn control_mode_tabs_keep_their_session_and_host() {
+    // A control-mode client is stored as one tab: the session to attach to and, over SSH, the
+    // profile of its host. The layout is a plain pane, which is what a build without restore of
+    // control tabs opens instead.
+    let snapshot = SessionSnapshot {
+        version: 1,
+        active: 1,
+        window: None,
+        tabs: vec![
+            TabState {
+                title: None,
+                color: None,
+                focused: 0,
+                layout: LayoutNode::Pane { pane: pane("/a") },
+                tmux: None,
+            },
+            TabState {
+                title: Some("one".to_owned()),
+                color: None,
+                focused: 0,
+                layout: LayoutNode::Pane {
+                    pane: PaneState::default(),
+                },
+                tmux: Some(TmuxAttach {
+                    session: "far x'y".to_owned(),
+                    host: Some("lab".to_owned()),
+                }),
+            },
+        ],
+    };
+    let path = file();
+    snapshot.save(&path).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("version = 1"), "{text}");
+    assert_eq!(text.matches("tmux").count(), 1, "{text}");
+    assert_eq!(SessionSnapshot::load(&path), snapshot);
+}
+
+#[test]
+fn session_files_with_or_without_tmux_load() {
+    // A file written before control tabs were kept, and one with a field this build does not
+    // know (what an older build sees in a file with `tmux`): both load.
+    let path = file();
+    fs::write(
+        &path,
+        "version = 1\n[[tabs]]\n[tabs.layout]\nkind = \"pane\"\n[tabs.layout.pane]\ncwd = \"/a\"\n",
+    )
+    .unwrap();
+    let loaded = SessionSnapshot::load(&path);
+    assert_eq!(loaded.tabs.len(), 1);
+    assert_eq!(loaded.tabs[0].tmux, None);
+    fs::write(
+        &path,
+        "version = 1\n[[tabs]]\n[tabs.later]\nx = 1\n[tabs.layout]\nkind = \"pane\"\n[tabs.layout.pane]\n[tabs.tmux]\nsession = \"ctl\"\n",
+    )
+    .unwrap();
+    let loaded = SessionSnapshot::load(&path);
+    assert_eq!(
+        loaded.tabs[0].tmux,
+        Some(TmuxAttach {
+            session: "ctl".to_owned(),
+            host: None,
+        })
+    );
 }

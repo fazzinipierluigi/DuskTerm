@@ -379,6 +379,7 @@ fn tab_state(tab: &Tab, cx: &gpui::App) -> Option<TabState> {
         color: tab.color.clone(),
         focused: tab.tree.focused_index(),
         layout,
+        tmux: None,
     })
 }
 
@@ -1651,6 +1652,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A tmux control client attaches to its session again; its windows become the tabs.
+        #[cfg(feature = "tmux")]
+        if let Some(attach) = &state.tmux {
+            return self.restore_tmux_control(attach, window, cx);
+        }
         let mut profiles: Option<Vec<Profile>> = None;
         let mut remote: Vec<(Profile, gpui::WeakEntity<TerminalPane>)> = Vec::new();
         let mut secret: Vec<(PaneOptions, Entity<TerminalPane>)> = Vec::new();
@@ -1759,18 +1765,54 @@ impl Workspace {
         true
     }
 
+    /// The tabs as the session file keeps them. A tmux control client is one entry, however
+    /// many windows it shows; `active` points at the entry of the tab shown.
     pub(crate) fn session_snapshot(&self, cx: &gpui::App) -> SessionSnapshot {
+        let shown = self.tabs.active_id();
+        let mut tabs: Vec<TabState> = Vec::new();
+        let mut active = 0;
+        // Each control client's entry: its id and its index in `tabs`.
+        let mut clients: Vec<(u64, usize)> = Vec::new();
+        for (id, tab) in self.tabs.iter() {
+            let index = match self.saved_tmux(tab, cx) {
+                Some((client, state)) => {
+                    if let Some((_, index)) = clients.iter().find(|(own, _)| *own == client) {
+                        Some(*index)
+                    } else {
+                        clients.push((client, tabs.len()));
+                        tabs.push(state);
+                        Some(tabs.len() - 1)
+                    }
+                }
+                None if tab.is_saved() => tab_state(tab, cx).map(|state| {
+                    tabs.push(state);
+                    tabs.len() - 1
+                }),
+                None => None,
+            };
+            if Some(id) == shown
+                && let Some(index) = index
+            {
+                active = index;
+            }
+        }
         SessionSnapshot {
-            active: self.tabs.active_position().unwrap_or(0),
-            tabs: self
-                .tabs
-                .iter()
-                .filter(|(_, tab)| tab.is_saved())
-                .filter_map(|(_, tab)| tab_state(tab, cx))
-                .collect(),
+            active,
+            tabs,
             window: self.window_tracker.state(self.keep_position),
             ..SessionSnapshot::default()
         }
+    }
+
+    #[cfg(feature = "tmux")]
+    fn saved_tmux(&self, tab: &Tab, cx: &gpui::App) -> Option<(u64, TabState)> {
+        self.tmux_saved(tab, cx)
+    }
+
+    #[cfg(not(feature = "tmux"))]
+    #[allow(clippy::unused_self)]
+    const fn saved_tmux(&self, _: &Tab, _: &gpui::App) -> Option<(u64, TabState)> {
+        None
     }
 
     /// Saves shortly after the last change, off the UI thread. An idle window schedules nothing.

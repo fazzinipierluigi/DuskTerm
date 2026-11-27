@@ -1604,6 +1604,12 @@ msgstr "Modalità controllo di tmux terminata: {reason}"
 msgid "tmux is not installed"
 msgstr "tmux non è installato"
 
+msgid "tmux session {name} could not be restored"
+msgstr "Impossibile ripristinare la sessione tmux {name}"
+
+msgid "tmux session {name} could not be restored: {reason}"
+msgstr "Impossibile ripristinare la sessione tmux {name}: {reason}"
+
 msgid "No tmux sessions."
 msgstr "Nessuna sessione tmux."
 
