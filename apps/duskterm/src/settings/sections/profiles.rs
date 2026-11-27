@@ -49,6 +49,8 @@ pub(in crate::settings) enum PendingAsk {
     Profile(String),
     Group(String),
     GroupProfiles(String),
+    /// A custom UI theme of the theme editor.
+    Theme(String),
 }
 
 impl Settings {
@@ -324,7 +326,7 @@ impl Settings {
         cx.notify();
     }
 
-    fn ask(
+    pub(in crate::settings) fn ask(
         &mut self,
         pending: PendingAsk,
         message: String,
@@ -389,6 +391,8 @@ impl Settings {
                 delete_group(&mut self.config, &id, choice == 1);
                 cx.emit(SettingsEvent::Changed(Box::new(self.config.clone())));
             }
+            // Buttons: Delete, Keep.
+            PendingAsk::Theme(name) => self.answer_theme_delete(&name, choice == 0, window, cx),
             _ => {}
         }
     }

@@ -1888,3 +1888,96 @@ msgstr "Usato quando il sistema è scuro"
 
 msgid "Used when the system is light"
 msgstr "Usato quando il sistema è chiaro"
+
+msgid "Custom theme"
+msgstr "Tema personalizzato"
+
+msgid "Make your own theme from any theme and choose its colors"
+msgstr "Crea un tema tuo a partire da qualsiasi tema e scegline i colori"
+
+msgid "Customize…"
+msgstr "Personalizza…"
+
+msgid "Customize theme"
+msgstr "Personalizza tema"
+
+msgid "The window shows the colors while you edit them. Contrast is measured on the background and the surface; for those two, with the text on them."
+msgstr "La finestra mostra i colori mentre li modifichi. Il contrasto è misurato sullo sfondo e sulla superficie; per questi due, con il testo sopra."
+
+msgid "Start from"
+msgstr "Parti da"
+
+msgid "Current look"
+msgstr "Aspetto attuale"
+
+msgid "Theme name"
+msgstr "Nome del tema"
+
+msgid "My theme"
+msgstr "Il mio tema"
+
+msgid "Surface"
+msgstr "Superficie"
+
+msgid "Primary"
+msgstr "Primario"
+
+msgid "Accent"
+msgstr "Accento"
+
+msgid "Text"
+msgstr "Testo"
+
+msgid "Success"
+msgstr "Successo"
+
+msgid "Warning"
+msgstr "Avviso"
+
+msgid "Info"
+msgstr "Informazione"
+
+msgid "Text muted"
+msgstr "Testo attenuato"
+
+msgid "Violet"
+msgstr "Viola"
+
+msgid "Contrast {ratio}:1"
+msgstr "Contrasto {ratio}:1"
+
+msgid "Low contrast {ratio}:1, below 4.5:1"
+msgstr "Contrasto basso {ratio}:1, sotto 4,5:1"
+
+msgid "Fix the invalid colors first"
+msgstr "Correggi prima i colori non validi"
+
+msgid "Saved as themes/{file}"
+msgstr "Salvato come themes/{file}"
+
+msgid "A copy, not saved yet"
+msgstr "Una copia, non ancora salvata"
+
+msgid "The theme could not be saved: {error}"
+msgstr "Impossibile salvare il tema: {error}"
+
+msgid "The theme could not be deleted: {error}"
+msgstr "Impossibile eliminare il tema: {error}"
+
+msgid "No theme file holds \"{name}\""
+msgstr "Nessun file di tema contiene \"{name}\""
+
+msgid "The theme needs a name"
+msgstr "Il tema ha bisogno di un nome"
+
+msgid "This name is used by the Theme dropdown"
+msgstr "Questo nome è usato dal menu Tema"
+
+msgid "A built-in theme has this name"
+msgstr "Un tema incluso ha già questo nome"
+
+msgid "Another custom theme has this name"
+msgstr "Un altro tema personalizzato ha già questo nome"
+
+msgid "Delete the theme \"{name}\"? Its file is removed."
+msgstr "Eliminare il tema \"{name}\"? Il suo file viene rimosso."

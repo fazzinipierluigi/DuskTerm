@@ -218,6 +218,142 @@ pub struct UiTheme {
     pub violet: u32,
 }
 
+impl UiTheme {
+    /// The interface colors of a resolved look, such as "Follow the color scheme" on the current
+    /// scheme, as a UI theme named `name`: what the theme editor starts a copy from.
+    #[must_use]
+    pub fn from_resolved(name: &str, theme: &Theme) -> Self {
+        Self {
+            name: name.to_owned(),
+            background: theme.background,
+            panel: theme.panel,
+            chrome: theme.chrome,
+            chrome_text: theme.foreground,
+            muted: theme.muted,
+            accent: theme.accent,
+            primary: theme.primary,
+            success: theme.success,
+            warning: theme.warning,
+            error: theme.error,
+            info: theme.info,
+            violet: theme.violet,
+        }
+    }
+}
+
+/// The contrast below which the theme editor warns, without refusing the color (WCAG AA).
+pub const MIN_CONTRAST: f32 = 4.5;
+
+/// One color the theme editor offers: the owner's ten categories, in the order of the owner's
+/// table, then the AI violet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ThemeColor {
+    Background,
+    Surface,
+    Primary,
+    Accent,
+    Text,
+    Success,
+    Warning,
+    Error,
+    Info,
+    TextMuted,
+    Violet,
+}
+
+impl ThemeColor {
+    pub const ALL: [Self; 11] = [
+        Self::Background,
+        Self::Surface,
+        Self::Primary,
+        Self::Accent,
+        Self::Text,
+        Self::Success,
+        Self::Warning,
+        Self::Error,
+        Self::Info,
+        Self::TextMuted,
+        Self::Violet,
+    ];
+
+    /// The English label, translated where it is shown.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Background => "Background",
+            Self::Surface => "Surface",
+            Self::Primary => "Primary",
+            Self::Accent => "Accent",
+            Self::Text => "Text",
+            Self::Success => "Success",
+            Self::Warning => "Warning",
+            Self::Error => "Error",
+            Self::Info => "Info",
+            Self::TextMuted => "Text muted",
+            Self::Violet => "Violet",
+        }
+    }
+
+    #[must_use]
+    pub const fn get(self, theme: &UiTheme) -> u32 {
+        match self {
+            Self::Background => theme.background,
+            Self::Surface => theme.panel,
+            Self::Primary => theme.primary,
+            Self::Accent => theme.accent,
+            Self::Text => theme.chrome_text,
+            Self::Success => theme.success,
+            Self::Warning => theme.warning,
+            Self::Error => theme.error,
+            Self::Info => theme.info,
+            Self::TextMuted => theme.muted,
+            Self::Violet => theme.violet,
+        }
+    }
+
+    /// Sets the color. The background is also the tab bar and title bar, as in the owner's
+    /// themes.
+    pub const fn set(self, theme: &mut UiTheme, color: u32) {
+        let color = color & 0x00ff_ffff;
+        match self {
+            Self::Background => {
+                theme.background = color;
+                theme.chrome = color;
+            }
+            Self::Surface => theme.panel = color,
+            Self::Primary => theme.primary = color,
+            Self::Accent => theme.accent = color,
+            Self::Text => theme.chrome_text = color,
+            Self::Success => theme.success = color,
+            Self::Warning => theme.warning = color,
+            Self::Error => theme.error = color,
+            Self::Info => theme.info = color,
+            Self::TextMuted => theme.muted = color,
+            Self::Violet => theme.violet = color,
+        }
+    }
+
+    /// The lowest WCAG contrast where the color is used: the text on the background or the
+    /// surface for those two; for every other color, the color on the background and on the
+    /// surface. Below [`MIN_CONTRAST`] the editor warns.
+    #[must_use]
+    pub fn contrast(self, theme: &UiTheme) -> f32 {
+        match self {
+            Self::Background | Self::Surface => contrast_ratio(theme.chrome_text, self.get(theme)),
+            _ => {
+                let color = self.get(theme);
+                contrast_ratio(color, theme.background).min(contrast_ratio(color, theme.panel))
+            }
+        }
+    }
+}
+
+/// Whether a color reads as a dark background (WCAG relative luminance below one half).
+#[must_use]
+pub fn is_dark(color: u32) -> bool {
+    luminance(color) < 0.5
+}
+
 /// The default UI theme (owner, 2026-11-26).
 pub use dt_config::DEFAULT_UI_THEME;
 
