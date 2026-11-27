@@ -2,6 +2,8 @@
 
 #[cfg(feature = "bench-telemetry")]
 mod bench_driver;
+#[cfg(test)]
+mod theme_sheet;
 
 use crate::connection_bar::{BarButton, ConnKind, EndAction};
 use crate::file_watch::{Change, change_of};
