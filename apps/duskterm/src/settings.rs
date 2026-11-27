@@ -23,10 +23,9 @@ use gpui::{
     div, font, prelude::FluentBuilder, px, rgb, svg,
 };
 
-/// Below this window width the sidebar shows icons only.
-const COMPACT_BELOW: f32 = 720.0;
-/// The icons-only sidebar: Tabby's padding around one 16 px icon.
-const COMPACT_SIDEBAR: f32 = 60.0;
+/// Tabby's `.nav` width, kept at every window width as Tabby does: its settings tab has no
+/// breakpoint, the sidebar scrolls on its own and the page takes what is left.
+const SIDEBAR_WIDTH: f32 = 222.0;
 
 /// What the settings overlay asks of the workspace.
 #[derive(Clone, Debug)]
@@ -724,20 +723,22 @@ impl Settings {
         let _ = std::fs::write(path, lines.join("\n"));
     }
 
-    /// `compact` (a narrow window) shows the pages' icons only, so the page keeps room for its
-    /// rows; each page still shows its title as its heading.
-    fn render_sidebar(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
+    /// Tabby's sidebar: the same at every window width, scrolling on its own when the window is
+    /// too short for it; a label too long for one line wraps, as a Bootstrap nav link does.
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let theme = self.theme;
-        // Tabby's `.nav`: 222 px wide, 20 px by 10 px of padding, a gap after the prioritized pages.
+        // Tabby's `.nav`: 222 px wide, 20 px by 10 px of padding, `overflow-y: auto`, a gap after
+        // the prioritized pages.
         let mut nav = div()
+            .id("settings-sidebar")
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(if compact { COMPACT_SIDEBAR } else { 222.0 }))
+            .w(px(SIDEBAR_WIDTH))
             .px(px(10.0))
             .py(px(20.0))
             .gap(px(2.0))
-            .overflow_hidden()
+            .overflow_y_scroll()
             // The UI theme's surface, as the brief maps it: sidebar and cards.
             .bg(crate::chrome::surface(theme.panel, &theme))
             .children(crate::layout_probe::probe("settings-sidebar", 10.0));
@@ -783,16 +784,7 @@ impl Settings {
                                 theme.foreground
                             })),
                     )
-                    // One line, ending in an ellipsis when the sidebar is too narrow for it.
-                    .when(!compact, |item| {
-                        item.child(
-                            div()
-                                .flex_shrink()
-                                .min_w_0()
-                                .truncate()
-                                .child(tr(section.title())),
-                        )
-                    })
+                    .child(div().flex_1().min_w_0().child(tr(section.title())))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_section(index);
                         this.dump(cx);
@@ -808,7 +800,6 @@ impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let current = self.current();
-        let compact = window.viewport_size().width < px(COMPACT_BELOW);
         if current == Section::ConfigFile && self.config_stale {
             self.load_config_text(cx);
         }
@@ -858,7 +849,7 @@ impl Render for Settings {
             .flex()
             .flex_col()
             .py(px(20.0))
-            .px(px(if compact { 12.0 } else { 30.0 }))
+            .px(px(30.0))
             .child(crate::settings_ui::section_header(tr(current.page_title()), theme).mt_0())
             .children(current.note().map(tr).map(|note| {
                 div()
@@ -893,7 +884,7 @@ impl Render for Settings {
             .bg(crate::chrome::surface(theme.background, &theme))
             .font(font(FONT_FAMILY))
             .text_size(px(14.0))
-            .child(self.render_sidebar(compact, cx))
+            .child(self.render_sidebar(cx))
             .child(body)
             .children(self.editor.as_ref().map(|(editor, _)| editor.clone()))
             .children(self.profile_overlays())
