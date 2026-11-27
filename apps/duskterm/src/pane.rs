@@ -302,6 +302,8 @@ pub struct TerminalPane {
     exit: Option<Option<i32>>,
     cursor_on: bool,
     blink_task: Option<Task<()>>,
+    /// Whether the pane had the focus when the blink was last decided.
+    blink_focused: bool,
     /// Settings changed: the next render restarts or stops the blink timer.
     blink_stale: bool,
     /// Tabby's visual bell: the pane flashes briefly.
@@ -544,6 +546,23 @@ fn start_remote(
 }
 
 /// Real-key flows read the pane's text through this file.
+/// What decides whether a pane's cursor blinks.
+#[derive(Clone, Copy, Debug)]
+struct BlinkState {
+    window_active: bool,
+    /// The pane has the keyboard focus.
+    focused: bool,
+    /// The session runs and its cursor is visible with a blinking shape.
+    cursor_blinks: bool,
+}
+
+/// Only the focused pane of the active window blinks, as in Tabby (xterm.js draws an unfocused
+/// cursor hollow and steady): a window runs one blink timer however many panes it shows, and
+/// none while it is in the background.
+const fn blinks(state: BlinkState) -> bool {
+    state.window_active && state.focused && state.cursor_blinks
+}
+
 fn dump_screen(terminal: &SharedTerminal) {
     static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let path =
@@ -834,6 +853,7 @@ impl TerminalPane {
             exit: None,
             cursor_on: true,
             blink_task: None,
+            blink_focused: false,
             blink_stale: true,
             bell_flash: false,
             notice: None,
@@ -1516,12 +1536,17 @@ impl TerminalPane {
     }
 
     fn update_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let wanted = self.exit.is_none()
-            && window.is_window_active()
-            && self.terminal.lock().is_ok_and(|term| {
-                let cursor = term.cursor();
-                cursor.visible && cursor.blinking
-            });
+        let focused = self.focus.is_focused(window);
+        self.blink_focused = focused;
+        let wanted = blinks(BlinkState {
+            window_active: window.is_window_active(),
+            focused,
+            cursor_blinks: self.exit.is_none()
+                && self.terminal.lock().is_ok_and(|term| {
+                    let cursor = term.cursor();
+                    cursor.visible && cursor.blinking
+                }),
+        });
         if !wanted {
             self.blink_task = None;
             self.cursor_on = true;
@@ -2148,8 +2173,10 @@ impl Render for TerminalPane {
             self.selection = None;
             self.selecting = false;
         }
-        if self.blink_stale {
+        // The focus moved to or from this pane: its blink starts or stops, the cursor shown.
+        if self.blink_stale || self.blink_focused != self.focus.is_focused(window) {
             self.blink_stale = false;
+            self.cursor_on = true;
             self.update_blink(window, cx);
         }
         let focused = self.focus.is_focused(window) && window.is_window_active();
@@ -2372,5 +2399,34 @@ mod sink_tests {
         old.output(b"late");
         new.output(b"new");
         assert_eq!(logged.lock().unwrap().as_slice(), b"before new");
+    }
+}
+
+#[cfg(test)]
+mod blink_tests {
+    use super::{BlinkState, blinks};
+
+    const LIVE: BlinkState = BlinkState {
+        window_active: true,
+        focused: true,
+        cursor_blinks: true,
+    };
+
+    #[test]
+    fn only_the_focused_pane_of_the_active_window_blinks() {
+        assert!(blinks(LIVE));
+        // The other panes of the window keep a steady (hollow) cursor: one timer per window.
+        assert!(!blinks(BlinkState {
+            focused: false,
+            ..LIVE
+        }));
+        assert!(!blinks(BlinkState {
+            window_active: false,
+            ..LIVE
+        }));
+        assert!(!blinks(BlinkState {
+            cursor_blinks: false,
+            ..LIVE
+        }));
     }
 }
