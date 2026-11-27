@@ -22,8 +22,8 @@ commit only after `verify: ok`. Each task records its owner decision row in
 - [x] Step 1: Investigate why `spikes/baseline/resize_ui.sh` now reports 3 FAILs (`maximize_fills_from_scrollback`, `shrink_grow_same_screen`, `scrolled_view_follows_content`) when it passed 28/28 at `cc83d2d`; fix the cause (flow environment or regression).
 - [x] Step 2: Write failing tests: during a drag (size changes closer than the settle delay) the grid is not reflowed and the PTY is not resized; after the size has been stable for the settle delay one reflow runs and the PTY gets the final size; a single maximize/restore still reflows at once.
 - [x] Step 3: Implement (rows only cut/padded in view while dragging; one reflow + one SIGWINCH on release; settle delay ≤ 120 ms or the platform's resize-end event where GPUI exposes it).
-- [ ] Step 4: Run tests and `resize_ui.sh` (all ok); measure a drag with 100 000 lines of scrollback (frame times before/after).
-- [ ] Step 5: Commit `fix(term): reflow once when a resize settles`.
+- [x] Step 4: Run tests and `resize_ui.sh` (all ok); measure a drag with 100 000 lines of scrollback (frame times before/after).
+- [x] Step 5: Commit `fix(term): reflow once when a resize settles`.
 
 ### Task 2: Theme corrections
 
