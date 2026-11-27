@@ -59,7 +59,11 @@ commit only after `verify: ok`. Each task records its owner decision row in
 
 ### Task 6: Close the round
 
-- [ ] Step 1: Merge every task branch into `develop`; `verify: ok` on the merge.
-- [ ] Step 2: Optimization round (idle memory, cold start, latency, 500 MB `cat`, binary size) against the budgets.
+- [x] Step 1: Merge every task branch into `develop`; `verify: ok` on the merge.
+- [x] Bug last tab: failing test for the window closing while Settings is open
+- [x] Bug last tab: fix, the window closes only with its last tab of any kind
+- [x] Bug last tab: Xvfb flow check (Settings stays, closing it exits) and verify: ok
+- [x] Bug last tab: commit fix(tabs): close the window only with its last tab of any kind
+- [x] Step 2: Optimization round (idle memory, cold start, latency, 500 MB `cat`, binary size) against the budgets.
 - [ ] Step 3: Rebuild both Windows kits (gnu and msvc-xwin) from the final commit, each with its own zip name.
 - [ ] Step 4: Report to the owner in Italian.
