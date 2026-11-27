@@ -3,8 +3,8 @@
 
 use crate::icons;
 use dt_config::{
-    Bell, Config, CursorStyle, Dock, LinkModifier, RightClick, SchemeMode, TabsLocation,
-    WindowFrame,
+    Bell, Config, CursorStyle, Dock, LinkModifier, PaneHeader, RightClick, SchemeMode,
+    TabsLocation, WindowFrame,
 };
 use dt_core::commands::Action;
 use dt_core::i18n::Language;
@@ -1078,6 +1078,8 @@ const SHELL: &[Field] = &[unsupported(
     Unsupported::OtherPlatform(Platform::Windows),
 )];
 
+const PANE_HEADERS: [PaneHeader; 3] = [PaneHeader::Split, PaneHeader::Always, PaneHeader::Never];
+
 const FRAMES: [WindowFrame; 3] = [WindowFrame::Native, WindowFrame::Thin, WindowFrame::Full];
 
 /// Which theme setting a theme dropdown edits.
@@ -1368,6 +1370,20 @@ const WINDOW: &[Field] = &[
         |c| c.terminal.focus_follows_mouse,
         |c, on| c.terminal.focus_follows_mouse = on,
     ),
+    Field {
+        title: "Pane header bar",
+        description: Some("A bar on top of each pane to split, maximize and close it"),
+        kind: Kind::Radio {
+            options: &["Only when split", "Always", "Never"],
+            get: |c| {
+                PANE_HEADERS
+                    .iter()
+                    .position(|v| *v == c.terminal.pane_header)
+                    .unwrap_or(0)
+            },
+            set: |c, index| c.terminal.pane_header = PANE_HEADERS[index.min(2)],
+        },
+    },
     heading("Hacks"),
     unsupported(
         "Disable GPU acceleration",
@@ -1997,6 +2013,7 @@ mod tests {
                 "Panes",
                 "Pane resize step",
                 "Focus follows mouse",
+                "Pane header bar",
                 "Hacks",
                 "Disable GPU acceleration"
             ]
@@ -2084,6 +2101,21 @@ mod tests {
         assert_eq!(get(&config), 1);
         set(&mut config, 0);
         assert_eq!(config.appearance.frame, dt_config::WindowFrame::Native);
+    }
+
+    #[test]
+    fn the_pane_header_bar_is_a_radio() {
+        let mut config = Config::default();
+        let Kind::Radio { get, set, options } = &field(Section::Window, "Pane header bar").kind
+        else {
+            panic!("not a radio");
+        };
+        assert_eq!(options, &["Only when split", "Always", "Never"]);
+        assert_eq!(get(&config), 0);
+        set(&mut config, 1);
+        assert_eq!(config.terminal.pane_header, dt_config::PaneHeader::Always);
+        set(&mut config, 2);
+        assert_eq!(config.terminal.pane_header, dt_config::PaneHeader::Never);
     }
 
     const BUILTIN_THEMES: [&str; 9] = [

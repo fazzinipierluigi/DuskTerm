@@ -19,10 +19,10 @@ while not dragging), latency and 500 MB `cat` unchanged. tmux control panes map 
 
 ### Task 1: Header bar and buttons
 
-- [ ] Step 1: Failing tests: bar shown only with 2+ panes under the default setting (Always/Never respected); split right/down create the pane next to this one; maximize shows only this pane and restore brings back the exact layout and sizes; close closes only this pane (same confirmation as closing a busy pane); title follows the pane's title.
-- [ ] Step 2: Run the tests. Expected: FAIL.
-- [ ] Step 3: Implement (theme tokens: surface bar, text title, muted icons, primary for the focused pane; height fits the 400×300 minimum; labels truncate with an ellipsis; Italian strings).
-- [ ] Step 4: Run the tests and a flow (split, maximize, restore, close from the bar; screenshots).
+- [x] Step 1: Failing tests: bar shown only with 2+ panes under the default setting (Always/Never respected); split right/down create the pane next to this one; maximize shows only this pane and restore brings back the exact layout and sizes; close closes only this pane (same confirmation as closing a busy pane); title follows the pane's title.
+- [x] Step 2: Run the tests. Expected: FAIL.
+- [x] Step 3: Implement (theme tokens: surface bar, text title, muted icons, primary for the focused pane; height fits the 400×300 minimum; labels truncate with an ellipsis; Italian strings).
+- [x] Step 4: Run the tests and a flow (split, maximize, restore, close from the bar; screenshots).
 - [ ] Step 5: Commit `feat(panes): header bar with split, maximize and close`.
 
 ### Task 2: Drag to rearrange inside a tab

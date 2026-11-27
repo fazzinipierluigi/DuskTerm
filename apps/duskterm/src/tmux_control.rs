@@ -1269,13 +1269,19 @@ impl Workspace {
 
     /// A split in a control tab asks tmux, whose layout then splits the tab. Returns whether
     /// the active tab is one.
-    pub(crate) fn tmux_split(&mut self, direction: Direction, cx: &gpui::App) -> bool {
+    /// `target` is the pane to split, else the focused one.
+    pub(crate) fn tmux_split(
+        &mut self,
+        target: Option<PaneId>,
+        direction: Direction,
+        cx: &gpui::App,
+    ) -> bool {
         let Some((_, gateway)) = self.active_tmux() else {
             return false;
         };
         let pane = self.tabs.active_id().and_then(|tab| {
-            let focused = self.tabs.get(tab)?.tree.focused()?;
-            self.tmux_pane_of(tab, focused, cx)
+            let target = target.or_else(|| self.tabs.get(tab)?.tree.focused())?;
+            self.tmux_pane_of(tab, target, cx)
         });
         if let Some(pane) = pane {
             gateway.send(vec![ControlCommand::SplitPane {

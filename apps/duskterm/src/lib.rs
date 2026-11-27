@@ -48,6 +48,7 @@ mod message_box;
 pub mod modules;
 mod palette;
 pub mod pane;
+mod pane_bar;
 #[cfg(feature = "save-output")]
 mod pane_log;
 #[cfg(feature = "wasm")]

@@ -586,6 +586,22 @@ impl<T> SplitTree<T> {
         };
     }
 
+    /// Maximizes pane `id` and focuses it, or restores the layout when `id` is the maximized
+    /// pane. The layout itself never changes, so a restore brings every size back. Returns
+    /// whether `id` exists.
+    pub fn maximize(&mut self, id: PaneId) -> bool {
+        if self.get(id).is_none() {
+            return false;
+        }
+        if self.maximized == Some(id) {
+            self.maximized = None;
+        } else {
+            self.focused = Some(id);
+            self.maximized = Some(id);
+        }
+        true
+    }
+
     /// Takes every value out in layout order, leaving the tree empty.
     pub fn take_values(&mut self) -> Vec<T> {
         fn drain<T>(node: Node<T>, out: &mut Vec<T>) {

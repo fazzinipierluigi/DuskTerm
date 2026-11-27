@@ -165,6 +165,17 @@ pub enum WindowFrame {
     Full,
 }
 
+/// When each pane shows its header bar (owner, 2026-11-27).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PaneHeader {
+    /// Only while the tab holds two panes or more.
+    #[default]
+    Split,
+    Always,
+    Never,
+}
+
 /// Which color scheme applies, as Tabby's `appearance.colorSchemeMode`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -374,6 +385,8 @@ pub struct TerminalSettings {
     pub shell_integration: bool,
     pub pane_resize_step: f32,
     pub focus_follows_mouse: bool,
+    /// The header bar on top of each pane: title, split, maximize and close.
+    pub pane_header: PaneHeader,
     /// Hides the tab number, as Tabby's `terminal.hideTabIndex`.
     pub hide_tab_index: bool,
     /// Profile id for new tabs, as Tabby's `terminal.profile`. `None` is the first shell.
@@ -436,6 +449,7 @@ impl Default for TerminalSettings {
             shell_integration: true,
             pane_resize_step: 0.1,
             focus_follows_mouse: false,
+            pane_header: PaneHeader::Split,
             hide_tab_index: false,
             default_profile: None,
             show_recent_profiles: 3,

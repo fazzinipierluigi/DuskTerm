@@ -8,6 +8,10 @@ pub const MINIMIZE: &str = "icons/minimize.svg";
 pub const MAXIMIZE: &str = "icons/maximize.svg";
 pub const RESTORE: &str = "icons/restore.svg";
 pub const CLOSE: &str = "icons/close.svg";
+pub const SPLIT_RIGHT: &str = "icons/layout-columns.svg";
+pub const SPLIT_DOWN: &str = "icons/layout-rows.svg";
+pub const PANE_MAXIMIZE: &str = "icons/arrows-maximize.svg";
+pub const PANE_RESTORE: &str = "icons/arrows-minimize.svg";
 pub const PLUS: &str = "icons/plus.svg";
 pub const SETTINGS: &str = "icons/settings.svg";
 pub const FOLDER: &str = "icons/folder.svg";
@@ -52,6 +56,19 @@ const ICONS: &[(&str, &str)] = &[
     (MAXIMIZE, include_str!("../assets/icons/square.svg")),
     (RESTORE, include_str!("../assets/icons/copy.svg")),
     (CLOSE, include_str!("../assets/icons/x.svg")),
+    (
+        SPLIT_RIGHT,
+        include_str!("../assets/icons/layout-columns.svg"),
+    ),
+    (SPLIT_DOWN, include_str!("../assets/icons/layout-rows.svg")),
+    (
+        PANE_MAXIMIZE,
+        include_str!("../assets/icons/arrows-maximize.svg"),
+    ),
+    (
+        PANE_RESTORE,
+        include_str!("../assets/icons/arrows-minimize.svg"),
+    ),
     (PLUS, include_str!("../assets/icons/plus.svg")),
     (SETTINGS, include_str!("../assets/icons/settings.svg")),
     (FOLDER, include_str!("../assets/icons/folder.svg")),

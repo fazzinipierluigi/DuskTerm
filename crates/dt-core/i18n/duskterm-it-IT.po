@@ -1987,3 +1987,18 @@ msgstr "Un altro tema personalizzato ha già questo nome"
 
 msgid "Delete the theme \"{name}\"? Its file is removed."
 msgstr "Eliminare il tema \"{name}\"? Il suo file viene rimosso."
+
+msgid "Pane header bar"
+msgstr "Barra dei riquadri"
+
+msgid "A bar on top of each pane to split, maximize and close it"
+msgstr "Una barra sopra ogni riquadro per dividerlo, massimizzarlo e chiuderlo"
+
+msgid "Only when split"
+msgstr "Solo con più riquadri"
+
+msgid "Always"
+msgstr "Sempre"
+
+msgid "Never"
+msgstr "Mai"

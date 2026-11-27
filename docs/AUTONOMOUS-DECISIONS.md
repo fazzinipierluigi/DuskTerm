@@ -477,3 +477,16 @@ Owner request: labels overflowed their containers in small windows. Audit at 800
 | The palette and the selector are never wider or taller than the window (8 px margin); the pane notice shrinks with a narrow pane | They ran off the window at 640×400 | — | Low |
 | GPUI patch 19: a truncated text is truncated again to the width it is drawn in. Taffy could lay a flex item's text out wider than the item, so a sidebar label was clipped through its ellipsis ("Profiles & connect:") | Found by the audit | Fixed label widths | Low |
 | `DUSKTERM_TEST_LAYOUT` (test hook): the bounds and inner padding of the probed containers of the last frame, for the flow's check that no text crosses a container's right inner padding | A pixel check needs the containers' places | Fixed coordinates | Low |
+
+## Pane header bar (2026-11-27)
+
+Owner decisions (2026-11-27, after the first benchmark on the personal laptop): each pane gets a header bar to move, rearrange and close it. It shows only when the tab has two panes or more; the setting "Pane header bar" (Settings, Window, Panes) offers Only when split (default), Always and Never. Bar content: the pane title, the bar itself as drag handle, split right, split down, maximize/restore, close. Dragging by the bar: drop on an edge of another pane docks it there, on its center swaps the two, on the tab bar makes it its own tab, on another tab moves it into that tab, outside the window opens it in a new window. Plan: `docs/superpowers/plans/2026-11-27-pane-header-bar.md`.
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| The bar is 24 px high on the tab bar's chrome surface; the title is 12 px, in the UI text color on the focused pane and the inactive-tab color elsewhere; the focused pane's bar has the tab bar's 2 px primary indicator on its top edge; icons (Tabler `layout-columns`, `layout-rows`, `arrows-maximize`/`arrows-minimize`, `x`) use the muted color on 20 px buttons | Matches the tab bar; two stacked panes still fit the 300 px minimum window | Draw it as an overlay on hover | Low |
+| The title is the pane's title through the same title-control rules as the tab; before a program sets one it reads "DuskTerm"; it ends in an ellipsis | Same text as the tab | Show the profile name | Low |
+| A maximized pane keeps its bar, whose maximize button turns into restore; maximizing never changes the layout, so a restore brings every size back | The restore button must stay reachable | Hide the bar while maximized | Low |
+| Split from the bar splits that pane, focused or not, in the focused pane's working directory as the keyboard split; in a tmux control tab it asks tmux to split that pane | "Next to this one" | — | Low |
+| Close from the bar and the close-pane hotkey share one path: a pane with an open SSH connection asks "Disconnect from the host?" when "Warn when closing active connections" is on, as closing a tab | The plan asks for the same confirmation as a busy pane; the hotkey closed without asking before | Ask only from the bar | Low |
+| The bar costs nothing while hidden: no element, no state, no timer; the title-control rules are read only when bars show | Idle budget | — | — |

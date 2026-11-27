@@ -545,3 +545,32 @@ fn follow_scheme_chosen_again_stays() {
     assert_eq!(report.config, LoadStatus::Loaded);
     assert_eq!(store.config().appearance.theme, "Follow the color scheme");
 }
+
+#[test]
+fn the_pane_header_bar_shows_only_when_split_by_default() {
+    assert_eq!(
+        Config::default().terminal.pane_header,
+        dt_config::PaneHeader::Split
+    );
+    let path = dir();
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[terminal]\npane_header = \"always\"\n",
+    )
+    .unwrap();
+    let (store, _) = ConfigStore::open(&path).unwrap();
+    assert_eq!(
+        store.config().terminal.pane_header,
+        dt_config::PaneHeader::Always
+    );
+    fs::write(
+        path.join("config.toml"),
+        "version = 1\n[terminal]\npane_header = \"never\"\n",
+    )
+    .unwrap();
+    let (store, _) = ConfigStore::open(&path).unwrap();
+    assert_eq!(
+        store.config().terminal.pane_header,
+        dt_config::PaneHeader::Never
+    );
+}

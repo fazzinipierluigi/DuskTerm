@@ -195,3 +195,51 @@ fn a_shape_decided_elsewhere_becomes_a_tree() {
     };
     assert!(SplitTree::from_shape(bad, |_| false).is_none());
 }
+
+#[test]
+fn a_split_from_any_pane_lands_next_to_it() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    // `a` is not focused: its own split still goes beside it, not beside `b`.
+    let c = tree.split(a, Direction::Down, 3).unwrap();
+    assert_eq!(tree.focused(), Some(c));
+    let (ra, rb, rc) = (rect(&tree, a), rect(&tree, b), rect(&tree, c));
+    assert!(near(ra.x, 0.0) && near(rc.x, 0.0) && near(rc.y, ra.y + ra.h));
+    assert!(near(rb.x, 0.5) && near(rb.h, 1.0));
+}
+
+#[test]
+fn maximize_any_pane_and_restore_the_exact_layout() {
+    let mut tree = SplitTree::new(1);
+    let a = tree.focused().unwrap();
+    let b = tree.split(a, Direction::Right, 2).unwrap();
+    let c = tree.split(b, Direction::Down, 3).unwrap();
+    tree.resize(a, Direction::Right, 0.2);
+    tree.resize(c, Direction::Up, 0.1);
+    let before = tree.layout();
+    // The pane maximized is the one asked for, not the focused one, and it takes the focus.
+    assert!(tree.maximize(a));
+    assert_eq!(tree.maximized(), Some(a));
+    assert_eq!(tree.focused(), Some(a));
+    assert_eq!(
+        tree.visible_layout(),
+        vec![(
+            a,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1.0,
+                h: 1.0
+            }
+        )]
+    );
+    // The same pane again restores every pane at its old size.
+    assert!(tree.maximize(a));
+    assert_eq!(tree.maximized(), None);
+    assert_eq!(tree.layout(), before);
+    assert_eq!(tree.visible_layout(), before);
+    // An unknown pane changes nothing.
+    assert!(!tree.maximize(99));
+    assert_eq!(tree.maximized(), None);
+}

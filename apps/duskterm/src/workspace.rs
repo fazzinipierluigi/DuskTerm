@@ -1517,6 +1517,44 @@ impl Workspace {
         self.after_change(window, cx);
     }
 
+    /// Closes a pane by hand (the close-pane hotkey, the pane bar), asking first as closing a
+    /// tab does when the pane holds an open SSH connection.
+    pub(crate) fn request_close_pane(
+        &mut self,
+        tab_id: TabId,
+        pane_id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(feature = "ssh")]
+        {
+            let live = self
+                .tabs
+                .get(tab_id)
+                .and_then(|tab| tab.tree.get(pane_id))
+                .is_some_and(|slot| slot.pane.read(cx).has_live_ssh());
+            if crate::pane_bar::close_asks(self.config.ssh.warn_on_close, live) {
+                let answer = window.prompt(
+                    gpui::PromptLevel::Warning,
+                    tr("Disconnect from the host?"),
+                    None,
+                    &[tr("Do not close"), tr("Disconnect")],
+                    cx,
+                );
+                cx.spawn_in(window, async move |this, cx| {
+                    if answer.await == Ok(1) {
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.close_pane(tab_id, pane_id, window, cx);
+                        });
+                    }
+                })
+                .detach();
+                return;
+            }
+        }
+        self.close_pane(tab_id, pane_id, window, cx);
+    }
+
     /// Tabby's "When a session ends": Close closes, Reconnect reconnects, Auto closes after a
     /// clean exit only, Keep leaves the tab with its end message.
     fn on_session_end(
@@ -1937,8 +1975,20 @@ impl Workspace {
     }
 
     fn split(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        self.split_pane(None, direction, window, cx);
+    }
+
+    /// Splits pane `target` of the active tab, else its focused pane. The new pane starts in
+    /// the working directory of the focused pane, as a split from the keyboard.
+    pub(crate) fn split_pane(
+        &mut self,
+        target: Option<PaneId>,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         #[cfg(feature = "tmux")]
-        if self.tmux_split(direction, cx) {
+        if self.tmux_split(target, direction, cx) {
             return;
         }
         let cwd = self.active_cwd(cx);
@@ -1948,9 +1998,9 @@ impl Workspace {
         };
         let slot = self.spawn_slot(options, window, cx);
         if let Some(tab) = self.tabs.active_mut()
-            && let Some(focused) = tab.tree.focused()
+            && let Some(target) = target.or_else(|| tab.tree.focused())
         {
-            tab.tree.split(focused, direction, slot);
+            tab.tree.split(target, direction, slot);
         }
         self.after_change(window, cx);
     }
@@ -2071,7 +2121,7 @@ impl Workspace {
                 if let Some(active) = self.tabs.active_id()
                     && let Some(focused) = self.tabs.active().and_then(|tab| tab.tree.focused())
                 {
-                    self.close_pane(active, focused, window, cx);
+                    self.request_close_pane(active, focused, window, cx);
                 }
             }
             "reopen-tab" => self.reopen_tab(window, cx),
@@ -2759,12 +2809,12 @@ impl Workspace {
 
     /// Tabby's "SFTP" button on SSH tabs, shown while the pointer is over the pane.
     #[cfg(feature = "sftp")]
-    fn render_sftp_button(&self, id: PaneId, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_sftp_button(&self, id: PaneId, top: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = self.theme;
         div()
             .id(("sftp-open", id))
             .absolute()
-            .top(px(6.0))
+            .top(px(top + 6.0))
             .right(px(16.0))
             .flex()
             .items_center()
@@ -2807,15 +2857,25 @@ impl Workspace {
             return root.child(self.render_start_page(cx));
         };
         let layout = tab.tree.visible_layout();
+        let rules = crate::pane_bar::shown(self.config.terminal.pane_header, tab.tree.len())
+            .then(|| self.title_rules());
         for (id, rect) in &layout {
             if let Some(slot) = tab.tree.get(*id) {
+                let bar = rules
+                    .as_ref()
+                    .and_then(|rules| self.pane_bar_of(tab, *id, rules, cx));
+                let top = if bar.is_some() {
+                    crate::pane_bar::BAR_HEIGHT
+                } else {
+                    0.0
+                };
                 #[cfg(feature = "sftp")]
                 let sftp_button = slot
                     .pane
                     .read(cx)
                     .ssh_link
                     .is_some()
-                    .then(|| self.render_sftp_button(*id, cx));
+                    .then(|| self.render_sftp_button(*id, top, cx));
                 #[cfg(not(feature = "sftp"))]
                 let sftp_button: Option<gpui::AnyElement> = None;
                 root = root.child(
@@ -2827,8 +2887,12 @@ impl Workspace {
                         .w(relative(rect.w))
                         .h(relative(rect.h))
                         .overflow_hidden()
+                        // The bar lies over the top padding, so the terminal keeps the same
+                        // box as without it, only shorter.
+                        .pt(px(top))
                         .child(slot.pane.clone())
-                        .children(sftp_button),
+                        .children(sftp_button)
+                        .children(bar),
                 );
             }
         }

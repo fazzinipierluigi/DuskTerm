@@ -68,6 +68,15 @@ fn tab_title(tab: &Tab, rules: &TitleRules, cx: &App) -> SharedString {
             || "DuskTerm".to_owned(),
             |slot| slot.pane.read(cx).title().to_owned(),
         );
+    apply_title_rules(title, rules)
+}
+
+/// A pane title as shown on a tab or a pane bar: the title-control rules apply when on.
+#[cfg_attr(
+    not(feature = "title-control"),
+    allow(clippy::trivially_copy_pass_by_ref)
+)]
+pub(crate) fn apply_title_rules(title: String, rules: &TitleRules) -> SharedString {
     #[cfg(feature = "title-control")]
     if let Some(rules) = rules {
         return dt_mod_title_control::apply(&title, rules).into();
