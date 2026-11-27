@@ -19,19 +19,19 @@ commit only after `verify: ok`. Each task records its owner decision row in
 
 ### Task 1: Resize reflows on release, not while dragging
 
-- [ ] Step 1: Investigate why `spikes/baseline/resize_ui.sh` now reports 3 FAILs (`maximize_fills_from_scrollback`, `shrink_grow_same_screen`, `scrolled_view_follows_content`) when it passed 28/28 at `cc83d2d`; fix the cause (flow environment or regression).
-- [ ] Step 2: Write failing tests: during a drag (size changes closer than the settle delay) the grid is not reflowed and the PTY is not resized; after the size has been stable for the settle delay one reflow runs and the PTY gets the final size; a single maximize/restore still reflows at once.
-- [ ] Step 3: Implement (rows only cut/padded in view while dragging; one reflow + one SIGWINCH on release; settle delay ≤ 120 ms or the platform's resize-end event where GPUI exposes it).
+- [x] Step 1: Investigate why `spikes/baseline/resize_ui.sh` now reports 3 FAILs (`maximize_fills_from_scrollback`, `shrink_grow_same_screen`, `scrolled_view_follows_content`) when it passed 28/28 at `cc83d2d`; fix the cause (flow environment or regression).
+- [x] Step 2: Write failing tests: during a drag (size changes closer than the settle delay) the grid is not reflowed and the PTY is not resized; after the size has been stable for the settle delay one reflow runs and the PTY gets the final size; a single maximize/restore still reflows at once.
+- [x] Step 3: Implement (rows only cut/padded in view while dragging; one reflow + one SIGWINCH on release; settle delay ≤ 120 ms or the platform's resize-end event where GPUI exposes it).
 - [ ] Step 4: Run tests and `resize_ui.sh` (all ok); measure a drag with 100 000 lines of scrollback (frame times before/after).
 - [ ] Step 5: Commit `fix(term): reflow once when a resize settles`.
 
 ### Task 2: Theme corrections
 
-- [ ] Step 1: Write failing tests: "Follow the system theme" picks a dark UI theme and a light UI theme from the system preference (defaults Dusk Term / Light Raccoon, both selectable); Tabby's "Follow the color scheme" stays, with the correct Italian label; every built-in theme has a coordinated terminal scheme and a new "Follow the UI theme" scheme choice (default for new configs, explicit choices kept); muted, warning and success reach ≥ 4.5:1 on background and surface in the eight Raccoon/Charcoal/Paper/Focus themes by lightness only (Dusk Term unchanged, decision 1); the light-slot accent under "Follow the color scheme" is Light Raccoon's accent; violet differs per theme; v1 configs migrate to Dusk Term.
-- [ ] Step 2: Run the tests. Expected: FAIL.
-- [ ] Step 3: Implement, update `docs/ui-themes.md`, the Italian catalog and the theme explorer dump.
-- [ ] Step 4: Run the tests and `settings_ui.sh`; screenshots of every theme light and dark through the fake portal.
-- [ ] Step 5: Commit `feat(appearance): follow the system theme, coordinated schemes, readable status colors`.
+- [x] Step 1: Write failing tests: "Follow the system theme" picks a dark UI theme and a light UI theme from the system preference (defaults Dusk Term / Light Raccoon, both selectable); Tabby's "Follow the color scheme" stays, with the correct Italian label; every built-in theme has a coordinated terminal scheme and a new "Follow the UI theme" scheme choice (default for new configs, explicit choices kept); muted, warning and success reach ≥ 4.5:1 on background and surface in the eight Raccoon/Charcoal/Paper/Focus themes by lightness only (Dusk Term unchanged, decision 1); the light-slot accent under "Follow the color scheme" is Light Raccoon's accent; violet differs per theme; v1 configs migrate to Dusk Term.
+- [x] Step 2: Run the tests. Expected: FAIL.
+- [x] Step 3: Implement, update `docs/ui-themes.md`, the Italian catalog and the theme explorer dump.
+- [x] Step 4: Run the tests and `settings_ui.sh`; screenshots of every theme light and dark through the fake portal.
+- [x] Step 5: Commit `feat(appearance): follow the system theme, coordinated schemes, readable status colors`.
 
 ### Task 3: In-app theme customization
 
@@ -43,16 +43,16 @@ commit only after `verify: ok`. Each task records its owner decision row in
 
 ### Task 4: Known issues: tmux
 
-- [ ] Step 1: Write failing tests: control-mode tabs are restored after a restart (re-attach to the same session, local and over SSH); pause-after flow control keeps up with a 500 MB `cat` inside a control pane without stalls or lost output.
-- [ ] Step 2: Run the tests. Expected: FAIL.
-- [ ] Step 3: Implement.
+- [x] Step 1: Write failing tests: control-mode tabs are restored after a restart (re-attach to the same session, local and over SSH); pause-after flow control keeps up with a 500 MB `cat` inside a control pane without stalls or lost output.
+- [x] Step 2: Run the tests. Expected: FAIL.
+- [x] Step 3: Implement.
 - [ ] Step 4: Run the tests and `tmux_ui.sh`; measure the 500 MB `cat` in a control pane against a plain pane.
 - [ ] Step 5: Commit `fix(tmux): restore control tabs and keep up under heavy output`.
 
 ### Task 5: Known issues: window and Windows
 
-- [ ] Step 1: Write failing tests: the restored window fits the monitor work area (panels and docks excluded: X11 `_NET_WORKAREA`, Windows `SPI_GETWORKAREA`, macOS `visibleFrame`); a second instance opens offset from the first instead of on top of it; the Windows Job Object applies before the child runs (suspended spawn, assign, resume); harness hook events work on Windows (named pipe for the mcp-server socket); `PATHEXT` handling.
-- [ ] Step 2: Run the tests. Expected: FAIL.
+- [x] Step 1: Write failing tests: the restored window fits the monitor work area (panels and docks excluded: X11 `_NET_WORKAREA`, Windows `SPI_GETWORKAREA`, macOS `visibleFrame`); a second instance opens offset from the first instead of on top of it; the Windows Job Object applies before the child runs (suspended spawn, assign, resume); harness hook events work on Windows (named pipe for the mcp-server socket); `PATHEXT` handling.
+- [x] Step 2: Run the tests. Expected: FAIL.
 - [ ] Step 3: Implement.
 - [ ] Step 4: Run the tests, the window flows and the Windows check; run the Windows paths under Wine where possible and say which were not run.
 - [ ] Step 5: Commit `fix(window): work area, second instance, Windows job and hook events`.
