@@ -31,6 +31,10 @@ param(
     [ValidateRange(30, 7200)][int]$StepTimeoutSec = 900,
     # Skips the per-module memory pass, which takes about 4 s per module and level.
     [switch]$SkipModules,
+    # Which ConPTY the app uses. auto: a conpty.dll next to duskterm.exe when the kit ships one
+    # (the OpenConsole kit), else the system one. system: always the system ConPTY
+    # (DUSKTERM_CONPTY=system), to compare both on the same machine with the OpenConsole kit.
+    [ValidateSet('auto', 'system')][string]$ConPty = 'auto',
     # Linux/CI check of the script logic and the result schema: drives fake-duskterm.ps1 instead
     # of DuskTerm, with tiny data files and short waits. Its result is marked as a dry run.
     [switch]$DryRun
@@ -422,7 +426,7 @@ function Get-AppMemory($Session) {
     $result.tree_working_set_bytes = $process.WorkingSet64
     if ($OnWindows) {
         try {
-            $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, PrivatePageCount, WorkingSetSize)
+            $all = @(Get-CimInstance Win32_Process -Property Name, ProcessId, ParentProcessId, PrivatePageCount, WorkingSetSize)
             $ids = @{ [uint32]$Session.Process.Id = $true }
             do {
                 $added = $false
@@ -436,6 +440,13 @@ function Get-AppMemory($Session) {
             $result.tree_private_bytes = [int64]($tree | Measure-Object -Property PrivatePageCount -Sum).Sum
             $result.tree_working_set_bytes = [int64]($tree | Measure-Object -Property WorkingSetSize -Sum).Sum
             $result.processes = $tree.Count
+            # The console hosts under DuskTerm: OpenConsole.exe proves the bundled ConPTY found
+            # its host; conhost.exe is the system one (or the bundled DLL's fallback).
+            foreach ($row in $tree) {
+                if (@('OpenConsole.exe', 'conhost.exe') -contains $row.Name -and $script:ConPtyInfo.hosts -notcontains $row.Name) {
+                    $script:ConPtyInfo.hosts += $row.Name
+                }
+            }
         } catch { }
     }
     return $result
@@ -481,16 +492,18 @@ function Get-Telemetry($Session) {
     $marks = @{}
     $acks = @{}
     $gpu = $null
+    $start = $null
     $modules = @()
     foreach ($event in $events) {
         switch ((Get-Field $event 'event')) {
             'mark' { $marks[(Get-Field $event 'name')] = [double](Get-Field $event 't_ms') }
             'ack' { $acks[[int](Get-Field $event 'n')] = $event }
             'gpu' { $gpu = $event }
+            'start' { if (-not $start) { $start = $event } }
             'modules' { $modules = @(Get-Field $event 'modules') }
         }
     }
-    return @{ Events = $events; Marks = $marks; Acks = $acks; Gpu = $gpu; Modules = $modules }
+    return @{ Events = $events; Marks = $marks; Acks = $acks; Gpu = $gpu; Modules = $modules; Start = $start }
 }
 
 # GPUI's DirectX device loss and swap chain counters from the last telemetry sample, or $null.
@@ -516,8 +529,33 @@ function Save-GpuState($Session, $Level) {
             driver_info = Get-Field $t.Gpu 'driver_info'; software = Get-Field $t.Gpu 'software'
         }
     }
+    Save-ConPty $t
     $counters = Get-GpuCounters $t
     if ($counters) { $Level.gpu_recovery = $counters }
+}
+
+# The ConPTY the app reported in its first `start` event: bundled (conpty.dll next to the
+# executable) or system (kernel32).
+function Save-ConPty($Telemetry) {
+    if ($null -ne $script:ConPtyInfo.used -or -not $Telemetry.Start) { return }
+    $script:ConPtyInfo.used = Get-Field $Telemetry.Start 'conpty'
+}
+
+# What the kit ships next to the executable: conpty.dll and OpenConsole.exe, with their file
+# versions when Windows reports them. `hosts` collects the console host processes seen under
+# DuskTerm during the run.
+function Get-ConPtyFiles([string]$Dir) {
+    $info = [ordered]@{ used = $null; requested = $ConPty; dll_present = $false; dll_version = $null; openconsole_present = $false; openconsole_version = $null; hosts = @() }
+    foreach ($pair in @(@('dll', 'conpty.dll'), @('openconsole', 'OpenConsole.exe'))) {
+        $path = Join-Path $Dir $pair[1]
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $info["$($pair[0])_present"] = $true
+        try {
+            $version = (Get-Item -LiteralPath $path).VersionInfo.FileVersion
+            if ($version) { $info["$($pair[0])_version"] = "$version".Trim() }
+        } catch { }
+    }
+    return $info
 }
 
 # Paint times (ms) of the samples written between two marks.
@@ -843,6 +881,7 @@ function Invoke-Level([string]$Name) {
                     driver_info = Get-Field $t.Gpu 'driver_info'; software = Get-Field $t.Gpu 'software'
                 }
             }
+            Save-ConPty $t
             if ($OnWindows -and $script:Renderer) {
                 try {
                     $warp = [bool]((Get-Process -Id $session.Process.Id).Modules | Where-Object { $_.ModuleName -ieq 'd3d10warp.dll' })
@@ -943,6 +982,9 @@ function Measure-Startup {
 
 $script:Renderer = $null
 $script:Logs = [ordered]@{}
+if ($ConPty -eq 'system') { $env:DUSKTERM_CONPTY = 'system' } else { Remove-Item Env:DUSKTERM_CONPTY -ErrorAction SilentlyContinue }
+$ExeDir = if ($DryRun) { $Root } else { Split-Path -Parent (Resolve-Path -LiteralPath $Exe).Path }
+$script:ConPtyInfo = Get-ConPtyFiles $ExeDir
 $started = Get-Date
 Write-Host "DuskTerm benchmark kit, machine '$Machine'$(if ($DryRun) { ' (dry run)' })"
 $harnessStart = (Get-Process -Id $PID).TotalProcessorTime.TotalMilliseconds
@@ -1006,6 +1048,7 @@ $result = [ordered]@{
     duration_s = [math]::Round($Clock.Elapsed.TotalSeconds, 1)
     system = $system
     renderer = $script:Renderer
+    conpty = $script:ConPtyInfo
     build = $build
     startup = $startup
     levels = $levelResults
@@ -1032,6 +1075,7 @@ if ($system.ram_bytes) { Add-Line "RAM: $([math]::Round($system.ram_bytes / 1GB,
 foreach ($gpu in $system.gpus) { Add-Line "GPU: $($gpu.name) (driver $($gpu.driver_version))" }
 if ($script:Renderer) { Add-Line "Renderer: $($script:Renderer.device), software=$($script:Renderer.software)" }
 Add-Line "Build: $($build.variant), $([math]::Round([double]$build.size_bytes / 1MB, 1)) MB"
+Add-Line "ConPTY: $($script:ConPtyInfo.used) (requested $ConPty, conpty.dll $(if ($script:ConPtyInfo.dll_present) { "present $($script:ConPtyInfo.dll_version)" } else { 'absent' }), hosts $($script:ConPtyInfo.hosts -join ', '))"
 Add-Line "Updater: enabled $($updater.enabled), feed set $($updater.url_set), checked $($updater.checked)"
 Add-Line "Startup to prompt: cold $($startup.cold_ms) ms, warm median $(if ($startup.warm_ms.n) { $startup.warm_ms.median }) ms"
 $coldRun = @($startup.runs | Where-Object { $_.kind -eq 'cold' }) | Select-Object -First 1

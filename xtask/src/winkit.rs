@@ -220,6 +220,9 @@ pub fn check_result(text: &str, personal: &[&str]) -> Result<(), ResultError> {
         return Err(ResultError::Field("failures".to_owned()));
     }
     check_updater(&root["updater"])?;
+    if let Some(conpty) = root.get("conpty") {
+        check_conpty(conpty)?;
+    }
     check_startup_phases(&root["startup"])?;
     let levels = root["levels"]
         .as_array()
@@ -268,6 +271,44 @@ fn check_updater(updater: &Value) -> Result<(), ResultError> {
     let (enabled, url_set, checked) = (flag("enabled")?, flag("url_set")?, flag("checked")?);
     if checked && !(enabled && url_set) {
         return Err(ResultError::Field("updater.checked".to_owned()));
+    }
+    Ok(())
+}
+
+/// `"conpty"` (kits from 2026-11-28 on): `used` is `bundled`, `system` or null (no telemetry
+/// `start` event, or not Windows), `requested` is `auto` or `system`, the file flags are
+/// booleans, the versions strings or null, and `hosts` the console host process names seen. `bundled` without a `conpty.dll` in the kit, or with `system` requested, is refused
+/// as a corrupt result.
+fn check_conpty(conpty: &Value) -> Result<(), ResultError> {
+    let field = |name: &str| ResultError::Field(format!("conpty.{name}"));
+    let used = match &conpty["used"] {
+        Value::Null => None,
+        Value::String(text) if text == "bundled" || text == "system" => Some(text.as_str()),
+        _ => return Err(field("used")),
+    };
+    let requested = conpty["requested"].as_str();
+    if !matches!(requested, Some("auto" | "system")) {
+        return Err(field("requested"));
+    }
+    let dll = conpty["dll_present"]
+        .as_bool()
+        .ok_or_else(|| field("dll_present"))?;
+    if !conpty["openconsole_present"].is_boolean() {
+        return Err(field("openconsole_present"));
+    }
+    for key in ["dll_version", "openconsole_version"] {
+        if !(conpty[key].is_string() || conpty[key].is_null()) {
+            return Err(field(key));
+        }
+    }
+    let hosts_ok = conpty["hosts"]
+        .as_array()
+        .is_some_and(|hosts| hosts.iter().all(Value::is_string));
+    if !hosts_ok {
+        return Err(field("hosts"));
+    }
+    if used == Some("bundled") && (!dll || requested == Some("system")) {
+        return Err(field("used"));
     }
     Ok(())
 }

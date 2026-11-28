@@ -48,7 +48,10 @@ foreach ($phase in @('first_frame', 'prompt_output', 'prompt_painted')) {
     Write-Phase $phase
 }
 if (-not $telemetry) { while ($true) { Start-Sleep -Seconds 1 } }
-Write-Telemetry '"event":"start","version":"0.0.0","os":"dry-run","arch":"x86_64","interval_ms":250'
+# The ConPTY choice of the real build: conpty.dll next to the executable (the kit folder, one
+# level up from dryrun) unless DUSKTERM_CONPTY=system.
+$conpty = if ($env:DUSKTERM_CONPTY -ne 'system' -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'conpty.dll'))) { 'bundled' } else { 'system' }
+Write-Telemetry "`"event`":`"start`",`"version`":`"0.0.0`",`"os`":`"dry-run`",`"arch`":`"x86_64`",`"interval_ms`":250,`"conpty`":`"$conpty`""
 Write-Telemetry '"event":"gpu","device":"Fake Adapter","driver":"fake","driver_info":"dry run","software":true'
 $done = 0
 $nextSample = 0

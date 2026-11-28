@@ -35,6 +35,10 @@ Other options: `-StartupRuns 10` (more startup launches), `-SkipModules` (skips 
 per-module memory pass), `-Exe .\duskterm-hotpath.exe` (the profiling build; it also writes a
 `...-hotpath-<level>.json` report per level).
 
+The app uses a `conpty.dll` found next to `duskterm.exe` (the OpenConsole kit ships one, see
+below) instead of the system ConPTY. `-ConPty system` forces the system one for the run (it
+sets `DUSKTERM_CONPTY=system`), so the OpenConsole kit can measure both on the same machine.
+
 If a managed PC blocks scripts even with `-ExecutionPolicy Bypass`, write down the error
 message and send it back: that is a result too.
 
@@ -63,6 +67,11 @@ startup to the first prompt: the first launch (cold) and the next ones (warm), e
 time of every startup phase since the process was created (GPU device, window, configuration,
 shell spawn, first frame, first output, prompt painted). During the whole run the machine load
 (CPU, RAM, GPU) is sampled once a second.
+
+The result says which ConPTY was used (`conpty.used`: `bundled` or `system`, from the app
+itself), what was requested, and whether `conpty.dll` and `OpenConsole.exe` were in the kit
+folder, with their file versions, and `conpty.hosts`: the console host processes seen under
+DuskTerm (`OpenConsole.exe` for the bundled host, `conhost.exe` for the system one).
 
 Memory is read two ways: from Windows (private bytes and working set of DuskTerm alone, and of
 DuskTerm with its shells and console hosts) and from the app itself.

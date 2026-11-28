@@ -159,3 +159,50 @@ fn kit_builds_leave_test_hooks_out() {
     let script = include_str!("../../bench/windows/build.ps1");
     assert!(!script.contains("test-hooks"));
 }
+
+#[test]
+fn result_records_the_conpty_in_use() {
+    let sample: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+    assert_eq!(
+        sample["conpty"]["used"], "system",
+        "the dry run sample has no conpty or a bundled one"
+    );
+    let with = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = sample.clone();
+        edit(&mut value["conpty"]);
+        check_result(&value.to_string(), &[])
+    };
+    let field = |name: &str| Err(ResultError::Field(format!("conpty.{name}")));
+    assert_eq!(with(&|c| c["used"] = "openconsole".into()), field("used"));
+    assert_eq!(
+        with(&|c| c["requested"] = "maybe".into()),
+        field("requested")
+    );
+    assert_eq!(
+        with(&|c| c["dll_present"] = "yes".into()),
+        field("dll_present")
+    );
+    // Bundled needs the DLL in the kit and must not have been forced off.
+    assert_eq!(with(&|c| c["used"] = "bundled".into()), field("used"));
+    with(&|c| {
+        c["used"] = "bundled".into();
+        c["dll_present"] = true.into();
+        c["dll_version"] = "1.22.0.0".into();
+    })
+    .unwrap();
+    assert_eq!(
+        with(&|c| {
+            c["used"] = "bundled".into();
+            c["dll_present"] = true.into();
+            c["requested"] = "system".into();
+        }),
+        field("used")
+    );
+    assert_eq!(with(&|c| c["hosts"] = "conhost.exe".into()), field("hosts"));
+    with(&|c| c["hosts"] = serde_json::json!(["OpenConsole.exe"])).unwrap();
+    with(&|c| c["used"] = serde_json::Value::Null).unwrap();
+    // A result from a kit without the field (before 2026-11-28) still passes.
+    let mut old = sample.clone();
+    old.as_object_mut().unwrap().remove("conpty");
+    check_result(&old.to_string(), &[]).unwrap();
+}

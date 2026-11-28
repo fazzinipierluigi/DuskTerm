@@ -8,7 +8,9 @@
 //! `const fn`: no threads, no allocations, no files.
 //!
 //! Lines, one JSON object each, all with `t_ms` since start:
-//! - `start`: version, OS, architecture and the sampling interval.
+//! - `start`: version, OS, architecture, the sampling interval and `conpty`: the `ConPTY` in use,
+//!   `bundled` (a `conpty.dll` next to the executable) or `system` (kernel32), `null` off
+//!   Windows.
 //! - `gpu`: adapter name, driver and whether it is a software renderer (WARP, llvmpipe).
 //! - `sample`: private and working-set bytes, process CPU milliseconds, the paint time of
 //!   every pane painted since the previous sample, in microseconds, GPUI's running counts
@@ -118,6 +120,12 @@ mod enabled {
         out
     }
 
+    /// The `ConPTY` in use as a JSON value: `"bundled"`, `"system"`, or `null` off Windows. The
+    /// first call loads `ConPTY`, which the first shell spawn would do anyway.
+    pub fn conpty_json() -> String {
+        dt_pty::conpty_in_use().map_or_else(|| "null".to_owned(), |source| quote(source.as_str()))
+    }
+
     /// Opens `$DT_TELEMETRY_FILE` and starts the sampler thread. Does nothing without it.
     pub fn start() {
         let telemetry = TELEMETRY.get_or_init(|| {
@@ -143,10 +151,11 @@ mod enabled {
             .unwrap_or(500)
             .max(50);
         telemetry.line(&format!(
-            "\"event\":\"start\",\"version\":{},\"os\":{},\"arch\":{},\"interval_ms\":{interval}",
+            "\"event\":\"start\",\"version\":{},\"os\":{},\"arch\":{},\"interval_ms\":{interval},\"conpty\":{}",
             quote(env!("CARGO_PKG_VERSION")),
             quote(std::env::consts::OS),
             quote(std::env::consts::ARCH),
+            conpty_json(),
         ));
         let spawned = std::thread::Builder::new()
             .name("bench-telemetry".to_owned())
@@ -377,7 +386,7 @@ mod enabled {
 
 #[cfg(feature = "bench-telemetry")]
 pub(crate) use enabled::{
-    PtyRead, ack, driver_file, gpu, mark, modules, paint_end, paint_start, start,
+    PtyRead, ack, conpty_json, driver_file, gpu, mark, modules, paint_end, paint_start, start,
 };
 
 #[cfg(not(feature = "bench-telemetry"))]
@@ -398,6 +407,16 @@ mod tests {
     #[test]
     fn quote_escapes_json() {
         assert_eq!(super::enabled::quote("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
+    }
+
+    #[test]
+    fn conpty_is_a_json_value() {
+        let value = super::enabled::conpty_json();
+        if cfg!(windows) {
+            assert!(value == "\"bundled\"" || value == "\"system\"", "{value}");
+        } else {
+            assert_eq!(value, "null");
+        }
     }
 
     #[test]

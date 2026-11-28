@@ -160,13 +160,14 @@ fn report(probe: &Probe, writer: &str, sink: &str, file_bytes: u64, code: Option
     let reads = probe.reads.load(Ordering::Relaxed);
     let code = code.map_or_else(|| "null".to_owned(), |code| code.to_string());
     format!(
-        "{{\"event\":\"bench_pty\",\"os\":\"{}\",\"writer\":\"{writer}\",\"sink\":\"{sink}\",\"exit_code\":{code},\"file_bytes\":{file_bytes},\"total_s\":{total:.3},\"first_byte_s\":{first:.3},\"stream_s\":{stream:.3},\"file_mb_s\":{:.2},\"pty_bytes\":{bytes},\"pty_mb_s\":{:.2},\"reads\":{reads},\"mean_read\":{},\"max_read\":{},\"sink_ms\":{:.1}}}",
+        "{{\"event\":\"bench_pty\",\"os\":\"{}\",\"writer\":\"{writer}\",\"sink\":\"{sink}\",\"exit_code\":{code},\"file_bytes\":{file_bytes},\"total_s\":{total:.3},\"first_byte_s\":{first:.3},\"stream_s\":{stream:.3},\"file_mb_s\":{:.2},\"pty_bytes\":{bytes},\"pty_mb_s\":{:.2},\"reads\":{reads},\"mean_read\":{},\"max_read\":{},\"sink_ms\":{:.1},\"conpty\":{}}}",
         std::env::consts::OS,
         rate(file_bytes),
         rate(bytes),
         bytes / reads.max(1),
         probe.max_read.load(Ordering::Relaxed),
         probe.sink_ns.load(Ordering::Relaxed) as f64 / 1e6,
+        crate::telemetry::conpty_json(),
     )
 }
 

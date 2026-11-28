@@ -57,6 +57,22 @@ pub mod win;
 
 pub mod serial;
 
+pub mod conpty_source;
+
+/// DuskTerm patch: the ConPTY implementation the pseudo console uses (loaded on first call,
+/// once per process), or `None` off Windows.
+#[must_use]
+pub fn conpty_in_use() -> Option<conpty_source::ConptySource> {
+    #[cfg(windows)]
+    {
+        Some(win::psuedocon::conpty_source())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Represents the size of the visible display area in the pty
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde_support", derive(Serialize, Deserialize))]

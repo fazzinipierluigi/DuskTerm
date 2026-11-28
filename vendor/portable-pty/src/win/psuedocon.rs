@@ -1,5 +1,6 @@
 use super::WinChild;
 use crate::cmdbuilder::CommandBuilder;
+use crate::conpty_source::{self, ConptySource};
 use crate::win::procthreadattr::ProcThreadAttributeList;
 use anyhow::{bail, ensure, Error};
 use filedescriptor::{FileDescriptor, OwnedHandle};
@@ -43,25 +44,33 @@ shared_library!(ConPtyFuncs,
     pub fn ClosePseudoConsole(hpc: HPCON),
 );
 
-fn load_conpty() -> ConPtyFuncs {
+fn load_conpty() -> (ConPtyFuncs, ConptySource) {
     // If the kernel doesn't export these functions then their system is
     // too old and we cannot run.
     let kernel = ConPtyFuncs::open(Path::new("kernel32.dll")).expect(
         "this system does not support conpty.  Windows 10 October 2018 or newer is required",
     );
 
-    // We prefer to use a sideloaded conpty.dll and openconsole.exe host deployed
-    // alongside the application.  We check for this after checking for kernel
-    // support so that we don't try to proceed and do something crazy.
-    if let Ok(sideloaded) = ConPtyFuncs::open(Path::new("conpty.dll")) {
-        sideloaded
-    } else {
-        kernel
-    }
+    // DuskTerm patch: a sideloaded conpty.dll (which starts the OpenConsole.exe beside it) is
+    // preferred, but only from the executable's own directory, by full path, never through
+    // the DLL search path. A DLL without the three entry points falls back to kernel32, and
+    // DUSKTERM_CONPTY=system forces kernel32. See `crate::conpty_source`.
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let force = std::env::var_os(conpty_source::FORCE_ENV);
+    conpty_source::select(exe_dir.as_deref(), force.as_deref(), kernel, |path| {
+        ConPtyFuncs::open(path).ok()
+    })
 }
 
 lazy_static! {
-    static ref CONPTY: ConPtyFuncs = load_conpty();
+    static ref CONPTY: (ConPtyFuncs, ConptySource) = load_conpty();
+}
+
+/// The ConPTY implementation in use; loads it on the first call.
+pub(crate) fn conpty_source() -> ConptySource {
+    CONPTY.1
 }
 
 pub struct PsuedoCon {
@@ -73,7 +82,7 @@ unsafe impl Sync for PsuedoCon {}
 
 impl Drop for PsuedoCon {
     fn drop(&mut self) {
-        unsafe { (CONPTY.ClosePseudoConsole)(self.con) };
+        unsafe { (CONPTY.0.ClosePseudoConsole)(self.con) };
     }
 }
 
@@ -81,7 +90,7 @@ impl PsuedoCon {
     pub fn new(size: COORD, input: FileDescriptor, output: FileDescriptor) -> Result<Self, Error> {
         let mut con: HPCON = INVALID_HANDLE_VALUE;
         let result = unsafe {
-            (CONPTY.CreatePseudoConsole)(
+            (CONPTY.0.CreatePseudoConsole)(
                 size,
                 input.as_raw_handle() as _,
                 output.as_raw_handle() as _,
@@ -100,7 +109,7 @@ impl PsuedoCon {
     }
 
     pub fn resize(&self, size: COORD) -> Result<(), Error> {
-        let result = unsafe { (CONPTY.ResizePseudoConsole)(self.con, size) };
+        let result = unsafe { (CONPTY.0.ResizePseudoConsole)(self.con, size) };
         ensure!(
             result == S_OK,
             "failed to resize console to {}x{}: HRESULT: {}",
