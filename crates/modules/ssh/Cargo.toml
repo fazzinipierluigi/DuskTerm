@@ -8,10 +8,14 @@ license.workspace = true
 publish = false
 
 [dependencies]
+data-encoding = "2"
 dt-config = { path = "../../dt-config" }
 dt-pty.workspace = true
 getrandom = "0.3"
+hmac = "0.13"
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 thiserror.workspace = true
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tracing.workspace = true

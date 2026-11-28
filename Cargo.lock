@@ -2120,13 +2120,17 @@ dependencies = [
 name = "dt-mod-ssh"
 version = "0.0.0"
 dependencies = [
+ "data-encoding",
  "dt-config",
  "dt-pty",
  "futures",
  "getrandom 0.3.4",
+ "hmac 0.13.0",
  "rand 0.10.4",
  "russh",
  "russh-sftp",
+ "sha1",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

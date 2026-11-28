@@ -195,7 +195,7 @@ fn execute(options: Options) -> anyhow::Result<()> {
 /// another key is left alone, so an import never replaces a key. Returns (added, conflicting).
 #[cfg(feature = "ssh")]
 pub(crate) fn trust_known_hosts(hosts: &[dt_mod_tabby_import::KnownHost]) -> (usize, usize) {
-    let Ok(mut known) = dt_mod_ssh::KnownHosts::load(&crate::ssh::known_hosts_path()) else {
+    let Ok(mut known) = crate::ssh::load_known_hosts() else {
         return (0, 0);
     };
     merge_known_hosts(&mut known, hosts)
@@ -214,6 +214,9 @@ fn merge_known_hosts(
         let key = host.algorithm.as_ref().map(|algorithm| HostKey {
             algorithm: algorithm.clone(),
             fingerprint: host.fingerprint.clone(),
+            // Tabby keeps only fingerprints: the line becomes a full OpenSSH line on the first
+            // connection whose key matches.
+            public_key: None,
         });
         let status = match &key {
             Some(key) => known.status_of(&host.host, host.port, key),
@@ -221,7 +224,7 @@ fn merge_known_hosts(
         };
         match status {
             HostKeyStatus::Known => {}
-            HostKeyStatus::Changed => conflicts += 1,
+            HostKeyStatus::Changed | HostKeyStatus::Revoked => conflicts += 1,
             HostKeyStatus::Unknown => {
                 let trusted = match &key {
                     Some(key) => known.trust_key(&host.host, host.port, key),
@@ -447,6 +450,7 @@ mod tests {
         let ed25519 = HostKey {
             algorithm: "ssh-ed25519".to_owned(),
             fingerprint: "SHA256:ed".to_owned(),
+            public_key: None,
         };
         assert_eq!(
             known.status_of("10.0.0.5", 22, &ed25519),

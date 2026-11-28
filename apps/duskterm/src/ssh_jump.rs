@@ -2,7 +2,6 @@
 //! trusted when asked) and its credentials resolved, from the first host to connect to.
 
 use crate::palette::{PaletteItem, PaletteKind};
-use crate::ssh::known_hosts_path;
 use crate::workspace::Workspace;
 use dt_config::ProfileConfig;
 use dt_core::i18n::{tr, tr_with};
@@ -151,7 +150,7 @@ impl Workspace {
             return Ok(None);
         };
         let known = if self.config.ssh.verify_host_keys {
-            KnownHosts::load(&known_hosts_path())
+            crate::ssh::load_known_hosts()
                 .map_err(|error| crate::ssh::known_hosts_error_text(&error))?
         } else {
             KnownHosts::accept_any()
@@ -265,7 +264,7 @@ impl Workspace {
         if !self.config.ssh.verify_host_keys {
             return self.resolve_jump_credentials(window, cx);
         }
-        let known = match KnownHosts::load(&known_hosts_path()) {
+        let known = match crate::ssh::load_known_hosts() {
             Ok(known) => known,
             Err(error) => {
                 self.ssh_queue.jump = None;
@@ -273,7 +272,23 @@ impl Workspace {
             }
         };
         match known.status_of(&target.host, target.port, key) {
-            HostKeyStatus::Known => self.resolve_jump_credentials(window, cx),
+            HostKeyStatus::Known => {
+                crate::ssh::upgrade_known_key(known, &target.host, target.port, key);
+                self.resolve_jump_credentials(window, cx);
+            }
+            // Never offered for trust, like a changed key.
+            HostKeyStatus::Revoked => {
+                self.ssh_queue.jump = None;
+                crate::ssh::notice(
+                    self,
+                    dt_core::i18n::tr_with(
+                        "The key of {host} is REVOKED. Connection refused: {fingerprint}",
+                        &[("host", &target.host), ("fingerprint", &key.fingerprint)],
+                    ),
+                    window,
+                    cx,
+                );
+            }
             HostKeyStatus::Changed => {
                 self.ssh_queue.jump = None;
                 crate::ssh::notice(
@@ -321,7 +336,7 @@ impl Workspace {
         else {
             return;
         };
-        let trusted = KnownHosts::load(&known_hosts_path())
+        let trusted = crate::ssh::load_known_hosts()
             .map_err(|error| crate::ssh::known_hosts_error_text(&error))
             .and_then(|mut known| {
                 known

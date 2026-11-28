@@ -16,7 +16,7 @@ use dt_mod_ssh::{
 };
 use dt_pty::PtySink;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
-use russh::keys::{PrivateKey, PublicKey};
+use russh::keys::{PrivateKey, PublicKey, PublicKeyBase64};
 use russh::server::{Auth, ChannelOpenHandle, Msg, PublicKeyOffer, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, Pty};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -959,9 +959,13 @@ fn unknown_host_key_is_rejected_before_auth() {
         Err(SshError::UnknownHostKey {
             fingerprint,
             algorithm,
+            public_key,
         }) => {
             assert_eq!(fingerprint, server.fingerprint);
             assert_eq!(algorithm, "ssh-ed25519");
+            // The blob is the key's, ready for a full OpenSSH known_hosts line.
+            let blob = russh::keys::parse_public_key_base64(&public_key).unwrap();
+            assert_eq!(blob.fingerprint(HashAlg::Sha256).to_string(), fingerprint);
         }
         other => panic!("unexpected result: {:?}", other.err()),
     }
@@ -1073,6 +1077,7 @@ fn the_trusted_key_algorithm_is_asked_for_first() {
     )
     .unwrap();
     let ecdsa_fingerprint = ecdsa.public_key().fingerprint(HashAlg::Sha256).to_string();
+    let ecdsa_blob = ecdsa.public_key().public_key_base64();
     let server = server_with(vec![
         PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap(),
         ecdsa,
@@ -1081,6 +1086,7 @@ fn the_trusted_key_algorithm_is_asked_for_first() {
     let trusted = HostKey {
         algorithm: "ecdsa-sha2-nistp256".to_owned(),
         fingerprint: ecdsa_fingerprint.clone(),
+        public_key: Some(ecdsa_blob),
     };
     known.trust_key("127.0.0.1", server.port, &trusted).unwrap();
     let probed = probe_host_key_via(None, &known, "127.0.0.1", server.port).unwrap();

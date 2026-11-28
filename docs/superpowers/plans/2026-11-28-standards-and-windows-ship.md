@@ -40,11 +40,11 @@
 **Interfaces:**
 - Produces: `HostKey { algorithm: String, fingerprint: String, public_key: Option<String> }` (`public_key` = the OpenSSH base64 blob, from russh's `PublicKey::public_key_base64()`); `KnownHosts::load_with_user(own: &Path, user: Option<&Path>) -> std::io::Result<Self>`; `HostKeyStatus` gains `Revoked`. Existing `status_of`, `conflicting`, `trust_key` keep their names.
 
-- [ ] **Step 1: Failing tests:** `writes_openssh_lines` (port 22 → `example.com ssh-ed25519 AAAA…`, port 2222 → `[example.com]:2222 ssh-ed25519 AAAA…`, file parses with `ssh-keygen -F` when the binary exists); `reads_hashed_hosts` (`|1|` HMAC-SHA1 line matches the host); `revoked_line_refuses`; `cert_authority_line_ignored`; `user_file_is_read_only` (trusting a new key leaves `~/.ssh/known_hosts` bytes identical); `legacy_fingerprint_line_upgrades_on_match` (old `host:port SHA256:… alg` line → full OpenSSH line after `trust_key` with a matching key); `tabby_import_fingerprints_still_match`; `corrupt_user_file_is_skipped`.
-- [ ] **Step 2: Run** `cargo test -p dt-mod-ssh known_hosts` → FAIL.
-- [ ] **Step 3: Implement** parsing/writing per `sshd(8)` "SSH_KNOWN_HOSTS FILE FORMAT" (comma-separated host patterns, `[host]:port`, `|1|` hashes, `@revoked`, `@cert-authority`, comments). Own-file writes stay atomic (`write_atomic`). Legacy lines and fingerprint-only entries live in the same file until upgraded, so no separate store; on load, own lines win over user-file lines for the same host and algorithm.
-- [ ] **Step 4: Wire** `load_with_user(&known_hosts_path(), dirs::home_dir().map(|h| h.join(".ssh/known_hosts")).as_deref())` at every load site; the Tabby import still writes fingerprint-only entries.
-- [ ] **Step 5: Run** tests + `verify.sh` → `verify: ok`.
+- [x] **Step 1: Failing tests:** `writes_openssh_lines` (port 22 → `example.com ssh-ed25519 AAAA…`, port 2222 → `[example.com]:2222 ssh-ed25519 AAAA…`, file parses with `ssh-keygen -F` when the binary exists); `reads_hashed_hosts` (`|1|` HMAC-SHA1 line matches the host); `revoked_line_refuses`; `cert_authority_line_ignored`; `user_file_is_read_only` (trusting a new key leaves `~/.ssh/known_hosts` bytes identical); `legacy_fingerprint_line_upgrades_on_match` (old `host:port SHA256:… alg` line → full OpenSSH line after `trust_key` with a matching key); `tabby_import_fingerprints_still_match`; `corrupt_user_file_is_skipped`.
+- [x] **Step 2: Run** `cargo test -p dt-mod-ssh known_hosts` → FAIL.
+- [x] **Step 3: Implement** parsing/writing per `sshd(8)` "SSH_KNOWN_HOSTS FILE FORMAT" (comma-separated host patterns, `[host]:port`, `|1|` hashes, `@revoked`, `@cert-authority`, comments). Own-file writes stay atomic (`write_atomic`). Legacy lines and fingerprint-only entries live in the same file until upgraded, so no separate store; on load, own lines win over user-file lines for the same host and algorithm.
+- [x] **Step 4: Wire** `load_with_user(&known_hosts_path(), dirs::home_dir().map(|h| h.join(".ssh/known_hosts")).as_deref())` at every load site; the Tabby import still writes fingerprint-only entries.
+- [x] **Step 5: Run** tests + `verify.sh` → `verify: ok`.
 - [ ] **Step 6: Commit** `feat(ssh): OpenSSH known_hosts format, read ~/.ssh/known_hosts`.
 
 ### Task 2: Notice for another known key type

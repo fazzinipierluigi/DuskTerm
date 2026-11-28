@@ -5,7 +5,9 @@ use dt_config::{AgentType, SshSettings};
 use dt_pty::{PtySink, TerminalBackend};
 use russh::client::{self, Handle};
 use russh::keys::ssh_key::HashAlg;
-use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, decode_secret_key};
+use russh::keys::{
+    PrivateKeyWithHashAlg, PublicKey, PublicKeyBase64, PublicKeyOrCertificate, decode_secret_key,
+};
 use russh::{ChannelMsg, Disconnect};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,9 +30,13 @@ pub enum SshError {
         fingerprint: String,
         /// The key's algorithm, so it is trusted beside the server's keys of other algorithms.
         algorithm: String,
+        /// The key blob in base64, so it is trusted as a full OpenSSH `known_hosts` line.
+        public_key: String,
     },
     #[error("the server key changed, expected {expected}, found {found}")]
     ChangedHostKey { expected: String, found: String },
+    #[error("the server key is revoked: {fingerprint}")]
+    RevokedHostKey { fingerprint: String },
     #[error("authentication failed")]
     AuthFailed,
     #[error("the private key could not be read")]
@@ -573,17 +579,16 @@ impl client::Handler for Client {
         key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         // A certificate is pinned by its underlying key. Its CA is not trusted on its own.
-        let found = match key {
+        let public = match key {
             PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
             PublicKeyOrCertificate::Certificate(certificate) => {
                 PublicKey::from(certificate.public_key().clone())
             }
-        }
-        .fingerprint(HashAlg::Sha256)
-        .to_string();
+        };
         let found = HostKey {
             algorithm: key_algorithm(key),
-            fingerprint: found,
+            fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
+            public_key: Some(public.public_key_base64()),
         };
         let rejection = match &self.expected {
             Expected::Any => return Ok(true),
@@ -596,14 +601,19 @@ impl client::Handler for Client {
                         .to_owned(),
                     found: found.fingerprint,
                 },
+                HostKeyStatus::Revoked => SshError::RevokedHostKey {
+                    fingerprint: found.fingerprint,
+                },
                 HostKeyStatus::Unknown => SshError::UnknownHostKey {
                     fingerprint: found.fingerprint,
                     algorithm: found.algorithm,
+                    public_key: found.public_key.unwrap_or_default(),
                 },
             },
             Expected::Unknown => SshError::UnknownHostKey {
                 fingerprint: found.fingerprint,
                 algorithm: found.algorithm,
+                public_key: found.public_key.unwrap_or_default(),
             },
         };
         if let Ok(mut slot) = self.rejection.lock() {
@@ -1186,11 +1196,13 @@ pub fn probe_host_key_via(
                 Some(SshError::UnknownHostKey {
                     fingerprint,
                     algorithm,
+                    public_key,
                 }),
                 _,
             ) => Ok(HostKey {
                 algorithm,
                 fingerprint,
+                public_key: (!public_key.is_empty()).then_some(public_key),
             }),
             (_, Err(error)) => Err(SshError::Connect(error.to_string())),
             (_, Ok(_)) => Err(SshError::Connect("the server sent no host key".to_owned())),

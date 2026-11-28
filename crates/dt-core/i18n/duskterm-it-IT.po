@@ -818,6 +818,9 @@ msgstr "base deve essere \"dark\" o \"light\""
 msgid "The key of {host} CHANGED. Connection refused: {fingerprint}"
 msgstr "La chiave di {host} è CAMBIATA. Connessione rifiutata: {fingerprint}"
 
+msgid "The key of {host} is REVOKED. Connection refused: {fingerprint}"
+msgstr "La chiave di {host} è REVOCATA. Connessione rifiutata: {fingerprint}"
+
 msgid "SSH {name}: the private key file cannot be read"
 msgstr "SSH {name}: impossibile leggere il file della chiave privata"
 
@@ -841,6 +844,9 @@ msgstr "La chiave del server non è ancora attendibile: {detail}"
 
 msgid "The server key changed, expected {expected}, found {found}"
 msgstr "La chiave del server è cambiata, attesa {expected}, trovata {found}"
+
+msgid "The server key is revoked: {detail}"
+msgstr "La chiave del server è revocata: {detail}"
 
 msgid "Authentication failed"
 msgstr "Autenticazione fallita"
@@ -1063,6 +1069,9 @@ msgstr "Impossibile leggere il file degli host noti: {detail}"
 
 msgid "This server already has a different trusted key"
 msgstr "Questo server ha già una chiave attendibile diversa"
+
+msgid "This server key is revoked"
+msgstr "Questa chiave del server è revocata"
 
 msgid "Could not save the known hosts file: {detail}"
 msgstr "Impossibile salvare il file degli host noti: {detail}"

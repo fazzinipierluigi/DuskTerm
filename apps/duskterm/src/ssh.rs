@@ -115,17 +115,25 @@ fn no_agent() -> &'static str {
     }
 }
 
-/// The palette id of a trust answer: the key's algorithm, then its fingerprint.
+/// The palette id of a trust answer: the key's algorithm, its base64 blob (empty when not
+/// known; base64 has no colon), then its fingerprint.
 pub(crate) fn trust_id(prefix: &str, key: &HostKey) -> String {
-    format!("{prefix}:{}:{}", key.algorithm, key.fingerprint)
+    format!(
+        "{prefix}:{}:{}:{}",
+        key.algorithm,
+        key.public_key.as_deref().unwrap_or_default(),
+        key.fingerprint
+    )
 }
 
 /// The key of a trust answer, from the id after its prefix and colon.
 pub(crate) fn trusted_key(rest: &str) -> Option<HostKey> {
-    let (algorithm, fingerprint) = rest.split_once(':')?;
+    let (algorithm, rest) = rest.split_once(':')?;
+    let (public_key, fingerprint) = rest.split_once(':')?;
     (!algorithm.is_empty() && !fingerprint.is_empty()).then(|| HostKey {
         algorithm: algorithm.to_owned(),
         fingerprint: fingerprint.to_owned(),
+        public_key: (!public_key.is_empty()).then(|| public_key.to_owned()),
     })
 }
 
@@ -203,6 +211,17 @@ pub(crate) fn known_hosts_path() -> std::path::PathBuf {
     config_dir().join("known_hosts")
 }
 
+/// The user's OpenSSH `~/.ssh/known_hosts`, read beside `DuskTerm`'s own file and never written.
+pub(crate) fn user_known_hosts_path() -> Option<std::path::PathBuf> {
+    std::env::home_dir().map(|home| home.join(".ssh").join("known_hosts"))
+}
+
+/// The trusted keys: `DuskTerm`'s own file, which trusted keys are saved to, and the user's
+/// OpenSSH file.
+pub(crate) fn load_known_hosts() -> std::io::Result<KnownHosts> {
+    KnownHosts::load_with_user(&known_hosts_path(), user_known_hosts_path().as_deref())
+}
+
 /// An SSH failure in the interface language. The text after a colon comes from the system or
 /// the server and stays as it is.
 pub(crate) fn error_text(error: &SshError) -> String {
@@ -215,6 +234,10 @@ pub(crate) fn error_text(error: &SshError) -> String {
         SshError::ChangedHostKey { expected, found } => tr_with(
             "The server key changed, expected {expected}, found {found}",
             &[("expected", expected), ("found", found)],
+        ),
+        SshError::RevokedHostKey { fingerprint } => tr_with(
+            "The server key is revoked: {detail}",
+            &[("detail", fingerprint)],
         ),
         SshError::AuthFailed => tr("Authentication failed").to_owned(),
         SshError::BadKey => tr("The private key could not be read").to_owned(),
@@ -246,6 +269,9 @@ pub(crate) fn trust_error_text(error: &dt_config::ConfigError) -> String {
         {
             tr("This server already has a different trusted key").to_owned()
         }
+        ConfigError::ReadOnly(detail) if detail == "this server key is revoked" => {
+            tr("This server key is revoked").to_owned()
+        }
         ConfigError::Io(error) => tr_with(
             "Could not save the known hosts file: {detail}",
             &[("detail", &error.to_string())],
@@ -254,6 +280,14 @@ pub(crate) fn trust_error_text(error: &dt_config::ConfigError) -> String {
             "Could not save the known hosts file: {detail}",
             &[("detail", &other.to_string())],
         ),
+    }
+}
+
+/// Rewrites a known key the own file holds only as a fingerprint, such as a Tabby import, as a
+/// full OpenSSH line. A failure leaves the old line, which still matches, so it is only logged.
+pub(crate) fn upgrade_known_key(mut known: KnownHosts, host: &str, port: u16, key: &HostKey) {
+    if let Err(error) = known.trust_key(host, port, key) {
+        tracing::warn!(%error, "known host key not rewritten in the OpenSSH format");
     }
 }
 
@@ -337,8 +371,7 @@ fn connector(
             };
             // The store is read again here, so a key changed since the first check is still refused.
             let known = if verify_host_keys {
-                KnownHosts::load(&known_hosts_path())
-                    .map_err(|error| known_hosts_error_text(&error))?
+                load_known_hosts().map_err(|error| known_hosts_error_text(&error))?
             } else {
                 KnownHosts::accept_any()
             };
@@ -590,7 +623,7 @@ impl Workspace {
     /// are not checked or the store cannot be read; the check after the probe reports that.
     pub(crate) fn trusted_keys(&self) -> KnownHosts {
         if self.config.ssh.verify_host_keys {
-            KnownHosts::load(&known_hosts_path()).unwrap_or_default()
+            load_known_hosts().unwrap_or_default()
         } else {
             KnownHosts::in_memory()
         }
@@ -608,16 +641,29 @@ impl Workspace {
         if !self.config.ssh.verify_host_keys {
             return self.ask_ssh_credentials(window, cx);
         }
-        let known = match KnownHosts::load(&known_hosts_path()) {
+        let known = match load_known_hosts() {
             Ok(known) => known,
             Err(error) => return notice(self, format!("SSH: {error}"), window, cx),
         };
         match known.status_of(&ssh.host, ssh.port, key) {
-            HostKeyStatus::Known => self.ask_ssh_credentials(window, cx),
+            HostKeyStatus::Known => {
+                upgrade_known_key(known, &ssh.host, ssh.port, key);
+                self.ask_ssh_credentials(window, cx);
+            }
             HostKeyStatus::Changed => notice(
                 self,
                 dt_core::i18n::tr_with(
                     "The key of {host} CHANGED. Connection refused: {fingerprint}",
+                    &[("host", &ssh.host), ("fingerprint", &key.fingerprint)],
+                ),
+                window,
+                cx,
+            ),
+            // Never offered for trust, like a changed key.
+            HostKeyStatus::Revoked => notice(
+                self,
+                dt_core::i18n::tr_with(
+                    "The key of {host} is REVOKED. Connection refused: {fingerprint}",
                     &[("host", &ssh.host), ("fingerprint", &key.fingerprint)],
                 ),
                 window,
@@ -664,7 +710,7 @@ impl Workspace {
         else {
             return;
         };
-        let trusted = KnownHosts::load(&known_hosts_path())
+        let trusted = load_known_hosts()
             .map_err(|error| known_hosts_error_text(&error))
             .and_then(|mut known| {
                 known
@@ -1229,9 +1275,20 @@ mod tests {
         let key = HostKey {
             algorithm: "ecdsa-sha2-nistp256".to_owned(),
             fingerprint: "SHA256:abc:def".to_owned(),
+            public_key: Some("AAAAE2VjZHNh+/=".to_owned()),
         };
         let id = trust_id("trust", &key);
         assert_eq!(id.strip_prefix("trust:").and_then(trusted_key), Some(key));
+        let imported = HostKey {
+            algorithm: "ssh-ed25519".to_owned(),
+            fingerprint: "SHA256:ed".to_owned(),
+            public_key: None,
+        };
+        let id = trust_id("trust", &imported);
+        assert_eq!(
+            id.strip_prefix("trust:").and_then(trusted_key),
+            Some(imported)
+        );
         assert_eq!(trusted_key("SHA256only"), None);
     }
 
