@@ -26,10 +26,13 @@ impl TempDir {
         Self(path)
     }
 
+    /// The directory's entries, without the update lock file, which stays once made (see
+    /// `the_lock_file_stays_empty`).
     fn entries(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(&self.0)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != ".duskterm-update.lock")
             .collect();
         names.sort();
         names
@@ -879,11 +882,31 @@ fn interrupted_swap(dir: &TempDir) -> PathBuf {
     write(&dir.0.join("conpty.dll.old"), b"old conpty");
     write(&dir.0.join("OpenConsole.exe.old"), b"old console");
     write(&dir.0.join("LICENSE-ConPTY.txt"), b"new license");
-    write(
-        &dir.0.join(".duskterm-bundle-journal"),
-        b"aside conpty.dll\naside OpenConsole.exe\nnew LICENSE-ConPTY.txt\n",
+    write_journal(
+        dir,
+        &[
+            aside("conpty.dll", b"old conpty", b"new conpty"),
+            aside("OpenConsole.exe", b"old console", b"new console"),
+            added("LICENSE-ConPTY.txt", b"new license"),
+        ],
     );
     exe
+}
+
+/// A journal line for a file that existed: its old and new SHA-256.
+fn aside(name: &str, old: &[u8], new: &[u8]) -> String {
+    format!("aside {name} {} {}", hex_sha256(old), hex_sha256(new))
+}
+
+/// A journal line for a file the update adds: its new SHA-256.
+fn added(name: &str, new: &[u8]) -> String {
+    format!("new {name} {}", hex_sha256(new))
+}
+
+fn write_journal(dir: &TempDir, lines: &[String]) {
+    let mut text = lines.join("\n");
+    text.push('\n');
+    write(&dir.0.join(".duskterm-bundle-journal"), text.as_bytes());
 }
 
 #[test]
@@ -917,10 +940,11 @@ fn recovery_that_cannot_finish_keeps_the_journal() {
     std::fs::create_dir(dir.0.join("OpenConsole.exe.old")).unwrap();
     assert!(!recover_update(&exe));
     assert!(dir.0.join(".duskterm-bundle-journal").exists());
-    // The rest is undone, and no `.old` copy is deleted while the journal is there.
+    // Nothing is changed when the whole journal cannot be checked, and no `.old` copy is
+    // deleted while the journal is there.
     assert_eq!(
         std::fs::read(dir.0.join("conpty.dll")).unwrap(),
-        b"old conpty"
+        b"new conpty"
     );
     cleanup_old(&exe);
     assert!(dir.0.join(".duskterm-bundle-journal").exists());
@@ -940,19 +964,99 @@ fn recovery_that_cannot_finish_keeps_the_journal() {
 }
 
 /// A journal left by an install that was then replaced from the zip: none of the `.old` copies
-/// it names exist any more, so it describes nothing that can be undone. It is dropped, and the
+/// it names exist any more and the files are not the journaled new ones. It is dropped, and the
 /// files from the zip are kept, including one the journal calls `new`.
 #[test]
 fn stale_journal_after_a_reinstall_is_dropped() {
     let dir = TempDir::new("bundle-stale-journal");
     let exe = old_install(&dir, "duskterm.exe");
     let before = contents(&dir);
-    write(
-        &dir.0.join(".duskterm-bundle-journal"),
-        b"aside conpty.dll\naside OpenConsole.exe\nnew LICENSE-ConPTY.txt\n",
+    write_journal(
+        &dir,
+        &[
+            aside("conpty.dll", b"older conpty", b"newer conpty"),
+            aside("OpenConsole.exe", b"older console", b"newer console"),
+            added("LICENSE-ConPTY.txt", b"newer license"),
+        ],
     );
     assert!(recover_update(&exe));
     assert_eq!(contents(&dir), before);
+}
+
+/// Case A: an install from before the bundle crashed mid-swap, then the user extracted the zip
+/// over it. The files are not the ones the journal added: they stay.
+#[test]
+fn new_only_journal_after_a_zip_reinstall_keeps_the_zip_files() {
+    let dir = TempDir::new("bundle-zip-new");
+    let exe = dir.0.join("duskterm.exe");
+    write(&exe, b"zip binary");
+    write(&dir.0.join("conpty.dll"), b"zip conpty");
+    write(&dir.0.join("OpenConsole.exe"), b"zip console");
+    write(&dir.0.join("LICENSE-ConPTY.txt"), b"zip license");
+    let before = contents(&dir);
+    write_journal(
+        &dir,
+        &[
+            added("conpty.dll", b"new conpty"),
+            added("OpenConsole.exe", b"new console"),
+            added("LICENSE-ConPTY.txt", b"new license"),
+        ],
+    );
+    cleanup_old(&exe);
+    assert_eq!(contents(&dir), before);
+}
+
+/// Case B: a bundle swap crashed after `conpty.dll`, then the zip was extracted over the
+/// install, which keeps the `.old` copies. Restoring them would pair an old `conpty.dll` with
+/// the zip's `OpenConsole.exe`: the journal and the stray `.old` copies go, the zip stays.
+#[test]
+fn partial_aside_journal_after_a_zip_reinstall_keeps_a_consistent_pair() {
+    let dir = TempDir::new("bundle-zip-aside");
+    let exe = dir.0.join("duskterm.exe");
+    write(&exe, b"zip binary");
+    write(&dir.0.join("conpty.dll"), b"zip conpty");
+    write(&dir.0.join("OpenConsole.exe"), b"zip console");
+    let before = contents(&dir);
+    write(&dir.0.join("conpty.dll.old"), b"old conpty");
+    write(&dir.0.join("OpenConsole.exe.old"), b"old console");
+    write_journal(
+        &dir,
+        &[
+            aside("conpty.dll", b"old conpty", b"new conpty"),
+            aside("OpenConsole.exe", b"old console", b"new console"),
+        ],
+    );
+    cleanup_old(&exe);
+    assert_eq!(contents(&dir), before);
+}
+
+/// A crash while the previous start was undoing a swap: `conpty.dll` is already back, the
+/// host is not. The next start finishes it.
+#[test]
+fn recovery_cut_short_is_finished_at_next_start() {
+    let dir = TempDir::new("bundle-crash-twice");
+    let exe = interrupted_swap(&dir);
+    std::fs::rename(dir.0.join("conpty.dll.old"), dir.0.join("conpty.dll")).unwrap();
+    cleanup_old(&exe);
+    assert_eq!(
+        contents(&dir),
+        [
+            ("OpenConsole.exe".to_owned(), b"old console".to_vec()),
+            ("conpty.dll".to_owned(), b"old conpty".to_vec()),
+            ("duskterm.exe".to_owned(), b"new binary".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn the_lock_file_stays_empty() {
+    let dir = TempDir::new("bundle-lock-file");
+    let exe = old_install(&dir, "duskterm.exe");
+    cleanup_old(&exe);
+    let lock = dir.0.join(".duskterm-update.lock");
+    assert_eq!(std::fs::metadata(&lock).unwrap().len(), 0);
+    cleanup_old(&exe);
+    assert_eq!(std::fs::metadata(&lock).unwrap().len(), 0);
 }
 
 #[test]

@@ -182,8 +182,8 @@ install them:
 1. Every new file is staged beside the binary with its permissions (the existing file's, or
    the binary's for a new file), and every stale `<name>.old` is removed. Then the swap
    journal `.duskterm-bundle-journal` is written beside the binary and synced: one line per
-   extra file, `aside <name>` when the file exists, `new <name>` when the update adds it. A
-   failure here changes nothing.
+   extra file, `aside <name> <old sha256> <new sha256>` when the file exists, `new <name> <new
+   sha256>` when the update adds it. A failure here changes nothing.
 2. In order, the binary first: an existing file is renamed to `<name>.old` (a running
    `duskterm.exe` or `OpenConsole.exe` is renamed, never overwritten), then the new file is
    moved in. A file missing from the install (one from before the bundle) is just moved in.
@@ -193,9 +193,11 @@ install them:
 4. When every file is in, or every swapped file is back, the journal is removed. A rollback
    that could not put a file back keeps the journal.
 
-A bundle swap holds an exclusive OS lock on `.duskterm-update.lock` beside the binary (the OS
-releases it when the process dies; the file is removed with the lock). Another DuskTerm that
-finds the lock taken does not swap (`UpdateError::Busy`) and does not undo anything; it tries
+A bundle swap holds an exclusive OS lock on `.duskterm-update.lock` beside the binary. The OS
+releases it when the process dies, so a crash never leaves the install locked. The empty file
+stays once made and is never deleted: only the OS lock on it counts, and removing it could let
+two processes each lock a different file. Another DuskTerm that finds the lock taken does not
+swap (`UpdateError::Busy`), does not undo anything and does not clean `.old` files; it tries
 again at its next start or update.
 
 Every update, with or without `files`, first undoes an interrupted swap. When that cannot
@@ -203,21 +205,32 @@ finish, the update does not start (`UpdateError::Interrupted`, "restart DuskTerm
 again"), so a stale-looking `<name>.old` that a journal still needs is never deleted.
 
 A journal found at start means a swap was cut short (a crash, a power loss, a failed
-rollback). `recover_update` runs before the first tab opens, and `cleanup_old` runs it again,
-both under the lock:
-every `aside` file whose `<name>.old` exists is renamed back over `<name>`, and every `new` file
-is removed. The bundle is then all old, never a new `conpty.dll` with an old `OpenConsole.exe`,
-and the journal is removed. When one file cannot be restored (another DuskTerm still runs
-it), the others still are, the journal and every `.old` file stay, and the next start tries
-again. A journal that has `aside` entries none of whose `<name>.old` copies exist, or no valid
-entry at all, describes nothing to undo (for example after the install was replaced from the
-zip): it is removed with a warning and no file is touched. A journal with only `new` entries
-(an install from before the bundle, cut short) still removes those files, which falls back to
-the system ConPTY until the next update. The journal covers the bundle files only; the binary
-keeps the behaviour it had before `files`.
+rollback). `recover_update` runs before the first tab opens, and `cleanup_old` runs it again.
+Both take the lock first when a journal exists, and `cleanup_old` takes it before it removes
+any `.old` file, even without a journal. Recovery first decides for the whole journal, by the
+SHA-256 of each file, before it changes anything:
 
-On Windows the `.old` files stay until the next start, where `cleanup_old` removes them, or
-renames a `<name>.old` back when `<name>` is missing (a rollback that could not finish). Unix
+- an `aside` file is restored from `<name>.old` when that copy has the old hash and `<name>` is
+  missing or has the new hash; it is left alone when `<name>` has the old hash and there is no
+  `<name>.old` (not swapped yet, or already put back);
+- a `new` file is removed when it has the new hash; it is left alone when it is missing.
+
+When every file fits, the steps run, the bundle is all old again (never a new `conpty.dll`
+with an old `OpenConsole.exe`), and the journal is removed. When one step fails (another
+DuskTerm still runs the file), the others still run, the journal and every `.old` file stay,
+and the next start tries again; steps already done then count as "already put back".
+
+When any file fits neither story, something else installed the bundle since (for example the
+zip extracted over the install). The install is left exactly as it is, and the journal and
+the `.old` copies it names are removed with a warning. A journal this build cannot read is
+removed the same way. One case cannot be told apart: a reinstall with exactly the files the
+interrupted update brought looks like the interrupted swap, and is undone to the old bundle.
+The journal covers the bundle files only; the binary keeps the behaviour it had before
+`files`.
+
+On Windows the `.old` files stay until the next start, where `cleanup_old` (under the lock)
+removes them, or renames a `<name>.old` back when `<name>` is missing (a rollback that could
+not finish). Unix
 removes them at once.
 
 ## Publishing
@@ -276,8 +289,8 @@ have not run on Windows. Two things are **not verified**:
 - Windows rename semantics: renaming a running `OpenConsole.exe` and a loaded `conpty.dll`
   aside, and `std::fs::rename` (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`) of `<name>.old`
   over a new file that is not in use.
-- the update lock on Windows: `LockFileEx` through `File::try_lock`, and removing the lock
-  file while its handle is open (std opens files with `FILE_SHARE_DELETE`).
+- the update lock on Windows: `LockFileEx` through `File::try_lock` on the lock file that
+  stays in the install directory.
 
 Run `cargo test -p dt-mod-updater` on a Windows machine (the owner's notebook kit) before the
 first public release.

@@ -40,7 +40,7 @@ printf 'version = 1\n[modules]\nupdater = true\n' > "$CONFIG"
 $APPDIR/duskterm >$T/app.log 2>&1 & APP=$!; window
 seen 'started 0.0.0' 50; check first_start_reports_its_version "$?" 0
 sleep 0.5
-check leftovers_removed_at_start "$(ls -A $APPDIR | tr '\n' ' ')" "duskterm "
+check leftovers_removed_at_start "$(ls -A $APPDIR | LC_ALL=C sort | tr '\n' ' ')" ".duskterm-update.lock duskterm "
 
 key ctrl+comma; sleep 0.5
 for _ in $(seq 1 12); do [ "$(row)" = "Update feed" ] && break; key Down; done
@@ -59,7 +59,7 @@ seen 'started 0.0.1' 100; check new_process_reports_new_version "$?" 0
 sleep 1
 kill -0 $APP 2>/dev/null; check old_process_exited "$?" 1
 check binary_replaced "$(sha256sum $APPDIR/duskterm | cut -d' ' -f1)" "$SHA"
-check no_old_after_second_start "$(ls -A $APPDIR | tr '\n' ' ')" "duskterm "
+check no_old_after_second_start "$(ls -A $APPDIR | LC_ALL=C sort | tr '\n' ' ')" ".duskterm-update.lock duskterm "
 NEW=$(pgrep -x duskterm | head -1)
 check new_process_runs_the_new_file "$(readlink /proc/$NEW/exe 2>/dev/null)" "$APPDIR/duskterm"
 

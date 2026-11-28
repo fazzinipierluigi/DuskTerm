@@ -598,15 +598,20 @@ fn install_bundle(
         remove_stale(&old_path(&item.target))?;
     }
     // Before the first rename: what the next start must undo if this process dies mid-swap.
-    let entries: Vec<(&Path, bool)> = items[1..]
-        .iter()
-        .map(|item| {
-            (
-                item.target.as_path(),
-                fs::symlink_metadata(&item.target).is_ok(),
-            )
-        })
-        .collect();
+    let mut entries = Vec::with_capacity(items.len() - 1);
+    for item in &items[1..] {
+        entries.push(JournalEntry {
+            name: item
+                .target
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            old: file_sha256(&item.target)?,
+            new: file_sha256(&item.source)?
+                .ok_or_else(|| io::Error::other("staged file missing"))?,
+        });
+    }
     if let Err(error) = write_journal(dir, &entries) {
         remove_quietly(&dir.join(JOURNAL));
         return Err(error.into());
@@ -692,24 +697,121 @@ fn roll_back(done: &[Swapped], rename: Rename) -> bool {
     undone
 }
 
-/// The swap journal beside the binary: one line per extra file, `aside <name>` when the file
-/// existed and is renamed to `<name>.old`, `new <name>` when the update adds it. It exists
-/// only while files are being swapped, so finding it at start means a swap was cut short.
+/// The swap journal beside the binary: one line per extra file, `aside <name> <old sha256>
+/// <new sha256>` when the file existed and is renamed to `<name>.old`, `new <name> <new sha256>`
+/// when the update adds it. It exists only while files are being swapped, so finding it at
+/// start means a swap was cut short. The hashes tell recovery whether the files are still the
+/// ones this swap left, and not ones installed since.
 const JOURNAL: &str = ".duskterm-bundle-journal";
 
-fn write_journal(dir: &Path, entries: &[(&Path, bool)]) -> io::Result<()> {
+/// One bundle file of a swap: its name and the SHA-256 of the version before (`None` when the
+/// update adds it) and after.
+#[derive(Debug, PartialEq, Eq)]
+struct JournalEntry {
+    name: String,
+    old: Option<String>,
+    new: String,
+}
+
+/// The lowercase hex SHA-256 of `path`, `None` when it does not exist.
+fn file_sha256(path: &Path) -> io::Result<Option<String>> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut hasher = Sha256::new();
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(&chunk[..read]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(hex(&hasher.finalize())))
+}
+
+fn write_journal(dir: &Path, entries: &[JournalEntry]) -> io::Result<()> {
     use std::fmt::Write as _;
     let mut text = String::new();
-    for (target, aside) in entries {
-        let name = target.file_name().unwrap_or_default().to_string_lossy();
-        let kind = if *aside { "aside" } else { "new" };
-        let _ = writeln!(text, "{kind} {name}");
+    for entry in entries {
+        let _ = match &entry.old {
+            Some(old) => writeln!(text, "aside {} {old} {}", entry.name, entry.new),
+            None => writeln!(text, "new {} {}", entry.name, entry.new),
+        };
     }
     let mut file = File::create(dir.join(JOURNAL))?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     sync_dir(dir);
     Ok(())
+}
+
+/// The entries of a journal, or `None` when a line is not one this build writes.
+fn parse_journal(text: &str) -> Option<Vec<JournalEntry>> {
+    let sha = |text: &str| {
+        (text.len() == 64
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        .then(|| text.to_owned())
+    };
+    let entries = text
+        .lines()
+        .map(|line| {
+            let parts: Vec<&str> = line.split(' ').collect();
+            let (name, old, new) = match parts.as_slice() {
+                ["aside", name, old, new] => (*name, Some(sha(old)?), sha(new)?),
+                ["new", name, new] => (*name, None, sha(new)?),
+                _ => return None,
+            };
+            EXTRA_FILES.contains(&name).then(|| JournalEntry {
+                name: name.to_owned(),
+                old,
+                new,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!entries.is_empty()).then_some(entries)
+}
+
+/// What recovery does with one journal entry, decided before any file is changed.
+enum Undo {
+    /// The file is already the one from before the swap.
+    Nothing,
+    /// Rename `<name>.old` back over `<name>`.
+    Restore,
+    /// Remove `<name>`, which the swap added.
+    Remove,
+}
+
+/// The step that undoes `entry`, or `None` when the files are not the ones the swap left
+/// (something else installed them since).
+fn undo_step(dir: &Path, entry: &JournalEntry) -> io::Result<Option<Undo>> {
+    let target = dir.join(&entry.name);
+    let now = file_sha256(&target)?;
+    let is_new = now.as_deref() == Some(entry.new.as_str());
+    let Some(old) = &entry.old else {
+        return Ok(match now {
+            None => Some(Undo::Nothing),
+            Some(_) if is_new => Some(Undo::Remove),
+            Some(_) => None,
+        });
+    };
+    let aside = file_sha256(&old_path(&target))?;
+    let aside_is_old = aside.as_deref() == Some(old.as_str());
+    let is_old = now.as_deref() == Some(old.as_str());
+    Ok(if aside_is_old && (now.is_none() || is_new) {
+        // Renamed aside and the new one not moved in yet, or swapped in.
+        Some(Undo::Restore)
+    } else if aside.is_none() && is_old {
+        // Not swapped yet, or already put back.
+        Some(Undo::Nothing)
+    } else {
+        None
+    })
 }
 
 fn remove_journal(dir: &Path) {
@@ -720,17 +822,17 @@ fn remove_journal(dir: &Path) {
 /// The lock file beside the binary, held while files are swapped or a swap is undone.
 const LOCK: &str = ".duskterm-update.lock";
 
-/// An exclusive OS lock on [`LOCK`], released (and the file removed) on drop. The OS drops it
-/// when the process dies, so a crash never leaves the install locked.
+/// An exclusive OS lock on [`LOCK`], released on drop and by the OS when the process dies, so
+/// a crash never leaves the install locked. The empty file itself stays: removing it while
+/// another process waits to lock it would let two processes each hold a lock on a different
+/// file.
 struct UpdateLock {
-    path: PathBuf,
-    file: Option<File>,
+    _file: File,
 }
 
 impl UpdateLock {
     /// Takes the lock, or `None` while another process holds it.
     fn acquire(dir: &Path) -> io::Result<Option<Self>> {
-        let path = dir.join(LOCK);
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(false);
         #[cfg(unix)]
@@ -738,35 +840,12 @@ impl UpdateLock {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(&path)?;
+        let file = options.open(dir.join(LOCK))?;
         match file.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => return Ok(None),
-            Err(fs::TryLockError::Error(error)) => return Err(error),
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error),
         }
-        // A holder that finished removed the file after this process opened it: the lock
-        // taken is on a file nobody else will open, so it does not count.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let held = file.metadata()?;
-            let named = fs::symlink_metadata(&path).ok();
-            if named.is_none_or(|named| named.ino() != held.ino() || named.dev() != held.dev()) {
-                return Ok(None);
-            }
-        }
-        Ok(Some(Self {
-            path,
-            file: Some(file),
-        }))
-    }
-}
-
-impl Drop for UpdateLock {
-    fn drop(&mut self) {
-        // Removed while still held, so a process that opens it later gets a new file.
-        remove_quietly(&self.path);
-        self.file = None;
     }
 }
 
@@ -798,9 +877,10 @@ impl Recovery {
 /// every update call it too. Without a journal it costs one failed file lookup.
 ///
 /// It holds the update lock while it works, so it never undoes the swap of a `DuskTerm` that
-/// is updating right now. A journal that names `.old` copies none of which exist (the install
-/// was replaced since, for example from the zip) describes nothing to undo: it is removed with
-/// a warning and no file is touched.
+/// is updating right now. It checks every file against the hashes in the journal before it
+/// changes any: when one is not the version the swap left (the bundle was installed since,
+/// for example from the zip), the install is left as it is and the journal and its `.old`
+/// copies are removed with a warning.
 ///
 /// Returns `false` when another `DuskTerm` holds the lock or a file could not be restored
 /// (another `DuskTerm` still runs it): the journal stays and the next start tries again.
@@ -834,32 +914,40 @@ fn recover(dir: &Path, held: Option<&UpdateLock>) -> Recovery {
             return Recovery::Unfinished;
         }
     };
-    let entries: Vec<(&str, &str)> = text
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .filter(|(kind, name)| matches!(*kind, "aside" | "new") && EXTRA_FILES.contains(name))
-        .collect();
-    let old_exists = |name: &str| fs::symlink_metadata(old_path(&dir.join(name))).is_ok();
-    let asides: Vec<&str> = entries
-        .iter()
-        .filter(|(kind, _)| *kind == "aside")
-        .map(|(_, name)| *name)
-        .collect();
-    if entries.is_empty() || (!asides.is_empty() && !asides.iter().any(|name| old_exists(name))) {
-        tracing::warn!("removed an update journal that describes nothing to undo");
+    let Some(entries) = parse_journal(&text) else {
+        tracing::warn!("removed an update journal this build cannot read");
         remove_journal(dir);
         return Recovery::Done;
+    };
+    // Decide for the whole journal before any file changes.
+    let mut steps = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        match undo_step(dir, entry) {
+            Ok(Some(step)) => steps.push(step),
+            Ok(None) => {
+                // Not the files this swap left: something installed the bundle since (for
+                // example the zip). The install is left as it is; the journal and the `.old`
+                // copies it names describe an older state and go.
+                tracing::warn!(file = %entry.name, "removed an update journal that no longer matches the install");
+                for entry in entries.iter().filter(|entry| entry.old.is_some()) {
+                    remove_quietly(&old_path(&dir.join(&entry.name)));
+                }
+                remove_journal(dir);
+                return Recovery::Done;
+            }
+            Err(error) => {
+                tracing::warn!(file = %entry.name, %error, "could not check a file of an interrupted update");
+                return Recovery::Unfinished;
+            }
+        }
     }
     let mut restored = true;
-    for (kind, name) in entries {
-        let target = dir.join(name);
-        let result = match kind {
-            "aside" if old_exists(name) => fs::rename(old_path(&target), &target),
-            "new" => match fs::remove_file(&target) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                other => other,
-            },
-            _ => Ok(()),
+    for (entry, step) in entries.iter().zip(steps) {
+        let target = dir.join(&entry.name);
+        let result = match step {
+            Undo::Nothing => Ok(()),
+            Undo::Restore => fs::rename(old_path(&target), &target),
+            Undo::Remove => fs::remove_file(&target),
         };
         if let Err(error) = result {
             restored = false;
@@ -951,19 +1039,31 @@ fn sync_dir(dir: &Path) {
 /// killed or crashed update left beside the binary. Call it at start; an old binary still in
 /// use by another process is left for the next start.
 ///
+/// The `.old` files are handled under the update lock, after [`recover_update`]; while another
+/// `DuskTerm` holds the lock they stay for the next start. This makes the empty lock file
+/// `.duskterm-update.lock`, which stays.
+///
 /// A temporary file is swept only when the process that made it (its name holds the process
 /// id) is gone: never this process's own, and on Linux never one whose process still runs. On
 /// Windows a file another process still writes cannot be deleted, so it stays.
 pub fn cleanup_old(exe: &Path) {
-    let old = old_path(exe);
-    if let Err(error) = fs::remove_file(&old)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        tracing::debug!(path = %old.display(), %error, "old binary not removed yet");
-    }
-    // An interrupted swap is undone first; its `.old` files are the only old copies.
-    if recover_update(exe) {
-        cleanup_old_files(parent(exe));
+    let dir = parent(exe);
+    // The `.old` copies are another DuskTerm's rollback while it swaps: only under the lock.
+    match UpdateLock::acquire(dir) {
+        Ok(Some(lock)) => {
+            let old = old_path(exe);
+            if let Err(error) = fs::remove_file(&old)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                tracing::debug!(path = %old.display(), %error, "old binary not removed yet");
+            }
+            // An interrupted swap is undone first; its `.old` files are the only old copies.
+            if matches!(recover(dir, Some(&lock)), Recovery::Done) {
+                cleanup_old_files(dir);
+            }
+        }
+        Ok(None) => tracing::debug!("another DuskTerm holds the update lock; old files stay"),
+        Err(error) => tracing::debug!(%error, "could not take the update lock; old files stay"),
     }
     let Ok(entries) = fs::read_dir(parent(exe)) else {
         return;
@@ -1044,10 +1144,12 @@ mod tests {
         dir
     }
 
+    /// The directory's entries without the update lock file, which stays once made.
     fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != LOCK)
             .collect();
         names.sort();
         names
@@ -1310,6 +1412,15 @@ mod tests {
         fs::write(dir.join(JOURNAL), text).unwrap();
     }
 
+    fn sha(bytes: &[u8]) -> String {
+        hex(&Sha256::digest(bytes))
+    }
+
+    /// The journal line of a bundle file that existed, by its old and new contents.
+    fn aside_line(name: &str, old: &[u8], new: &[u8]) -> String {
+        format!("aside {name} {} {}\n", sha(old), sha(new))
+    }
+
     #[test]
     fn a_held_update_lock_stops_the_swap() {
         let (dir, exe, new, extras) = bundle_setup("bundle-locked");
@@ -1327,7 +1438,10 @@ mod tests {
         let (dir, exe, _new, _extras) = bundle_setup("bundle-locked-recovery");
         fs::write(dir.join("conpty.dll"), b"half new").unwrap();
         fs::write(dir.join("conpty.dll.old"), b"old conpty.dll").unwrap();
-        journal(&dir, "aside conpty.dll\n");
+        journal(
+            &dir,
+            &aside_line("conpty.dll", b"old conpty.dll", b"half new"),
+        );
         let lock = UpdateLock::acquire(&dir).unwrap();
         // Another DuskTerm is swapping: its files are left alone, and the next start retries.
         assert!(!recover_update(&exe));
@@ -1336,8 +1450,8 @@ mod tests {
         drop(lock);
         assert!(recover_update(&exe));
         assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"old conpty.dll");
-        // The lock file goes with the lock.
-        assert!(!dir.join(LOCK).exists());
+        // The lock file stays, empty: only the OS lock on it counts.
+        assert_eq!(fs::metadata(dir.join(LOCK)).unwrap().len(), 0);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1346,7 +1460,10 @@ mod tests {
         let (dir, exe, new, extras) = bundle_setup("bundle-recover-first");
         fs::write(dir.join("conpty.dll"), b"half new").unwrap();
         fs::write(dir.join("conpty.dll.old"), b"old conpty.dll").unwrap();
-        journal(&dir, "aside conpty.dll\n");
+        journal(
+            &dir,
+            &aside_line("conpty.dll", b"old conpty.dll", b"half new"),
+        );
         install_by(ApplyPlan::RenameAside, &exe, &new, &extras, &|from, to| {
             fs::rename(from, to)
         })
@@ -1366,7 +1483,10 @@ mod tests {
         let (dir, exe, new) = setup("binary-recover-first", "duskterm.exe");
         fs::write(dir.join("conpty.dll"), b"half new").unwrap();
         fs::write(dir.join("conpty.dll.old"), b"old conpty.dll").unwrap();
-        journal(&dir, "aside conpty.dll\n");
+        journal(
+            &dir,
+            &aside_line("conpty.dll", b"old conpty.dll", b"half new"),
+        );
         apply_by(ApplyPlan::RenameAside, &exe, &new, &|from, to| {
             fs::rename(from, to)
         })
@@ -1383,7 +1503,14 @@ mod tests {
         let (dir, exe, new, extras) = bundle_setup("bundle-recover-stuck");
         // A directory cannot be renamed over the file: recovery cannot finish.
         fs::create_dir(dir.join("OpenConsole.exe.old")).unwrap();
-        journal(&dir, "aside OpenConsole.exe\n");
+        journal(
+            &dir,
+            &aside_line(
+                "OpenConsole.exe",
+                b"old OpenConsole.exe",
+                b"new OpenConsole.exe",
+            ),
+        );
         for result in [
             install_by(ApplyPlan::RenameAside, &exe, &new, &extras, &rename_on(&[])),
             apply_by(ApplyPlan::RenameAside, &exe, &new, &rename_on(&[])),
@@ -1398,6 +1525,45 @@ mod tests {
         assert!(dir.join(JOURNAL).exists());
         assert_eq!(fs::read(&exe).unwrap(), b"old binary");
         assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"old conpty.dll");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cleanup_waits_for_the_lock() {
+        let (dir, exe, _new, _extras) = bundle_setup("cleanup-locked");
+        fs::write(old_path(&exe), b"old binary").unwrap();
+        fs::write(dir.join("conpty.dll.old"), b"old conpty.dll").unwrap();
+        let lock = UpdateLock::acquire(&dir).unwrap();
+        // Another DuskTerm may be swapping: its `.old` copies are its rollback.
+        cleanup_old(&exe);
+        assert!(old_path(&exe).exists());
+        assert!(dir.join("conpty.dll.old").exists());
+        drop(lock);
+        cleanup_old(&exe);
+        assert!(!old_path(&exe).exists());
+        assert!(!dir.join("conpty.dll.old").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_journal_holds_the_hashes_of_both_versions() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-journal-hashes");
+        let journal = dir.join(JOURNAL);
+        let first = std::cell::RefCell::new(None);
+        install_by(ApplyPlan::RenameAside, &exe, &new, &extras, &|from, to| {
+            first
+                .borrow_mut()
+                .get_or_insert_with(|| fs::read_to_string(&journal).unwrap());
+            fs::rename(from, to)
+        })
+        .unwrap();
+        let want = aside_line("conpty.dll", b"old conpty.dll", b"new conpty.dll")
+            + &aside_line(
+                "OpenConsole.exe",
+                b"old OpenConsole.exe",
+                b"new OpenConsole.exe",
+            );
+        assert_eq!(first.into_inner().unwrap(), want);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
