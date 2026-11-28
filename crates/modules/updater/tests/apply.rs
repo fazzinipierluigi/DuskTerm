@@ -4,7 +4,7 @@
 use dt_http::Client;
 use dt_mod_updater::{
     ApplyPlan, Artifact, ExtraFile, MAX_DOWNLOAD, READ_TIMEOUT, UpdateError, apply, apply_update,
-    apply_with, cleanup_old, download, download_update, download_within, plan_for,
+    apply_with, cleanup_old, download, download_update, download_within, plan_for, recover_update,
 };
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -842,6 +842,99 @@ fn cleanup_old_removes_old_bundle_files_and_restores_a_missing_one() {
             ("conpty.dll".to_owned(), b"old conpty".to_vec()),
             ("duskterm.exe".to_owned(), b"old binary".to_vec()),
             ("other.dll.old".to_owned(), b"keep".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn duplicate_names_in_code_are_refused_before_connecting() {
+    let dir = TempDir::new("bundle-duplicate");
+    // Nothing accepts on this listener: a connection attempt would hang until the test fails.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let mut artifact = bundle(&base);
+    artifact.files.push(extra(&base, "conpty.dll", b"other"));
+    let result = download_update(
+        &Client::new(),
+        &artifact,
+        &dir.0,
+        READ_TIMEOUT,
+        &AtomicBool::new(false),
+    );
+    assert!(
+        matches!(result, Err(UpdateError::Manifest(_))),
+        "{result:?}"
+    );
+    assert!(dir.entries().is_empty(), "{:?}", dir.entries());
+}
+
+/// The state a crash leaves in the middle of a bundle swap: the binary and `conpty.dll` are
+/// new, `OpenConsole.exe` is renamed aside but its new copy not moved in yet, and the license
+/// (absent before) is already in. The journal makes the next start undo the whole bundle.
+fn interrupted_swap(dir: &TempDir) -> PathBuf {
+    let exe = dir.0.join("duskterm.exe");
+    write(&exe, b"new binary");
+    write(&old_path(&exe), b"old binary");
+    write(&dir.0.join("conpty.dll"), b"new conpty");
+    write(&dir.0.join("conpty.dll.old"), b"old conpty");
+    write(&dir.0.join("OpenConsole.exe.old"), b"old console");
+    write(&dir.0.join("LICENSE-ConPTY.txt"), b"new license");
+    write(
+        &dir.0.join(".duskterm-bundle-journal"),
+        b"aside conpty.dll\naside OpenConsole.exe\nnew LICENSE-ConPTY.txt\n",
+    );
+    exe
+}
+
+#[test]
+fn interrupted_swap_is_undone_at_next_start() {
+    let dir = TempDir::new("bundle-crash");
+    let exe = interrupted_swap(&dir);
+    cleanup_old(&exe);
+    // All or nothing: the old bundle again, never a new DLL with an old host.
+    assert_eq!(
+        contents(&dir),
+        [
+            ("OpenConsole.exe".to_owned(), b"old console".to_vec()),
+            ("conpty.dll".to_owned(), b"old conpty".to_vec()),
+            ("duskterm.exe".to_owned(), b"new binary".to_vec()),
+        ]
+    );
+    // Nothing left to undo: a second start changes nothing.
+    assert!(recover_update(&exe));
+    cleanup_old(&exe);
+    assert_eq!(dir.entries().len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn recovery_that_cannot_finish_keeps_the_journal() {
+    let dir = TempDir::new("bundle-crash-stuck");
+    let exe = interrupted_swap(&dir);
+    // A directory cannot be renamed over the file: this restore fails.
+    write(&dir.0.join("OpenConsole.exe"), b"new console");
+    std::fs::remove_file(dir.0.join("OpenConsole.exe.old")).unwrap();
+    std::fs::create_dir(dir.0.join("OpenConsole.exe.old")).unwrap();
+    assert!(!recover_update(&exe));
+    assert!(dir.0.join(".duskterm-bundle-journal").exists());
+    // The rest is undone, and no `.old` copy is deleted while the journal is there.
+    assert_eq!(
+        std::fs::read(dir.0.join("conpty.dll")).unwrap(),
+        b"old conpty"
+    );
+    cleanup_old(&exe);
+    assert!(dir.0.join(".duskterm-bundle-journal").exists());
+    assert!(dir.0.join("OpenConsole.exe.old").is_dir());
+    // Once the obstacle is gone, the next start finishes.
+    std::fs::remove_dir(dir.0.join("OpenConsole.exe.old")).unwrap();
+    write(&dir.0.join("OpenConsole.exe.old"), b"old console");
+    cleanup_old(&exe);
+    assert_eq!(
+        contents(&dir),
+        [
+            ("OpenConsole.exe".to_owned(), b"old console".to_vec()),
+            ("conpty.dll".to_owned(), b"old conpty".to_vec()),
+            ("duskterm.exe".to_owned(), b"new binary".to_vec()),
         ]
     );
 }

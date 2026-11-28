@@ -47,8 +47,9 @@ pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 )))]
 pub const TARGET: &str = "unsupported";
 
-/// The only names an extra file may have: Microsoft's `ConPTY` bundle beside the binary. Any
-/// other name, and any path, makes the whole manifest invalid before anything is downloaded.
+/// The only names an extra file is installed under: Microsoft's `ConPTY` bundle beside the
+/// binary. Another plain name is skipped with a warning (a file of a later format); a path,
+/// a drive or a device name makes the whole manifest invalid before anything is downloaded.
 pub const EXTRA_FILES: [&str; 3] = ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"];
 
 /// Why an update check or install failed.
@@ -197,10 +198,30 @@ fn check_download(
 }
 
 /// A plain file name from [`EXTRA_FILES`]: no separator, drive, `.` or `..`, exact case.
-fn plain_allowed_name(name: &str) -> bool {
-    let plain =
-        !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0']);
-    plain && EXTRA_FILES.contains(&name)
+fn plain_name(name: &str) -> bool {
+    const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|rest| rest.len() == 1 && rest.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    let device = DEVICES.contains(&stem.as_str()) || numbered("com") || numbered("lpt");
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !device
+        && !name.ends_with(['.', ' '])
+        && !name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
+        && !name.chars().any(char::is_control)
+}
+
+/// Whether a target key is a Windows triple, the only kind whose binary gets extra files.
+fn windows_target(target: &str) -> bool {
+    target.contains("-windows-")
 }
 
 fn artifact(target: &str, raw: RawArtifact) -> Result<Artifact, UpdateError> {
@@ -209,24 +230,37 @@ fn artifact(target: &str, raw: RawArtifact) -> Result<Artifact, UpdateError> {
         return Err(bad("empty target name"));
     }
     check_download(&raw.url, &raw.sha256, raw.size, bad)?;
+    if !raw.files.is_empty() && !windows_target(target) {
+        return Err(bad("files is only allowed for a Windows target"));
+    }
     let mut files: Vec<ExtraFile> = Vec::with_capacity(raw.files.len());
-    for file in raw.files {
-        let name = file.name;
+    let mut seen: Vec<&str> = Vec::with_capacity(raw.files.len());
+    for file in &raw.files {
+        let name = file.name.as_str();
         let bad_file = |what: &str| bad(&format!("file {name:?}: {what}"));
-        if !plain_allowed_name(&name) {
-            return Err(bad_file(&format!(
-                "name must be one of {}",
-                EXTRA_FILES.join(", ")
-            )));
+        if !plain_name(name) {
+            return Err(bad_file(
+                "must be a plain file name, not a path or a device",
+            ));
         }
-        if files.iter().any(|seen| seen.name == name) {
+        if seen.contains(&name) {
             return Err(bad_file("listed twice"));
         }
+        seen.push(name);
         check_download(&file.url, &file.sha256, file.size, bad_file)?;
+        if !EXTRA_FILES.contains(&name) {
+            // A file of a later format: never written, and this build still updates.
+            tracing::warn!(
+                target,
+                file = name,
+                "skipped an update file this build does not know"
+            );
+            continue;
+        }
         files.push(ExtraFile {
-            name,
-            url: file.url,
-            sha256: file.sha256,
+            name: name.to_owned(),
+            url: file.url.clone(),
+            sha256: file.sha256.clone(),
             size: file.size,
         });
     }

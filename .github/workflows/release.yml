@@ -116,9 +116,45 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  update-manifest:
+    name: update manifest
+    needs: build
+    runs-on: ubuntu-24.04
+    # Builds and runs xtask (and every build script of its dependencies), so it gets no write
+    # token and no OIDC token; the publish job only attaches its one output file.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: 1.100.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: '{linux,macos,windows}-*'
+          merge-multiple: true
+      - name: Generate the update manifest
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          # Unsigned: the release key stays offline. The owner checks and signs the published
+          # bytes (docs/updater-manifest.md, "Publishing") and uploads update.json.sig.
+          mkdir -p out
+          cargo run --locked --quiet -p xtask -- updater-manifest --version "$VERSION" --dir dist \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION" \
+            --out out/update.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-manifest
+          path: out/update.json
+          if-no-files-found: error
+
   publish:
     name: publish
-    needs: build
+    needs: [build, update-manifest]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -126,22 +162,21 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          pattern: '{linux,macos,windows}-*'
           merge-multiple: true
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          toolchain: 1.100.0
-      - name: Generate the update manifest
-        env:
-          VERSION: ${{ github.ref_name }}
+          name: update-manifest
+          path: update-manifest
+      - name: Attach the update manifest
         run: |
-          # Unsigned: the release key stays offline. The owner signs the published bytes with
-          # `cargo xtask updater-sign --key release update.json` and uploads update.json.sig.
-          cargo xtask updater-manifest --version "$VERSION" --dir dist \
-            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION" \
-            --out dist/update.json
+          # Only this one file is taken from the unprivileged job; no cargo runs here.
+          cp update-manifest/update.json dist/update.json
       - name: Generate latest.json and SHA256SUMS
         env:
           VERSION: ${{ github.ref_name }}

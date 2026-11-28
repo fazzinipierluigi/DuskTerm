@@ -649,6 +649,8 @@ impl Workspace {
             workspace.plant(seed, window, cx);
             return workspace;
         }
+        #[cfg(feature = "updater")]
+        workspace.recover_updater();
         let restored = !command_mode
             && workspace.config.general.recover_tabs
             && workspace.restore_session(window, cx);

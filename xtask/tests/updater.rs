@@ -168,6 +168,13 @@ fn release_manifest_lists_every_target_and_the_windows_bundle() {
         format!("{base}/duskterm-update-windows-arm64-duskterm.exe")
     );
     assert!(bytes.ends_with(b"}\n"));
+    // The owner rebuilds it to check the release before signing: same files, same bytes.
+    assert_eq!(
+        release_manifest("1.4.0", &format!("{base}/"), &dir)
+            .unwrap()
+            .0,
+        bytes
+    );
     // A Windows bundle file missing fails the whole manifest.
     fs::remove_file(dir.join("duskterm-update-windows-x86_64-OpenConsole.exe")).unwrap();
     assert!(matches!(

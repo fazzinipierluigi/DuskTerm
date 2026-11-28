@@ -11,7 +11,7 @@ use dt_core::i18n::{tr, tr_with};
 use dt_mod_updater::{
     ApplyPlan, Artifact, CheckResult, Checked, ID, READ_TIMEOUT, UpdateError, VerifyingKey,
     Version, apply_update, check, cleanup_old, current_version, download_update, due, plan_for,
-    settings_from, trusted_key,
+    recover_update, settings_from, trusted_key,
 };
 use gpui::{Context, Window};
 use std::path::{Path, PathBuf};
@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Only the first window of the process runs the start check and the cleanup.
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// Only the first window of the process looks for an interrupted update.
+static RECOVERED: AtomicBool = AtomicBool::new(false);
 
 /// A check or a download in progress, and the flag that stops it. Nothing is allocated until
 /// a check starts, so a window with the module off holds only these two empty fields.
@@ -134,6 +136,18 @@ fn installed_exe() -> Option<PathBuf> {
 }
 
 impl Workspace {
+    /// Before the first tab opens: undoes an update that a crash cut short while it replaced
+    /// the `ConPTY` bundle, so no tab starts with a mismatched `conpty.dll`/`OpenConsole.exe`.
+    /// Nothing runs while the module is off.
+    pub(crate) fn recover_updater(&self) {
+        if !self.module_enabled(ID) || RECOVERED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(exe) = installed_exe() {
+            recover_update(&exe);
+        }
+    }
+
     /// At start: removes what an earlier update left, then checks when the module is on, the
     /// feed URL is set, "Automatic Updates" is on and the last check is a day old.
     pub(crate) fn start_updater(&mut self, window: &mut Window, cx: &mut Context<Self>) {

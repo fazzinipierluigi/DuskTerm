@@ -31,13 +31,13 @@ identifiers.
 | `url` | yes | string | The absolute URL of the binary for that target. It must start with `https://`. `http://` is accepted only for a loopback host (`127.0.0.1`, `localhost`, `[::1]`), which is how tests use a local feed: the host must be followed only by an optional `:` and port digits, then `/` or the end, and a user name (`@`) is refused. |
 | `sha256` | yes | string | The SHA-256 of the file: exactly 64 lowercase hexadecimal characters. |
 | `size` | yes | integer | The exact file size in bytes, greater than zero. A download that is shorter or longer is refused, and the client never reads more than one byte past it. A size over 536870912 (512 MiB) is refused before downloading. |
-| `files` | no | array | Files installed beside the binary with it, each a file object (below). Absent or `[]` means none: the update replaces the binary only. Added on 2026-11-28 for the Windows `ConPTY` bundle. |
+| `files` | no | array | Files installed beside the binary with it, each a file object (below). Absent or `[]` means none: the update replaces the binary only. Only a Windows target (a key containing `-windows-`) may have a non-empty list; on any other target it makes the whole manifest invalid. Added on 2026-11-28 for the Windows `ConPTY` bundle. |
 
 ### File object (each item of `files`)
 
 | Key | Required | Type | Must contain |
 | --- | --- | --- | --- |
-| `name` | yes | string | The file name in the binary's directory. Exactly one of `conpty.dll`, `OpenConsole.exe`, `LICENSE-ConPTY.txt`, with that case (`EXTRA_FILES` in `manifest.rs`). It is a plain name, never a path: `/`, `\`, `:`, `.`, `..` and any other name make the whole manifest invalid, so nothing is downloaded. A name may appear only once in a list. |
+| `name` | yes | string | A plain file name in the binary's directory. The whole manifest is invalid, so nothing is downloaded, when a name is empty, `.` or `..`, holds `/`, `\`, `:` (a drive or a stream), `<`, `>`, `"`, `\|`, `?`, `*` or a control character, ends with `.` or a space, or is a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in any case and with any extension). A name may appear only once in a list. Of the valid names, only `conpty.dll`, `OpenConsole.exe` and `LICENSE-ConPTY.txt` (that case; `EXTRA_FILES` in `manifest.rs`) are installed. Any other name is skipped with a warning and never written, so a later release can add a file without stopping this build from updating. |
 | `url` | yes | string | As `url` of the artifact object. |
 | `sha256` | yes | string | As `sha256` of the artifact object. |
 | `size` | yes | integer | As `size` of the artifact object. |
@@ -67,8 +67,9 @@ older builds from updating. An unknown key never relaxes a rule above: `url`, `s
 
 Builds from before 2026-11-28 do not know `files` and ignore it (their parser has no
 `deny_unknown_fields`): they still update, replacing the binary only, and the new binary
-receives the files at its next update. A new file name cannot be added to `files` without
-stopping the builds that reject it; a later file needs a new key instead.
+receives the files at its next update. Builds from 2026-11-28 on skip a file name they do not
+know, so a later release can add one to `files`; it is installed only by the builds that know
+it.
 
 ## Example
 
@@ -179,14 +180,27 @@ before it: the install directory is unchanged. Only when all of them pass does `
 install them:
 
 1. Every new file is staged beside the binary with its permissions (the existing file's, or
-   the binary's for a new file), and every stale `<name>.old` is removed. A failure here
-   changes nothing.
+   the binary's for a new file), and every stale `<name>.old` is removed. Then the swap
+   journal `.duskterm-bundle-journal` is written beside the binary and synced: one line per
+   extra file, `aside <name>` when the file exists, `new <name>` when the update adds it. A
+   failure here changes nothing.
 2. In order, the binary first: an existing file is renamed to `<name>.old` (a running
    `duskterm.exe` or `OpenConsole.exe` is renamed, never overwritten), then the new file is
    moved in. A file missing from the install (one from before the bundle) is just moved in.
 3. If any rename fails, every file already swapped is put back, last first, and the update
    fails. When the binary can be neither replaced nor put back the error says where it is
    (`<exe>.old`) and keeps the downloads, as without `files`.
+4. When every file is in, or every swapped file is back, the journal is removed. A rollback
+   that could not put a file back keeps the journal.
+
+A journal found at start means a swap was cut short (a crash, a power loss, a failed
+rollback). `recover_update` runs before the first tab opens, and `cleanup_old` runs it again:
+every `aside` file whose `<name>.old` exists is renamed back over `<name>`, and every `new` file
+is removed. The bundle is then all old, never a new `conpty.dll` with an old `OpenConsole.exe`,
+and the journal is removed. When one file cannot be restored (another DuskTerm still runs
+it), the others still are, the journal and every `.old` file stay, and the next start tries
+again. The journal covers the bundle files only; the binary keeps the behaviour it had before
+`files`.
 
 On Windows the `.old` files stay until the next start, where `cleanup_old` removes them, or
 renames a `<name>.old` back when `<name>` is missing (a rollback that could not finish). Unix
@@ -198,19 +212,56 @@ The release workflow (`.github/workflows/release.yml`) publishes the files the u
 downloads as raw release assets named `duskterm-update-<asset>-<file>`, for `linux-x86_64`
 (`duskterm`), `windows-x86_64` and `windows-arm64` (`duskterm.exe` and the `ConPTY` bundle,
 staged by `cargo xtask win-package --stage` from the package pinned by SHA-256 in
-`xtask/src/winkit.rs`). It then runs:
+`xtask/src/winkit.rs`). Its `update-manifest` job, which has only a read
+token and no OIDC token, then runs:
 
 ```sh
-cargo xtask updater-manifest --version X.Y.Z --dir dist \
-  --base-url https://github.com/<owner>/<repo>/releases/download/X.Y.Z --out dist/update.json
+cargo run --locked -p xtask -- updater-manifest --version X.Y.Z --dir dist \
+  --base-url https://github.com/<owner>/<repo>/releases/download/X.Y.Z --out out/update.json
 ```
 
 which writes `update.json` in this format, with every target and the three files for each
-Windows target, and fails when one is missing. `update.json` is published unsigned because the
-release key never leaves the owner's machine: download it from the release, run
-`cargo xtask updater-sign --key release update.json` and upload `update.json.sig` beside it.
+Windows target, and fails when one is missing. The job uploads it as a workflow artifact, and
+the privileged `publish` job only copies that one file into the release. It runs no cargo.
+
+`update.json` is published unsigned because the release key never leaves the owner's machine.
+Signing it vouches for every hash in it, so check it first, on the owner's machine, in the
+repository checkout of the tag:
+
+```sh
+V=X.Y.Z; R=<owner>/<repo>
+mkdir -p "target/sign-$V" && cd "target/sign-$V"
+gh release download "$V" -R "$R" -p update.json -p 'duskterm-update-*' -p 'SHA256SUMS*'
+# The files are the ones the release workflow built (build provenance).
+for f in update.json duskterm-update-*; do gh attestation verify "$f" -R "$R" || exit 1; done
+# The manifest lists exactly these files with their hashes and sizes: rebuild it and compare.
+cargo xtask updater-manifest --version "$V" --dir . \
+  --base-url "https://github.com/$R/releases/download/$V" --out rebuilt.json
+cmp update.json rebuilt.json && echo "update.json matches the release assets"
+cargo xtask updater-sign --key release update.json
+gh release upload "$V" -R "$R" update.json.sig
+```
+
+`cmp` must print nothing before `updater-sign` runs. `updater-manifest` writes the same bytes
+for the same files and arguments: nothing else (no date, no order of the directory listing)
+goes into it.
 The release's `latest.json` is a different file (a list of the archives) and is not an update
 manifest.
+
+## Verified on
+
+As of 2026-11-28: the format, the download, the swap with rollback and the journal recovery
+are tested on Linux (`crates/modules/updater/tests`, unit tests in `src/apply.rs`). The Windows
+code builds and passes clippy for `x86_64-pc-windows-gnu` in the cross container, but the tests
+have not run on Windows. Two things are **not verified**:
+
+- the `aarch64-pc-windows-msvc` target is compiled only by the `windows-arm64` release runner;
+- Windows rename semantics: renaming a running `OpenConsole.exe` and a loaded `conpty.dll`
+  aside, and `std::fs::rename` (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`) of `<name>.old`
+  over a new file that is not in use.
+
+Run `cargo test -p dt-mod-updater` on a Windows machine (the owner's notebook kit) before the
+first public release.
 
 ## Signing keys
 

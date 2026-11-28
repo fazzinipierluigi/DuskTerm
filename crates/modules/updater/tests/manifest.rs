@@ -327,7 +327,7 @@ fn parse_signed(bytes: &[u8]) -> Result<dt_mod_updater::UpdateManifest, UpdateEr
 }
 
 #[test]
-fn extra_file_names_are_plain_allowed_names() {
+fn extra_file_paths_and_devices_make_the_manifest_invalid() {
     for name in [
         "../conpty.dll",
         "..",
@@ -338,12 +338,17 @@ fn extra_file_names_are_plain_allowed_names() {
         "/conpty.dll",
         "C:\\Windows\\conpty.dll",
         "C:conpty.dll",
+        "conpty.dll:stream",
         "conpty.dll/",
-        "duskterm.exe",
-        "CONPTY.DLL",
-        "openconsole.exe",
-        "conpty.dll.old",
-        "evil.dll",
+        "conpty.dll.",
+        "conpty.dll ",
+        "a|b",
+        "a*b",
+        "CON",
+        "nul.txt",
+        "Aux.dll",
+        "COM1.dll",
+        "lpt9",
     ] {
         let bytes = windows_manifest(&format!("[{}]", file_entry(name)));
         let result = parse_signed(&bytes);
@@ -352,9 +357,35 @@ fn extra_file_names_are_plain_allowed_names() {
             "{name:?}: {result:?}"
         );
     }
+}
+
+/// A plain name this build does not install (a file of a later format) is skipped, never
+/// written, and the rest of the manifest still updates.
+#[test]
+fn unknown_plain_names_are_skipped() {
+    for name in [
+        "duskterm.exe",
+        "CONPTY.DLL",
+        "openconsole.exe",
+        "conpty.dll.old",
+        "evil.dll",
+        "COM10.dll",
+    ] {
+        let entries = format!("[{},{}]", file_entry(name), file_entry("conpty.dll"));
+        let manifest = parse_signed(&windows_manifest(&entries)).unwrap();
+        let names: Vec<&str> = manifest.targets["x86_64-pc-windows-msvc"]
+            .files
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect();
+        assert_eq!(names, ["conpty.dll"], "{name}");
+    }
     for name in ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"] {
         let bytes = windows_manifest(&format!("[{}]", file_entry(name)));
-        assert!(parse_signed(&bytes).is_ok(), "{name}");
+        assert_eq!(
+            parse_signed(&bytes).unwrap().targets["x86_64-pc-windows-msvc"].files[0].name,
+            name
+        );
     }
     assert_eq!(
         dt_mod_updater::EXTRA_FILES,
@@ -363,8 +394,32 @@ fn extra_file_names_are_plain_allowed_names() {
 }
 
 #[test]
+fn extra_files_are_only_for_windows_targets() {
+    let bytes = format!(
+        "{{\"version\":\"1.3.0\",\"targets\":{{\"x86_64-unknown-linux-gnu\":{{\"url\":\"https://example.invalid/duskterm\",\"sha256\":\"{}\",\"size\":10,\"files\":[{}]}}}}}}",
+        "a".repeat(64),
+        file_entry("conpty.dll")
+    );
+    let result = parse_signed(bytes.as_bytes());
+    assert!(
+        matches!(result, Err(UpdateError::Manifest(_))),
+        "{result:?}"
+    );
+    // An empty list is the same as none, on any target.
+    let bytes = bytes.replace(&format!("[{}]", file_entry("conpty.dll")), "[]");
+    assert!(parse_signed(bytes.as_bytes()).is_ok());
+}
+
+#[test]
 fn extra_file_names_are_unique() {
     let entry = file_entry("conpty.dll");
+    let result = parse_signed(&windows_manifest(&format!("[{entry},{entry}]")));
+    assert!(
+        matches!(result, Err(UpdateError::Manifest(_))),
+        "{result:?}"
+    );
+    // Twice the same unknown name is refused too.
+    let entry = file_entry("later.dll");
     let result = parse_signed(&windows_manifest(&format!("[{entry},{entry}]")));
     assert!(
         matches!(result, Err(UpdateError::Manifest(_))),

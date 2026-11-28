@@ -261,10 +261,20 @@ pub fn download_update(
     read_timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<Downloaded, UpdateError> {
-    for file in &artifact.files {
+    for (index, file) in artifact.files.iter().enumerate() {
         if !EXTRA_FILES.contains(&file.name.as_str()) {
             return Err(UpdateError::Manifest(format!(
                 "file {:?} is not an update file",
+                file.name
+            )));
+        }
+        // Swapping one name twice would rename the new file over its own `.old` copy.
+        if artifact.files[..index]
+            .iter()
+            .any(|earlier| earlier.name == file.name)
+        {
+            return Err(UpdateError::Manifest(format!(
+                "file {:?} is listed twice",
                 file.name
             )));
         }
@@ -573,6 +583,20 @@ fn install_bundle(
     for item in &items {
         remove_stale(&old_path(&item.target))?;
     }
+    // Before the first rename: what the next start must undo if this process dies mid-swap.
+    let entries: Vec<(&Path, bool)> = items[1..]
+        .iter()
+        .map(|item| {
+            (
+                item.target.as_path(),
+                fs::symlink_metadata(&item.target).is_ok(),
+            )
+        })
+        .collect();
+    if let Err(error) = write_journal(dir, &entries) {
+        remove_quietly(&dir.join(JOURNAL));
+        return Err(error.into());
+    }
     let mut done: Vec<Swapped> = Vec::with_capacity(items.len());
     let mut failure = None;
     for item in &items {
@@ -586,6 +610,7 @@ fn install_bundle(
     }
     let Some((error, stuck, target)) = failure else {
         sync_dir(dir);
+        remove_journal(dir);
         for item in items {
             item.installed();
         }
@@ -596,8 +621,13 @@ fn install_bundle(
         }
         return Ok(());
     };
-    roll_back(&done, rename);
+    let undone = roll_back(&done, rename);
     sync_dir(dir);
+    if undone && !(stuck && target != exe) {
+        remove_journal(dir);
+    } else {
+        tracing::error!("a failed update could not be fully undone; the next start finishes it");
+    }
     if stuck && target == exe {
         // The binary is neither replaced nor back: keep every new file for the user.
         for item in items {
@@ -631,7 +661,8 @@ fn swap_in(item: &Staged, rename: Rename) -> Result<Swapped, (io::Error, bool)> 
 
 /// Puts back every swapped file, last first. A file that cannot go back stays at its `.old`
 /// name, logged, for [`cleanup_old`] to restore.
-fn roll_back(done: &[Swapped], rename: Rename) {
+fn roll_back(done: &[Swapped], rename: Rename) -> bool {
+    let mut undone = true;
     for swapped in done.iter().rev() {
         let back = if swapped.aside {
             // The new file is not in use yet, so the old one can be renamed over it.
@@ -640,9 +671,86 @@ fn roll_back(done: &[Swapped], rename: Rename) {
             fs::remove_file(&swapped.target)
         };
         if let Err(error) = back {
+            undone = false;
             tracing::error!(path = %swapped.target.display(), %error, "could not undo a file of a failed update");
         }
     }
+    undone
+}
+
+/// The swap journal beside the binary: one line per extra file, `aside <name>` when the file
+/// existed and is renamed to `<name>.old`, `new <name>` when the update adds it. It exists
+/// only while files are being swapped, so finding it at start means a swap was cut short.
+const JOURNAL: &str = ".duskterm-bundle-journal";
+
+fn write_journal(dir: &Path, entries: &[(&Path, bool)]) -> io::Result<()> {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for (target, aside) in entries {
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let kind = if *aside { "aside" } else { "new" };
+        let _ = writeln!(text, "{kind} {name}");
+    }
+    let mut file = File::create(dir.join(JOURNAL))?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    sync_dir(dir);
+    Ok(())
+}
+
+fn remove_journal(dir: &Path) {
+    remove_quietly(&dir.join(JOURNAL));
+    sync_dir(dir);
+}
+
+/// Finishes a swap of the `ConPTY` bundle that a crash or power loss cut short: when the swap
+/// journal is in the binary's directory, every bundle file goes back to its version from
+/// before the update (all or nothing, so `conpty.dll` and `OpenConsole.exe` always match),
+/// then the journal is removed. Call it at start before any tab opens; [`cleanup_old`] calls
+/// it too. Without a journal it costs one failed file open.
+///
+/// Returns `false` when a file could not be restored (another `DuskTerm` still runs it): the
+/// journal stays and the next start tries again.
+pub fn recover_update(exe: &Path) -> bool {
+    let dir = parent(exe);
+    let journal = dir.join(JOURNAL);
+    let text = match fs::read_to_string(&journal) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the update journal");
+            return false;
+        }
+    };
+    let mut restored = true;
+    for line in text.lines() {
+        let Some((kind, name)) = line.split_once(' ') else {
+            continue;
+        };
+        if !EXTRA_FILES.contains(&name) {
+            continue;
+        }
+        let target = dir.join(name);
+        let result = match kind {
+            "aside" if fs::symlink_metadata(old_path(&target)).is_ok() => {
+                fs::rename(old_path(&target), &target)
+            }
+            "new" => match fs::remove_file(&target) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            },
+            _ => Ok(()),
+        };
+        if let Err(error) = result {
+            restored = false;
+            tracing::warn!(path = %target.display(), %error, "could not undo an interrupted update");
+        }
+    }
+    if restored {
+        remove_journal(dir);
+        tracing::info!("undid an update that was interrupted while it replaced files");
+    }
+    restored
 }
 
 /// Gives `install` a copy of `new` in the binary's directory, with the binary's permissions,
@@ -731,7 +839,10 @@ pub fn cleanup_old(exe: &Path) {
     {
         tracing::debug!(path = %old.display(), %error, "old binary not removed yet");
     }
-    cleanup_old_files(parent(exe));
+    // An interrupted swap is undone first; its `.old` files are the only old copies.
+    if recover_update(exe) {
+        cleanup_old_files(parent(exe));
+    }
     let Ok(entries) = fs::read_dir(parent(exe)) else {
         return;
     };
@@ -1029,6 +1140,46 @@ mod tests {
         assert!(result.is_err(), "{result:?}");
         assert_eq!(renames.get(), 0);
         fs::remove_dir(dir.join("OpenConsole.exe.old")).unwrap();
+        assert_old_install(&dir, &exe);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_journal_exists_exactly_while_files_are_swapped() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-journal");
+        let journal = dir.join(JOURNAL);
+        let seen = Cell::new(0);
+        install_by(ApplyPlan::RenameAside, &exe, &new, &extras, &|from, to| {
+            assert!(
+                journal.exists(),
+                "rename without a journal: {}",
+                from.display()
+            );
+            seen.set(seen.get() + 1);
+            fs::rename(from, to)
+        })
+        .unwrap();
+        assert_eq!(seen.get(), 6);
+        assert!(!journal.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rollback_that_cannot_finish_keeps_the_journal_for_the_next_start() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-journal-kept");
+        // 6: OpenConsole.exe in fails, 7: it goes back, 8: conpty.dll back fails, 9: binary back.
+        let result = install_by(
+            ApplyPlan::RenameAside,
+            &exe,
+            &new,
+            &extras,
+            &rename_on(&[1, 2, 3, 4, 5, 7, 9]),
+        );
+        assert!(matches!(result, Err(UpdateError::Io(_))), "{result:?}");
+        assert!(dir.join(JOURNAL).exists());
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"new conpty.dll");
+        // The next start puts the old bundle back and removes the journal.
+        assert!(recover_update(&exe));
         assert_old_install(&dir, &exe);
         fs::remove_dir_all(&dir).unwrap();
     }

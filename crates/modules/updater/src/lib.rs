@@ -12,7 +12,7 @@ mod manifest;
 
 pub use apply::{
     ApplyPlan, Downloaded, MAX_DOWNLOAD, READ_TIMEOUT, apply, apply_update, apply_with,
-    cleanup_old, download, download_update, download_within, plan_for,
+    cleanup_old, download, download_update, download_within, plan_for, recover_update,
 };
 pub use check::{
     CHECK_INTERVAL, CheckResult, Checked, Settings, check, current_version, due, settings_from,
