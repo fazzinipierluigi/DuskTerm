@@ -20,26 +20,26 @@ next kit run needs to confirm the fix. Verify: `.superpowers/sdd/2026-11-26-pre-
 
 ### Task 1: Survive DirectX device loss and resize storms
 
-- [ ] Step 1: Root cause from the code and the logs: why ResizeBuffers/Present fail under a resize storm on a hybrid GPU (adapter choice, buffers still referenced, resize every event instead of per frame), and why the renderer panics instead of recovering.
-- [ ] Step 2: Failing tests (fault injection in the renderer: Present/ResizeBuffers return DEVICE_REMOVED/DRIVER_INTERNAL_ERROR → device and swap chain recreated, no panic, next frame draws).
-- [ ] Step 3: Implement: recover from device loss (recreate device, swap chain, atlases), never unwrap on DXGI results, resize the swap chain at most once per frame to the latest size, prefer the adapter the window's monitor is on unless the user forces one.
-- [ ] Step 4: Run the tests, the Windows cross check, Wine where possible; add device-lost/recovery counters to bench telemetry.
-- [ ] Step 5: Commit `fix(windows): recover from DirectX device loss and coalesce swap chain resizes`.
+- [x] Step 1: Root cause from the code and the logs: why ResizeBuffers/Present fail under a resize storm on a hybrid GPU (adapter choice, buffers still referenced, resize every event instead of per frame), and why the renderer panics instead of recovering.
+- [x] Step 2: Failing tests (fault injection in the renderer: Present/ResizeBuffers return DEVICE_REMOVED/DRIVER_INTERNAL_ERROR → device and swap chain recreated, no panic, next frame draws).
+- [x] Step 3: Implement: recover from device loss (recreate device, swap chain, atlases), never unwrap on DXGI results, resize the swap chain at most once per frame to the latest size, prefer the adapter the window's monitor is on unless the user forces one.
+- [x] Step 4: Run the tests, the Windows cross check, Wine where possible; add device-lost/recovery counters to bench telemetry.
+- [x] Step 5: Commit `fix(windows): recover from DirectX device loss and coalesce swap chain resizes`.
 
 ### Task 2: Windows output throughput
 
-- [ ] Step 1: Root cause: trace the ConPTY output path (reader thread, buffer size, channel, backpressure, wake-ups, bench `cat` command in `bench/windows/run.ps1`) and find what limits it to about one buffer per frame; compare with the Linux path that reaches 100 MB/s.
-- [ ] Step 2: Failing test that reproduces the limit without Windows where possible (same reader/backpressure code with a fake ConPTY pipe), plus a Wine measurement.
-- [ ] Step 3: Implement (large reads, parse off the UI thread or in bounded batches, no per-chunk frame wait).
-- [ ] Step 4: Run tests, Windows cross check, Wine `type` of a 100 MB file before/after; add throughput telemetry per stage.
-- [ ] Step 5: Commit `perf(windows): read ConPTY output without waiting for frames`.
+- [x] Step 1: Root cause: trace the ConPTY output path (reader thread, buffer size, channel, backpressure, wake-ups, bench `cat` command in `bench/windows/run.ps1`) and find what limits it to about one buffer per frame; compare with the Linux path that reaches 100 MB/s.
+- [x] Step 2: Failing test that reproduces the limit without Windows where possible (same reader/backpressure code with a fake ConPTY pipe), plus a Wine measurement.
+- [x] Step 3: Implement (large reads, parse off the UI thread or in bounded batches, no per-chunk frame wait).
+- [x] Step 4: Run tests, Windows cross check, Wine `type` of a 100 MB file before/after; add throughput telemetry per stage.
+- [x] Step 5: Commit `perf(windows): read ConPTY output without waiting for frames`.
 
 ### Task 3: Windows startup time
 
-- [ ] Step 1: Add phase timestamps to bench telemetry (process start, config, fonts, DirectX device, first frame, ConPTY spawn, shell first output, prompt painted) and read the code for anything slow on Windows only (DirectWrite system font enumeration, shader compilation at runtime, synchronous ConPTY spawn on the UI thread, adapter enumeration).
-- [ ] Step 2: Fix the clear ones (cache or defer font enumeration, spawn the shell in parallel with the first frame, precompiled shaders in both variants), with tests where possible.
-- [ ] Step 3: Windows cross check, Wine timing where meaningful.
-- [ ] Step 4: Commit `perf(windows): faster start to first prompt`.
+- [x] Step 1: Add phase timestamps to bench telemetry (process start, config, fonts, DirectX device, first frame, ConPTY spawn, shell first output, prompt painted) and read the code for anything slow on Windows only (DirectWrite system font enumeration, shader compilation at runtime, synchronous ConPTY spawn on the UI thread, adapter enumeration).
+- [x] Step 2: Fix the clear ones (cache or defer font enumeration, spawn the shell in parallel with the first frame, precompiled shaders in both variants), with tests where possible.
+- [x] Step 3: Windows cross check, Wine timing where meaningful.
+- [x] Step 4: Commit `perf(windows): faster start to first prompt`.
 
 ### Task 4: Kits and owner check
 
