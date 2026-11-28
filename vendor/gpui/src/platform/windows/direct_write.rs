@@ -185,11 +185,16 @@ impl GPUState {
 impl DirectWriteTextSystem {
     pub(crate) fn new(directx_devices: &DirectXDevices) -> Result<Self> {
         let components = DirectWriteComponent::new(directx_devices)?;
+        // DuskTerm patch 24: no forced check for font changes at startup (`checkForUpdates`
+        // false). With true, DirectWrite compares the whole font folder and registry against its
+        // cache before the first window can open; with false the font cache service still
+        // reports changes, a little later. A family that is not found still checks again
+        // (`update_system_font_collection`).
         let system_font_collection = unsafe {
             let mut result = std::mem::zeroed();
             components
                 .factory
-                .GetSystemFontCollection(false, &mut result, true)?;
+                .GetSystemFontCollection(false, &mut result, false)?;
             result.unwrap()
         };
         let custom_font_set = unsafe { components.builder.CreateFontSet()? };

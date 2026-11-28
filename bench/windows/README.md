@@ -54,7 +54,9 @@ For every level: time to the first prompt, idle memory and CPU at the start and 
 time and memory per tab and per split, memory with each module off and on (one at a time),
 output throughput and paint times, the time of many short commands, scrollback memory, and a
 resize storm. Separately, startup to the first prompt: the first launch (cold) and the next
-ones (warm). During the whole run the machine load (CPU, RAM, GPU) is sampled once a second.
+ones (warm), each with the time of every startup phase since the process was created (GPU
+device, window, configuration, shell spawn, first frame, first output, prompt painted). During
+the whole run the machine load (CPU, RAM, GPU) is sampled once a second.
 
 Memory is read two ways: from Windows (private bytes and working set of DuskTerm alone, and of
 DuskTerm with its shells and console hosts) and from the app itself.

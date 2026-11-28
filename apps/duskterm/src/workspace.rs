@@ -484,6 +484,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // The platform window and its renderer (swap chain, shaders) exist now.
+        crate::probe::mark("window_created");
         let command_mode = command.is_some();
         let secondary = seed.is_some();
         let dir = config_dir();
@@ -513,6 +515,7 @@ impl Workspace {
             (Vec::new(), None)
         };
         let (theme, system_dark) = startup_look(&config, &ui_themes, window, cx);
+        crate::probe::mark("config_loaded");
         let hotkeys = HotkeyMatcher::new(HotkeyMap::from_config(&config.hotkeys));
         let font_size = config.terminal.font_size;
         let welcome = first_run && !command_mode && !secondary && config.general.enable_welcome_tab;
@@ -529,6 +532,7 @@ impl Workspace {
                 None
             }
         };
+        crate::probe::mark("modules_started");
         let mut workspace = Self {
             tabs: TabSet::new(),
             closed: ClosedTabs::with_capacity(CLOSED_TABS),
@@ -640,6 +644,7 @@ impl Workspace {
         workspace.watch_config(window, cx);
         workspace.watch_appearance(window, cx);
         workspace.watch_window(window, cx);
+        crate::probe::mark("watchers_started");
         if let Some(seed) = seed {
             workspace.plant(seed, window, cx);
             return workspace;

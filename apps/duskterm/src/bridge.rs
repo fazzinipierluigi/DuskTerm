@@ -113,6 +113,9 @@ impl PtySink for TerminalBridge {
         let replies = match self.terminal.lock() {
             Ok(mut terminal) => {
                 terminal.feed(bytes);
+                if crate::probe::wants_prompt() && terminal.cursor().x > 0 {
+                    crate::probe::prompt_output();
+                }
                 terminal.take_replies()
             }
             Err(_) => Vec::new(),

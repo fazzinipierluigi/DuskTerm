@@ -39,14 +39,95 @@
   },
   "startup": {
     "definition": "process start to the first shell prompt painted; cold = first launch of this run (the OS file cache may still hold the files), warm = the following launches",
-    "cold_ms": 369.2,
+    "cold_ms": 494.8,
     "warm_ms": {
       "unit": "ms",
       "n": 2,
-      "min": 358.155,
-      "median": 365.934,
-      "p95": 373.712,
-      "max": 373.712
+      "min": 467.504,
+      "median": 476.686,
+      "p95": 485.868,
+      "max": 485.868
+    },
+    "phases_definition": "per launch: ready_ms = Start-Process to the probe ready line (as cold_ms/warm_ms); launch_ms = Start-Process to the process creation time Windows reports; phases_ms = milliseconds from the process creation to each app phase (main, gpu_device = DirectX devices and DirectWrite, fonts_registered, window_created = window, swap chain and shaders, config_loaded, modules_started, watchers_started, view_new, pty_spawn_started/pty_spawned = ConPTY and the shell process created on a background thread, window_opened, first_paint_end, frame_requested, first_frame = first frame presented (upper bound, at most one vsync late), first_pty_output, prompt_output = the cursor left column 0, prompt_painted); the creation time may be coarse (up to 16 ms)",
+    "runs": [
+      {
+        "run": 1,
+        "kind": "cold",
+        "ready_ms": 494.8,
+        "launch_ms": -1.9,
+        "phases_ms": {
+          "main": 165.5,
+          "gpu_device": 197.9,
+          "fonts_registered": 225.6,
+          "window_created": 249.3,
+          "config_loaded": 261.0,
+          "pty_spawn_started": 279.4,
+          "window_opened": 303.3,
+          "pty_spawned": 314.0,
+          "first_paint_end": 343.6,
+          "first_pty_output": 464.5,
+          "first_frame": 479.4,
+          "prompt_output": 494.2,
+          "prompt_painted": 503.9
+        }
+      },
+      {
+        "run": 2,
+        "kind": "warm",
+        "ready_ms": 485.9,
+        "launch_ms": -1.6,
+        "phases_ms": {
+          "main": 169.8,
+          "gpu_device": 196.4,
+          "fonts_registered": 224.3,
+          "window_created": 248.0,
+          "config_loaded": 260.7,
+          "pty_spawn_started": 278.4,
+          "window_opened": 302.1,
+          "pty_spawned": 312.8,
+          "first_paint_end": 342.6,
+          "first_pty_output": 463.5,
+          "first_frame": 478.0,
+          "prompt_output": 492.5,
+          "prompt_painted": 502.0
+        }
+      },
+      {
+        "run": 3,
+        "kind": "warm",
+        "ready_ms": 467.5,
+        "launch_ms": 0.5,
+        "phases_ms": {
+          "main": 143.7,
+          "gpu_device": 176.2,
+          "fonts_registered": 203.7,
+          "window_created": 227.3,
+          "config_loaded": 238.9,
+          "pty_spawn_started": 257.3,
+          "window_opened": 281.0,
+          "pty_spawned": 291.8,
+          "first_paint_end": 321.5,
+          "first_pty_output": 442.6,
+          "first_frame": 457.1,
+          "prompt_output": 471.9,
+          "prompt_painted": 481.5
+        }
+      }
+    ],
+    "warm_phases_median_ms": {
+      "main": 156.75,
+      "gpu_device": 186.3,
+      "fonts_registered": 214.0,
+      "window_created": 237.65,
+      "config_loaded": 249.8,
+      "pty_spawn_started": 267.85,
+      "window_opened": 291.55,
+      "pty_spawned": 302.3,
+      "first_paint_end": 332.05,
+      "first_pty_output": 453.05,
+      "first_frame": 467.55,
+      "prompt_output": 482.2,
+      "prompt_painted": 491.75
     }
   },
   "levels": [

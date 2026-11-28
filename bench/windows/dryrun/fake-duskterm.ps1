@@ -2,7 +2,8 @@
 .SYNOPSIS
   Stand-in for the instrumented DuskTerm in `run.ps1 -DryRun`. Not part of the kit.
 .DESCRIPTION
-  Speaks the same files as the real build: writes the probe `ready` line, telemetry `start`,
+  Speaks the same files as the real build: writes the probe `ready` line, the startup phases
+  ($DT_PROBE_PHASES), telemetry `start`,
   `gpu`, `modules` and `sample` lines, follows $DT_BENCH_DRIVER and acknowledges each command.
   A `send` that ends with `echo done>"<flag>"` creates that flag, %VARS% expanded, as cmd.exe
   would after the command. Numbers are synthetic: they only exercise the script and the schema.
@@ -20,8 +21,24 @@ function Write-Telemetry([string]$Body) {
     if ($telemetry) { [IO.File]::AppendAllText($telemetry, "{`"t_ms`":$($clock.ElapsedMilliseconds),$Body}`n", $utf8) }
 }
 
-Start-Sleep -Milliseconds (150 + $random.Next(100))
+# Startup phases as the app writes them to $DT_PROBE_PHASES: wall clock in microseconds.
+function Write-Phase([string]$Name) {
+    if (-not $env:DT_PROBE_PHASES) { return }
+    $unix = [int64](([DateTime]::UtcNow.Ticks - 621355968000000000) / 10)
+    [IO.File]::AppendAllText($env:DT_PROBE_PHASES, "{`"phase`":`"$Name`",`"t_us`":$([int64]($clock.Elapsed.Ticks / 10)),`"unix_us`":$unix}`n", $utf8)
+}
+
+foreach ($phase in @('main', 'gpu_device', 'fonts_registered', 'window_created', 'config_loaded', 'pty_spawn_started', 'window_opened', 'pty_spawned', 'first_paint_end')) {
+    Write-Phase $phase
+    Start-Sleep -Milliseconds (10 + $random.Next(20))
+}
+Start-Sleep -Milliseconds (50 + $random.Next(50))
+Write-Phase 'first_pty_output'
 [IO.File]::AppendAllText($env:DT_PROBE_FILE, "{`"event`":`"ready`",`"t_ns`":1,`"pid`":$PID}`n", $utf8)
+foreach ($phase in @('first_frame', 'prompt_output', 'prompt_painted')) {
+    Start-Sleep -Milliseconds (5 + $random.Next(10))
+    Write-Phase $phase
+}
 if (-not $telemetry) { while ($true) { Start-Sleep -Seconds 1 } }
 Write-Telemetry '"event":"start","version":"0.0.0","os":"dry-run","arch":"x86_64","interval_ms":250'
 Write-Telemetry '"event":"gpu","device":"Fake Adapter","driver":"fake","driver_info":"dry run","software":true'

@@ -23,6 +23,10 @@ pub struct BackendSlot {
 
 impl BackendSlot {
     /// Attaches the backend, then sends held input and the latest size.
+    #[cfg_attr(
+        not(any(feature = "tmux", feature = "zmodem")),
+        allow(dead_code, reason = "local shells attach through `attach_if_live`")
+    )]
     pub fn attach(&self, backend: Arc<dyn TerminalBackend>) {
         let Ok(mut state) = self.state.lock() else {
             return;
