@@ -124,3 +124,55 @@ fn public_key_prints_as_a_rust_array() {
     assert!(text.starts_with("[0xab, 0xab"));
     assert_eq!(text.matches("0xab").count(), 32);
 }
+
+#[test]
+fn release_manifest_lists_every_target_and_the_windows_bundle() {
+    use xtask::updater::{UPDATE_ASSETS, release_manifest};
+    let dir = scratch("release-manifest");
+    fs::create_dir_all(&dir).unwrap();
+    for (asset, _, binary, bundle) in UPDATE_ASSETS {
+        let mut files = vec![binary];
+        if bundle {
+            files.extend(dt_mod_updater::EXTRA_FILES);
+        }
+        for file in files {
+            fs::write(
+                dir.join(format!("duskterm-update-{asset}-{file}")),
+                format!("{asset} {file}"),
+            )
+            .unwrap();
+        }
+    }
+    let base = "https://github.com/o/r/releases/download/1.4.0";
+    let (bytes, manifest) = release_manifest("1.4.0", &format!("{base}/"), &dir).unwrap();
+    assert_eq!(manifest.version.to_string(), "1.4.0");
+    assert_eq!(manifest.targets.len(), 3);
+    let linux = &manifest.targets["x86_64-unknown-linux-gnu"].files;
+    assert!(linux.is_empty(), "{linux:?}");
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let names: Vec<&str> = manifest.targets[target]
+            .files
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect();
+        assert_eq!(names, dt_mod_updater::EXTRA_FILES, "{target}");
+    }
+    let arm = &manifest.targets["aarch64-pc-windows-msvc"];
+    assert_eq!(
+        arm.files[0].url,
+        format!("{base}/duskterm-update-windows-arm64-conpty.dll")
+    );
+    assert_eq!(arm.files[0].size, "windows-arm64 conpty.dll".len() as u64);
+    assert_eq!(
+        arm.url,
+        format!("{base}/duskterm-update-windows-arm64-duskterm.exe")
+    );
+    assert!(bytes.ends_with(b"}\n"));
+    // A Windows bundle file missing fails the whole manifest.
+    fs::remove_file(dir.join("duskterm-update-windows-x86_64-OpenConsole.exe")).unwrap();
+    assert!(matches!(
+        release_manifest("1.4.0", base, &dir),
+        Err(KeyError::Io { .. })
+    ));
+    fs::remove_dir_all(&dir).unwrap();
+}

@@ -33,15 +33,23 @@ pub const TARGET: &str = "x86_64-pc-windows-msvc";
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "gnu"))]
 pub const TARGET: &str = "x86_64-pc-windows-gnu";
 /// The manifest target this build updates from.
+#[cfg(all(target_os = "windows", target_arch = "aarch64", target_env = "msvc"))]
+pub const TARGET: &str = "aarch64-pc-windows-msvc";
+/// The manifest target this build updates from.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 /// No published target: no manifest entry ever matches.
 #[cfg(not(any(
     all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
     all(target_os = "windows", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "windows", target_arch = "aarch64", target_env = "msvc"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
 )))]
 pub const TARGET: &str = "unsupported";
+
+/// The only names an extra file may have: Microsoft's `ConPTY` bundle beside the binary. Any
+/// other name, and any path, makes the whole manifest invalid before anything is downloaded.
+pub const EXTRA_FILES: [&str; 3] = ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"];
 
 /// Why an update check or install failed.
 #[derive(Debug, Error)]
@@ -111,6 +119,20 @@ pub struct Artifact {
     pub sha256: String,
     /// Exact file size in bytes.
     pub size: u64,
+    /// Files installed beside the binary with it, in manifest order; empty for most targets.
+    pub files: Vec<ExtraFile>,
+}
+
+/// A file installed beside the binary, such as `conpty.dll` on Windows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraFile {
+    /// A plain name from [`EXTRA_FILES`], never a path.
+    pub name: String,
+    pub url: String,
+    /// Lowercase hex SHA-256 of the file, 64 characters.
+    pub sha256: String,
+    /// Exact file size in bytes.
+    pub size: u64,
 }
 
 /// A verified update manifest.
@@ -134,6 +156,51 @@ struct RawArtifact {
     url: String,
     sha256: String,
     size: u64,
+    /// Absent in manifests from before 2026-11-28: no extra files.
+    #[serde(default)]
+    files: Vec<RawFile>,
+}
+
+#[derive(Deserialize)]
+struct RawFile {
+    name: String,
+    url: String,
+    sha256: String,
+    size: u64,
+}
+
+/// The rules every downloaded file meets: https URL, lowercase hex SHA-256, non-zero size.
+fn check_download(
+    url: &str,
+    sha256: &str,
+    size: u64,
+    bad: impl Fn(&str) -> UpdateError,
+) -> Result<(), UpdateError> {
+    if !(url.starts_with("https://") || dt_http::loopback_http(url))
+        || url.len() <= "https://".len()
+    {
+        return Err(bad(
+            "url must be https:// (http:// only on a loopback host)",
+        ));
+    }
+    if sha256.len() != 64
+        || !sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(bad("sha256 must be 64 lowercase hex characters"));
+    }
+    if size == 0 {
+        return Err(bad("size must be greater than zero"));
+    }
+    Ok(())
+}
+
+/// A plain file name from [`EXTRA_FILES`]: no separator, drive, `.` or `..`, exact case.
+fn plain_allowed_name(name: &str) -> bool {
+    let plain =
+        !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0']);
+    plain && EXTRA_FILES.contains(&name)
 }
 
 fn artifact(target: &str, raw: RawArtifact) -> Result<Artifact, UpdateError> {
@@ -141,28 +208,33 @@ fn artifact(target: &str, raw: RawArtifact) -> Result<Artifact, UpdateError> {
     if target.is_empty() {
         return Err(bad("empty target name"));
     }
-    if !(raw.url.starts_with("https://") || dt_http::loopback_http(&raw.url))
-        || raw.url.len() <= "https://".len()
-    {
-        return Err(bad(
-            "url must be https:// (http:// only on a loopback host)",
-        ));
-    }
-    if raw.sha256.len() != 64
-        || !raw
-            .sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(bad("sha256 must be 64 lowercase hex characters"));
-    }
-    if raw.size == 0 {
-        return Err(bad("size must be greater than zero"));
+    check_download(&raw.url, &raw.sha256, raw.size, bad)?;
+    let mut files: Vec<ExtraFile> = Vec::with_capacity(raw.files.len());
+    for file in raw.files {
+        let name = file.name;
+        let bad_file = |what: &str| bad(&format!("file {name:?}: {what}"));
+        if !plain_allowed_name(&name) {
+            return Err(bad_file(&format!(
+                "name must be one of {}",
+                EXTRA_FILES.join(", ")
+            )));
+        }
+        if files.iter().any(|seen| seen.name == name) {
+            return Err(bad_file("listed twice"));
+        }
+        check_download(&file.url, &file.sha256, file.size, bad_file)?;
+        files.push(ExtraFile {
+            name,
+            url: file.url,
+            sha256: file.sha256,
+            size: file.size,
+        });
     }
     Ok(Artifact {
         url: raw.url,
         sha256: raw.sha256,
         size: raw.size,
+        files,
     })
 }
 

@@ -5,7 +5,7 @@
 //! temporary file, and the installed binary is only touched by renames that either complete or
 //! are undone, so the binary that was running still starts after any failure.
 
-use crate::manifest::{Artifact, UpdateError};
+use crate::manifest::{Artifact, EXTRA_FILES, UpdateError};
 use dt_http::Client;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -155,7 +155,29 @@ pub fn download_within(
     read_timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<PathBuf, UpdateError> {
-    if artifact.size == 0 || artifact.size > MAX_DOWNLOAD {
+    let source = Source {
+        url: &artifact.url,
+        sha256: &artifact.sha256,
+        size: artifact.size,
+    };
+    fetch_verified(client, &source, dir, read_timeout, cancel)
+}
+
+/// One file to download: where it is and what it must be.
+struct Source<'a> {
+    url: &'a str,
+    sha256: &'a str,
+    size: u64,
+}
+
+fn fetch_verified(
+    client: &Client,
+    source: &Source,
+    dir: &Path,
+    read_timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<PathBuf, UpdateError> {
+    if source.size == 0 || source.size > MAX_DOWNLOAD {
         return Err(UpdateError::Size);
     }
     if cancel.load(Ordering::Relaxed) {
@@ -163,18 +185,14 @@ pub fn download_within(
     }
     // The size and checksum are of the file as served: never a compressed answer.
     let mut body = client
-        .get_stream(
-            &artifact.url,
-            &[("accept-encoding", "identity")],
-            read_timeout,
-        )
+        .get_stream(source.url, &[("accept-encoding", "identity")], read_timeout)
         .map_err(|error| UpdateError::Http(error.to_string()))?;
-    if body.length().is_some_and(|length| length != artifact.size) {
+    if body.length().is_some_and(|length| length != source.size) {
         return Err(UpdateError::Size);
     }
     let mut temp = TempFile::create(dir, "update")?;
     let mut hasher = Sha256::new();
-    let mut capped = (&mut body).take(artifact.size + 1);
+    let mut capped = (&mut body).take(source.size + 1);
     let mut chunk = vec![0; 64 * 1024];
     let mut total = 0_u64;
     loop {
@@ -192,19 +210,83 @@ pub fn download_within(
             Err(error) => return Err(UpdateError::Http(error.to_string())),
         };
         total += read as u64;
-        if total > artifact.size {
+        if total > source.size {
             return Err(UpdateError::Size);
         }
         hasher.update(&chunk[..read]);
         temp.file()?.write_all(&chunk[..read])?;
     }
-    if total != artifact.size {
+    if total != source.size {
         return Err(UpdateError::Size);
     }
-    if hex(&hasher.finalize()) != artifact.sha256 {
+    if hex(&hasher.finalize()) != source.sha256 {
         return Err(UpdateError::Checksum);
     }
     Ok(temp.keep()?)
+}
+
+/// Every verified file of one update, waiting beside the binary. Dropping it deletes them;
+/// [`apply_update`] installs them.
+#[derive(Debug)]
+pub struct Downloaded {
+    binary: PathBuf,
+    /// Each extra file's name, from [`EXTRA_FILES`], and its download.
+    files: Vec<(String, PathBuf)>,
+}
+
+impl Drop for Downloaded {
+    fn drop(&mut self) {
+        if !self.binary.as_os_str().is_empty() {
+            remove_quietly(&self.binary);
+        }
+        for (_, path) in &self.files {
+            remove_quietly(path);
+        }
+    }
+}
+
+/// Downloads the binary and every extra file of `artifact` into `dir`, each checked for size
+/// and SHA-256 as in [`download_within`], and returns them only when all of them pass.
+///
+/// Nothing in the install is touched here: a file that fails deletes every file downloaded
+/// before it, so the install directory is left exactly as it was.
+///
+/// # Errors
+/// As [`download_within`] for any of the files, and [`UpdateError::Manifest`] for an extra
+/// file whose name is not in [`EXTRA_FILES`] (a manifest never gets that far).
+pub fn download_update(
+    client: &Client,
+    artifact: &Artifact,
+    dir: &Path,
+    read_timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Downloaded, UpdateError> {
+    for file in &artifact.files {
+        if !EXTRA_FILES.contains(&file.name.as_str()) {
+            return Err(UpdateError::Manifest(format!(
+                "file {:?} is not an update file",
+                file.name
+            )));
+        }
+        if file.size == 0 || file.size > MAX_DOWNLOAD {
+            return Err(UpdateError::Size);
+        }
+    }
+    let binary = download_within(client, artifact, dir, read_timeout, cancel)?;
+    let mut update = Downloaded {
+        binary,
+        files: Vec::with_capacity(artifact.files.len()),
+    };
+    for file in &artifact.files {
+        let source = Source {
+            url: &file.url,
+            sha256: &file.sha256,
+            size: file.size,
+        };
+        let path = fetch_verified(client, &source, dir, read_timeout, cancel)?;
+        update.files.push((file.name.clone(), path));
+    }
+    Ok(update)
 }
 
 fn parent(exe: &Path) -> &Path {
@@ -331,24 +413,236 @@ pub fn apply_with(plan: ApplyPlan, exe: &Path, new: &Path) -> Result<(), UpdateE
     apply_by(plan, exe, new, &|from, to| fs::rename(from, to))
 }
 
+/// Installs a [`download_update`] result by `plan`: the binary as [`apply_with`] does, and
+/// with extra files every file of the update.
+///
+/// With extra files, every file is staged beside the binary and every stale `<name>.old` is
+/// removed before the install is touched. Then each file in turn, the binary first, is
+/// renamed aside to `<name>.old` (when it exists) and the new one moved in: a running
+/// `OpenConsole.exe` or `duskterm.exe` is renamed, never overwritten. When one step fails,
+/// every file already swapped is put back. On Windows the `.old` files stay until
+/// [`cleanup_old`] at the next start; replacing in place removes them at once.
+///
+/// # Errors
+/// As [`apply_with`]. When a file cannot be put back during a rollback the error is the one
+/// that stopped the update, the `.old` copy is logged, and [`cleanup_old`] restores it.
+pub fn apply_update(
+    plan: ApplyPlan,
+    exe: &Path,
+    mut update: Downloaded,
+) -> Result<(), UpdateError> {
+    let binary = std::mem::take(&mut update.binary);
+    let files = std::mem::take(&mut update.files);
+    drop(update);
+    install_by(plan, exe, &binary, &files, &|from, to| fs::rename(from, to))
+}
+
 /// [`apply_with`] with the rename given, so tests can make any rename fail.
 fn apply_by(plan: ApplyPlan, exe: &Path, new: &Path, rename: Rename) -> Result<(), UpdateError> {
+    install_by(plan, exe, new, &[], rename)
+}
+
+/// Installs `new` as `exe` and each extra file as `<exe dir>/<name>`. Without extra files this
+/// is exactly the single-binary install of [`apply_with`]. Every download is consumed: moved
+/// into place on success, deleted on any error except [`UpdateError::LeftAside`].
+fn install_by(
+    plan: ApplyPlan,
+    exe: &Path,
+    new: &Path,
+    extras: &[(String, PathBuf)],
+    rename: Rename,
+) -> Result<(), UpdateError> {
     let result = match plan {
-        ApplyPlan::ReplaceInPlace => staged(exe, new, |source| {
+        ApplyPlan::NotifyOnly(error) => Err(error),
+        ApplyPlan::ReplaceInPlace if extras.is_empty() => staged(exe, new, |source| {
             rename(source, exe)?;
             sync_dir(parent(exe));
             Ok(())
         }),
-        ApplyPlan::RenameAside => staged(exe, new, |source| rename_aside(exe, source, rename)),
-        ApplyPlan::NotifyOnly(error) => Err(error),
+        ApplyPlan::RenameAside if extras.is_empty() => {
+            staged(exe, new, |source| rename_aside(exe, source, rename))
+        }
+        ApplyPlan::ReplaceInPlace => install_bundle(exe, new, extras, true, rename),
+        ApplyPlan::RenameAside => install_bundle(exe, new, extras, false, rename),
     };
     if result
         .as_ref()
         .is_err_and(|error| !matches!(error, UpdateError::LeftAside(_)))
     {
         remove_quietly(new);
+        for (_, path) in extras {
+            remove_quietly(path);
+        }
     }
     result
+}
+
+/// A new file copied beside the binary (when it was not there already), with its
+/// permissions, ready to be renamed onto `target`.
+struct Staged {
+    target: PathBuf,
+    source: PathBuf,
+    /// The copy beside the binary, when the download was elsewhere.
+    copy: Option<TempFile>,
+    download: PathBuf,
+}
+
+impl Staged {
+    fn new(
+        target: PathBuf,
+        download: &Path,
+        permissions: fs::Permissions,
+    ) -> Result<Self, UpdateError> {
+        let dir = parent(&target);
+        let mut copy = None;
+        if download
+            .parent()
+            .filter(|from| !from.as_os_str().is_empty())
+            != Some(dir)
+        {
+            let mut temp = TempFile::create(dir, "update")?;
+            io::copy(&mut File::open(download)?, temp.file()?)?;
+            temp.file()?.sync_all()?;
+            temp.file = None;
+            copy = Some(temp);
+        }
+        let source = copy
+            .as_ref()
+            .map_or_else(|| download.to_owned(), |temp| temp.path.clone());
+        fs::set_permissions(&source, permissions)?;
+        Ok(Self {
+            target,
+            source,
+            copy,
+            download: download.to_owned(),
+        })
+    }
+
+    /// Moved into place: the copy is gone, and the download it was made from is deleted.
+    fn installed(mut self) {
+        if let Some(mut temp) = self.copy.take() {
+            temp.release();
+            remove_quietly(&self.download);
+        }
+    }
+
+    /// Kept for the user after the binary was left aside.
+    fn keep(mut self) {
+        if let Some(mut temp) = self.copy.take() {
+            let kept = temp.release();
+            tracing::error!(path = %kept.display(), "kept the update file after a failed update");
+        }
+    }
+}
+
+/// One file swapped in: whether the file it replaced is at `<target>.old`.
+struct Swapped {
+    target: PathBuf,
+    aside: bool,
+}
+
+/// Removes `path` when it exists; any other failure stops the update before it starts.
+fn remove_stale(path: &Path) -> Result<(), UpdateError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Swaps every staged file in, the binary first, and puts every swapped file back when one
+/// step fails.
+fn install_bundle(
+    exe: &Path,
+    new: &Path,
+    extras: &[(String, PathBuf)],
+    in_place: bool,
+    rename: Rename,
+) -> Result<(), UpdateError> {
+    let dir = parent(exe);
+    let exe_permissions = fs::metadata(exe)?.permissions();
+    // Everything is staged before the install is touched, so a copy that fails changes nothing.
+    let mut items = Vec::with_capacity(extras.len() + 1);
+    items.push(Staged::new(exe.to_owned(), new, exe_permissions.clone())?);
+    for (name, download) in extras {
+        let target = dir.join(name);
+        let permissions = fs::metadata(&target)
+            .map_or_else(|_| exe_permissions.clone(), |meta| meta.permissions());
+        items.push(Staged::new(target, download, permissions)?);
+    }
+    for item in &items {
+        remove_stale(&old_path(&item.target))?;
+    }
+    let mut done: Vec<Swapped> = Vec::with_capacity(items.len());
+    let mut failure = None;
+    for item in &items {
+        match swap_in(item, rename) {
+            Ok(swapped) => done.push(swapped),
+            Err((error, stuck)) => {
+                failure = Some((error, stuck, item.target.clone()));
+                break;
+            }
+        }
+    }
+    let Some((error, stuck, target)) = failure else {
+        sync_dir(dir);
+        for item in items {
+            item.installed();
+        }
+        if in_place {
+            for swapped in done.iter().filter(|swapped| swapped.aside) {
+                remove_quietly(&old_path(&swapped.target));
+            }
+        }
+        return Ok(());
+    };
+    roll_back(&done, rename);
+    sync_dir(dir);
+    if stuck && target == exe {
+        // The binary is neither replaced nor back: keep every new file for the user.
+        for item in items {
+            item.keep();
+        }
+        return Err(UpdateError::LeftAside(old_path(exe)));
+    }
+    if stuck {
+        tracing::error!(path = %old_path(&target).display(), "a file was left aside after a failed update; it is restored at the next start");
+    }
+    Err(error.into())
+}
+
+/// Renames `item.target` aside (when it exists) and moves the new file in. On failure the
+/// target is renamed back; `true` beside the error means that failed too.
+fn swap_in(item: &Staged, rename: Rename) -> Result<Swapped, (io::Error, bool)> {
+    let old = old_path(&item.target);
+    let aside = fs::symlink_metadata(&item.target).is_ok();
+    if aside {
+        rename(&item.target, &old).map_err(|error| (error, false))?;
+    }
+    if let Err(error) = rename(&item.source, &item.target) {
+        let stuck = aside && rename(&old, &item.target).is_err();
+        return Err((error, stuck));
+    }
+    Ok(Swapped {
+        target: item.target.clone(),
+        aside,
+    })
+}
+
+/// Puts back every swapped file, last first. A file that cannot go back stays at its `.old`
+/// name, logged, for [`cleanup_old`] to restore.
+fn roll_back(done: &[Swapped], rename: Rename) {
+    for swapped in done.iter().rev() {
+        let back = if swapped.aside {
+            // The new file is not in use yet, so the old one can be renamed over it.
+            rename(&old_path(&swapped.target), &swapped.target)
+        } else {
+            fs::remove_file(&swapped.target)
+        };
+        if let Err(error) = back {
+            tracing::error!(path = %swapped.target.display(), %error, "could not undo a file of a failed update");
+        }
+    }
 }
 
 /// Gives `install` a copy of `new` in the binary's directory, with the binary's permissions,
@@ -437,6 +731,7 @@ pub fn cleanup_old(exe: &Path) {
     {
         tracing::debug!(path = %old.display(), %error, "old binary not removed yet");
     }
+    cleanup_old_files(parent(exe));
     let Ok(entries) = fs::read_dir(parent(exe)) else {
         return;
     };
@@ -450,6 +745,28 @@ pub fn cleanup_old(exe: &Path) {
         }
         if entry.file_type().is_ok_and(|kind| kind.is_file()) {
             remove_quietly(&entry.path());
+        }
+    }
+}
+
+/// Removes the `<name>.old` copies an update left of the files in [`EXTRA_FILES`]. A copy whose
+/// file is missing (a rollback that could not finish) is renamed back instead of deleted.
+fn cleanup_old_files(dir: &Path) {
+    for name in EXTRA_FILES {
+        let target = dir.join(name);
+        let old = old_path(&target);
+        if fs::symlink_metadata(&old).is_err() {
+            continue;
+        }
+        if fs::symlink_metadata(&target).is_ok() {
+            if let Err(error) = fs::remove_file(&old) {
+                // Still loaded by another DuskTerm: the next start retries.
+                tracing::debug!(path = %old.display(), %error, "old update file not removed yet");
+            }
+        } else if let Err(error) = fs::rename(&old, &target) {
+            tracing::warn!(path = %old.display(), %error, "could not restore a file left aside by an update");
+        } else {
+            tracing::info!(path = %target.display(), "restored a file left aside by an update");
         }
     }
 }
@@ -588,6 +905,131 @@ mod tests {
             .collect();
         assert_eq!(staged.len(), 1, "{:?}", names(&dir));
         assert_eq!(fs::read(dir.join(&staged[0])).unwrap(), b"new binary");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An install with the binary and two bundle files, and their new versions downloaded
+    /// elsewhere, so each one is staged beside the binary first.
+    fn bundle_setup(name: &str) -> (PathBuf, PathBuf, PathBuf, Vec<(String, PathBuf)>) {
+        let (dir, exe, new) = setup(name, "duskterm.exe");
+        let mut extras = Vec::new();
+        for file in ["conpty.dll", "OpenConsole.exe"] {
+            fs::write(dir.join(file), format!("old {file}")).unwrap();
+            let download = dir.join("downloads").join(format!("{file}.part"));
+            fs::write(&download, format!("new {file}")).unwrap();
+            extras.push((file.to_owned(), download));
+        }
+        (dir, exe, new, extras)
+    }
+
+    fn assert_old_install(dir: &Path, exe: &Path) {
+        assert_eq!(fs::read(exe).unwrap(), b"old binary");
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"old conpty.dll");
+        assert_eq!(
+            fs::read(dir.join("OpenConsole.exe")).unwrap(),
+            b"old OpenConsole.exe"
+        );
+        assert_eq!(
+            names(dir),
+            ["OpenConsole.exe", "conpty.dll", "downloads", "duskterm.exe"]
+        );
+    }
+
+    #[test]
+    fn swap_failure_on_the_second_file_rolls_back_the_first_and_the_binary() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-rollback");
+        // 1: binary aside, 2: binary in, 3: conpty.dll aside, 4: conpty.dll in,
+        // 5: OpenConsole.exe aside, 6: OpenConsole.exe in fails, 7-9: everything back.
+        let result = install_by(
+            ApplyPlan::RenameAside,
+            &exe,
+            &new,
+            &extras,
+            &rename_on(&[1, 2, 3, 4, 5, 7, 8, 9]),
+        );
+        assert!(matches!(result, Err(UpdateError::Io(_))), "{result:?}");
+        assert_old_install(&dir, &exe);
+        assert!(!new.exists());
+        assert!(extras.iter().all(|(_, download)| !download.exists()));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_aside_of_the_second_file_rolls_back_the_first_and_the_binary() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-aside-fail");
+        // 5: OpenConsole.exe aside fails (a file in use that cannot be renamed).
+        let result = install_by(
+            ApplyPlan::RenameAside,
+            &exe,
+            &new,
+            &extras,
+            &rename_on(&[1, 2, 3, 4, 6, 7]),
+        );
+        assert!(matches!(result, Err(UpdateError::Io(_))), "{result:?}");
+        assert_old_install(&dir, &exe);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rollback_that_cannot_restore_the_binary_keeps_a_binary_in_place() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-no-restore");
+        // The bundle files go back (7, 8); the binary's way back (9) fails, so the new binary
+        // stays in place: the install still starts, and the old one waits at `.old`.
+        let result = install_by(
+            ApplyPlan::RenameAside,
+            &exe,
+            &new,
+            &extras,
+            &rename_on(&[1, 2, 3, 4, 5, 7, 8]),
+        );
+        assert!(matches!(result, Err(UpdateError::Io(_))), "{result:?}");
+        assert_eq!(fs::read(&exe).unwrap(), b"new binary");
+        assert_eq!(fs::read(old_path(&exe)).unwrap(), b"old binary");
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"old conpty.dll");
+        assert_eq!(
+            fs::read(dir.join("OpenConsole.exe")).unwrap(),
+            b"old OpenConsole.exe"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn binary_neither_swapped_nor_back_is_left_aside_with_every_file_kept() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-left-aside");
+        // 1: binary aside, 2: move in fails, 3: binary back fails.
+        let result = install_by(
+            ApplyPlan::RenameAside,
+            &exe,
+            &new,
+            &extras,
+            &rename_on(&[1]),
+        );
+        match &result {
+            Err(UpdateError::LeftAside(path)) => assert_eq!(path, &old_path(&exe)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read(old_path(&exe)).unwrap(), b"old binary");
+        assert!(new.exists());
+        assert!(extras.iter().all(|(_, download)| download.exists()));
+        // The bundle files were never touched.
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"old conpty.dll");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stale_old_file_that_cannot_be_removed_stops_before_any_swap() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-stale");
+        // A directory named like the stale copy cannot be removed as a file.
+        fs::create_dir(dir.join("OpenConsole.exe.old")).unwrap();
+        let renames = Cell::new(0);
+        let result = install_by(ApplyPlan::RenameAside, &exe, &new, &extras, &|from, to| {
+            renames.set(renames.get() + 1);
+            fs::rename(from, to)
+        });
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(renames.get(), 0);
+        fs::remove_dir(dir.join("OpenConsole.exe.old")).unwrap();
+        assert_old_install(&dir, &exe);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -21,6 +21,7 @@ fn main() -> anyhow::Result<()> {
         Some("plugin-component") => plugin_component(args),
         Some("updater-keygen") => updater_keygen(args),
         Some("updater-sign") => updater_sign(args),
+        Some("updater-manifest") => updater_manifest(args),
         Some(command) => bail!("unknown xtask command: {command}"),
         None => bail!("usage: cargo xtask <command>"),
     }
@@ -70,6 +71,35 @@ fn updater_sign(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let expected = xtask::updater::embedded_public_key(&name)?;
     let (sig, version) = xtask::updater::sign_manifest(&key_file, &manifest, &expected)?;
     println!("{}: {name} signature for version {version}", sig.display());
+    Ok(())
+}
+
+/// `cargo xtask updater-manifest --version X.Y.Z --base-url URL --dir DIR --out FILE`: the
+/// release's unsigned update manifest from the `duskterm-update-*` assets in `DIR`.
+fn updater_manifest(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let (mut version, mut base_url, mut dir, mut out) = (None, None, None, None);
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--version" => version = Some(value()?),
+            "--base-url" => base_url = Some(value()?),
+            "--dir" => dir = Some(PathBuf::from(value()?)),
+            "--out" => out = Some(PathBuf::from(value()?)),
+            _ => bail!("unknown updater-manifest flag: {flag}"),
+        }
+    }
+    let version = version.context("--version is required")?;
+    let base_url = base_url.context("--base-url is required")?;
+    let dir = dir.context("--dir is required")?;
+    let out = out.context("--out is required")?;
+    let (bytes, manifest) = xtask::updater::release_manifest(&version, &base_url, &dir)?;
+    std::fs::write(&out, bytes).with_context(|| format!("writing {}", out.display()))?;
+    println!(
+        "{}: update manifest for {} with {} targets (unsigned)",
+        out.display(),
+        manifest.version,
+        manifest.targets.len()
+    );
     Ok(())
 }
 

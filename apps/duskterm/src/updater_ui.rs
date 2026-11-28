@@ -10,7 +10,7 @@ use crate::workspace::Workspace;
 use dt_core::i18n::{tr, tr_with};
 use dt_mod_updater::{
     ApplyPlan, Artifact, CheckResult, Checked, ID, READ_TIMEOUT, UpdateError, VerifyingKey,
-    Version, apply_with, check, cleanup_old, current_version, download_within, due, plan_for,
+    Version, apply_update, check, cleanup_old, current_version, download_update, due, plan_for,
     settings_from, trusted_key,
 };
 use gpui::{Context, Window};
@@ -305,7 +305,8 @@ impl Workspace {
         );
     }
 
-    /// Downloads and verifies the update off the UI thread, replaces the binary and restarts.
+    /// Downloads and verifies the update off the UI thread, replaces the binary (and the files
+    /// installed beside it) and restarts.
     fn install_update(
         &mut self,
         version: Version,
@@ -326,8 +327,10 @@ impl Workspace {
                 .parent()
                 .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
             let client = dt_http::Client::new();
-            let file = download_within(&client, &artifact, &dir, READ_TIMEOUT, &cancel)?;
-            apply_with(plan, &target, &file)
+            // The binary and its extra files (the ConPTY bundle on Windows), all verified
+            // before any of them replaces a file of the install.
+            let update = download_update(&client, &artifact, &dir, READ_TIMEOUT, &cancel)?;
+            apply_update(plan, &target, update)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;

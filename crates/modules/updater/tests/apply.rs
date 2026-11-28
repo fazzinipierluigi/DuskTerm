@@ -3,8 +3,8 @@
 
 use dt_http::Client;
 use dt_mod_updater::{
-    ApplyPlan, Artifact, MAX_DOWNLOAD, UpdateError, apply, apply_with, cleanup_old, download,
-    download_within, plan_for,
+    ApplyPlan, Artifact, ExtraFile, MAX_DOWNLOAD, READ_TIMEOUT, UpdateError, apply, apply_update,
+    apply_with, cleanup_old, download, download_update, download_within, plan_for,
 };
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -118,6 +118,7 @@ fn artifact(url: &str, bytes: &[u8]) -> Artifact {
         url: url.to_owned(),
         sha256: hex_sha256(bytes),
         size: bytes.len() as u64,
+        files: Vec::new(),
     }
 }
 
@@ -272,6 +273,7 @@ fn absurd_manifest_size_is_refused_before_connecting() {
         url: format!("http://{}/duskterm", listener.local_addr().unwrap()),
         sha256: "0".repeat(64),
         size: MAX_DOWNLOAD + 1,
+        files: Vec::new(),
     };
     let result = download(&Client::new(), &artifact, &dir.0);
     assert!(matches!(result, Err(UpdateError::Size)), "{result:?}");
@@ -500,4 +502,346 @@ fn cleanup_old_sweeps_leftover_update_files() {
     ];
     want.sort();
     assert_eq!(dir.entries(), want);
+}
+
+/// Serves every GET for the paths in `files` (a missing path gets a 404) until `requests`
+/// requests are answered, and returns the base URL.
+fn serve_files(
+    files: Vec<(&'static str, Vec<u8>)>,
+    requests: usize,
+) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let mut asked = Vec::new();
+        for _ in 0..requests {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 4096];
+            while !String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let head = String::from_utf8_lossy(&request).into_owned();
+            let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+            match files.iter().find(|(name, _)| *name == path) {
+                Some((_, body)) => {
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(body);
+                }
+                None => {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                    );
+                }
+            }
+            asked.push(path);
+        }
+        asked
+    });
+    (base, handle)
+}
+
+fn extra(base: &str, name: &str, bytes: &[u8]) -> ExtraFile {
+    ExtraFile {
+        name: name.to_owned(),
+        url: format!("{base}/{name}"),
+        sha256: hex_sha256(bytes),
+        size: bytes.len() as u64,
+    }
+}
+
+/// An installed bundle: the binary and the three `ConPTY` files, with old contents.
+fn old_install(dir: &TempDir, exe_name: &str) -> PathBuf {
+    let exe = dir.0.join(exe_name);
+    write(&exe, b"old binary");
+    write(&dir.0.join("conpty.dll"), b"old conpty");
+    write(&dir.0.join("OpenConsole.exe"), b"old console");
+    write(&dir.0.join("LICENSE-ConPTY.txt"), b"old license");
+    exe
+}
+
+fn contents(dir: &TempDir) -> Vec<(String, Vec<u8>)> {
+    dir.entries()
+        .into_iter()
+        .map(|name| {
+            let bytes = std::fs::read(dir.0.join(&name)).unwrap();
+            (name, bytes)
+        })
+        .collect()
+}
+
+/// The new release: the binary and the three `ConPTY` files.
+fn bundle(base: &str) -> Artifact {
+    Artifact {
+        url: format!("{base}/duskterm"),
+        sha256: hex_sha256(b"new binary"),
+        size: 10,
+        files: vec![
+            extra(base, "conpty.dll", b"new conpty"),
+            extra(base, "OpenConsole.exe", b"new console"),
+            extra(base, "LICENSE-ConPTY.txt", b"new license"),
+        ],
+    }
+}
+
+fn bundle_server() -> (String, std::thread::JoinHandle<Vec<String>>) {
+    serve_files(
+        vec![
+            ("/duskterm", b"new binary".to_vec()),
+            ("/conpty.dll", b"new conpty".to_vec()),
+            ("/OpenConsole.exe", b"new console".to_vec()),
+            ("/LICENSE-ConPTY.txt", b"new license".to_vec()),
+        ],
+        4,
+    )
+}
+
+#[test]
+fn extra_file_with_a_bad_checksum_leaves_the_install_untouched() {
+    let dir = TempDir::new("bundle-checksum");
+    let exe = old_install(&dir, "duskterm.exe");
+    let before = contents(&dir);
+    let (base, server) = serve_files(
+        vec![
+            ("/duskterm", b"new binary".to_vec()),
+            ("/conpty.dll", b"NEW CONPTY".to_vec()),
+        ],
+        2,
+    );
+    let result = download_update(
+        &Client::new(),
+        &bundle(&base),
+        &dir.0,
+        READ_TIMEOUT,
+        &AtomicBool::new(false),
+    );
+    server.join().unwrap();
+    assert!(matches!(result, Err(UpdateError::Checksum)), "{result:?}");
+    // The binary downloaded before the bad file is deleted too, and nothing was swapped.
+    assert_eq!(contents(&dir), before);
+    assert!(exe.exists());
+}
+
+#[test]
+fn extra_file_with_a_bad_size_leaves_the_install_untouched() {
+    let dir = TempDir::new("bundle-size");
+    old_install(&dir, "duskterm.exe");
+    let before = contents(&dir);
+    let (base, server) = serve_files(
+        vec![
+            ("/duskterm", b"new binary".to_vec()),
+            ("/conpty.dll", b"new conpty".to_vec()),
+            ("/OpenConsole.exe", b"new console, longer".to_vec()),
+        ],
+        3,
+    );
+    let result = download_update(
+        &Client::new(),
+        &bundle(&base),
+        &dir.0,
+        READ_TIMEOUT,
+        &AtomicBool::new(false),
+    );
+    server.join().unwrap();
+    assert!(matches!(result, Err(UpdateError::Size)), "{result:?}");
+    assert_eq!(contents(&dir), before);
+}
+
+#[test]
+fn bundle_update_replaces_every_file_and_cleans_up_at_next_start() {
+    let dir = TempDir::new("bundle-aside");
+    let exe = old_install(&dir, "duskterm.exe");
+    // A stale `.old` from an earlier update is replaced.
+    write(&dir.0.join("OpenConsole.exe.old"), b"stale");
+    let (base, server) = bundle_server();
+    let update = download_update(
+        &Client::new(),
+        &bundle(&base),
+        &dir.0,
+        READ_TIMEOUT,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    server.join().unwrap();
+    apply_update(ApplyPlan::RenameAside, &exe, update).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), b"new binary");
+    assert_eq!(
+        std::fs::read(dir.0.join("conpty.dll")).unwrap(),
+        b"new conpty"
+    );
+    assert_eq!(
+        std::fs::read(dir.0.join("OpenConsole.exe")).unwrap(),
+        b"new console"
+    );
+    assert_eq!(
+        std::fs::read(dir.0.join("LICENSE-ConPTY.txt")).unwrap(),
+        b"new license"
+    );
+    // Running files are renamed aside, never overwritten.
+    assert_eq!(
+        std::fs::read(dir.0.join("OpenConsole.exe.old")).unwrap(),
+        b"old console"
+    );
+    assert_eq!(
+        std::fs::read(dir.0.join("conpty.dll.old")).unwrap(),
+        b"old conpty"
+    );
+    assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"old binary");
+    cleanup_old(&exe);
+    assert_eq!(
+        dir.entries(),
+        [
+            "LICENSE-ConPTY.txt",
+            "OpenConsole.exe",
+            "conpty.dll",
+            "duskterm.exe"
+        ]
+    );
+}
+
+#[test]
+fn install_from_before_the_bundle_gains_the_files() {
+    let dir = TempDir::new("bundle-new");
+    let exe = dir.0.join("duskterm.exe");
+    write(&exe, b"old binary");
+    let (base, server) = bundle_server();
+    let update = download_update(
+        &Client::new(),
+        &bundle(&base),
+        &dir.0,
+        READ_TIMEOUT,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    server.join().unwrap();
+    apply_update(ApplyPlan::RenameAside, &exe, update).unwrap();
+    cleanup_old(&exe);
+    assert_eq!(
+        contents(&dir),
+        [
+            ("LICENSE-ConPTY.txt".to_owned(), b"new license".to_vec()),
+            ("OpenConsole.exe".to_owned(), b"new console".to_vec()),
+            ("conpty.dll".to_owned(), b"new conpty".to_vec()),
+            ("duskterm.exe".to_owned(), b"new binary".to_vec()),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn bundle_replace_in_place_leaves_no_old_files() {
+    let dir = TempDir::new("bundle-in-place");
+    let exe = old_install(&dir, "duskterm");
+    let (base, server) = bundle_server();
+    let update = download_update(
+        &Client::new(),
+        &bundle(&base),
+        &dir.0,
+        READ_TIMEOUT,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    server.join().unwrap();
+    apply_update(ApplyPlan::ReplaceInPlace, &exe, update).unwrap();
+    assert_eq!(
+        contents(&dir),
+        [
+            ("LICENSE-ConPTY.txt".to_owned(), b"new license".to_vec()),
+            ("OpenConsole.exe".to_owned(), b"new console".to_vec()),
+            ("conpty.dll".to_owned(), b"new conpty".to_vec()),
+            ("duskterm".to_owned(), b"new binary".to_vec()),
+        ]
+    );
+}
+
+/// A manifest without extra files downloads only the binary and installs it as `apply_with`
+/// always has: the `ConPTY` files already there are left alone.
+#[test]
+fn old_manifest_updates_exactly_as_before() {
+    let dir = TempDir::new("bundle-old-manifest");
+    let exe = old_install(&dir, "duskterm.exe");
+    let (base, server) = serve_files(vec![("/duskterm", b"new binary".to_vec())], 1);
+    let only_binary = Artifact {
+        files: Vec::new(),
+        ..bundle(&base)
+    };
+    let update = download_update(
+        &Client::new(),
+        &only_binary,
+        &dir.0,
+        READ_TIMEOUT,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(server.join().unwrap(), ["/duskterm"]);
+    apply_update(ApplyPlan::RenameAside, &exe, update).unwrap();
+    assert_eq!(
+        contents(&dir),
+        [
+            ("LICENSE-ConPTY.txt".to_owned(), b"old license".to_vec()),
+            ("OpenConsole.exe".to_owned(), b"old console".to_vec()),
+            ("conpty.dll".to_owned(), b"old conpty".to_vec()),
+            ("duskterm.exe".to_owned(), b"new binary".to_vec()),
+            ("duskterm.exe.old".to_owned(), b"old binary".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn notify_only_bundle_touches_nothing() {
+    let dir = TempDir::new("bundle-notify");
+    let exe = old_install(&dir, "duskterm.exe");
+    let before = contents(&dir);
+    let (base, server) = bundle_server();
+    let update = download_update(
+        &Client::new(),
+        &bundle(&base),
+        &dir.0,
+        READ_TIMEOUT,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    server.join().unwrap();
+    let result = apply_update(
+        ApplyPlan::NotifyOnly(UpdateError::NotWritable),
+        &exe,
+        update,
+    );
+    assert!(
+        matches!(result, Err(UpdateError::NotWritable)),
+        "{result:?}"
+    );
+    assert_eq!(contents(&dir), before);
+}
+
+#[test]
+fn cleanup_old_removes_old_bundle_files_and_restores_a_missing_one() {
+    let dir = TempDir::new("bundle-cleanup");
+    let exe = old_install(&dir, "duskterm.exe");
+    write(&dir.0.join("OpenConsole.exe.old"), b"older console");
+    write(&dir.0.join("LICENSE-ConPTY.txt.old"), b"older license");
+    // A failed rollback left only the `.old` copy of the DLL: it is put back, not deleted.
+    std::fs::remove_file(dir.0.join("conpty.dll")).unwrap();
+    write(&dir.0.join("conpty.dll.old"), b"old conpty");
+    // Not a bundle file: never touched.
+    write(&dir.0.join("other.dll.old"), b"keep");
+    cleanup_old(&exe);
+    assert_eq!(
+        contents(&dir),
+        [
+            ("LICENSE-ConPTY.txt".to_owned(), b"old license".to_vec()),
+            ("OpenConsole.exe".to_owned(), b"old console".to_vec()),
+            ("conpty.dll".to_owned(), b"old conpty".to_vec()),
+            ("duskterm.exe".to_owned(), b"old binary".to_vec()),
+            ("other.dll.old".to_owned(), b"keep".to_vec()),
+        ]
+    );
 }

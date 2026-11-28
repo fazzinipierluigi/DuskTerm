@@ -41,21 +41,6 @@ DuskTerm, il tutto andrà anche documentato con esempi".
   read-only to plugins: it holds only `plugin.toml`, the component and `install.toml`, and is
   replaced on every update (`docs/plugin-manifest.md`, "Plugin data").
 
-## Updater: deliver the ConPTY bundle (2026-11-28)
-
-The self-updater (`crates/modules/updater`) replaces only `duskterm.exe`. On Windows the release
-zip also holds `conpty.dll`, `OpenConsole.exe` and `LICENSE-ConPTY.txt`; an install updated in
-place keeps the bundle it was installed with, never receives a newer pinned version, and an
-install from before the bundle stays on the system ConPTY. New installs from the zip are fine.
-A fix needs:
-
-- a manifest extension (owner-approved format, `docs/updater-manifest.md`): extra files per
-  target, each with `url`, `sha256` and `size`, covered by the same signature;
-- a staged swap of every file in the install directory: download and verify all files first,
-  then rename each aside (`<name>.old`, as the executable already is) and move the new one in,
-  rolling all of them back if one rename fails. A running `OpenConsole.exe` (one per open tab)
-  cannot be overwritten but can be renamed, like the running `duskterm.exe`.
-
 ## Existing features still to wire into the UI
 
 - SFTP panel like Tabby's: the SFTP core (list, upload, download, safe file names) is tested but has no panel yet.

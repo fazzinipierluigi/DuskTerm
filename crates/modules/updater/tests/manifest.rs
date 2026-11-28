@@ -196,6 +196,7 @@ fn target_names_a_known_triple() {
             "x86_64-pc-windows-msvc",
             "x86_64-pc-windows-gnu",
             "x86_64-unknown-linux-gnu",
+            "aarch64-pc-windows-msvc",
             "unsupported",
         ]
         .contains(&dt_mod_updater::TARGET)
@@ -219,4 +220,187 @@ fn documented_example_parses() {
     assert!(manifest.targets.contains_key("x86_64-unknown-linux-gnu"));
     assert!(manifest.targets.contains_key("x86_64-pc-windows-msvc"));
     assert!(manifest.targets.contains_key("x86_64-pc-windows-gnu"));
+    let windows = &manifest.targets["x86_64-pc-windows-msvc"];
+    let names: Vec<&str> = windows
+        .files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"]
+    );
+    let linux = &manifest.targets["x86_64-unknown-linux-gnu"].files;
+    assert!(linux.is_empty(), "{linux:?}");
+}
+
+#[test]
+fn manifest_without_extra_files_has_none() {
+    let key = test_key(7);
+    let bytes = fixture("manifest.json");
+    let manifest = verify_manifest(&bytes, &sign(&key, &bytes), &key.verifying_key()).unwrap();
+    assert!(
+        manifest
+            .targets
+            .values()
+            .all(|target| target.files.is_empty())
+    );
+}
+
+#[test]
+fn extra_files_round_trip() {
+    let key = test_key(7);
+    let bytes = fixture("manifest-files.json");
+    let manifest = verify_manifest(&bytes, &sign(&key, &bytes), &key.verifying_key()).unwrap();
+    let linux = &manifest.targets["x86_64-unknown-linux-gnu"].files;
+    assert!(linux.is_empty(), "{linux:?}");
+    let windows = &manifest.targets["x86_64-pc-windows-msvc"];
+    let names: Vec<&str> = windows
+        .files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"]
+    );
+    let conpty = &windows.files[0];
+    assert_eq!(
+        conpty.url,
+        "https://example.invalid/1.3.0/x86_64-pc-windows-msvc/conpty.dll"
+    );
+    assert_eq!(conpty.sha256, "2".repeat(64));
+    assert_eq!(conpty.size, 100_352);
+    // `pick` hands the files over with the binary.
+    let picked = pick(&manifest, "x86_64-pc-windows-msvc", version("1.2.0")).unwrap();
+    assert_eq!(picked.files, windows.files);
+}
+
+/// Every byte of an extra file entry is under the signature: a changed hash, size or name
+/// is a signature error, never a parsed manifest.
+#[test]
+fn extra_files_are_covered_by_the_signature() {
+    let key = test_key(7);
+    let bytes = fixture("manifest-files.json");
+    let signature = sign(&key, &bytes);
+    let text = String::from_utf8(bytes).unwrap();
+    for (from, to) in [
+        ("2222222222", "2222222223"),
+        ("\"size\": 100352", "\"size\": 100353"),
+        ("\"name\": \"conpty.dll\"", "\"name\": \"OpenConsole.exe\""),
+        (
+            "x86_64-pc-windows-msvc/OpenConsole.exe",
+            "x86_64-pc-windows-msvc/Other.exe",
+        ),
+    ] {
+        assert!(text.contains(from), "{from}");
+        let tampered = text.replacen(from, to, 1);
+        assert!(
+            matches!(
+                verify_manifest(tampered.as_bytes(), &signature, &key.verifying_key()),
+                Err(UpdateError::Signature)
+            ),
+            "{from} -> {to}"
+        );
+    }
+}
+
+fn windows_manifest(files: &str) -> Vec<u8> {
+    format!(
+        "{{\"version\":\"1.3.0\",\"targets\":{{\"x86_64-pc-windows-msvc\":{{\"url\":\"https://example.invalid/duskterm.exe\",\"sha256\":\"{}\",\"size\":10,\"files\":{files}}}}}}}",
+        "a".repeat(64)
+    )
+    .into_bytes()
+}
+
+fn file_entry(name: &str) -> String {
+    let name = name.replace('\\', "\\\\");
+    format!(
+        "{{\"name\":\"{name}\",\"url\":\"https://example.invalid/f\",\"sha256\":\"{}\",\"size\":5}}",
+        "b".repeat(64)
+    )
+}
+
+fn parse_signed(bytes: &[u8]) -> Result<dt_mod_updater::UpdateManifest, UpdateError> {
+    let key = test_key(3);
+    verify_manifest(bytes, &sign(&key, bytes), &key.verifying_key())
+}
+
+#[test]
+fn extra_file_names_are_plain_allowed_names() {
+    for name in [
+        "../conpty.dll",
+        "..",
+        ".",
+        "",
+        "sub/conpty.dll",
+        "sub\\conpty.dll",
+        "/conpty.dll",
+        "C:\\Windows\\conpty.dll",
+        "C:conpty.dll",
+        "conpty.dll/",
+        "duskterm.exe",
+        "CONPTY.DLL",
+        "openconsole.exe",
+        "conpty.dll.old",
+        "evil.dll",
+    ] {
+        let bytes = windows_manifest(&format!("[{}]", file_entry(name)));
+        let result = parse_signed(&bytes);
+        assert!(
+            matches!(result, Err(UpdateError::Manifest(_))),
+            "{name:?}: {result:?}"
+        );
+    }
+    for name in ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"] {
+        let bytes = windows_manifest(&format!("[{}]", file_entry(name)));
+        assert!(parse_signed(&bytes).is_ok(), "{name}");
+    }
+    assert_eq!(
+        dt_mod_updater::EXTRA_FILES,
+        ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"]
+    );
+}
+
+#[test]
+fn extra_file_names_are_unique() {
+    let entry = file_entry("conpty.dll");
+    let result = parse_signed(&windows_manifest(&format!("[{entry},{entry}]")));
+    assert!(
+        matches!(result, Err(UpdateError::Manifest(_))),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn extra_files_need_url_sha256_and_size() {
+    let sha = "b".repeat(64);
+    for entry in [
+        format!("{{\"name\":\"conpty.dll\",\"sha256\":\"{sha}\",\"size\":5}}"),
+        "{\"name\":\"conpty.dll\",\"url\":\"https://example.invalid/f\",\"size\":5}".to_owned(),
+        format!(
+            "{{\"name\":\"conpty.dll\",\"url\":\"https://example.invalid/f\",\"sha256\":\"{sha}\"}}"
+        ),
+        format!("{{\"url\":\"https://example.invalid/f\",\"sha256\":\"{sha}\",\"size\":5}}"),
+        format!(
+            "{{\"name\":\"conpty.dll\",\"url\":\"http://example.invalid/f\",\"sha256\":\"{sha}\",\"size\":5}}"
+        ),
+        format!(
+            "{{\"name\":\"conpty.dll\",\"url\":\"https://example.invalid/f\",\"sha256\":\"{}\",\"size\":5}}",
+            "B".repeat(64)
+        ),
+        format!(
+            "{{\"name\":\"conpty.dll\",\"url\":\"https://example.invalid/f\",\"sha256\":\"{sha}\",\"size\":0}}"
+        ),
+    ] {
+        let result = parse_signed(&windows_manifest(&format!("[{entry}]")));
+        assert!(
+            matches!(result, Err(UpdateError::Manifest(_))),
+            "{entry}: {result:?}"
+        );
+    }
+    // An empty list is the same as no list.
+    let manifest = parse_signed(&windows_manifest("[]")).unwrap();
+    let files = &manifest.targets["x86_64-pc-windows-msvc"].files;
+    assert!(files.is_empty(), "{files:?}");
 }

@@ -31,6 +31,18 @@ identifiers.
 | `url` | yes | string | The absolute URL of the binary for that target. It must start with `https://`. `http://` is accepted only for a loopback host (`127.0.0.1`, `localhost`, `[::1]`), which is how tests use a local feed: the host must be followed only by an optional `:` and port digits, then `/` or the end, and a user name (`@`) is refused. |
 | `sha256` | yes | string | The SHA-256 of the file: exactly 64 lowercase hexadecimal characters. |
 | `size` | yes | integer | The exact file size in bytes, greater than zero. A download that is shorter or longer is refused, and the client never reads more than one byte past it. A size over 536870912 (512 MiB) is refused before downloading. |
+| `files` | no | array | Files installed beside the binary with it, each a file object (below). Absent or `[]` means none: the update replaces the binary only. Added on 2026-11-28 for the Windows `ConPTY` bundle. |
+
+### File object (each item of `files`)
+
+| Key | Required | Type | Must contain |
+| --- | --- | --- | --- |
+| `name` | yes | string | The file name in the binary's directory. Exactly one of `conpty.dll`, `OpenConsole.exe`, `LICENSE-ConPTY.txt`, with that case (`EXTRA_FILES` in `manifest.rs`). It is a plain name, never a path: `/`, `\`, `:`, `.`, `..` and any other name make the whole manifest invalid, so nothing is downloaded. A name may appear only once in a list. |
+| `url` | yes | string | As `url` of the artifact object. |
+| `sha256` | yes | string | As `sha256` of the artifact object. |
+| `size` | yes | integer | As `size` of the artifact object. |
+
+Unknown keys inside a file object are ignored, as everywhere else.
 
 ### Target names
 
@@ -41,16 +53,22 @@ A build looks only at the key that matches its own target (`TARGET` in `manifest
 | `x86_64-unknown-linux-gnu` | Linux x86-64 |
 | `x86_64-pc-windows-msvc` | Windows x86-64, MSVC toolchain |
 | `x86_64-pc-windows-gnu` | Windows x86-64, GNU toolchain |
+| `aarch64-pc-windows-msvc` | Windows ARM64, MSVC toolchain (since 2026-11-28) |
 
 Other keys are allowed and ignored by builds that do not match them. A build for any other
 platform has `TARGET = "unsupported"` and never finds an update.
 
 ### Optional keys
 
-There are no optional keys in this format. Unknown keys, at the top level and inside an
-artifact object, are ignored. This lets a later format add optional keys without stopping older
-builds from updating. An unknown key never relaxes a rule above: `url`, `sha256` and `size` are
-always checked.
+`files` is the only optional key. Unknown keys, at the top level, inside an artifact object and
+inside a file object, are ignored. This lets a later format add optional keys without stopping
+older builds from updating. An unknown key never relaxes a rule above: `url`, `sha256` and
+`size` are always checked.
+
+Builds from before 2026-11-28 do not know `files` and ignore it (their parser has no
+`deny_unknown_fields`): they still update, replacing the binary only, and the new binary
+receives the files at its next update. A new file name cannot be added to `files` without
+stopping the builds that reject it; a later file needs a new key instead.
 
 ## Example
 
@@ -66,7 +84,27 @@ always checked.
     "x86_64-pc-windows-msvc": {
       "url": "https://example.invalid/releases/1.2.0/duskterm-x86_64-pc-windows-msvc.exe",
       "sha256": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
-      "size": 29360128
+      "size": 29360128,
+      "files": [
+        {
+          "name": "conpty.dll",
+          "url": "https://example.invalid/releases/1.2.0/x86_64-pc-windows-msvc/conpty.dll",
+          "sha256": "2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a",
+          "size": 1086464
+        },
+        {
+          "name": "OpenConsole.exe",
+          "url": "https://example.invalid/releases/1.2.0/x86_64-pc-windows-msvc/OpenConsole.exe",
+          "sha256": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b",
+          "size": 1245184
+        },
+        {
+          "name": "LICENSE-ConPTY.txt",
+          "url": "https://example.invalid/releases/1.2.0/x86_64-pc-windows-msvc/LICENSE-ConPTY.txt",
+          "sha256": "4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+          "size": 1141
+        }
+      ]
     },
     "x86_64-pc-windows-gnu": {
       "url": "https://example.invalid/releases/1.2.0/duskterm-x86_64-pc-windows-gnu.exe",
@@ -78,7 +116,8 @@ always checked.
 ```
 
 The test `documented_example_parses` in `crates/modules/updater/tests/manifest.rs` reads this
-block, signs it with a test key and checks that `verify_manifest` accepts it.
+block, signs it with a test key and checks that `verify_manifest` accepts it, with the three
+files of the Windows MSVC target.
 
 ## Signature
 
@@ -107,6 +146,9 @@ checks that the signed manifest passes `verify_manifest`, and only then writes `
    failure it returns `UpdateError::Signature`, and nothing in the bytes is parsed.
 2. Parse the JSON and check every rule in the tables above (`UpdateError::Manifest` on failure).
 
+The signature covers the `files` lists like every other byte: a changed name, hash, size or URL
+fails step 1.
+
 Then `pick(manifest, TARGET, current)` returns the artifact only when `version` is strictly
 newer than the running version; an equal or older version returns nothing, so a manifest can
 never downgrade a build. Versions compare numerically by major, then minor, then patch
@@ -128,6 +170,47 @@ download runs off the UI thread; a network read that waits more than 30 s (check
 (download) fails. An available update asks first, then downloads, verifies, replaces the
 binary and restarts it with the same arguments. A binary that a package manager owns or that
 is not writable only gets a notice with the artifact URL.
+
+### Installing extra files
+
+With `files`, `download_update` downloads the binary and then each file into temporary files
+beside the binary, checking each size and SHA-256. A file that fails deletes every download
+before it: the install directory is unchanged. Only when all of them pass does `apply_update`
+install them:
+
+1. Every new file is staged beside the binary with its permissions (the existing file's, or
+   the binary's for a new file), and every stale `<name>.old` is removed. A failure here
+   changes nothing.
+2. In order, the binary first: an existing file is renamed to `<name>.old` (a running
+   `duskterm.exe` or `OpenConsole.exe` is renamed, never overwritten), then the new file is
+   moved in. A file missing from the install (one from before the bundle) is just moved in.
+3. If any rename fails, every file already swapped is put back, last first, and the update
+   fails. When the binary can be neither replaced nor put back the error says where it is
+   (`<exe>.old`) and keeps the downloads, as without `files`.
+
+On Windows the `.old` files stay until the next start, where `cleanup_old` removes them, or
+renames a `<name>.old` back when `<name>` is missing (a rollback that could not finish). Unix
+removes them at once.
+
+## Publishing
+
+The release workflow (`.github/workflows/release.yml`) publishes the files the updater
+downloads as raw release assets named `duskterm-update-<asset>-<file>`, for `linux-x86_64`
+(`duskterm`), `windows-x86_64` and `windows-arm64` (`duskterm.exe` and the `ConPTY` bundle,
+staged by `cargo xtask win-package --stage` from the package pinned by SHA-256 in
+`xtask/src/winkit.rs`). It then runs:
+
+```sh
+cargo xtask updater-manifest --version X.Y.Z --dir dist \
+  --base-url https://github.com/<owner>/<repo>/releases/download/X.Y.Z --out dist/update.json
+```
+
+which writes `update.json` in this format, with every target and the three files for each
+Windows target, and fails when one is missing. `update.json` is published unsigned because the
+release key never leaves the owner's machine: download it from the release, run
+`cargo xtask updater-sign --key release update.json` and upload `update.json.sig` beside it.
+The release's `latest.json` is a different file (a list of the archives) and is not an update
+manifest.
 
 ## Signing keys
 

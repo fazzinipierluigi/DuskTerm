@@ -177,3 +177,30 @@ fn short_signature_is_refused() {
     server.join().unwrap();
     assert!(matches!(result, Err(UpdateError::Signature)), "{result:?}");
 }
+
+/// A feed naming a file outside the install directory fails the check itself, so nothing is
+/// ever downloaded: the server only answers the manifest and its signature.
+#[test]
+fn traversal_name_fails_the_check_before_any_download() {
+    let key = SigningKey::from_bytes(&[5; 32]);
+    let bytes = format!(
+        "{{\"version\":\"9.0.0\",\"targets\":{{\"{TARGET}\":{{\"url\":\"https://example.invalid/duskterm\",\"sha256\":\"{sha}\",\"size\":10,\"files\":[{{\"name\":\"../evil.dll\",\"url\":\"https://example.invalid/evil.dll\",\"sha256\":\"{sha}\",\"size\":10}}]}}}}}}",
+        sha = "a".repeat(64)
+    )
+    .into_bytes();
+    let signature = key.sign(&bytes).to_bytes().to_vec();
+    let (base, server) = serve(vec![
+        ("/latest.json".to_owned(), bytes),
+        ("/latest.json.sig".to_owned(), signature),
+    ]);
+    let result = check(
+        &format!("{base}/latest.json"),
+        Version(0, 0, 1),
+        &key.verifying_key(),
+    );
+    server.join().unwrap();
+    assert!(
+        matches!(result, Err(UpdateError::Manifest(_))),
+        "{result:?}"
+    );
+}

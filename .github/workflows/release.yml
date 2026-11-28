@@ -99,6 +99,17 @@ jobs:
             tar -C package -czf "dist/$name" .
           fi
           cp "dist/$name" "dist/duskterm-$ASSET.$ARCHIVE"
+          # The raw files the self-updater downloads, as `duskterm-update-<asset>-<file>`
+          # (listed in update.json): the binary, and on Windows the ConPTY bundle staged above
+          # from the SHA-256-pinned package. Assets the updater does not serve get none.
+          case "$ASSET" in
+            linux-x86_64) update_files="duskterm" ;;
+            windows-x86_64|windows-arm64) update_files="duskterm.exe conpty.dll OpenConsole.exe LICENSE-ConPTY.txt" ;;
+            *) update_files="" ;;
+          esac
+          for file in $update_files; do
+            cp "package/$file" "dist/duskterm-update-$ASSET-$file"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}
@@ -119,6 +130,18 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: 1.100.0
+      - name: Generate the update manifest
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          # Unsigned: the release key stays offline. The owner signs the published bytes with
+          # `cargo xtask updater-sign --key release update.json` and uploads update.json.sig.
+          cargo xtask updater-manifest --version "$VERSION" --dir dist \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION" \
+            --out dist/update.json
       - name: Generate latest.json and SHA256SUMS
         env:
           VERSION: ${{ github.ref_name }}

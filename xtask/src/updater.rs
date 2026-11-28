@@ -1,9 +1,12 @@
-//! Updater signing keys and manifest signatures (`updater-keygen`, `updater-sign`).
+//! Updater signing keys, the release's update manifest and its signature (`updater-keygen`,
+//! `updater-manifest`, `updater-sign`).
 //!
 //! A private key file holds the raw 32-byte ed25519 seed, mode 0600, under the git-ignored
 //! `.private/` directory. Its bytes are never printed: only the public key is.
 
-use dt_mod_updater::{DEV_PUBLIC_KEY, RELEASE_PUBLIC_KEY, Version, verify_manifest};
+use dt_mod_updater::{
+    DEV_PUBLIC_KEY, EXTRA_FILES, RELEASE_PUBLIC_KEY, UpdateManifest, Version, verify_manifest,
+};
 use ed25519_dalek::{Signer, SigningKey};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -174,4 +177,114 @@ pub fn sign_manifest(
 pub fn rust_array(key: &[u8; 32]) -> String {
     let bytes: Vec<String> = key.iter().map(|byte| format!("0x{byte:02x}")).collect();
     format!("[{}]", bytes.join(", "))
+}
+
+/// Prefix of the release assets the updater downloads, one raw file each:
+/// `duskterm-update-<asset>-<file>`. They never start with `duskterm-<version>-`, so the
+/// release's `latest.json` of archives does not list them.
+pub const UPDATE_PREFIX: &str = "duskterm-update-";
+
+/// Each release asset the updater serves: its matrix name, its manifest target, its binary,
+/// and whether the `ConPTY` bundle ([`EXTRA_FILES`]) is installed beside it.
+pub const UPDATE_ASSETS: [(&str, &str, &str, bool); 3] = [
+    (
+        "linux-x86_64",
+        "x86_64-unknown-linux-gnu",
+        "duskterm",
+        false,
+    ),
+    (
+        "windows-x86_64",
+        "x86_64-pc-windows-msvc",
+        "duskterm.exe",
+        true,
+    ),
+    (
+        "windows-arm64",
+        "aarch64-pc-windows-msvc",
+        "duskterm.exe",
+        true,
+    ),
+];
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+}
+
+/// `url`, `sha256` and `size` of `<dir>/duskterm-update-<asset>-<file>`, published at
+/// `<base_url>/<that name>`.
+fn entry(
+    dir: &Path,
+    base_url: &str,
+    asset: &str,
+    file: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, KeyError> {
+    let name = format!("{UPDATE_PREFIX}{asset}-{file}");
+    let path = dir.join(&name);
+    let bytes = fs::read(&path).map_err(io_error(&path))?;
+    let mut entry = serde_json::Map::new();
+    entry.insert(
+        "url".into(),
+        format!("{}/{name}", base_url.trim_end_matches('/')).into(),
+    );
+    entry.insert("sha256".into(), hex_sha256(&bytes).into());
+    entry.insert("size".into(), (bytes.len() as u64).into());
+    Ok(entry)
+}
+
+/// The update manifest of a release (`docs/updater-manifest.md`), from the update assets in
+/// `dir`: every target in [`UPDATE_ASSETS`], each Windows one with the three `ConPTY` files.
+/// Every asset is required, so a release never publishes a manifest with a target or a bundle
+/// file missing.
+///
+/// The result is checked with [`verify_manifest`] (signed with a throwaway key) before it is
+/// returned. It is not signed: the release key stays offline, and `updater-sign` signs the
+/// exact bytes written.
+///
+/// # Errors
+/// [`KeyError::Io`] for a missing asset, [`KeyError::Manifest`] for a manifest the updater
+/// would refuse.
+pub fn release_manifest(
+    version: &str,
+    base_url: &str,
+    dir: &Path,
+) -> Result<(Vec<u8>, UpdateManifest), KeyError> {
+    let mut targets = serde_json::Map::new();
+    for (asset, target, binary, bundle) in UPDATE_ASSETS {
+        let mut artifact = entry(dir, base_url, asset, binary)?;
+        if bundle {
+            let files = EXTRA_FILES
+                .iter()
+                .map(|file| {
+                    let mut item = serde_json::Map::new();
+                    item.insert("name".into(), (*file).into());
+                    item.extend(entry(dir, base_url, asset, file)?);
+                    Ok(serde_json::Value::Object(item))
+                })
+                .collect::<Result<Vec<_>, KeyError>>()?;
+            artifact.insert("files".into(), files.into());
+        }
+        targets.insert(target.into(), artifact.into());
+    }
+    let mut manifest = serde_json::Map::new();
+    manifest.insert("version".into(), version.into());
+    manifest.insert("targets".into(), targets.into());
+    let mut bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|error| KeyError::Manifest(error.to_string()))?;
+    bytes.push(b'\n');
+    let check = SigningKey::from_bytes(&[7; 32]);
+    let parsed = verify_manifest(
+        &bytes,
+        &check.sign(&bytes).to_bytes(),
+        &check.verifying_key(),
+    )
+    .map_err(|error| KeyError::Manifest(error.to_string()))?;
+    Ok((bytes, parsed))
 }
