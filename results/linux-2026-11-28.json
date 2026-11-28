@@ -1,0 +1,421 @@
+{
+ "evidence": "measured",
+ "commit": "91516c679c5d228a39bdd6430720320a462fe79f",
+ "date": "2026-11-28",
+ "binary_bytes": 50727520,
+ "probe_binary_bytes": 50738816,
+ "setup": {
+  "headless": "mutter --headless, Intel Arc iGPU, 60 Hz, scale 1.0; 1920x1080 for start, memory, CPU; 2560x1440 for latency and cat",
+  "container": "duskterm-smoke (Xvfb, llvmpipe), real ctrl+shift+t through xdotool",
+  "shell": "/bin/sh",
+  "config": "version = 2, terminal.cursor_blink = false"
+ },
+ "cold_start": {
+  "load_1m_before": 1.0,
+  "load_1m_after": 0.85,
+  "value": {
+   "duskterm": {
+    "target": "duskterm",
+    "evidence": "measured",
+    "startup_ms": {
+     "n": 10,
+     "median": 53.256313000000006,
+     "p95": 62.602672999999996,
+     "min": 41.597666,
+     "max": 62.602672999999996
+    },
+    "rss_kib": {
+     "n": 10,
+     "median": 40240.0,
+     "p95": 40748.0,
+     "min": 39528.0,
+     "max": 40748.0
+    },
+    "rss_anon_kib": {
+     "n": 10,
+     "median": 8350.0,
+     "p95": 8372.0,
+     "min": 8340.0,
+     "max": 8372.0
+    },
+    "rss_file_kib": {
+     "n": 10,
+     "median": 31842.0,
+     "p95": 32352.0,
+     "min": 31136.0,
+     "max": 32352.0
+    },
+    "pss_kib": {
+     "n": 10,
+     "median": 31944.5,
+     "p95": 32447.0,
+     "min": 31207.0,
+     "max": 32447.0
+    },
+    "private_kib": {
+     "n": 10,
+     "median": 29790.0,
+     "p95": 30288.0,
+     "min": 29048.0,
+     "max": 30288.0
+    },
+    "gpu_kib": {
+     "n": 10,
+     "median": 115044.0,
+     "p95": 115044.0,
+     "min": 115044.0,
+     "max": 115044.0
+    },
+    "environment": {
+     "commit": "91516c679c5d228a39bdd6430720320a462fe79f",
+     "cpu": "Intel(R) Core(TM) Ultra 9 285H",
+     "kernel": "7.3.5-arch1-1",
+     "gpu_driver": "i915",
+     "session": "wayland",
+     "compositor": "GNOME",
+     "refresh_hz": "60",
+     "scale": "1.0"
+    }
+   },
+   "alacritty": {
+    "target": "alacritty",
+    "evidence": "measured",
+    "startup_ms": {
+     "n": 10,
+     "median": 84.60180199999999,
+     "p95": 125.952856,
+     "min": 71.106628,
+     "max": 125.952856
+    },
+    "rss_kib": {
+     "n": 10,
+     "median": 122548.0,
+     "p95": 122624.0,
+     "min": 122332.0,
+     "max": 122624.0
+    },
+    "rss_anon_kib": {
+     "n": 10,
+     "median": 28926.0,
+     "p95": 28956.0,
+     "min": 28916.0,
+     "max": 28956.0
+    },
+    "rss_file_kib": {
+     "n": 10,
+     "median": 92980.0,
+     "p95": 93048.0,
+     "min": 92756.0,
+     "max": 93048.0
+    },
+    "pss_kib": {
+     "n": 10,
+     "median": 56101.0,
+     "p95": 56230.0,
+     "min": 55978.0,
+     "max": 56230.0
+    },
+    "private_kib": {
+     "n": 10,
+     "median": 35146.0,
+     "p95": 35276.0,
+     "min": 35068.0,
+     "max": 35276.0
+    },
+    "gpu_kib": {
+     "n": 10,
+     "median": 27698.0,
+     "p95": 27884.0,
+     "min": 27632.0,
+     "max": 27884.0
+    },
+    "environment": {
+     "commit": "91516c679c5d228a39bdd6430720320a462fe79f",
+     "cpu": "Intel(R) Core(TM) Ultra 9 285H",
+     "kernel": "7.3.5-arch1-1",
+     "gpu_driver": "i915",
+     "session": "wayland",
+     "compositor": "GNOME",
+     "refresh_hz": "60",
+     "scale": "1.0"
+    }
+   }
+  }
+ },
+ "idle": {
+  "idle_memory": {
+   "load_1m_before": 0.94,
+   "load_1m_after": 0.65,
+   "value": {
+    "samples_kb": [
+     {
+      "Rss": 40416,
+      "Pss": 32195,
+      "Private_Clean": 21732,
+      "Private_Dirty": 8348,
+      "Anonymous": 8348,
+      "threads": 27
+     },
+     {
+      "Rss": 40124,
+      "Pss": 31855,
+      "Private_Clean": 21344,
+      "Private_Dirty": 8368,
+      "Anonymous": 8368,
+      "threads": 27
+     },
+     {
+      "Rss": 40408,
+      "Pss": 32130,
+      "Private_Clean": 21652,
+      "Private_Dirty": 8348,
+      "Anonymous": 8348,
+      "threads": 27
+     },
+     {
+      "Rss": 39900,
+      "Pss": 31671,
+      "Private_Clean": 21184,
+      "Private_Dirty": 8372,
+      "Anonymous": 8372,
+      "threads": 27
+     },
+     {
+      "Rss": 40436,
+      "Pss": 32183,
+      "Private_Clean": 21696,
+      "Private_Dirty": 8348,
+      "Anonymous": 8348,
+      "threads": 27
+     }
+    ],
+    "anonymous_kb": {
+     "n": 5,
+     "median": 8348,
+     "p95": 8372,
+     "min": 8348,
+     "max": 8372
+    },
+    "private_clean_kb": {
+     "n": 5,
+     "median": 21652,
+     "p95": 21732,
+     "min": 21184,
+     "max": 21732
+    }
+   }
+  },
+  "idle_cpu": {
+   "load_1m_before": 0.65,
+   "load_1m_after": 1.04,
+   "value": {
+    "window_s": 30,
+    "samples": [
+     {
+      "ticks": 0,
+      "percent": 0.0
+     },
+     {
+      "ticks": 0,
+      "percent": 0.0
+     },
+     {
+      "ticks": 0,
+      "percent": 0.0
+     },
+     {
+      "ticks": 0,
+      "percent": 0.0
+     },
+     {
+      "ticks": 0,
+      "percent": 0.0
+     }
+    ],
+    "percent": {
+     "n": 5,
+     "median": 0.0,
+     "p95": 0.0,
+     "min": 0.0,
+     "max": 0.0
+    }
+   }
+  }
+ },
+ "latency_and_cat": {
+  "latency": {
+   "load_1m_before": 0.95,
+   "load_1m_after": 0.76,
+   "value": {
+    "runs": [
+     {
+      "app_work_lower_bound_ms": {
+       "n": 200,
+       "median": 0.475786,
+       "p95": 0.741384,
+       "min": 0.155195,
+       "max": 1.049843
+      },
+      "input_to_next_frame_upper_bound_ms": {
+       "n": 200,
+       "median": 28.352885999999998,
+       "p95": 32.877336,
+       "min": 3.276121,
+       "max": 33.773493
+      }
+     },
+     {
+      "app_work_lower_bound_ms": {
+       "n": 200,
+       "median": 0.3806965,
+       "p95": 0.555623,
+       "min": 0.155985,
+       "max": 4.783426
+      },
+      "input_to_next_frame_upper_bound_ms": {
+       "n": 200,
+       "median": 23.4032555,
+       "p95": 32.666294,
+       "min": 3.058328,
+       "max": 33.44398
+      }
+     },
+     {
+      "app_work_lower_bound_ms": {
+       "n": 200,
+       "median": 0.5861655,
+       "p95": 0.782931,
+       "min": 0.273437,
+       "max": 1.004961
+      },
+      "input_to_next_frame_upper_bound_ms": {
+       "n": 200,
+       "median": 26.694157500000003,
+       "p95": 31.134629,
+       "min": 16.636767,
+       "max": 33.179426
+      }
+     },
+     {
+      "app_work_lower_bound_ms": {
+       "n": 200,
+       "median": 0.3432155,
+       "p95": 0.51543,
+       "min": 0.151321,
+       "max": 0.616294
+      },
+      "input_to_next_frame_upper_bound_ms": {
+       "n": 200,
+       "median": 23.884981,
+       "p95": 32.680602,
+       "min": 2.471932,
+       "max": 33.43063
+      }
+     },
+     {
+      "app_work_lower_bound_ms": {
+       "n": 200,
+       "median": 0.384297,
+       "p95": 0.516275,
+       "min": 0.143067,
+       "max": 12.06684
+      },
+      "input_to_next_frame_upper_bound_ms": {
+       "n": 200,
+       "median": 22.955154,
+       "p95": 32.451408,
+       "min": 2.769123,
+       "max": 42.679761
+      }
+     }
+    ],
+    "app_work_p95_per_run_ms": {
+     "n": 5,
+     "median": 0.555623,
+     "p95": 0.782931,
+     "min": 0.51543,
+     "max": 0.782931
+    },
+    "upper_p95_per_run_ms": {
+     "n": 5,
+     "median": 32.666294,
+     "p95": 32.877336,
+     "min": 31.134629,
+     "max": 32.877336
+    }
+   }
+  },
+  "cat_500mb": {
+   "load_1m_before": 0.76,
+   "load_1m_after": 1.87,
+   "value": {
+    "duskterm": {
+     "n": 5,
+     "median": 5.84535401899484,
+     "p95": 6.699012105993461,
+     "min": 5.47512208999251,
+     "max": 6.699012105993461,
+     "all": [
+      5.765642966987798,
+      5.876441347005311,
+      5.47512208999251,
+      6.699012105993461,
+      5.84535401899484
+     ]
+    },
+    "alacritty": {
+     "n": 5,
+     "median": 5.518139444000553,
+     "p95": 5.611201136998716,
+     "min": 5.363740364991827,
+     "max": 5.611201136998716,
+     "all": [
+      5.611201136998716,
+      5.3816775680024875,
+      5.518139444000553,
+      5.536382404985488,
+      5.363740364991827
+     ]
+    },
+    "ratio_of_medians": 1.059297989533418
+   }
+  }
+ },
+ "per_tab_container": {
+  "empty": {
+   "per_tab_kb": {
+    "n": 5,
+    "median": 484,
+    "p95": 490,
+    "min": 479,
+    "max": 490
+   },
+   "load_1m": [
+    1.61,
+    1.69
+   ]
+  },
+  "fixture_10k_200": {
+   "per_tab_kb": {
+    "n": 5,
+    "median": 3082,
+    "p95": 4194,
+    "min": 3007,
+    "max": 4194
+   },
+   "load_1m": [
+    1.69,
+    2.93
+   ]
+  }
+ },
+ "mcp_ui": {
+  "runs": 20,
+  "passed": 20,
+  "checks_per_run": 8,
+  "load_1m": [
+   1.66,
+   5.0
+  ]
+ }
+}
