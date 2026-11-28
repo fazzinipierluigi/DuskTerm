@@ -12,8 +12,10 @@
 use dt_mod_ssh::{
     AgentSource, HostKey, HostKeyStatus, JumpHost, KnownHosts, LocalForward, PromptRequest,
     Prompter, SshAuth, SshConfig, SshError, SshSession, SshTarget, WINDOWS_OPENSSH_PIPE,
-    X11Display, X11Target, choose_agent, probe_host_key_via,
+    choose_agent, probe_host_key_via,
 };
+#[cfg(unix)]
+use dt_mod_ssh::{X11Display, X11Target};
 use dt_pty::PtySink;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding};
 use russh::keys::{PrivateKey, PublicKey, PublicKeyBase64};
@@ -531,6 +533,7 @@ fn key_auth() {
 }
 
 /// An SSH agent on a temporary unix socket holding `key`, as `ssh-agent` with one identity.
+#[cfg(unix)]
 fn agent_with(key: &PrivateKey) -> std::path::PathBuf {
     #[derive(Clone)]
     struct Agent;
@@ -568,6 +571,7 @@ fn agent_with(key: &PrivateKey) -> std::path::PathBuf {
 }
 
 #[test]
+#[cfg(unix)]
 fn agent_auth_logs_in() {
     let server = server();
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
@@ -642,6 +646,7 @@ fn unknown_jump_host_key_is_refused() {
 }
 
 #[test]
+#[cfg(unix)]
 fn forwarded_agent_answers_the_server() {
     let server = server();
     server.shared.open_agent.store(true, Ordering::SeqCst);
@@ -672,6 +677,7 @@ fn agent_channel_refused_when_off() {
 }
 
 /// A local X server on a unix socket: records the setup packet and answers "X11OK".
+#[cfg(unix)]
 fn fake_x_server() -> (std::path::PathBuf, Arc<Mutex<Vec<u8>>>) {
     use std::io::{Read, Write};
     let socket = std::env::temp_dir().join(format!(
@@ -705,6 +711,7 @@ fn x11_reply(server: &TestServer) -> Option<String> {
 }
 
 #[test]
+#[cfg(unix)]
 fn x11_channel_reaches_local_display() {
     let server = server();
     server.shared.open_x11.store(true, Ordering::SeqCst);

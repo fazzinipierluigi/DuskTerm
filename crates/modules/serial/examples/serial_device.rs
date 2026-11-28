@@ -2,9 +2,18 @@
 //! Usage: `serial_device <path file> <log file>`. It prints `login: `, then logs what it reads.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+// A pseudo-terminal path (`tty_name`) exists on Unix only; elsewhere the example is an empty stub.
+#[cfg(unix)]
 use portable_pty::{PtySize, native_pty_system};
+#[cfg(unix)]
 use std::io::{Read, Write};
 
+#[cfg(not(unix))]
+fn main() {
+    eprintln!("serial_device needs a Unix pseudo-terminal");
+}
+
+#[cfg(unix)]
 fn main() {
     let mut args = std::env::args().skip(1);
     let path_file = args.next().expect("path file");

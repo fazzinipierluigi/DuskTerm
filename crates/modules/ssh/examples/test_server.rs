@@ -512,6 +512,7 @@ mod sftp {
     use std::collections::HashMap;
     use std::fs;
     use std::io::{Read, Seek, SeekFrom, Write};
+    #[cfg(unix)]
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::PathBuf;
 
@@ -551,12 +552,22 @@ mod sftp {
         }
     }
 
+    #[cfg(unix)]
     fn attrs(metadata: &fs::Metadata) -> FileAttributes {
         FileAttributes {
             size: Some(metadata.len()),
             permissions: Some(metadata.permissions().mode()),
             mtime: u32::try_from(metadata.mtime()).ok(),
             atime: u32::try_from(metadata.atime()).ok(),
+            ..FileAttributes::default()
+        }
+    }
+
+    /// Windows has no Unix mode or epoch times in `std`: only the size is reported.
+    #[cfg(not(unix))]
+    fn attrs(metadata: &fs::Metadata) -> FileAttributes {
+        FileAttributes {
+            size: Some(metadata.len()),
             ..FileAttributes::default()
         }
     }
