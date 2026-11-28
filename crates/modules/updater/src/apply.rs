@@ -462,7 +462,14 @@ fn install_by(
     extras: &[(String, PathBuf)],
     rename: Rename,
 ) -> Result<(), UpdateError> {
-    let result = match plan {
+    // An interrupted bundle swap is finished before any update, so its `.old` copies are never
+    // taken for stale ones. A bundle install does it under the lock it swaps with.
+    let ready = if extras.is_empty() && !matches!(plan, ApplyPlan::NotifyOnly(_)) {
+        recover(parent(exe), None).ready()
+    } else {
+        Ok(())
+    };
+    let result = ready.and_then(|()| match plan {
         ApplyPlan::NotifyOnly(error) => Err(error),
         ApplyPlan::ReplaceInPlace if extras.is_empty() => staged(exe, new, |source| {
             rename(source, exe)?;
@@ -474,7 +481,7 @@ fn install_by(
         }
         ApplyPlan::ReplaceInPlace => install_bundle(exe, new, extras, true, rename),
         ApplyPlan::RenameAside => install_bundle(exe, new, extras, false, rename),
-    };
+    });
     if result
         .as_ref()
         .is_err_and(|error| !matches!(error, UpdateError::LeftAside(_)))
@@ -570,6 +577,13 @@ fn install_bundle(
     rename: Rename,
 ) -> Result<(), UpdateError> {
     let dir = parent(exe);
+    // One swap or recovery at a time per install, across every running DuskTerm.
+    let lock = match UpdateLock::acquire(dir) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Err(UpdateError::Busy),
+        Err(error) => return Err(error.into()),
+    };
+    recover(dir, Some(&lock)).ready()?;
     let exe_permissions = fs::metadata(exe)?.permissions();
     // Everything is staged before the install is touched, so a copy that fails changes nothing.
     let mut items = Vec::with_capacity(extras.len() + 1);
@@ -703,38 +717,144 @@ fn remove_journal(dir: &Path) {
     sync_dir(dir);
 }
 
+/// The lock file beside the binary, held while files are swapped or a swap is undone.
+const LOCK: &str = ".duskterm-update.lock";
+
+/// An exclusive OS lock on [`LOCK`], released (and the file removed) on drop. The OS drops it
+/// when the process dies, so a crash never leaves the install locked.
+struct UpdateLock {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl UpdateLock {
+    /// Takes the lock, or `None` while another process holds it.
+    fn acquire(dir: &Path) -> io::Result<Option<Self>> {
+        let path = dir.join(LOCK);
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+        }
+        // A holder that finished removed the file after this process opened it: the lock
+        // taken is on a file nobody else will open, so it does not count.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let held = file.metadata()?;
+            let named = fs::symlink_metadata(&path).ok();
+            if named.is_none_or(|named| named.ino() != held.ino() || named.dev() != held.dev()) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self {
+            path,
+            file: Some(file),
+        }))
+    }
+}
+
+impl Drop for UpdateLock {
+    fn drop(&mut self) {
+        // Removed while still held, so a process that opens it later gets a new file.
+        remove_quietly(&self.path);
+        self.file = None;
+    }
+}
+
+/// How an attempt to undo an interrupted swap ended.
+enum Recovery {
+    /// No journal is left: nothing was interrupted, or it is undone now.
+    Done,
+    /// Another process holds the update lock; the next start tries again.
+    Busy,
+    /// A file could not be restored; the journal and every `.old` copy stay.
+    Unfinished,
+}
+
+impl Recovery {
+    /// Whether an update may start now.
+    fn ready(self) -> Result<(), UpdateError> {
+        match self {
+            Self::Done => Ok(()),
+            Self::Busy => Err(UpdateError::Busy),
+            Self::Unfinished => Err(UpdateError::Interrupted),
+        }
+    }
+}
+
 /// Finishes a swap of the `ConPTY` bundle that a crash or power loss cut short: when the swap
 /// journal is in the binary's directory, every bundle file goes back to its version from
 /// before the update (all or nothing, so `conpty.dll` and `OpenConsole.exe` always match),
-/// then the journal is removed. Call it at start before any tab opens; [`cleanup_old`] calls
-/// it too. Without a journal it costs one failed file open.
+/// then the journal is removed. Call it at start before any tab opens; [`cleanup_old`] and
+/// every update call it too. Without a journal it costs one failed file lookup.
 ///
-/// Returns `false` when a file could not be restored (another `DuskTerm` still runs it): the
-/// journal stays and the next start tries again.
+/// It holds the update lock while it works, so it never undoes the swap of a `DuskTerm` that
+/// is updating right now. A journal that names `.old` copies none of which exist (the install
+/// was replaced since, for example from the zip) describes nothing to undo: it is removed with
+/// a warning and no file is touched.
+///
+/// Returns `false` when another `DuskTerm` holds the lock or a file could not be restored
+/// (another `DuskTerm` still runs it): the journal stays and the next start tries again.
+#[must_use]
 pub fn recover_update(exe: &Path) -> bool {
-    let dir = parent(exe);
+    matches!(recover(parent(exe), None), Recovery::Done)
+}
+
+fn recover(dir: &Path, held: Option<&UpdateLock>) -> Recovery {
     let journal = dir.join(JOURNAL);
+    if fs::symlink_metadata(&journal).is_err() {
+        return Recovery::Done;
+    }
+    let _own = match held {
+        Some(_) => None,
+        None => match UpdateLock::acquire(dir) {
+            Ok(Some(lock)) => Some(lock),
+            Ok(None) => return Recovery::Busy,
+            Err(error) => {
+                tracing::warn!(%error, "could not take the update lock");
+                return Recovery::Unfinished;
+            }
+        },
+    };
     let text = match fs::read_to_string(&journal) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        // The holder of the lock finished in the meantime.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Recovery::Done,
         Err(error) => {
             tracing::warn!(%error, "could not read the update journal");
-            return false;
+            return Recovery::Unfinished;
         }
     };
+    let entries: Vec<(&str, &str)> = text
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(kind, name)| matches!(*kind, "aside" | "new") && EXTRA_FILES.contains(name))
+        .collect();
+    let old_exists = |name: &str| fs::symlink_metadata(old_path(&dir.join(name))).is_ok();
+    let asides: Vec<&str> = entries
+        .iter()
+        .filter(|(kind, _)| *kind == "aside")
+        .map(|(_, name)| *name)
+        .collect();
+    if entries.is_empty() || (!asides.is_empty() && !asides.iter().any(|name| old_exists(name))) {
+        tracing::warn!("removed an update journal that describes nothing to undo");
+        remove_journal(dir);
+        return Recovery::Done;
+    }
     let mut restored = true;
-    for line in text.lines() {
-        let Some((kind, name)) = line.split_once(' ') else {
-            continue;
-        };
-        if !EXTRA_FILES.contains(&name) {
-            continue;
-        }
+    for (kind, name) in entries {
         let target = dir.join(name);
         let result = match kind {
-            "aside" if fs::symlink_metadata(old_path(&target)).is_ok() => {
-                fs::rename(old_path(&target), &target)
-            }
+            "aside" if old_exists(name) => fs::rename(old_path(&target), &target),
             "new" => match fs::remove_file(&target) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                 other => other,
@@ -749,8 +869,10 @@ pub fn recover_update(exe: &Path) -> bool {
     if restored {
         remove_journal(dir);
         tracing::info!("undid an update that was interrupted while it replaced files");
+        Recovery::Done
+    } else {
+        Recovery::Unfinished
     }
-    restored
 }
 
 /// Gives `install` a copy of `new` in the binary's directory, with the binary's permissions,
@@ -1181,6 +1303,101 @@ mod tests {
         // The next start puts the old bundle back and removes the journal.
         assert!(recover_update(&exe));
         assert_old_install(&dir, &exe);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn journal(dir: &Path, text: &str) {
+        fs::write(dir.join(JOURNAL), text).unwrap();
+    }
+
+    #[test]
+    fn a_held_update_lock_stops_the_swap() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-locked");
+        let lock = UpdateLock::acquire(&dir).unwrap();
+        assert!(lock.is_some());
+        let result = install_by(ApplyPlan::RenameAside, &exe, &new, &extras, &rename_on(&[]));
+        assert!(matches!(result, Err(UpdateError::Busy)), "{result:?}");
+        drop(lock);
+        assert_old_install(&dir, &exe);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_held_update_lock_postpones_recovery() {
+        let (dir, exe, _new, _extras) = bundle_setup("bundle-locked-recovery");
+        fs::write(dir.join("conpty.dll"), b"half new").unwrap();
+        fs::write(dir.join("conpty.dll.old"), b"old conpty.dll").unwrap();
+        journal(&dir, "aside conpty.dll\n");
+        let lock = UpdateLock::acquire(&dir).unwrap();
+        // Another DuskTerm is swapping: its files are left alone, and the next start retries.
+        assert!(!recover_update(&exe));
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"half new");
+        assert!(dir.join(JOURNAL).exists());
+        drop(lock);
+        assert!(recover_update(&exe));
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"old conpty.dll");
+        // The lock file goes with the lock.
+        assert!(!dir.join(LOCK).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_update_first_finishes_an_interrupted_swap() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-recover-first");
+        fs::write(dir.join("conpty.dll"), b"half new").unwrap();
+        fs::write(dir.join("conpty.dll.old"), b"old conpty.dll").unwrap();
+        journal(&dir, "aside conpty.dll\n");
+        install_by(ApplyPlan::RenameAside, &exe, &new, &extras, &|from, to| {
+            fs::rename(from, to)
+        })
+        .unwrap();
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"new conpty.dll");
+        // The copy the journal needed was put back, not deleted as a stale `.old`.
+        assert_eq!(
+            fs::read(dir.join("conpty.dll.old")).unwrap(),
+            b"old conpty.dll"
+        );
+        assert!(!dir.join(JOURNAL).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_binary_only_update_also_finishes_an_interrupted_swap() {
+        let (dir, exe, new) = setup("binary-recover-first", "duskterm.exe");
+        fs::write(dir.join("conpty.dll"), b"half new").unwrap();
+        fs::write(dir.join("conpty.dll.old"), b"old conpty.dll").unwrap();
+        journal(&dir, "aside conpty.dll\n");
+        apply_by(ApplyPlan::RenameAside, &exe, &new, &|from, to| {
+            fs::rename(from, to)
+        })
+        .unwrap();
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"old conpty.dll");
+        assert_eq!(fs::read(&exe).unwrap(), b"new binary");
+        assert!(!dir.join(JOURNAL).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_refuses_to_start_while_recovery_cannot_finish() {
+        let (dir, exe, new, extras) = bundle_setup("bundle-recover-stuck");
+        // A directory cannot be renamed over the file: recovery cannot finish.
+        fs::create_dir(dir.join("OpenConsole.exe.old")).unwrap();
+        journal(&dir, "aside OpenConsole.exe\n");
+        for result in [
+            install_by(ApplyPlan::RenameAside, &exe, &new, &extras, &rename_on(&[])),
+            apply_by(ApplyPlan::RenameAside, &exe, &new, &rename_on(&[])),
+        ] {
+            assert!(
+                matches!(result, Err(UpdateError::Interrupted)),
+                "{result:?}"
+            );
+        }
+        // Nothing the journal needs is deleted, and nothing was swapped.
+        assert!(dir.join("OpenConsole.exe.old").is_dir());
+        assert!(dir.join(JOURNAL).exists());
+        assert_eq!(fs::read(&exe).unwrap(), b"old binary");
+        assert_eq!(fs::read(dir.join("conpty.dll")).unwrap(), b"old conpty.dll");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

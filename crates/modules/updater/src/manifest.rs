@@ -73,6 +73,14 @@ pub enum UpdateError {
     PackageManaged,
     #[error("the update was cancelled")]
     Cancelled,
+    /// Another `DuskTerm` holds the update lock of this install.
+    #[error("another DuskTerm is installing an update")]
+    Busy,
+    /// An earlier update was cut short and could not be undone yet.
+    #[error(
+        "an earlier update was interrupted and could not be undone yet; restart DuskTerm and try again"
+    )]
+    Interrupted,
     /// The binary could not be replaced nor renamed back: it is at this path.
     #[error("the update failed and the binary was left at {}; rename it back to start DuskTerm", .0.display())]
     LeftAside(std::path::PathBuf),

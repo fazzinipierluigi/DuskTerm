@@ -131,11 +131,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
           toolchain: 1.100.0
+      # Only the artifacts with update files, by exact name.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: linux-x86_64
           path: dist
-          pattern: '{linux,macos,windows}-*'
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x86_64
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-arm64
+          path: dist
       - name: Generate the update manifest
         env:
           VERSION: ${{ github.ref_name }}
@@ -164,19 +172,64 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Each artifact by its exact name, into its own folder: an extra artifact uploaded by
+      # another job is never picked up.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: dist
-          pattern: '{linux,macos,windows}-*'
-          merge-multiple: true
+          name: linux-x86_64
+          path: artifacts/linux-x86_64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-aarch64
+          path: artifacts/linux-aarch64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-universal
+          path: artifacts/macos-universal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x86_64
+          path: artifacts/windows-x86_64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-arm64
+          path: artifacts/windows-arm64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: update-manifest
-          path: update-manifest
-      - name: Attach the update manifest
+          path: artifacts/update-manifest
+      - name: Collect the release files
+        env:
+          VERSION: ${{ github.ref_name }}
         run: |
-          # Only this one file is taken from the unprivileged job; no cargo runs here.
-          cp update-manifest/update.json dist/update.json
+          # No cargo runs here. Only update.json is taken from the unprivileged update-manifest
+          # job, and dist/ must hold exactly the expected files before anything is hashed,
+          # signed, attested or uploaded.
+          set -euo pipefail
+          mkdir -p dist
+          expected=()
+          for spec in linux-x86_64:tar.gz linux-aarch64:tar.gz macos-universal:tar.gz \
+              windows-x86_64:zip windows-arm64:zip; do
+            asset=${spec%%:*}; archive=${spec#*:}
+            files=("duskterm-$VERSION-$asset.$archive" "duskterm-$asset.$archive")
+            case "$asset" in
+              linux-x86_64) files+=("duskterm-update-$asset-duskterm") ;;
+              windows-*)
+                for file in duskterm.exe conpty.dll OpenConsole.exe LICENSE-ConPTY.txt; do
+                  files+=("duskterm-update-$asset-$file")
+                done ;;
+            esac
+            # The artifact holds exactly its own files.
+            diff <(printf '%s\n' "${files[@]}" | sort) <(ls -A "artifacts/$asset" | sort)
+            for file in "${files[@]}"; do
+              cp "artifacts/$asset/$file" "dist/$file"
+            done
+            expected+=("${files[@]}")
+          done
+          diff <(echo update.json) <(ls -A artifacts/update-manifest)
+          cp artifacts/update-manifest/update.json dist/update.json
+          expected+=(update.json)
+          diff <(printf '%s\n' "${expected[@]}" | sort) <(ls -A dist | sort)
       - name: Generate latest.json and SHA256SUMS
         env:
           VERSION: ${{ github.ref_name }}

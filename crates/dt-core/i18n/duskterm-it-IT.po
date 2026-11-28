@@ -1262,6 +1262,12 @@ msgstr "DuskTerm è stato installato da un gestore di pacchetti: aggiornalo da l
 msgid "The update was cancelled"
 msgstr "L'aggiornamento è stato annullato"
 
+msgid "Another DuskTerm is installing an update"
+msgstr "Un altro DuskTerm sta installando un aggiornamento"
+
+msgid "An earlier update was interrupted and could not be undone yet; restart DuskTerm and try again"
+msgstr "Un aggiornamento precedente è stato interrotto e non è ancora stato annullato; riavvia DuskTerm e riprova"
+
 msgid "The update failed and the binary was left at {path}; rename it back to start DuskTerm"
 msgstr "L'aggiornamento non è riuscito e il binario è rimasto in {path}; rinominalo com'era per avviare DuskTerm"
 

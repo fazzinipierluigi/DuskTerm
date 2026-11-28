@@ -938,3 +938,32 @@ fn recovery_that_cannot_finish_keeps_the_journal() {
         ]
     );
 }
+
+/// A journal left by an install that was then replaced from the zip: none of the `.old` copies
+/// it names exist any more, so it describes nothing that can be undone. It is dropped, and the
+/// files from the zip are kept, including one the journal calls `new`.
+#[test]
+fn stale_journal_after_a_reinstall_is_dropped() {
+    let dir = TempDir::new("bundle-stale-journal");
+    let exe = old_install(&dir, "duskterm.exe");
+    let before = contents(&dir);
+    write(
+        &dir.0.join(".duskterm-bundle-journal"),
+        b"aside conpty.dll\naside OpenConsole.exe\nnew LICENSE-ConPTY.txt\n",
+    );
+    assert!(recover_update(&exe));
+    assert_eq!(contents(&dir), before);
+}
+
+#[test]
+fn journal_without_a_valid_entry_is_dropped() {
+    let dir = TempDir::new("bundle-garbage-journal");
+    let exe = old_install(&dir, "duskterm.exe");
+    let before = contents(&dir);
+    write(
+        &dir.0.join(".duskterm-bundle-journal"),
+        b"aside ../evil.dll\ngarbage\n",
+    );
+    cleanup_old(&exe);
+    assert_eq!(contents(&dir), before);
+}

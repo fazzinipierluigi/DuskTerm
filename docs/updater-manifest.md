@@ -193,14 +193,28 @@ install them:
 4. When every file is in, or every swapped file is back, the journal is removed. A rollback
    that could not put a file back keeps the journal.
 
+A bundle swap holds an exclusive OS lock on `.duskterm-update.lock` beside the binary (the OS
+releases it when the process dies; the file is removed with the lock). Another DuskTerm that
+finds the lock taken does not swap (`UpdateError::Busy`) and does not undo anything; it tries
+again at its next start or update.
+
+Every update, with or without `files`, first undoes an interrupted swap. When that cannot
+finish, the update does not start (`UpdateError::Interrupted`, "restart DuskTerm and try
+again"), so a stale-looking `<name>.old` that a journal still needs is never deleted.
+
 A journal found at start means a swap was cut short (a crash, a power loss, a failed
-rollback). `recover_update` runs before the first tab opens, and `cleanup_old` runs it again:
+rollback). `recover_update` runs before the first tab opens, and `cleanup_old` runs it again,
+both under the lock:
 every `aside` file whose `<name>.old` exists is renamed back over `<name>`, and every `new` file
 is removed. The bundle is then all old, never a new `conpty.dll` with an old `OpenConsole.exe`,
 and the journal is removed. When one file cannot be restored (another DuskTerm still runs
 it), the others still are, the journal and every `.old` file stay, and the next start tries
-again. The journal covers the bundle files only; the binary keeps the behaviour it had before
-`files`.
+again. A journal that has `aside` entries none of whose `<name>.old` copies exist, or no valid
+entry at all, describes nothing to undo (for example after the install was replaced from the
+zip): it is removed with a warning and no file is touched. A journal with only `new` entries
+(an install from before the bundle, cut short) still removes those files, which falls back to
+the system ConPTY until the next update. The journal covers the bundle files only; the binary
+keeps the behaviour it had before `files`.
 
 On Windows the `.old` files stay until the next start, where `cleanup_old` removes them, or
 renames a `<name>.old` back when `<name>` is missing (a rollback that could not finish). Unix
@@ -221,8 +235,11 @@ cargo run --locked -p xtask -- updater-manifest --version X.Y.Z --dir dist \
 ```
 
 which writes `update.json` in this format, with every target and the three files for each
-Windows target, and fails when one is missing. The job uploads it as a workflow artifact, and
-the privileged `publish` job only copies that one file into the release. It runs no cargo.
+Windows target, and fails when one is missing. The job uploads it as a workflow artifact. The
+privileged `publish` job runs no cargo: it downloads each build artifact and `update-manifest`
+by exact name into its own folder, checks that each holds exactly its expected files, copies
+them into `dist/`, and fails unless `dist/` then holds exactly the expected list, before
+anything is hashed, signed, attested or uploaded.
 
 `update.json` is published unsigned because the release key never leaves the owner's machine.
 Signing it vouches for every hash in it, so check it first, on the owner's machine, in the
@@ -259,6 +276,8 @@ have not run on Windows. Two things are **not verified**:
 - Windows rename semantics: renaming a running `OpenConsole.exe` and a loaded `conpty.dll`
   aside, and `std::fs::rename` (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`) of `<name>.old`
   over a new file that is not in use.
+- the update lock on Windows: `LockFileEx` through `File::try_lock`, and removing the lock
+  file while its handle is open (std opens files with `FILE_SHARE_DELETE`).
 
 Run `cargo test -p dt-mod-updater` on a Windows machine (the owner's notebook kit) before the
 first public release.

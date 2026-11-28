@@ -113,6 +113,11 @@ fn error_text(error: &UpdateError) -> String {
             tr("DuskTerm was installed by a package manager: update it there").to_owned()
         }
         UpdateError::Cancelled => tr("The update was cancelled").to_owned(),
+        UpdateError::Busy => tr("Another DuskTerm is installing an update").to_owned(),
+        UpdateError::Interrupted => tr(
+            "An earlier update was interrupted and could not be undone yet; restart DuskTerm and try again",
+        )
+        .to_owned(),
         UpdateError::LeftAside(path) => tr_with(
             "The update failed and the binary was left at {path}; rename it back to start DuskTerm",
             &[("path", &path.display().to_string())],
@@ -143,8 +148,11 @@ impl Workspace {
         if !self.module_enabled(ID) || RECOVERED.swap(true, Ordering::SeqCst) {
             return;
         }
-        if let Some(exe) = installed_exe() {
-            recover_update(&exe);
+        if let Some(exe) = installed_exe()
+            && !recover_update(&exe)
+        {
+            // Logged by the module; updates refuse to start until a later start finishes it.
+            tracing::debug!("an interrupted update is left for the next start");
         }
     }
 
