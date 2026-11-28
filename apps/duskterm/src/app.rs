@@ -92,42 +92,44 @@ pub fn run() -> anyhow::Result<()> {
     gpu_check::install_panic_hook();
     crate::probe::mark("gpu_check");
 
-    Application::new()
-        .with_assets(crate::icons::Icons)
-        .run(move |cx: &mut App| {
-            crate::probe::mark("app_ready");
-            if let Err(error) = register_fonts(cx) {
-                tracing::error!(%error, "continuing with system fonts");
-            }
-            crate::probe::mark("fonts_registered");
-            // A benchmark asks for an exact size; otherwise the window opens as it last closed.
-            let window_bounds = crate::probe::window_size().map_or_else(
-                || {
-                    let session = dt_config::config_dir().join(crate::workspace::SESSION_FILE);
-                    crate::window_memory::initial_bounds(Some(&session), cx)
-                },
-                |(width, height)| {
-                    WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))
-                },
-            );
-            crate::probe::mark("window_bounds");
-            let options = window_options(window_bounds);
-            let opened = cx.open_window(options, |window, cx| {
-                cx.new(|cx| Workspace::new(command, window, cx))
-            });
-            if let Err(error) = opened {
-                eprintln!("DuskTerm could not open a window: {error}");
-                cx.quit();
-                return;
-            }
-            crate::probe::mark("window_opened");
-            cx.on_window_closed(|cx| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-            cx.activate(true);
+    // The platform: on Windows OLE, the DirectX devices (adapter choice included) and the
+    // DirectWrite text system with the system font collection.
+    let application = Application::new().with_assets(crate::icons::Icons);
+    crate::probe::mark("gpu_device");
+    application.run(move |cx: &mut App| {
+        crate::probe::mark("app_ready");
+        if let Err(error) = register_fonts(cx) {
+            tracing::error!(%error, "continuing with system fonts");
+        }
+        crate::probe::mark("fonts_registered");
+        // A benchmark asks for an exact size; otherwise the window opens as it last closed.
+        let window_bounds = crate::probe::window_size().map_or_else(
+            || {
+                let session = dt_config::config_dir().join(crate::workspace::SESSION_FILE);
+                crate::window_memory::initial_bounds(Some(&session), cx)
+            },
+            |(width, height)| {
+                WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))
+            },
+        );
+        crate::probe::mark("window_bounds");
+        let options = window_options(window_bounds);
+        let opened = cx.open_window(options, |window, cx| {
+            cx.new(|cx| Workspace::new(command, window, cx))
         });
+        if let Err(error) = opened {
+            eprintln!("DuskTerm could not open a window: {error}");
+            cx.quit();
+            return;
+        }
+        crate::probe::mark("window_opened");
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
     Ok(())
 }

@@ -294,6 +294,7 @@ function Start-Session([string]$Name, [switch]$ProbeOnly) {
         Name = $Name; Dir = $dir; Seq = 0
         Telemetry = Join-Path $dir 'telemetry.jsonl'; Driver = Join-Path $dir 'driver.txt'
         Probe = Join-Path $dir 'probe.jsonl'; Err = Join-Path $dir 'stderr.txt'; Out = Join-Path $dir 'stdout.txt'
+        Phases = Join-Path $dir 'phases.jsonl'; LaunchUtc = $null
         Process = $null; StartupMs = $null; ProbeOnly = [bool]$ProbeOnly
         # Telemetry is read incrementally: bytes already parsed are never read again.
         TelOffset = [int64]0; TelEvents = (New-Object System.Collections.Generic.List[object]); Acks = @{}; Checked = 0
@@ -301,7 +302,7 @@ function Start-Session([string]$Name, [switch]$ProbeOnly) {
     }
     [IO.File]::WriteAllText($session.Driver, '', $Utf8)
     $vars = @{
-        DT_PROBE_FILE = $session.Probe; DT_PROBE_WINDOW = '1280x800'; DUSKTERM_CONFIG_DIR = $ConfigDir
+        DT_PROBE_FILE = $session.Probe; DT_PROBE_PHASES = $session.Phases; DT_PROBE_WINDOW = '1280x800'; DUSKTERM_CONFIG_DIR = $ConfigDir
         DT_BENCH_DATA = $DataDir; DUSKTERM_LOG = 'warn'; DUSKTERM_NO_SHELL_INTEGRATION = '1'
         # Only read by duskterm-hotpath.exe: no metrics server (no port opened), JSON report.
         HOTPATH_METRICS_SERVER_OFF = '1'; HOTPATH_OUTPUT_FORMAT = 'json'; HOTPATH_OUTPUT_PATH = (Join-Path $dir 'hotpath.json')
@@ -312,6 +313,7 @@ function Start-Session([string]$Name, [switch]$ProbeOnly) {
         $vars.DT_TELEMETRY_INTERVAL_MS = '250'
     }
     foreach ($key in $vars.Keys) { [Environment]::SetEnvironmentVariable($key, $vars[$key], 'Process') }
+    $session.LaunchUtc = [DateTime]::UtcNow
     $watch = [Diagnostics.Stopwatch]::StartNew()
     try {
         if ($DryRun) {
@@ -869,24 +871,70 @@ function Invoke-Level([string]$Name) {
     return $level
 }
 
+# Startup phases of one launch, from the app's $DT_PROBE_PHASES lines: milliseconds since the
+# process was created (Windows' creation time of the process, against the app's wall clock),
+# sorted by time. `launch_ms` is the harness's own cost: the Start-Process call to the creation.
+function Get-StartupPhases($Session) {
+    $created = $null
+    try { $created = $Session.Process.StartTime.ToUniversalTime() } catch { }
+    $phases = [ordered]@{}
+    $launch = $null
+    if ($created) {
+        $createdUs = ($created.Ticks - 621355968000000000) / 10
+        $launch = [math]::Round(($created - $Session.LaunchUtc).TotalMilliseconds, 1)
+        $rows = foreach ($line in ((Read-Shared $Session.Phases) -split "`n")) {
+            $line = $line.Trim()
+            if (-not $line) { continue }
+            try { $row = $line | ConvertFrom-Json } catch { continue }
+            $name = Get-Field $row 'phase'
+            $unix = Get-Field $row 'unix_us'
+            if ($name -and $null -ne $unix) { [pscustomobject]@{ name = [string]$name; ms = [math]::Round(([double]$unix - $createdUs) / 1000, 1) } }
+        }
+        foreach ($row in @($rows | Sort-Object ms)) { $phases[$row.name] = $row.ms }
+    }
+    return [ordered]@{ launch_ms = $launch; phases_ms = $phases }
+}
+
 function Measure-Startup {
     Set-Level 'startup'
     Write-Host 'Startup (cold, then warm)'
     $times = New-Object System.Collections.Generic.List[double]
+    $runs = New-Object System.Collections.Generic.List[object]
     for ($run = 1; $run -le $StartupRuns; $run++) {
         $session = $null
         try {
             $session = Start-Session "startup-$run" -ProbeOnly
             $times.Add($session.StartupMs)
+            # The prompt is painted, and the first frame known, a little after `ready` (the
+            # first paint after any output); a launch that never gets there keeps what it has.
+            $phasesFile = $session.Phases
+            try { Wait-Until { $t = Read-Shared $phasesFile; $t.Contains('"prompt_painted"') -and $t.Contains('"first_frame"') } 3 'the prompt phases' $session } catch { }
+            $entry = [ordered]@{ run = $run; kind = $(if ($run -eq 1) { 'cold' } else { 'warm' }); ready_ms = [math]::Round($session.StartupMs, 1) }
+            $phases = Get-StartupPhases $session
+            foreach ($key in $phases.Keys) { $entry[$key] = $phases[$key] }
+            $runs.Add($entry)
         } catch { Add-Failure 'startup' "run $run" "$_" }
         finally { Stop-Session $session }
         Wait-Settle 1
     }
     $all = $times.ToArray()
+    # Median of every phase over the warm launches, in time order.
+    $warm = @($runs | Where-Object { $_.kind -eq 'warm' })
+    $names = New-Object System.Collections.Generic.List[string]
+    foreach ($entry in $warm) { foreach ($name in $entry.phases_ms.Keys) { if (-not $names.Contains($name)) { $names.Add($name) } } }
+    $medians = @(foreach ($name in $names) {
+            $stats = Get-Stats @($warm | ForEach-Object { if ($_.phases_ms.Contains($name)) { $_.phases_ms[$name] } })
+            if ($stats) { [pscustomobject]@{ name = $name; ms = $stats.median } }
+        })
+    $warmPhases = [ordered]@{}
+    foreach ($row in @($medians | Sort-Object ms)) { $warmPhases[$row.name] = $row.ms }
     $result = [ordered]@{
         definition = 'process start to the first shell prompt painted; cold = first launch of this run (the OS file cache may still hold the files), warm = the following launches'
         cold_ms = if ($all.Count) { [math]::Round($all[0], 1) } else { $null }
         warm_ms = New-Measure 'ms' @($all | Select-Object -Skip 1)
+        phases_definition = 'per launch: ready_ms = Start-Process to the probe ready line (as cold_ms/warm_ms); launch_ms = Start-Process to the process creation time Windows reports; phases_ms = milliseconds from the process creation to each app phase (main, gpu_device = DirectX devices and DirectWrite, fonts_registered, window_created = window, swap chain and shaders, config_loaded, modules_started, watchers_started, view_new, pty_spawn_started/pty_spawned = ConPTY and the shell process created on a background thread, window_opened, first_paint_end, frame_requested, first_frame = first frame presented (upper bound, at most one vsync late), first_pty_output, prompt_output = the cursor left column 0, prompt_painted); the creation time may be coarse (up to 16 ms)'
+        runs = $runs.ToArray()
+        warm_phases_median_ms = $warmPhases
     }
     return $result
 }
@@ -986,6 +1034,14 @@ if ($script:Renderer) { Add-Line "Renderer: $($script:Renderer.device), software
 Add-Line "Build: $($build.variant), $([math]::Round([double]$build.size_bytes / 1MB, 1)) MB"
 Add-Line "Updater: enabled $($updater.enabled), feed set $($updater.url_set), checked $($updater.checked)"
 Add-Line "Startup to prompt: cold $($startup.cold_ms) ms, warm median $(if ($startup.warm_ms.n) { $startup.warm_ms.median }) ms"
+$coldRun = @($startup.runs | Where-Object { $_.kind -eq 'cold' }) | Select-Object -First 1
+if ($startup.warm_phases_median_ms.Count) {
+    Add-Line '  phase (ms since process creation)  cold      warm median'
+    foreach ($name in $startup.warm_phases_median_ms.Keys) {
+        $cold = if ($coldRun -and $coldRun.phases_ms.Contains($name)) { $coldRun.phases_ms[$name] } else { '-' }
+        Add-Line ('  {0,-34} {1,8} {2,10}' -f $name, $cold, $startup.warm_phases_median_ms[$name])
+    }
+}
 foreach ($level in $levelResults) {
     Add-Line ''
     Add-Line "== $($level.name) =="

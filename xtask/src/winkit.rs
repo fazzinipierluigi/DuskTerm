@@ -220,6 +220,7 @@ pub fn check_result(text: &str, personal: &[&str]) -> Result<(), ResultError> {
         return Err(ResultError::Field("failures".to_owned()));
     }
     check_updater(&root["updater"])?;
+    check_startup_phases(&root["startup"])?;
     let levels = root["levels"]
         .as_array()
         .ok_or_else(|| ResultError::Field("levels".to_owned()))?;
@@ -267,6 +268,37 @@ fn check_updater(updater: &Value) -> Result<(), ResultError> {
     let (enabled, url_set, checked) = (flag("enabled")?, flag("url_set")?, flag("checked")?);
     if checked && !(enabled && url_set) {
         return Err(ResultError::Field("updater.checked".to_owned()));
+    }
+    Ok(())
+}
+
+/// The per-launch startup phases (kits from 2026-11-28 on; older results have none): `runs` is
+/// a list of `{run, kind: cold|warm, ready_ms, launch_ms, phases_ms: {phase: ms}}` and
+/// `warm_phases_median_ms` maps each phase to a number. `launch_ms` may be null (no process
+/// creation time).
+fn check_startup_phases(startup: &Value) -> Result<(), ResultError> {
+    let field = |name: String| ResultError::Field(format!("startup.{name}"));
+    let numbers = |value: &Value, name: String| match value.as_object() {
+        Some(map) if map.values().all(Value::is_number) => Ok(()),
+        _ => Err(field(name)),
+    };
+    if let Some(runs) = startup.get("runs") {
+        let runs = runs.as_array().ok_or_else(|| field("runs".to_owned()))?;
+        for (index, run) in runs.iter().enumerate() {
+            if !matches!(run["kind"].as_str(), Some("cold" | "warm")) {
+                return Err(field(format!("runs[{index}].kind")));
+            }
+            if !run["run"].is_u64() || !run["ready_ms"].is_number() {
+                return Err(field(format!("runs[{index}].run or ready_ms")));
+            }
+            if !(run["launch_ms"].is_number() || run["launch_ms"].is_null()) {
+                return Err(field(format!("runs[{index}].launch_ms")));
+            }
+            numbers(&run["phases_ms"], format!("runs[{index}].phases_ms"))?;
+        }
+    }
+    if let Some(medians) = startup.get("warm_phases_median_ms") {
+        numbers(medians, "warm_phases_median_ms".to_owned())?;
     }
     Ok(())
 }

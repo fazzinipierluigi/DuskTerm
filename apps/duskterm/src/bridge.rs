@@ -119,6 +119,9 @@ impl PtySink for TerminalBridge {
                 terminal.feed(bytes);
                 #[cfg(feature = "bench-telemetry")]
                 stage.parsed();
+                if crate::probe::wants_prompt() && terminal.cursor().x > 0 {
+                    crate::probe::prompt_output();
+                }
                 terminal.take_replies()
             }
             Err(_) => Vec::new(),

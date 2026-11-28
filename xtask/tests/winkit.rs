@@ -125,6 +125,31 @@ fn result_records_the_updater_state() {
     check_result(&SAMPLE.replacen(off, &on, 1), &[]).unwrap();
 }
 
+#[test]
+fn result_records_startup_phases_per_launch() {
+    assert!(
+        SAMPLE.contains("\"kind\": \"cold\""),
+        "the sample has no startup runs"
+    );
+    let wrong_kind = SAMPLE.replacen("\"kind\": \"cold\"", "\"kind\": \"hot\"", 1);
+    assert_eq!(
+        check_result(&wrong_kind, &[]),
+        Err(ResultError::Field("startup.runs[0].kind".to_owned()))
+    );
+    let text_phase = SAMPLE.replacen("\"main\": ", "\"main\": \"x\", \"was\": ", 1);
+    assert_eq!(
+        check_result(&text_phase, &[]),
+        Err(ResultError::Field("startup.runs[0].phases_ms".to_owned()))
+    );
+    // A result from a kit without phases (before 2026-11-28) still passes.
+    let mut old: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+    let startup = old["startup"].as_object_mut().unwrap();
+    for key in ["runs", "warm_phases_median_ms", "phases_definition"] {
+        startup.remove(key);
+    }
+    check_result(&old.to_string(), &[]).unwrap();
+}
+
 /// Kit and profiling builds never carry the real-key flows' environment hooks.
 #[test]
 fn kit_builds_leave_test_hooks_out() {

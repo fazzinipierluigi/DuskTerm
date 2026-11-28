@@ -59,8 +59,10 @@ reads to the terminal, lock wait and parse speed). At the Low level the same fil
 through the console with no DuskTerm window (`duskterm.exe bench-pty`, `probe_*`): `type` to
 `NUL`, `type` through ConPTY, and one bulk write through ConPTY, each with bytes only counted
 and with the terminal parse, so a slow console host shows apart from DuskTerm. Separately,
-startup to the first prompt: the first launch (cold) and the next
-ones (warm). During the whole run the machine load (CPU, RAM, GPU) is sampled once a second.
+startup to the first prompt: the first launch (cold) and the next ones (warm), each with the
+time of every startup phase since the process was created (GPU device, window, configuration,
+shell spawn, first frame, first output, prompt painted). During the whole run the machine load
+(CPU, RAM, GPU) is sampled once a second.
 
 Memory is read two ways: from Windows (private bytes and working set of DuskTerm alone, and of
 DuskTerm with its shells and console hosts) and from the app itself.
