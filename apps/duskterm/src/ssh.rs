@@ -164,6 +164,28 @@ pub(crate) fn trust_prompt(
     TrustPrompt { items, notice }
 }
 
+/// The refusal shown for a changed server key. When the old key comes from the user's
+/// `~/.ssh/known_hosts`, which `DuskTerm` never edits, it says so and how to remove it there.
+pub(crate) fn changed_notice(known: &KnownHosts, host: &str, port: u16, key: &HostKey) -> String {
+    let refused = dt_core::i18n::tr_with(
+        "The key of {host} CHANGED. Connection refused: {fingerprint}",
+        &[("host", host), ("fingerprint", &key.fingerprint)],
+    );
+    if !known.conflict_in_user_file(host, port, key) {
+        return refused;
+    }
+    let entry = if port == 22 {
+        host.to_owned()
+    } else {
+        format!("'[{host}]:{port}'")
+    };
+    let hint = dt_core::i18n::tr_with(
+        "The old key is in ~/.ssh/known_hosts, which DuskTerm does not edit. If the change is expected, remove it there with: ssh-keygen -R {entry}",
+        &[("entry", &entry)],
+    );
+    format!("{refused}. {hint}")
+}
+
 impl Workspace {
     /// Opens the trust prompt with its notice, if any, above the rows.
     pub(crate) fn open_trust_prompt(
@@ -735,10 +757,7 @@ impl Workspace {
             }
             HostKeyStatus::Changed => notice(
                 self,
-                dt_core::i18n::tr_with(
-                    "The key of {host} CHANGED. Connection refused: {fingerprint}",
-                    &[("host", &ssh.host), ("fingerprint", &key.fingerprint)],
-                ),
+                changed_notice(&known, &ssh.host, ssh.port, key),
                 window,
                 cx,
             ),
@@ -1301,8 +1320,8 @@ pub(crate) fn pending_target(profile: &Profile) -> Option<SshTarget> {
 #[cfg(test)]
 mod tests {
     use super::{
-        HostKey, LoginPlan, ProbeTracker, Retry, SshTarget, credential_url, login_plan, trust_id,
-        trust_prompt, trusted_key, user_known_hosts_from,
+        HostKey, LoginPlan, ProbeTracker, Retry, SshTarget, changed_notice, credential_url,
+        login_plan, trust_id, trust_prompt, trusted_key, user_known_hosts_from,
     };
     use dt_config::SshAuth as Method;
     use dt_mod_ssh::KnownHosts;
@@ -1472,5 +1491,34 @@ mod tests {
         assert!(probes.is_current(second));
         probes.cancel();
         assert!(!probes.is_current(second));
+    }
+
+    #[test]
+    fn changed_key_from_the_user_file_says_how_to_fix_it() -> Result<(), Box<dyn std::error::Error>>
+    {
+        const BLOB: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+        let dir = Scratch::new("changed")?;
+        let user = dir.0.join("user_known_hosts");
+        std::fs::write(
+            &user,
+            format!("host ssh-ed25519 {BLOB}\n[host]:2222 ssh-ed25519 {BLOB}\n"),
+        )?;
+        let mut known = KnownHosts::load_with_user(&dir.0.join("known_hosts"), Some(&user))?;
+        let offered = key("ssh-ed25519", "SHA256:new");
+        let text = changed_notice(&known, "host", 22, &offered);
+        assert!(
+            text.contains("CHANGED") && text.contains("SHA256:new"),
+            "{text}"
+        );
+        assert!(text.contains("~/.ssh/known_hosts"), "{text}");
+        assert!(text.contains("ssh-keygen -R host"), "{text}");
+        let text = changed_notice(&known, "host", 2222, &offered);
+        assert!(text.contains("ssh-keygen -R '[host]:2222'"), "{text}");
+        // A key in DuskTerm's own file: no hint about the user's file.
+        known.trust_key("own", 22, &key("ssh-ed25519", "SHA256:own"))?;
+        let text = changed_notice(&known, "own", 22, &offered);
+        assert!(text.contains("CHANGED"), "{text}");
+        assert!(!text.contains("known_hosts"), "{text}");
+        Ok(())
     }
 }

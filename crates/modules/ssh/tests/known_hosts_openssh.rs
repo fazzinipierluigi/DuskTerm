@@ -396,3 +396,28 @@ fn undecodable_blob_is_refused() {
         HostKeyStatus::Unknown
     );
 }
+
+#[test]
+fn changed_key_names_the_user_file() {
+    let dir = dir("changed-user");
+    let user = dir.join("user_known_hosts");
+    std::fs::write(&user, format!("example.com ssh-ed25519 {BLOB}\n")).unwrap();
+    let own = dir.join("known_hosts");
+    let mut known = KnownHosts::load_with_user(&own, Some(&user)).unwrap();
+    let other = random_key();
+    assert_eq!(
+        known.status_of("example.com", 22, &other),
+        HostKeyStatus::Changed
+    );
+    assert!(known.conflict_in_user_file("example.com", 22, &other));
+    // A key the own file holds is not the user file's to fix.
+    let mine = random_key();
+    known.trust_key("own.example.com", 22, &mine).unwrap();
+    assert_eq!(
+        known.status_of("own.example.com", 22, &other),
+        HostKeyStatus::Changed
+    );
+    assert!(!known.conflict_in_user_file("own.example.com", 22, &other));
+    // No conflict at all.
+    assert!(!known.conflict_in_user_file("example.com", 22, &fixed_key()));
+}

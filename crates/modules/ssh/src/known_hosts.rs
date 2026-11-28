@@ -397,6 +397,22 @@ impl KnownHosts {
     /// algorithm, or a key stored without one.
     #[must_use]
     pub fn conflicting(&self, host: &str, port: u16, key: &HostKey) -> Option<&str> {
+        self.conflicting_key(host, port, key)
+            .map(|stored| stored.fingerprint.as_str())
+    }
+
+    /// Whether the key a server's key contradicts ([`Self::conflicting`]) comes from the
+    /// user's `~/.ssh/known_hosts`, which `DuskTerm` never edits: the user removes it there.
+    #[must_use]
+    pub fn conflict_in_user_file(&self, host: &str, port: u16, key: &HostKey) -> bool {
+        self.conflicting_key(host, port, key).is_some_and(|stored| {
+            self.user
+                .iter()
+                .any(|line| std::ptr::eq(&raw const line.key, stored))
+        })
+    }
+
+    fn conflicting_key(&self, host: &str, port: u16, key: &HostKey) -> Option<&Stored> {
         let keys = self.keys(host, port);
         if keys
             .iter()
@@ -405,14 +421,12 @@ impl KnownHosts {
             return None;
         }
         let family = key_family(&key.algorithm);
-        keys.into_iter()
-            .find(|stored| {
-                stored
-                    .algorithm
-                    .as_deref()
-                    .is_none_or(|stored| stored == family)
-            })
-            .map(|stored| stored.fingerprint.as_str())
+        keys.into_iter().find(|stored| {
+            stored
+                .algorithm
+                .as_deref()
+                .is_none_or(|stored| stored == family)
+        })
     }
 
     /// Trusts a new server key of any algorithm, kept as a fingerprint-only line. A different

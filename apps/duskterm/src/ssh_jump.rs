@@ -293,10 +293,7 @@ impl Workspace {
                 self.ssh_queue.jump = None;
                 crate::ssh::notice(
                     self,
-                    dt_core::i18n::tr_with(
-                        "The key of {host} CHANGED. Connection refused: {fingerprint}",
-                        &[("host", &target.host), ("fingerprint", &key.fingerprint)],
-                    ),
+                    crate::ssh::changed_notice(&known, &target.host, target.port, key),
                     window,
                     cx,
                 );
