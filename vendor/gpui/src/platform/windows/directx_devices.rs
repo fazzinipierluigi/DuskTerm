@@ -121,11 +121,13 @@ fn get_dxgi_factory(debug_layer_available: bool) -> Result<IDXGIFactory6> {
 /// copied across adapters to the integrated GPU that drives the panel. `DUSKTERM_GPU` (an index
 /// or part of a name) still forces one.
 ///
-/// DuskTerm patch 25: the adapters are listed from their descriptions and outputs only, which
-/// DXGI answers without the adapter's driver, and the device is created on the chosen one
-/// ([`first_usable_adapter`]). Patch 23 created a test device on every adapter and then the
-/// real one again: on an Optimus laptop that powered up the discrete GPU and loaded its driver at
-/// every start, and it also made a device on WARP.
+/// DuskTerm patch 25: the adapters are listed from their descriptions and outputs only, and the
+/// device is created on the chosen one ([`first_usable_adapter`]). Patch 23 created a test device
+/// on every adapter and then the real one again: on an Optimus laptop that powered up the
+/// discrete GPU and loaded its driver at every start, and it also made a device on WARP.
+/// Assumption, not yet measured: DXGI answers the descriptions and outputs without loading the
+/// adapter's driver. The laptop's `adapters_enumerated` minus `dxgi_factory` startup marks is
+/// the proof to come; a large delta there means enumeration still wakes the discrete GPU.
 ///
 /// [`choose_adapter`]: crate::platform::gpu_recovery::choose_adapter
 #[inline]
