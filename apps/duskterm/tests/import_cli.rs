@@ -60,6 +60,8 @@ fn run(dirs: &Dirs, extra: &[&str], stdin: &str) -> Output {
         .arg(&dirs.source)
         .args(extra)
         .env("DUSKTERM_CONFIG_DIR", &dirs.config)
+        // Never read the developer's real ~/.ssh/known_hosts.
+        .env("DUSKTERM_USER_KNOWN_HOSTS", "")
         .env_remove("TABBY_CONFIG_DIRECTORY")
         // Never reach a real Secret Service: the tests must pass the same with or without one.
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")

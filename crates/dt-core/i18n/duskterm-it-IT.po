@@ -1073,6 +1073,9 @@ msgstr "Questo server ha già una chiave attendibile diversa"
 msgid "This server key is revoked"
 msgstr "Questa chiave del server è revocata"
 
+msgid "The server key does not match its fingerprint"
+msgstr "La chiave del server non corrisponde alla sua firma"
+
 msgid "Could not save the known hosts file: {detail}"
 msgstr "Impossibile salvare il file degli host noti: {detail}"
 

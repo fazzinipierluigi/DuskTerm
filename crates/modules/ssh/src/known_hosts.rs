@@ -426,7 +426,11 @@ impl KnownHosts {
             HostKeyStatus::Known => Ok(()),
             HostKeyStatus::Changed => Err(Self::refused()),
             HostKeyStatus::Revoked => Err(Self::revoked_error()),
-            HostKeyStatus::Unknown => self.add(format!("{} {fingerprint}", entry(host, port))),
+            HostKeyStatus::Unknown => {
+                let text = format!("{} {fingerprint}", entry(host, port));
+                let line = parse_line(&text);
+                self.push(text, line)
+            }
         }
     }
 
@@ -443,7 +447,10 @@ impl KnownHosts {
             HostKeyStatus::Known => self.upgrade(host, port, key),
             HostKeyStatus::Changed => Err(Self::refused()),
             HostKeyStatus::Revoked => Err(Self::revoked_error()),
-            HostKeyStatus::Unknown => self.add(render(host, port, key)),
+            HostKeyStatus::Unknown => {
+                let (text, line) = Self::checked_line(host, port, key)?;
+                self.push(text, Some(line))
+            }
         }
     }
 
@@ -455,16 +462,26 @@ impl KnownHosts {
         ConfigError::ReadOnly("this server key is revoked".to_owned())
     }
 
+    fn mismatch_error() -> ConfigError {
+        ConfigError::ReadOnly("the server key does not match its fingerprint".to_owned())
+    }
+
+    /// The line a key is stored as, read back so a blob that does not decode, or that is not
+    /// the key whose fingerprint was approved, is refused instead of stored.
+    fn checked_line(host: &str, port: u16, key: &HostKey) -> Result<(String, Line), ConfigError> {
+        let text = render(host, port, key);
+        let line = parse_line(&text)
+            .filter(|line| line.key.fingerprint == key.fingerprint)
+            .ok_or_else(Self::mismatch_error)?;
+        Ok((text, line))
+    }
+
     /// Rewrites the own file's fingerprint-only line of a matching key as an OpenSSH line.
     fn upgrade(&mut self, host: &str, port: u16, key: &HostKey) -> Result<(), ConfigError> {
         if key.public_key.is_none() {
             return Ok(());
         }
-        let text = render(host, port, key);
-        let Some(line) = parse_line(&text).filter(|line| line.key.fingerprint == key.fingerprint)
-        else {
-            return Ok(());
-        };
+        let (text, line) = Self::checked_line(host, port, key)?;
         let Some(own) = self.own.iter_mut().find(|own| {
             own.line.as_ref().is_some_and(|line| {
                 matches!(line.hosts, Hosts::Legacy(_))
@@ -481,8 +498,7 @@ impl KnownHosts {
         self.save()
     }
 
-    fn add(&mut self, text: String) -> Result<(), ConfigError> {
-        let line = parse_line(&text);
+    fn push(&mut self, text: String, line: Option<Line>) -> Result<(), ConfigError> {
         self.own.push(OwnLine { text, line });
         self.save()
     }

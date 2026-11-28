@@ -349,3 +349,50 @@ fn corrupt_user_file_is_skipped() {
         HostKeyStatus::Unknown
     );
 }
+
+#[test]
+fn blob_of_another_key_is_refused() {
+    let dir = dir("mismatch");
+    let own = dir.join("known_hosts");
+    let mut known = KnownHosts::load_with_user(&own, None).unwrap();
+    let approved = random_key();
+    let forged = HostKey {
+        public_key: Some(BLOB.to_owned()),
+        ..approved.clone()
+    };
+    assert!(known.trust_key("example.com", 22, &forged).is_err());
+    assert!(!own.exists());
+    assert_eq!(
+        known.status_of("example.com", 22, &approved),
+        HostKeyStatus::Unknown
+    );
+    // A legacy line is not upgraded with another key's blob either.
+    std::fs::write(
+        &own,
+        format!("example.com:22 {} ssh-ed25519\n", approved.fingerprint),
+    )
+    .unwrap();
+    let mut known = KnownHosts::load_with_user(&own, None).unwrap();
+    assert!(known.trust_key("example.com", 22, &forged).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&own).unwrap(),
+        format!("example.com:22 {} ssh-ed25519\n", approved.fingerprint)
+    );
+}
+
+#[test]
+fn undecodable_blob_is_refused() {
+    let dir = dir("undecodable");
+    let own = dir.join("known_hosts");
+    let mut known = KnownHosts::load_with_user(&own, None).unwrap();
+    let broken = HostKey {
+        public_key: Some("not*base64".to_owned()),
+        ..random_key()
+    };
+    assert!(known.trust_key("example.com", 22, &broken).is_err());
+    assert!(!own.exists());
+    assert_eq!(
+        known.status_of("example.com", 22, &broken),
+        HostKeyStatus::Unknown
+    );
+}

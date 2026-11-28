@@ -212,8 +212,24 @@ pub(crate) fn known_hosts_path() -> std::path::PathBuf {
 }
 
 /// The user's OpenSSH `~/.ssh/known_hosts`, read beside `DuskTerm`'s own file and never written.
+/// `DUSKTERM_USER_KNOWN_HOSTS` names another file instead, and an empty value reads none, so
+/// tests never read the developer's real file.
 pub(crate) fn user_known_hosts_path() -> Option<std::path::PathBuf> {
-    std::env::home_dir().map(|home| home.join(".ssh").join("known_hosts"))
+    user_known_hosts_from(
+        std::env::var_os("DUSKTERM_USER_KNOWN_HOSTS"),
+        std::env::home_dir(),
+    )
+}
+
+fn user_known_hosts_from(
+    overridden: Option<std::ffi::OsString>,
+    home: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    match overridden {
+        Some(path) if path.is_empty() => None,
+        Some(path) => Some(path.into()),
+        None => home.map(|home| home.join(".ssh").join("known_hosts")),
+    }
 }
 
 /// The trusted keys: `DuskTerm`'s own file, which trusted keys are saved to, and the user's
@@ -271,6 +287,11 @@ pub(crate) fn trust_error_text(error: &dt_config::ConfigError) -> String {
         }
         ConfigError::ReadOnly(detail) if detail == "this server key is revoked" => {
             tr("This server key is revoked").to_owned()
+        }
+        ConfigError::ReadOnly(detail)
+            if detail == "the server key does not match its fingerprint" =>
+        {
+            tr("The server key does not match its fingerprint").to_owned()
         }
         ConfigError::Io(error) => tr_with(
             "Could not save the known hosts file: {detail}",
@@ -1221,7 +1242,7 @@ pub(crate) fn pending_target(profile: &Profile) -> Option<SshTarget> {
 mod tests {
     use super::{
         HostKey, LoginPlan, ProbeTracker, Retry, SshTarget, credential_url, login_plan, trust_id,
-        trusted_key,
+        trusted_key, user_known_hosts_from,
     };
     use dt_config::SshAuth as Method;
 
@@ -1268,6 +1289,22 @@ mod tests {
             login_plan(Some(Method::KeyboardInteractive), false, true, Retry::First),
             LoginPlan::NoPassword
         );
+    }
+
+    #[test]
+    fn user_known_hosts_can_be_moved_or_turned_off() {
+        use std::path::PathBuf;
+        let home = Some(PathBuf::from("/home/dusk"));
+        assert_eq!(
+            user_known_hosts_from(None, home.clone()),
+            Some(PathBuf::from("/home/dusk/.ssh/known_hosts"))
+        );
+        assert_eq!(user_known_hosts_from(Some("".into()), home.clone()), None);
+        assert_eq!(
+            user_known_hosts_from(Some("/tmp/kh".into()), home),
+            Some(PathBuf::from("/tmp/kh"))
+        );
+        assert_eq!(user_known_hosts_from(None, None), None);
     }
 
     #[test]
