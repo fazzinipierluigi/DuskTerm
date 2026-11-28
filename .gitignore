@@ -5,3 +5,4 @@ reference/
 results/raw/
 dist/
 .private/
+__pycache__/

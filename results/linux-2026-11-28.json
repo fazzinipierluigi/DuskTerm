@@ -140,7 +140,8 @@
      "scale": "1.0"
     }
    }
-  }
+  },
+  "raw_samples": "not kept: xtask bench writes only the summary"
  },
  "idle": {
   "idle_memory": {
@@ -393,6 +394,38 @@
    "load_1m": [
     1.61,
     1.69
+   ],
+   "runs": [
+    {
+     "anonymous_before_kb": 37556,
+     "anonymous_after_kb": 47144,
+     "per_tab_kb": 479,
+     "children": 21
+    },
+    {
+     "anonymous_before_kb": 27884,
+     "anonymous_after_kb": 37700,
+     "per_tab_kb": 490,
+     "children": 21
+    },
+    {
+     "anonymous_before_kb": 27840,
+     "anonymous_after_kb": 37640,
+     "per_tab_kb": 490,
+     "children": 21
+    },
+    {
+     "anonymous_before_kb": 28016,
+     "anonymous_after_kb": 37700,
+     "per_tab_kb": 484,
+     "children": 21
+    },
+    {
+     "anonymous_before_kb": 27912,
+     "anonymous_after_kb": 37532,
+     "per_tab_kb": 481,
+     "children": 21
+    }
    ]
   },
   "fixture_10k_200": {
@@ -406,6 +439,38 @@
    "load_1m": [
     1.69,
     2.93
+   ],
+   "runs": [
+    {
+     "anonymous_before_kb": 43032,
+     "anonymous_after_kb": 115656,
+     "per_tab_kb": 3631,
+     "children": 21
+    },
+    {
+     "anonymous_before_kb": 41372,
+     "anonymous_after_kb": 125256,
+     "per_tab_kb": 4194,
+     "children": 21
+    },
+    {
+     "anonymous_before_kb": 36484,
+     "anonymous_after_kb": 96632,
+     "per_tab_kb": 3007,
+     "children": 21
+    },
+    {
+     "anonymous_before_kb": 36056,
+     "anonymous_after_kb": 97532,
+     "per_tab_kb": 3073,
+     "children": 21
+    },
+    {
+     "anonymous_before_kb": 36108,
+     "anonymous_after_kb": 97760,
+     "per_tab_kb": 3082,
+     "children": 21
+    }
    ]
   }
  },
@@ -417,5 +482,11 @@
    1.66,
    5.0
   ]
- }
+ },
+ "scripts": [
+  "spikes/baseline/budgets.py",
+  "spikes/baseline/per_tab.sh",
+  "spikes/baseline/ssh_trust_notice_shot.sh",
+  "spikes/baseline/phase1.py"
+ ]
 }
