@@ -116,11 +116,15 @@ impl PtySink for Probe {
 }
 
 fn command(writer: &str, file: &str) -> anyhow::Result<CommandSpec> {
-    let windows = cfg!(windows);
+    command_for(writer, file, cfg!(windows))
+}
+
+fn command_for(writer: &str, file: &str, windows: bool) -> anyhow::Result<CommandSpec> {
     Ok(match (writer, windows) {
-        ("type", true) => {
-            CommandSpec::new("cmd.exe", ["/c".to_owned(), format!("type \"{file}\"")])
-        }
+        ("type", true) => CommandSpec::new(
+            "cmd.exe",
+            ["/c".to_owned(), "type".to_owned(), file.to_owned()],
+        ),
         ("bulk", true) => CommandSpec::new(
             "powershell.exe",
             [
@@ -261,4 +265,16 @@ pub fn run(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
         let _ = session.shutdown();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command_for;
+
+    #[test]
+    fn type_writer_passes_path_as_own_arg() {
+        let spec = command_for("type", "C:\\a b\\f.txt", true).expect("spec");
+        assert_eq!(spec.program, "cmd.exe");
+        assert_eq!(spec.args, ["/c", "type", "C:\\a b\\f.txt"]);
+    }
 }

@@ -599,19 +599,19 @@ function Get-PtyStages($Telemetry, [string]$From, [string]$To) {
 
 # The in-app stages of the cat phase as measurements: what the reader threads got and where
 # their time went, so a slow cat shows whether the pseudo console or DuskTerm waits.
-function Add-PtyMeasures($Measures, $Stages) {
+function Add-PtyMeasures($Measures, $Stages, [string]$Prefix = 'cat') {
     if ($null -eq $Stages) { return }
     $wallS = $Stages.wall_ms / 1000
-    $Measures.cat_pty_read_mb_s = New-Measure 'MB/s' @([math]::Round($Stages.bytes / 1MB / $wallS, 2))
-    $Measures.cat_pty_reads_per_s = New-Measure '/s' @([math]::Round($Stages.reads / $wallS, 1))
-    $Measures.cat_pty_mean_read_bytes = New-Measure 'B' @([math]::Round($Stages.bytes / [math]::Max(1, $Stages.reads), 0))
-    $Measures.cat_pty_max_read_bytes = New-Measure 'B' @($Stages.max_read)
-    $Measures.cat_pty_read_wait_pct = New-Measure '%' @([math]::Round(100 * $Stages.wait_us / 1000 / $Stages.wall_ms, 1))
-    $Measures.cat_pty_sink_busy_pct = New-Measure '%' @([math]::Round(100 * $Stages.sink_us / 1000 / $Stages.wall_ms, 1))
-    $Measures.cat_pty_lock_wait_ms = New-Measure 'ms' @([math]::Round($Stages.lock_us / 1000, 1))
-    if ($Stages.parse_us -gt 0) { $Measures.cat_pty_parse_mb_s = New-Measure 'MB/s' @([math]::Round($Stages.bytes / 1MB / ($Stages.parse_us / 1e6), 1)) }
+    $Measures["$($Prefix)_pty_read_mb_s"] = New-Measure 'MB/s' @([math]::Round($Stages.bytes / 1MB / $wallS, 2))
+    $Measures["$($Prefix)_pty_reads_per_s"] = New-Measure '/s' @([math]::Round($Stages.reads / $wallS, 1))
+    $Measures["$($Prefix)_pty_mean_read_bytes"] = New-Measure 'B' @([math]::Round($Stages.bytes / [math]::Max(1, $Stages.reads), 0))
+    $Measures["$($Prefix)_pty_max_read_bytes"] = New-Measure 'B' @($Stages.max_read)
+    $Measures["$($Prefix)_pty_read_wait_pct"] = New-Measure '%' @([math]::Round(100 * $Stages.wait_us / 1000 / $Stages.wall_ms, 1))
+    $Measures["$($Prefix)_pty_sink_busy_pct"] = New-Measure '%' @([math]::Round(100 * $Stages.sink_us / 1000 / $Stages.wall_ms, 1))
+    $Measures["$($Prefix)_pty_lock_wait_ms"] = New-Measure 'ms' @([math]::Round($Stages.lock_us / 1000, 1))
+    if ($Stages.parse_us -gt 0) { $Measures["$($Prefix)_pty_parse_mb_s"] = New-Measure 'MB/s' @([math]::Round($Stages.bytes / 1MB / ($Stages.parse_us / 1e6), 1)) }
     $names = @('lt1k', 'lt4k', 'lt16k', 'lt64k', 'full64k')
-    for ($i = 0; $i -lt 5; $i++) { $Measures["cat_pty_reads_$($names[$i])"] = New-Measure 'reads' @($Stages.sizes[$i]) }
+    for ($i = 0; $i -lt 5; $i++) { $Measures["$($Prefix)_pty_reads_$($names[$i])"] = New-Measure 'reads' @($Stages.sizes[$i]) }
 }
 
 # `duskterm bench-pty`: the same file through the PTY session with no window (see
@@ -633,7 +633,12 @@ function Invoke-PtyProbe([string]$File, [string]$Writer, [string]$Sink) {
     }
     $line = Get-Content -LiteralPath $out -ErrorAction SilentlyContinue | Where-Object { $_ -like '*"bench_pty"*' } | Select-Object -Last 1
     if (-not $line) { throw "bench-pty $Writer/$Sink printed no result (exit $($process.ExitCode))" }
-    return ($line | ConvertFrom-Json)
+    $result = $line | ConvertFrom-Json
+    # The writer's own exit code: a failed `type` or PowerShell must not pass as a slow probe.
+    if ($null -ne $result.exit_code -and [int]$result.exit_code -ne 0) {
+        throw "bench-pty $Writer/$Sink - the writer exited with code $($result.exit_code) after $($result.pty_bytes) bytes"
+    }
+    return $result
 }
 
 # Milliseconds between consecutive acks first..last, from the app's own clock.
@@ -793,6 +798,21 @@ function Invoke-Level([string]$Name) {
             $t = Get-Telemetry $session
             $m.cat_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'cat' 'cat-end')
             Add-PtyMeasures $m (Get-PtyStages $t 'cat' 'cat-end')
+            # cmd's `type` writes one line per WriteConsole, so `cat` mostly times cmd. The same
+            # file written in large chunks by PowerShell times DuskTerm's own pipeline.
+            Set-Mark $session 'cat-bulk'
+            $bulkTimes = New-Object System.Collections.Generic.List[double]
+            $bulk = "powershell -NoProfile -NonInteractive -Command `"`$b=[IO.File]::ReadAllBytes('%DT_BENCH_DATA%\$leaf'); `$o=[Console]::OpenStandardOutput(); `$o.Write(`$b,0,`$b.Length); `$o.Flush()`""
+            for ($r = 1; $r -le $p.cat_repeats; $r++) {
+                $bulkTimes.Add((Measure-Shell $session $bulk "cat-bulk-$r"))
+                Invoke-Driver $session @((Format-Send 'cls')) 60 | Out-Null
+            }
+            Set-Mark $session 'cat-bulk-end'
+            $m.cat_bulk_ms = New-Measure 'ms' $bulkTimes.ToArray()
+            $m.cat_bulk_throughput_mb_s = New-Measure 'MB/s' @($bulkTimes | ForEach-Object { [math]::Round(($size / 1MB) / ($_ / 1000), 2) })
+            $t = Get-Telemetry $session
+            $m.cat_bulk_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'cat-bulk' 'cat-bulk-end')
+            Add-PtyMeasures $m (Get-PtyStages $t 'cat-bulk' 'cat-bulk-end') 'cat_bulk'
             $level.memory.after_cat = Get-AppMemory $session
         }
 
@@ -804,6 +824,8 @@ function Invoke-Level([string]$Name) {
                 $mb = (Get-Item -LiteralPath $file).Length / 1MB
                 $watch = [Diagnostics.Stopwatch]::StartNew()
                 if ($OnWindows) { & cmd.exe /c "type `"$file`" > NUL" } else { & sh -c "cat '$file' > /dev/null" }
+                $nulExit = $LASTEXITCODE
+                if ($nulExit -ne 0) { Add-Failure $Name 'pty probe' "type to NUL exited with code $nulExit"; $m.probe_type_to_nul_exit_code = New-Measure 'code' @([double]$nulExit) }
                 $m.probe_type_to_nul_mb_s = New-Measure 'MB/s' @([math]::Round($mb / [math]::Max(0.001, $watch.Elapsed.TotalSeconds), 2))
                 $runs = New-Object System.Collections.Generic.List[object]
                 foreach ($run in @(@('type', 'null'), @('type', 'parse'), @('bulk', 'null'), @('bulk', 'parse'))) {
@@ -813,6 +835,7 @@ function Invoke-Level([string]$Name) {
                         $key = "probe_$($run[0])_$($run[1])"
                         $m["$($key)_mb_s"] = New-Measure 'MB/s' @([double]$r.file_mb_s)
                         $m["$($key)_mean_read_bytes"] = New-Measure 'B' @([double]$r.mean_read)
+                        $m["$($key)_exit_code"] = New-Measure 'code' @([double]$r.exit_code)
                     } catch { Add-Failure $Name 'pty probe' "$($run[0])/$($run[1]): $_" }
                 }
                 $level.pty_probe = $runs.ToArray()

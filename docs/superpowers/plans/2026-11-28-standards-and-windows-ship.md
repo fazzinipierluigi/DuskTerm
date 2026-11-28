@@ -71,10 +71,10 @@ The owner freed the machine on 2026-11-28. Check the load first (`uptime`; load 
 
 **Files:** `apps/duskterm/src/bench_pty.rs:121`, `bench/windows/run.ps1` (pty probe ~line 802, cat phase), `bench/windows/dryrun/` sample, `apps/duskterm/tests/` for the command builder.
 
-- [ ] **Step 1: Failing test** `type_writer_passes_path_as_own_arg`: the `type` command spec is `cmd.exe` with args `["/c", "type", "<file>"]` (the current single arg `type "<file>"` is re-quoted by Rust's Windows argv escaping and cmd exits 1, as the laptop showed: 121–139 bytes, exit 1).
-- [ ] **Step 2: Implement**, run tests.
-- [ ] **Step 3:** `run.ps1`: add a `cat_bulk` step next to `cat` at every level that runs the same file in a pane through the PowerShell bulk writer `bench_pty.rs` uses; record `cat_bulk_ms`, `cat_bulk_throughput_mb_s` and the `cat_pty_*` stage counters under a `cat_bulk_` prefix. Also record the command's exit code for every probe and fail the probe when it is non-zero.
-- [ ] **Step 4:** Dry run in the PowerShell container: valid `duskterm-bench/1` with the new keys. Commit `fix(bench): type probe args and a bulk cat on Windows`.
+- [x] **Step 1: Failing test** `type_writer_passes_path_as_own_arg`: the `type` command spec is `cmd.exe` with args `["/c", "type", "<file>"]` (the current single arg `type "<file>"` is re-quoted by Rust's Windows argv escaping and cmd exits 1, as the laptop showed: 121–139 bytes, exit 1).
+- [x] **Step 2: Implement**, run tests.
+- [x] **Step 3:** `run.ps1`: add a `cat_bulk` step next to `cat` at every level that runs the same file in a pane through the PowerShell bulk writer `bench_pty.rs` uses; record `cat_bulk_ms`, `cat_bulk_throughput_mb_s` and the `cat_pty_*` stage counters under a `cat_bulk_` prefix. Also record the command's exit code for every probe and fail the probe when it is non-zero.
+- [x] **Step 4:** Dry run in the PowerShell container: valid `duskterm-bench/1` with the new keys. Commit `fix(bench): type probe args and a bulk cat on Windows`.
 
 ### Task 5: Windows startup, split `gpu_device`
 
