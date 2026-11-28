@@ -89,3 +89,49 @@ fn bridge_tap_sees_output_until_cleared() {
     bridge.output(b"two");
     assert_eq!(*seen.lock().unwrap(), b"one ");
 }
+
+/// A ConPTY-like pipe: as many 16 KiB chunks as asked for, each available at once.
+struct FastPipe {
+    left: usize,
+    chunk: Vec<u8>,
+}
+
+impl std::io::Read for FastPipe {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            return Ok(0);
+        }
+        self.left -= 1;
+        let count = self.chunk.len().min(buffer.len());
+        buffer[..count].copy_from_slice(&self.chunk[..count]);
+        Ok(count)
+    }
+}
+
+/// The PTY reader loop and the bridge never wait for a frame: with no frame drawn at all,
+/// output flows far faster than one 16 KiB chunk per 60 Hz frame (0.98 MB/s).
+#[test]
+fn output_is_not_frame_bound() {
+    const CHUNKS: u32 = 512; // 8 MiB
+    let (bridge, wakes) = bridge();
+    let mut chunk = Vec::with_capacity(16 * 1024);
+    while chunk.len() < 16 * 1024 {
+        chunk.extend_from_slice(b"DuskTerm benchmark line: the quick brown fox 0123456789\r\n");
+    }
+    chunk.truncate(16 * 1024);
+    let pipe = FastPipe {
+        left: CHUNKS as usize,
+        chunk,
+    };
+    let started = std::time::Instant::now();
+    dt_pty::pump(pipe, &*bridge);
+    let elapsed = started.elapsed();
+    // At one chunk per frame this takes 8.5 s; ask for at least eight times faster.
+    let frame_bound = std::time::Duration::from_secs_f64(f64::from(CHUNKS) / 60.0);
+    assert!(
+        elapsed * 8 < frame_bound,
+        "8 MiB took {elapsed:?}, frame-bound would be {frame_bound:?}"
+    );
+    // No frame was drawn, so the whole stream raised a single wake.
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+}

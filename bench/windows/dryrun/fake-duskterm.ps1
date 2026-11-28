@@ -8,6 +8,14 @@
   would after the command. Numbers are synthetic: they only exercise the script and the schema.
 #>
 $ErrorActionPreference = 'Stop'
+# `bench-pty <file> --writer W --sink S`: one synthetic result line, as the real build prints.
+if ($args.Count -ge 1 -and $args[0] -eq 'bench-pty') {
+    $bytes = (Get-Item -LiteralPath $args[1].Trim('"')).Length
+    $writer = $args[3]
+    $sink = $args[5]
+    "{`"event`":`"bench_pty`",`"os`":`"dry-run`",`"writer`":`"$writer`",`"sink`":`"$sink`",`"exit_code`":0,`"file_bytes`":$bytes,`"total_s`":0.2,`"first_byte_s`":0.05,`"stream_s`":0.1,`"file_mb_s`":42.0,`"pty_bytes`":$bytes,`"pty_mb_s`":42.0,`"reads`":10,`"mean_read`":1024,`"max_read`":65536,`"sink_ms`":1.0}"
+    exit 0
+}
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $telemetry = $env:DT_TELEMETRY_FILE
@@ -33,7 +41,7 @@ while ($true) {
         $paints = @(1..(2 + $random.Next(4)) | ForEach-Object { 300 + $random.Next(2500) }) -join ','
         $private = $state.private + $state.tabs * 4MB + $state.panes * 2MB
         $gpu = "`"gpu_device_lost`":0,`"gpu_recovered`":0,`"gpu_recovery_failed`":0,`"gpu_swap_chain_recreated`":0,`"gpu_resize_buffers`":$($state.resizes),`"gpu_resizes_coalesced`":0,`"gpu_frames_skipped`":0"
-        Write-Telemetry "`"event`":`"sample`",`"private_bytes`":$private,`"working_set_bytes`":$($private + 20MB),`"cpu_ms`":$($clock.ElapsedMilliseconds / 50),`"paint_us`":[$paints],$gpu"
+        Write-Telemetry "`"event`":`"sample`",`"private_bytes`":$private,`"working_set_bytes`":$($private + 20MB),`"cpu_ms`":$($clock.ElapsedMilliseconds / 50),`"paint_us`":[$paints],$gpu,`"pty`":{`"bytes`":262144,`"reads`":8,`"max_read`":65536,`"sizes`":[1,2,3,1,1],`"wait_us`":1000,`"sink_us`":5000,`"lock_us`":100,`"parse_us`":4000}"
     }
     $text = if (Test-Path $driver) { [IO.File]::ReadAllText($driver) } else { '' }
     $end = $text.LastIndexOf("`n")

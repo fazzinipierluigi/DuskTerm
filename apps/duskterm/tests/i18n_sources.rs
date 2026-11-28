@@ -65,8 +65,13 @@ fn is_prose(literal: &str) -> bool {
 }
 
 /// Text that is not shown to the user: errors handed back to the AI model as tool results, the
-/// MCP socket and the import command's own output.
-const ENGLISH_ON_PURPOSE: [&str; 3] = ["ai/serve.rs", "ai/mcp.rs", "import_keychain.rs"];
+/// MCP socket, the import command's own output and the benchmark kit's `bench-pty` command.
+const ENGLISH_ON_PURPOSE: [&str; 4] = [
+    "ai/serve.rs",
+    "ai/mcp.rs",
+    "import_keychain.rs",
+    "bench_pty.rs",
+];
 const MODEL_FACING: [&str; 2] = ["the chat was closed", "the terminal did not answer in time"];
 
 fn offenders(path: &Path, source: &str) -> Vec<String> {
