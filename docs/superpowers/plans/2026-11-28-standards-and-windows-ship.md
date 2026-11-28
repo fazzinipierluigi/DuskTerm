@@ -80,10 +80,10 @@ The owner freed the machine on 2026-11-28. Check the load first (`uptime`; load 
 
 **Files:** `apps/duskterm/src/app.rs:93-98`, `vendor/gpui/src/platform/windows/directx_devices.rs`, `direct_write.rs`, `platform.rs`, `bench/windows/run.ps1` (`phases_definition`).
 
-- [ ] **Step 1:** Add probe marks inside the device creation: `dxgi_factory`, `adapters_enumerated`, `d3d_device`, `dcomp_device` (if any), `dwrite_factory`, `system_fonts`. GPUI is vendored, so marks go through a hook the app sets (no `dt-*` dependency in GPUI).
-- [ ] **Step 2:** Read the adapter choice code: if every adapter is created or queried (which wakes the NVIDIA dGPU on Optimus), pick the adapter by the window's monitor or `EnumAdapterByGpuPreference(DXGI_GPU_PREFERENCE_MINIMUM_POWER)` and create a device on that one only; keep the user override. Test with the existing fault-injection/adapter-choice tests.
-- [ ] **Step 3:** Defer anything in that phase not needed for the first frame (system font enumeration if it runs there).
-- [ ] **Step 4:** Windows cross check, Wine timing where meaningful. Commit `perf(windows): split and shorten DirectX device startup`.
+- [x] **Step 1:** Add probe marks inside the device creation: `dxgi_factory`, `adapters_enumerated`, `d3d_device`, `dcomp_device` (if any), `dwrite_factory`, `system_fonts`. GPUI is vendored, so marks go through a hook the app sets (no `dt-*` dependency in GPUI).
+- [x] **Step 2:** Read the adapter choice code: if every adapter is created or queried (which wakes the NVIDIA dGPU on Optimus), pick the adapter by the window's monitor or `EnumAdapterByGpuPreference(DXGI_GPU_PREFERENCE_MINIMUM_POWER)` and create a device on that one only; keep the user override. Test with the existing fault-injection/adapter-choice tests.
+- [x] **Step 3:** Defer anything in that phase not needed for the first frame (system font enumeration if it runs there).
+- [x] **Step 4:** Windows cross check, Wine timing where meaningful. Commit `perf(windows): split and shorten DirectX device startup`.
 
 ### Task 6: Ship OpenConsole with the Windows product
 
