@@ -6,7 +6,7 @@
 //! `x86_64-pc-windows-msvc` with cargo-xwin in the Docker image of `bench/windows/cross`. The
 //! gnu kit was dropped (owner, 2026-11-28): only the msvc build ships.
 //!
-//! The `OpenConsole` kit (owner, 2026-11-28) is the same zip plus Microsoft's `ConPTY` (`conpty.dll`
+//! The kit (owner, 2026-11-28) bundles by default; `--system-conpty` adds a plain variant. The bundle is Microsoft's `ConPTY` (`conpty.dll`
 //! and the `OpenConsole.exe` host it starts, MIT) from the official `NuGet` package, pinned by
 //! version and SHA-256. The binaries are fetched at kit build time and never committed.
 
@@ -106,18 +106,7 @@ pub fn build_kit(
         serde_json::to_vec_pretty(info)?,
     ));
 
-    if let Some(parent) = out.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let partial = out.with_extension("partial");
-    let mut archive = zip::ZipWriter::new(fs::File::create(&partial)?);
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for (name, bytes) in &entries {
-        archive.start_file(name.as_str(), options)?;
-        archive.write_all(bytes)?;
-    }
-    archive.finish()?;
-    fs::rename(&partial, out)?;
+    write_zip(&entries, out)?;
     Ok(entries.into_iter().map(|(name, _)| name).collect())
 }
 
@@ -157,9 +146,14 @@ pub fn cross_build_xwin(
     }
     let out = repo.join("target/win-kit");
     fs::create_dir_all(&out)?;
+    let features = if features.is_empty() {
+        String::new()
+    } else {
+        format!("--features {features} ")
+    };
     let script = format!(
         "nice cargo xwin build -p duskterm --release --locked --target {MSVC_TARGET} -j {jobs} \
-         --features {features} && cp /target/{MSVC_TARGET}/release/duskterm.exe /out/duskterm.exe \
+         {features}&& cp /target/{MSVC_TARGET}/release/duskterm.exe /out/duskterm.exe \
          && chown {uid} /out/duskterm.exe",
         uid = current_uid(),
     );
@@ -218,6 +212,94 @@ pub fn conpty_bundle(repo: &Path) -> anyhow::Result<ExtraFiles> {
         return Err(error);
     }
     nupkg_files(&bytes, repo)
+}
+
+/// Writes the Windows product zip: `duskterm.exe` plus the `ConPTY` bundle (`conpty.dll`,
+/// `OpenConsole.exe`, `LICENSE-ConPTY.txt`), all at the top level so the DLL finds its host
+/// beside it. Returns the entry names. Nothing is left at `out` on failure.
+///
+/// # Errors
+/// Returns an error when the executable is not a Windows executable, the bundle lacks one of
+/// its files, or the zip cannot be written.
+pub fn build_package(
+    exe: &Path,
+    bundle: &[(String, Vec<u8>)],
+    out: &Path,
+) -> anyhow::Result<Vec<String>> {
+    let exe_bytes = fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
+    if exe_bytes.get(..2) != Some(b"MZ".as_slice()) {
+        bail!("{} is not a Windows executable", exe.display());
+    }
+    let mut entries = vec![("duskterm.exe".to_owned(), exe_bytes)];
+    entries.extend(bundle.iter().cloned());
+    for (_, name) in CONPTY_FILES
+        .iter()
+        .chain([&(CONPTY_LICENSE.1, CONPTY_LICENSE.0)])
+    {
+        if !entries.iter().any(|(entry, _)| entry == name) {
+            bail!("the bundle has no {name}");
+        }
+    }
+    write_zip(&entries, out)?;
+    Ok(entries.into_iter().map(|(name, _)| name).collect())
+}
+
+/// The kits `win-kit` writes for `out`: `(path, with the ConPTY bundle)`. The bundled kit is
+/// always written at `out`; `system` adds the plain kit (system `ConPTY`) as `<stem>-system.zip`.
+///
+/// # Errors
+/// Returns an error when `out` has no file name.
+pub fn kit_plan(out: &Path, system: bool) -> anyhow::Result<Vec<(PathBuf, bool)>> {
+    let mut plan = vec![(out.to_path_buf(), true)];
+    if system {
+        let stem = out
+            .file_stem()
+            .context("--out needs a file name")?
+            .to_string_lossy()
+            .into_owned();
+        plan.push((out.with_file_name(format!("{stem}-system.zip")), false));
+    }
+    Ok(plan)
+}
+
+/// Checks that the committed `ConPTY` license text is there and is the MIT license.
+///
+/// # Errors
+/// Returns an error when the file is missing or is not the MIT text of Microsoft.
+pub fn check_conpty_license(repo: &Path) -> anyhow::Result<()> {
+    let source = CONPTY_LICENSE.1;
+    let text =
+        fs::read_to_string(repo.join(source)).with_context(|| format!("reading {source}"))?;
+    if !(text.contains("MIT License") && text.contains("Microsoft Corporation")) {
+        bail!("{source} is not the MIT license of Microsoft");
+    }
+    Ok(())
+}
+
+/// What the release check needs of the Windows package: the license text and the pinned `NuGet`
+/// package (downloaded when missing) matching its SHA-256 and holding every bundle entry.
+///
+/// # Errors
+/// Returns an error when the license is wrong, or the package is missing, altered or incomplete.
+pub fn check_windows_package(repo: &Path) -> anyhow::Result<()> {
+    check_conpty_license(repo)?;
+    conpty_bundle(repo).map(|_| ())
+}
+
+fn write_zip(entries: &[(String, Vec<u8>)], out: &Path) -> anyhow::Result<()> {
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let partial = out.with_extension("partial");
+    let mut archive = zip::ZipWriter::new(fs::File::create(&partial)?);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in entries {
+        archive.start_file(name.as_str(), options)?;
+        archive.write_all(bytes)?;
+    }
+    archive.finish()?;
+    fs::rename(&partial, out)?;
+    Ok(())
 }
 
 /// Checks `bytes` against a lowercase hex SHA-256.

@@ -12,15 +12,14 @@ compatibility and pick the build method. Run it on each machine, then send back 
 | `duskterm-hotpath.exe` | Optional. The same build with `hotpath` and `hotpath-alloc` too. Its memory figures are higher, because the allocator is wrapped |
 | `run.ps1` | The benchmark |
 | `build.ps1` | Builds `duskterm.exe` on this machine with the MSVC toolchain (laptop candidate) |
-| `build-info.json` | How `duskterm.exe` was built: variant, target, features, commit, and the bundled ConPTY version in the OpenConsole kit |
-| `conpty.dll`, `OpenConsole.exe`, `LICENSE-ConPTY.txt` | OpenConsole kit only: Microsoft's ConPTY and its console host (MIT, from the official NuGet package), used instead of the system console host |
+| `build-info.json` | How `duskterm.exe` was built: variant, target, features, commit, and the bundled ConPTY version (absent in the system kit) |
+| `conpty.dll`, `OpenConsole.exe`, `LICENSE-ConPTY.txt` | Default kit only: Microsoft's ConPTY and its console host (MIT, from the official NuGet package), used instead of the system console host, as the product ships them |
 
 There are two kits with the same `duskterm.exe` (msvc build): `duskterm-bench-kit-windows.zip`
-uses the system ConPTY and console host (`conhost.exe`), as a normal install does.
-`duskterm-bench-kit-windows-openconsole.zip` adds the files above, to see whether the system
-console host limits the output speed. In the OpenConsole kit, run once normally and once with
-`-ConPty system` (use another `-Machine` label, such as `laptop-sysconpty`) to compare both on
-the same machine.
+bundles OpenConsole, as the product does. `duskterm-bench-kit-windows-system.zip` leaves the
+files above out and uses the system ConPTY and console host (`conhost.exe`), to compare. With
+the default kit you can also run once normally and once with `-ConPty system` (use another
+`-Machine` label, such as `laptop-sysconpty`) to compare both on the same machine.
 
 ## Run the benchmark
 
@@ -43,9 +42,9 @@ Other options: `-StartupRuns 10` (more startup launches), `-SkipModules` (skips 
 per-module memory pass), `-Exe .\duskterm-hotpath.exe` (the profiling build; it also writes a
 `...-hotpath-<level>.json` report per level).
 
-The app uses a `conpty.dll` found next to `duskterm.exe` (the OpenConsole kit ships one, see
+The app uses a `conpty.dll` found next to `duskterm.exe` (the default kit ships one, see
 below) instead of the system ConPTY. `-ConPty system` forces the system one for the run (it
-sets `DUSKTERM_CONPTY=system`), so the OpenConsole kit can measure both on the same machine.
+sets `DUSKTERM_CONPTY=system`), so the default kit can measure both on the same machine.
 
 If a managed PC blocks scripts even with `-ExecutionPolicy Bypass`, write down the error
 message and send it back: that is a result too.
@@ -132,10 +131,12 @@ It replaces `duskterm.exe` and `build-info.json` in the kit folder and writes
 ## For developers
 
 - Build both kits on Linux: `cargo xtask win-kit --build xwin --accept-xwin-license
-  --openconsole` (cross-compiles `x86_64-pc-windows-msvc` with cargo-xwin in the Docker image
+  --system-conpty` (cross-compiles `x86_64-pc-windows-msvc` with cargo-xwin in the Docker image
   of `bench/windows/cross`; add `--hotpath` for `duskterm-hotpath.exe`). It writes
-  `dist/duskterm-bench-kit-windows.zip` and, with `--openconsole`,
-  `dist/duskterm-bench-kit-windows-openconsole.zip`. Or package an existing executable:
+  `dist/duskterm-bench-kit-windows.zip` (bundled) and, with `--system-conpty`,
+  `dist/duskterm-bench-kit-windows-system.zip` (plain). `cargo xtask win-package --build xwin
+  --accept-xwin-license` writes the product zip `dist/duskterm-windows-x64.zip`
+  (`duskterm.exe` without telemetry, plus the bundle). Or package an existing executable:
   `cargo xtask win-kit --exe path\to\duskterm.exe --variant msvc-laptop`. The gnu kit was
   dropped (owner, 2026-11-28); the gnu image stays as the base of the xwin image and for the
   cross check of Windows-only code (`cargo check --target x86_64-pc-windows-gnu`).
@@ -144,7 +145,7 @@ It replaces `duskterm.exe` and `build-info.json` in the kit folder and writes
   manifest. Running `cargo xwin` downloads Microsoft's CRT and SDK and needs the owner to accept
   their license (`XWIN_ACCEPT_LICENSE=1`, accepted by the owner on 2026-11-25), hence the
   explicit `--accept-xwin-license`.
-- The OpenConsole bundle comes from the official `Microsoft.Windows.Console.ConPTY` NuGet
+- The bundle comes from the official `Microsoft.Windows.Console.ConPTY` NuGet
   package, pinned in `xtask/src/winkit.rs` (`CONPTY_VERSION`, `CONPTY_SHA256`), downloaded into
   `target/win-kit` and checked before use. The kit takes the x64 `conpty.dll`
   (`runtimes/win-x64/native`) and `OpenConsole.exe` (`build/native/runtimes/x64`); the package

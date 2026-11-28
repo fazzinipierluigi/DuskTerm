@@ -32,8 +32,8 @@ param(
     # Skips the per-module memory pass, which takes about 4 s per module and level.
     [switch]$SkipModules,
     # Which ConPTY the app uses. auto: a conpty.dll next to duskterm.exe when the kit ships one
-    # (the OpenConsole kit), else the system one. system: always the system ConPTY
-    # (DUSKTERM_CONPTY=system), to compare both on the same machine with the OpenConsole kit.
+    # (the default kit), else the system one. system: always the system ConPTY
+    # (DUSKTERM_CONPTY=system), to compare both on the same machine with the default kit.
     [ValidateSet('auto', 'system')][string]$ConPty = 'auto',
     # Linux/CI check of the script logic and the result schema: drives fake-duskterm.ps1 instead
     # of DuskTerm, with tiny data files and short waits. Its result is marked as a dry run.

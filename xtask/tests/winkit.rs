@@ -287,3 +287,65 @@ fn conpty_package_without_an_entry_or_with_a_wrong_hash_is_refused() {
     .unwrap();
     assert!(xtask::winkit::check_sha256(b"abd", xtask::winkit::CONPTY_SHA256).is_err());
 }
+
+#[test]
+fn windows_package_holds_the_exe_and_the_conpty_bundle() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let package = fake_nupkg(&[
+        ("runtimes/win-x64/native/conpty.dll", b"MZdll"),
+        ("build/native/runtimes/x64/OpenConsole.exe", b"MZexe"),
+    ]);
+    let files = xtask::winkit::nupkg_files(&package, repo).unwrap();
+    let dir = temp_dir("package");
+    let exe = dir.join("duskterm.exe");
+    std::fs::write(&exe, b"MZfake").unwrap();
+    let out = dir.join("duskterm-windows-x64.zip");
+    let names = xtask::winkit::build_package(&exe, &files, &out).unwrap();
+    assert_eq!(
+        names,
+        [
+            "duskterm.exe",
+            "conpty.dll",
+            "OpenConsole.exe",
+            "LICENSE-ConPTY.txt"
+        ]
+    );
+    assert!(
+        xtask::winkit::build_package(&exe, &[], &out).is_err(),
+        "bundle is required"
+    );
+    std::fs::write(&exe, b"ELF").unwrap();
+    assert!(xtask::winkit::build_package(&exe, &files, &out).is_err());
+}
+
+#[test]
+fn kit_plan_bundles_by_default_and_adds_the_system_variant_on_request() {
+    use std::path::{Path, PathBuf};
+    let out = Path::new("dist/duskterm-bench-kit-windows.zip");
+    assert_eq!(
+        xtask::winkit::kit_plan(out, false).unwrap(),
+        [(PathBuf::from("dist/duskterm-bench-kit-windows.zip"), true)]
+    );
+    assert_eq!(
+        xtask::winkit::kit_plan(out, true).unwrap(),
+        [
+            (PathBuf::from("dist/duskterm-bench-kit-windows.zip"), true),
+            (
+                PathBuf::from("dist/duskterm-bench-kit-windows-system.zip"),
+                false
+            )
+        ]
+    );
+}
+
+#[test]
+fn conpty_license_check_needs_the_mit_text() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    xtask::winkit::check_conpty_license(repo).unwrap();
+    let empty = temp_dir("nolicense");
+    assert!(xtask::winkit::check_conpty_license(&empty).is_err());
+}

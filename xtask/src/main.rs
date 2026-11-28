@@ -16,6 +16,7 @@ fn main() -> anyhow::Result<()> {
         Some("ci-gate") => ci_gate(args),
         Some("win-bundle") => win_bundle(args),
         Some("win-kit") => win_kit(args),
+        Some("win-package") => win_package(args),
         Some("install-desktop") => install_desktop(args),
         Some("plugin-component") => plugin_component(args),
         Some("updater-keygen") => updater_keygen(args),
@@ -111,9 +112,12 @@ fn install_desktop(mut args: impl Iterator<Item = String>) -> anyhow::Result<()>
 }
 
 /// `cargo xtask win-kit [--build xwin --accept-xwin-license | --exe PATH --variant NAME
-/// --target TRIPLE] [--hotpath | --profile-exe PATH] [--openconsole] [--jobs N] [--out PATH]`:
-/// the Windows benchmark kit zip. `--openconsole` also writes `<out>-openconsole.zip`, the same
-/// kit plus the pinned `ConPTY` bundle (`conpty.dll`, `OpenConsole.exe`, license).
+/// --target TRIPLE] [--hotpath | --profile-exe PATH] [--system-conpty] [--jobs N] [--out PATH]`:
+/// the Windows benchmark kit zip, with the pinned `ConPTY` bundle (`conpty.dll`,
+/// `OpenConsole.exe`, license) as the product ships it. `--system-conpty` also writes
+/// `<out>-system.zip`, the same kit without the bundle, for comparisons.
+/// `cargo xtask win-package [--exe PATH | --build xwin --accept-xwin-license] [--jobs N]
+/// [--out PATH]`: `dist/duskterm-windows-x64.zip`, the product build plus the bundle.
 /// `cargo xtask win-kit check FILE [--personal WORD,...]`: checks a result file.
 fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     use xtask::winkit;
@@ -122,7 +126,7 @@ fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let (mut exe, mut profile_exe, mut build) = (None, None, None::<String>);
     let mut variant = None;
     let mut target = winkit::MSVC_TARGET.to_owned();
-    let (mut hotpath, mut jobs, mut accept, mut openconsole) = (false, 4_u32, false, false);
+    let (mut hotpath, mut jobs, mut accept, mut system) = (false, 4_u32, false, false);
     let mut check = None;
     let mut personal = String::new();
     while let Some(flag) = args.next() {
@@ -139,7 +143,7 @@ fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
             "--jobs" => jobs = value()?.parse().context("invalid --jobs")?,
             "--hotpath" => hotpath = true,
             "--accept-xwin-license" => accept = true,
-            "--openconsole" => openconsole = true,
+            "--system-conpty" => system = true,
             _ => bail!("unknown win-kit flag: {flag}"),
         }
     }
@@ -175,11 +179,7 @@ fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
         None => {}
     }
     let exe = exe.context("pass --build xwin or --exe PATH")?;
-    let bundle = if openconsole {
-        Some(winkit::conpty_bundle(&repo)?)
-    } else {
-        None
-    };
+    let bundle = winkit::conpty_bundle(&repo)?;
     let mut info = winkit::BuildInfo {
         variant: variant.unwrap_or_else(|| "unknown".to_owned()),
         target,
@@ -188,21 +188,42 @@ fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
         commit: winkit::commit(&repo),
         conpty_bundle: None,
     };
-    let mut kits = vec![(out.clone(), Vec::new())];
-    if let Some(files) = bundle {
-        let stem = out
-            .file_stem()
-            .context("--out needs a file name")?
-            .to_string_lossy()
-            .into_owned();
-        kits.push((out.with_file_name(format!("{stem}-openconsole.zip")), files));
-    }
-    for (path, extra) in kits {
-        info.conpty_bundle = (!extra.is_empty()).then(|| winkit::CONPTY_VERSION.to_owned());
-        let names = winkit::build_kit(&repo, &exe, profile_exe.as_deref(), &info, &extra, &path)?;
+    for (path, bundled) in winkit::kit_plan(&out, system)? {
+        let extra = if bundled { bundle.as_slice() } else { &[] };
+        info.conpty_bundle = bundled.then(|| winkit::CONPTY_VERSION.to_owned());
+        let names = winkit::build_kit(&repo, &exe, profile_exe.as_deref(), &info, extra, &path)?;
         let size = std::fs::metadata(&path)?.len();
         println!("{}: {} files, {size} bytes", path.display(), names.len());
     }
+    Ok(())
+}
+
+/// `cargo xtask win-package`: the Windows product zip (see [`xtask::winkit::build_package`]).
+fn win_package(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    use xtask::winkit;
+    let repo = std::env::current_dir()?;
+    let mut out = PathBuf::from("dist/duskterm-windows-x64.zip");
+    let (mut exe, mut build, mut jobs, mut accept) = (None, None::<String>, 4_u32, false);
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--out" => out = PathBuf::from(value()?),
+            "--exe" => exe = Some(PathBuf::from(value()?)),
+            "--build" => build = Some(value()?),
+            "--jobs" => jobs = value()?.parse().context("invalid --jobs")?,
+            "--accept-xwin-license" => accept = true,
+            _ => bail!("unknown win-package flag: {flag}"),
+        }
+    }
+    let exe = match (exe, build.as_deref()) {
+        (Some(exe), None) => exe,
+        (None, None | Some("xwin")) => winkit::cross_build_xwin(&repo, "", jobs, accept)?,
+        _ => bail!("pass either --exe PATH or --build xwin"),
+    };
+    let bundle = winkit::conpty_bundle(&repo)?;
+    let names = winkit::build_package(&exe, &bundle, &out)?;
+    let size = std::fs::metadata(&out)?.len();
+    println!("{}: {} files, {size} bytes", out.display(), names.len());
     Ok(())
 }
 
@@ -250,6 +271,7 @@ fn release_check(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let tag = tag.context("--tag is required")?;
     let sha = sha.context("--sha is required")?;
     xtask::release_check::release_key_is_embedded()?;
+    xtask::winkit::check_windows_package(&std::env::current_dir()?)?;
     xtask::release_check::check_release(&std::env::current_dir()?, &tag, &sha, &main_ref)?;
     println!("release {tag} at {sha} is valid");
     Ok(())
