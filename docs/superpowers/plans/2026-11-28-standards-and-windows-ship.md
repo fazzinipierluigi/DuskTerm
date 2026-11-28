@@ -89,10 +89,10 @@ The owner freed the machine on 2026-11-28. Check the load first (`uptime`; load 
 
 **Files:** `xtask/src/main.rs`, `xtask/src/winkit.rs`, `xtask/src/release_check.rs`, `NOTICE.md`, `bench/windows/conpty/LICENSE-ConPTY.txt`, `docs/AUTONOMOUS-DECISIONS.md`.
 
-- [ ] **Step 1: Failing test** in xtask: the Windows bundle file list contains `duskterm.exe`, `conpty.dll`, `OpenConsole.exe`, `LICENSE-ConPTY.txt`; the bench kit includes the bundle by default; `--system-conpty` builds the plain variant for comparisons.
-- [ ] **Step 2: Implement** a `cargo xtask win-package` that writes `dist/duskterm-windows-x64.zip` (msvc build plus the pinned bundle) and make the bundle the default in `win-kit`; release check verifies SHA-256 of the pinned package and the license file.
-- [ ] **Step 3:** `NOTICE.md`: add Windows Terminal ConPTY/OpenConsole (MIT, Microsoft) with the license location.
-- [ ] **Step 4:** Rebuild `dist/duskterm-bench-kit-windows.zip` (bundled) and `dist/duskterm-bench-kit-windows-system.zip` (plain) with Tasks 4 and 5 in; dry runs show `conpty.used` = `bundled` and `system`. Commit `feat(windows): ship OpenConsole with the Windows package`.
+- [x] **Step 1: Failing test** in xtask: the Windows bundle file list contains `duskterm.exe`, `conpty.dll`, `OpenConsole.exe`, `LICENSE-ConPTY.txt`; the bench kit includes the bundle by default; `--system-conpty` builds the plain variant for comparisons.
+- [x] **Step 2: Implement** a `cargo xtask win-package` that writes `dist/duskterm-windows-x64.zip` (msvc build plus the pinned bundle) and make the bundle the default in `win-kit`; release check verifies SHA-256 of the pinned package and the license file.
+- [x] **Step 3:** `NOTICE.md`: add Windows Terminal ConPTY/OpenConsole (MIT, Microsoft) with the license location.
+- [x] **Step 4:** Rebuild `dist/duskterm-bench-kit-windows.zip` (bundled) and `dist/duskterm-bench-kit-windows-system.zip` (plain) with Tasks 4 and 5 in; dry runs show `conpty.used` = `bundled` and `system`. Commit `feat(windows): ship OpenConsole with the Windows package`.
 
 ### Task 7: Close
 
