@@ -45,7 +45,7 @@
 - [x] **Step 3: Implement** parsing/writing per `sshd(8)` "SSH_KNOWN_HOSTS FILE FORMAT" (comma-separated host patterns, `[host]:port`, `|1|` hashes, `@revoked`, `@cert-authority`, comments). Own-file writes stay atomic (`write_atomic`). Legacy lines and fingerprint-only entries live in the same file until upgraded, so no separate store; on load, own lines win over user-file lines for the same host and algorithm.
 - [x] **Step 4: Wire** `load_with_user(&known_hosts_path(), dirs::home_dir().map(|h| h.join(".ssh/known_hosts")).as_deref())` at every load site; the Tabby import still writes fingerprint-only entries.
 - [x] **Step 5: Run** tests + `verify.sh` → `verify: ok`.
-- [ ] **Step 6: Commit** `feat(ssh): OpenSSH known_hosts format, read ~/.ssh/known_hosts`.
+- [x] **Step 6: Commit** `feat(ssh): OpenSSH known_hosts format, read ~/.ssh/known_hosts`.
 
 ### Task 2: Notice for another known key type
 
