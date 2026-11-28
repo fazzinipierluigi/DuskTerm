@@ -126,6 +126,43 @@ pub(crate) fn trust_id(prefix: &str, key: &HostKey) -> String {
     )
 }
 
+/// The rows of the trust prompt. Cancel comes first, so a stray Enter never trusts a key. When
+/// the server has trusted keys of other algorithms, a last row says so, as `OpenSSH` does; it
+/// answers like Cancel.
+pub(crate) fn trust_items(
+    known: &KnownHosts,
+    host: &str,
+    port: u16,
+    key: &HostKey,
+    prefix: &str,
+    trust_title: String,
+) -> Vec<PaletteItem> {
+    let mut items = vec![
+        PaletteItem {
+            id: String::new(),
+            title: dt_core::i18n::tr("Cancel").to_owned(),
+            detail: None,
+        },
+        PaletteItem {
+            id: trust_id(prefix, key),
+            title: trust_title,
+            detail: Some(format!("{} {}", key.algorithm, key.fingerprint)),
+        },
+    ];
+    let types = known.algorithms(host, port).join(", ");
+    if !types.is_empty() {
+        items.push(PaletteItem {
+            id: String::new(),
+            title: dt_core::i18n::tr_with(
+                "This server already has a trusted key of another type ({types}). A new key type can mean the server was reconfigured, or that someone is intercepting the connection.",
+                &[("types", &types)],
+            ),
+            detail: None,
+        });
+    }
+    items
+}
+
 /// The key of a trust answer, from the id after its prefix and colon.
 pub(crate) fn trusted_key(rest: &str) -> Option<HostKey> {
     let (algorithm, rest) = rest.split_once(':')?;
@@ -691,19 +728,14 @@ impl Workspace {
                 cx,
             ),
             HostKeyStatus::Unknown => {
-                // Cancel comes first, so a stray Enter never trusts a key.
-                let items = vec![
-                    PaletteItem {
-                        id: String::new(),
-                        title: "Cancel".to_owned(),
-                        detail: None,
-                    },
-                    PaletteItem {
-                        id: trust_id(TRUST, key),
-                        title: format!("Trust {}:{}", ssh.host, ssh.port),
-                        detail: Some(format!("{} {}", key.algorithm, key.fingerprint)),
-                    },
-                ];
+                let items = trust_items(
+                    &known,
+                    &ssh.host,
+                    ssh.port,
+                    key,
+                    TRUST,
+                    format!("Trust {}:{}", ssh.host, ssh.port),
+                );
                 self.open_overlay(PaletteKind::SshTrust, items, String::new(), window, cx);
             }
         }
@@ -1242,9 +1274,54 @@ pub(crate) fn pending_target(profile: &Profile) -> Option<SshTarget> {
 mod tests {
     use super::{
         HostKey, LoginPlan, ProbeTracker, Retry, SshTarget, credential_url, login_plan, trust_id,
-        trusted_key, user_known_hosts_from,
+        trust_items, trusted_key, user_known_hosts_from,
     };
     use dt_config::SshAuth as Method;
+    use dt_mod_ssh::KnownHosts;
+
+    fn key(algorithm: &str, fingerprint: &str) -> HostKey {
+        HostKey {
+            algorithm: algorithm.to_owned(),
+            fingerprint: fingerprint.to_owned(),
+            public_key: None,
+        }
+    }
+
+    #[test]
+    fn unknown_key_with_other_types_shows_notice() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("dt-notice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut known = KnownHosts::load_with_user(&dir.join("known_hosts"), None)?;
+        known.trust_key("host", 22, &key("ssh-ed25519", "SHA256:ed"))?;
+        let offered = key("ecdsa-sha2-nistp256", "SHA256:ec");
+        let items = trust_items(
+            &known,
+            "host",
+            22,
+            &offered,
+            "trust",
+            "Trust host:22".to_owned(),
+        );
+        // Cancel stays first, so it is the default button.
+        assert_eq!(items[0].id, "");
+        assert_eq!(items[0].title, "Cancel");
+        assert!(items[1].id.starts_with("trust:"));
+        let text = &items[2].title;
+        assert!(text.contains("(ssh-ed25519)"), "{text}");
+        assert_eq!(items[2].id, "");
+        // A host with no keys gets no notice.
+        let none = trust_items(
+            &KnownHosts::in_memory(),
+            "new",
+            22,
+            &offered,
+            "trust",
+            "Trust".to_owned(),
+        );
+        assert_eq!(none.len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
 
     #[test]
     fn auto_tries_the_agent_then_the_saved_password_then_asks() {

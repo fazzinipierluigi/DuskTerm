@@ -1,10 +1,10 @@
 //! Tabby's jump hosts: before the target, each host of the chain gets its key checked (and
 //! trusted when asked) and its credentials resolved, from the first host to connect to.
 
-use crate::palette::{PaletteItem, PaletteKind};
+use crate::palette::PaletteKind;
 use crate::workspace::Workspace;
 use dt_config::ProfileConfig;
-use dt_core::i18n::{tr, tr_with};
+use dt_core::i18n::tr_with;
 use dt_mod_ssh::{
     HostKey, HostKeyStatus, JumpHost, KnownHosts, SshAuth, SshConfig, SshError, SshTarget,
     probe_host_key_via,
@@ -302,19 +302,14 @@ impl Workspace {
                 );
             }
             HostKeyStatus::Unknown => {
-                // Cancel comes first, so a stray Enter never trusts a key.
-                let items = vec![
-                    PaletteItem {
-                        id: String::new(),
-                        title: tr("Cancel").to_owned(),
-                        detail: None,
-                    },
-                    PaletteItem {
-                        id: crate::ssh::trust_id(JUMP_TRUST, key),
-                        title: format!("Trust {}:{} ({})", target.host, target.port, hop.name),
-                        detail: Some(format!("{} {}", key.algorithm, key.fingerprint)),
-                    },
-                ];
+                let items = crate::ssh::trust_items(
+                    &known,
+                    &target.host,
+                    target.port,
+                    key,
+                    JUMP_TRUST,
+                    format!("Trust {}:{} ({})", target.host, target.port, hop.name),
+                );
                 self.open_overlay(PaletteKind::SshTrust, items, String::new(), window, cx);
             }
         }

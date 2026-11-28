@@ -818,6 +818,9 @@ msgstr "base deve essere \"dark\" o \"light\""
 msgid "The key of {host} CHANGED. Connection refused: {fingerprint}"
 msgstr "La chiave di {host} è CAMBIATA. Connessione rifiutata: {fingerprint}"
 
+msgid "This server already has a trusted key of another type ({types}). A new key type can mean the server was reconfigured, or that someone is intercepting the connection."
+msgstr "Questo server ha già una chiave fidata di un altro tipo ({types}). Un nuovo tipo di chiave può voler dire che il server è stato riconfigurato, oppure che qualcuno sta intercettando la connessione."
+
 msgid "The key of {host} is REVOKED. Connection refused: {fingerprint}"
 msgstr "La chiave di {host} è REVOCATA. Connessione rifiutata: {fingerprint}"
 
