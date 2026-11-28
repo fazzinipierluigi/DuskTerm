@@ -368,3 +368,35 @@ fn staging_copies_the_bundle_and_needs_all_files() {
     );
     assert!(xtask::winkit::stage_bundle(&bundle[..2], &dir.join("p2")).is_err());
 }
+
+#[test]
+fn arm64_bundle_takes_the_arm64_binaries() {
+    use xtask::winkit::ConptyArch;
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let package = fake_nupkg(&[
+        ("runtimes/win-x64/native/conpty.dll", b"MZx64dll"),
+        ("build/native/runtimes/x64/OpenConsole.exe", b"MZx64exe"),
+        ("runtimes/win-arm64/native/conpty.dll", b"MZarmdll"),
+        ("build/native/runtimes/arm64/OpenConsole.exe", b"MZarmexe"),
+    ]);
+    let files = xtask::winkit::nupkg_files_for(&package, repo, ConptyArch::Arm64).unwrap();
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"]
+    );
+    assert_eq!(files[0].1, b"MZarmdll");
+    assert_eq!(files[1].1, b"MZarmexe");
+    let x64 = xtask::winkit::nupkg_files(&package, repo).unwrap();
+    assert_eq!(x64[0].1, b"MZx64dll", "the default stays x64");
+    let only_x64 = fake_nupkg(&[
+        ("runtimes/win-x64/native/conpty.dll", b"MZdll"),
+        ("build/native/runtimes/x64/OpenConsole.exe", b"MZexe"),
+    ]);
+    assert!(xtask::winkit::nupkg_files_for(&only_x64, repo, ConptyArch::Arm64).is_err());
+    assert_eq!(ConptyArch::parse("arm64").unwrap(), ConptyArch::Arm64);
+    assert_eq!(ConptyArch::parse("x64").unwrap(), ConptyArch::X64);
+    assert!(ConptyArch::parse("x86").is_err());
+}

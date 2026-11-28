@@ -77,10 +77,12 @@ jobs:
             rm -f package/*.d package/*.pdb
           fi
           cp LICENSE NOTICE.md package/
+          # Microsoft's ConPTY (conpty.dll, OpenConsole.exe) and its license, beside duskterm.exe,
+          # of the runner's architecture. The package is pinned by SHA-256 in xtask/src/winkit.rs.
           if [ "$ASSET" = windows-x86_64 ]; then
-            # Microsoft's ConPTY (conpty.dll, OpenConsole.exe) and its license, beside duskterm.exe.
-            # The package is pinned by SHA-256 in xtask/src/winkit.rs. Not for arm64: x64 binaries.
-            cargo xtask win-package --stage package
+            cargo xtask win-package --stage package --arch x64
+          elif [ "$ASSET" = windows-arm64 ]; then
+            cargo xtask win-package --stage package --arch arm64
           fi
       - name: Package
         shell: bash

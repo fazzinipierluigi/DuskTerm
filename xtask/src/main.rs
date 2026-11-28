@@ -121,6 +121,7 @@ fn install_desktop(mut args: impl Iterator<Item = String>) -> anyhow::Result<()>
 /// `--exe`, it builds in the xwin image (needs `--accept-xwin-license`). `--exe` takes any
 /// Windows executable and does not check that it is the product build (no telemetry).
 /// `win-package --stage DIR` only copies the bundle files into `DIR` (the release workflow).
+/// `--arch arm64` takes the Windows on Arm binaries of the same package (default `x64`).
 /// `cargo xtask win-kit check FILE [--personal WORD,...]`: checks a result file.
 fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     use xtask::winkit;
@@ -207,12 +208,14 @@ fn win_package(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let repo = std::env::current_dir()?;
     let mut out = PathBuf::from("dist/duskterm-windows-x64.zip");
     let mut stage = None;
+    let mut arch = winkit::ConptyArch::X64;
     let (mut exe, mut build, mut jobs, mut accept) = (None, None::<String>, 4_u32, false);
     while let Some(flag) = args.next() {
         let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
         match flag.as_str() {
             "--out" => out = PathBuf::from(value()?),
             "--stage" => stage = Some(PathBuf::from(value()?)),
+            "--arch" => arch = winkit::ConptyArch::parse(&value()?)?,
             "--exe" => exe = Some(PathBuf::from(value()?)),
             "--build" => build = Some(value()?),
             "--jobs" => jobs = value()?.parse().context("invalid --jobs")?,
@@ -221,7 +224,7 @@ fn win_package(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
         }
     }
     if let Some(dir) = stage {
-        let names = winkit::stage_bundle(&winkit::conpty_bundle(&repo)?, &dir)?;
+        let names = winkit::stage_bundle(&winkit::conpty_bundle_for(&repo, arch)?, &dir)?;
         println!("{}: {}", dir.display(), names.join(", "));
         return Ok(());
     }
@@ -230,7 +233,7 @@ fn win_package(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
         (None, None | Some("xwin")) => winkit::cross_build_xwin(&repo, "", jobs, accept)?,
         _ => bail!("pass either --exe PATH or --build xwin"),
     };
-    let bundle = winkit::conpty_bundle(&repo)?;
+    let bundle = winkit::conpty_bundle_for(&repo, arch)?;
     let names = winkit::build_package(&exe, &bundle, &out)?;
     let size = std::fs::metadata(&out)?.len();
     println!("{}: {} files, {size} bytes", out.display(), names.len());

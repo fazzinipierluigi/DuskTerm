@@ -51,6 +51,45 @@ pub const CONPTY_FILES: &[(&str, &str)] = &[
         "OpenConsole.exe",
     ),
 ];
+/// The same files for Windows on Arm, from the same pinned package.
+pub const CONPTY_FILES_ARM64: &[(&str, &str)] = &[
+    ("runtimes/win-arm64/native/conpty.dll", "conpty.dll"),
+    (
+        "build/native/runtimes/arm64/OpenConsole.exe",
+        "OpenConsole.exe",
+    ),
+];
+
+/// The Windows architecture whose `ConPTY` binaries a bundle takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConptyArch {
+    #[default]
+    X64,
+    Arm64,
+}
+
+impl ConptyArch {
+    /// Parses `x64` or `arm64`.
+    ///
+    /// # Errors
+    /// Returns an error for any other name.
+    pub fn parse(name: &str) -> anyhow::Result<Self> {
+        match name {
+            "x64" => Ok(Self::X64),
+            "arm64" => Ok(Self::Arm64),
+            _ => bail!("unknown ConPTY architecture: {name} (x64 or arm64)"),
+        }
+    }
+
+    /// The package entries for this architecture, with their name in the kit.
+    #[must_use]
+    pub fn files(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::X64 => CONPTY_FILES,
+            Self::Arm64 => CONPTY_FILES_ARM64,
+        }
+    }
+}
 /// The package's license is the MIT expression of microsoft/terminal; its text goes with the
 /// binaries.
 pub const CONPTY_LICENSE: (&str, &str) = (
@@ -188,6 +227,14 @@ pub fn cross_build_xwin(
 /// # Errors
 /// Returns an error when the download fails, the hash differs, or an entry is missing.
 pub fn conpty_bundle(repo: &Path) -> anyhow::Result<ExtraFiles> {
+    conpty_bundle_for(repo, ConptyArch::X64)
+}
+
+/// [`conpty_bundle`] for the binaries of `arch`, from the same pinned, hash-checked package.
+///
+/// # Errors
+/// As [`conpty_bundle`].
+pub fn conpty_bundle_for(repo: &Path, arch: ConptyArch) -> anyhow::Result<ExtraFiles> {
     let dir = repo.join("target/win-kit");
     fs::create_dir_all(&dir)?;
     let package = dir.join(format!(
@@ -225,7 +272,7 @@ pub fn conpty_bundle(repo: &Path) -> anyhow::Result<ExtraFiles> {
         let _ = fs::remove_file(&package);
         return Err(error);
     }
-    nupkg_files(&bytes, repo)
+    nupkg_files_for(&bytes, repo, arch)
 }
 
 /// Copies the `ConPTY` bundle into `dir` (for a release job that builds `duskterm.exe` itself and
@@ -312,13 +359,15 @@ pub fn check_conpty_license(repo: &Path) -> anyhow::Result<()> {
 }
 
 /// What the release check needs of the Windows package: the license text and the pinned `NuGet`
-/// package (downloaded when missing) matching its SHA-256 and holding every bundle entry.
+/// package (downloaded when missing) matching its SHA-256 and holding every bundle entry, for
+/// both shipped architectures (x64 and arm64).
 ///
 /// # Errors
 /// Returns an error when the license is wrong, or the package is missing, altered or incomplete.
 pub fn check_windows_package(repo: &Path) -> anyhow::Result<()> {
     check_conpty_license(repo)?;
-    conpty_bundle(repo).map(|_| ())
+    conpty_bundle_for(repo, ConptyArch::X64)?;
+    conpty_bundle_for(repo, ConptyArch::Arm64).map(|_| ())
 }
 
 fn write_zip(entries: &[(String, Vec<u8>)], out: &Path) -> anyhow::Result<()> {
@@ -360,11 +409,23 @@ pub fn check_sha256(bytes: &[u8], expected: &str) -> anyhow::Result<()> {
 /// # Errors
 /// Returns an error when the package is not a zip or lacks an entry.
 pub fn nupkg_files(package: &[u8], repo: &Path) -> anyhow::Result<ExtraFiles> {
+    nupkg_files_for(package, repo, ConptyArch::X64)
+}
+
+/// [`nupkg_files`] for the binaries of `arch`.
+///
+/// # Errors
+/// As [`nupkg_files`].
+pub fn nupkg_files_for(
+    package: &[u8],
+    repo: &Path,
+    arch: ConptyArch,
+) -> anyhow::Result<ExtraFiles> {
     use std::io::Read as _;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(package))
         .context("the ConPTY package is not a zip")?;
     let mut files = Vec::new();
-    for (entry, name) in CONPTY_FILES {
+    for (entry, name) in arch.files() {
         let mut file = archive
             .by_name(entry)
             .with_context(|| format!("the ConPTY package has no {entry}"))?;
