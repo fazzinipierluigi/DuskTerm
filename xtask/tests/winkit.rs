@@ -16,11 +16,12 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
 
 fn info() -> BuildInfo {
     BuildInfo {
-        variant: "gnu-cross".to_owned(),
-        target: "x86_64-pc-windows-gnu".to_owned(),
+        variant: "msvc-xwin".to_owned(),
+        target: "x86_64-pc-windows-msvc".to_owned(),
         profile: "release".to_owned(),
         features: "default,bench-telemetry".to_owned(),
         commit: "abc1234".to_owned(),
+        conpty_bundle: None,
     }
 }
 
@@ -33,7 +34,7 @@ fn kit_holds_scripts_exe_and_build_info() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
-    let names = build_kit(repo, &exe, None, &info(), &out).unwrap();
+    let names = build_kit(repo, &exe, None, &info(), &[], &out).unwrap();
     assert_eq!(
         names,
         [
@@ -51,7 +52,11 @@ fn kit_holds_scripts_exe_and_build_info() {
         .unwrap()
         .read_to_string(&mut text)
         .unwrap();
-    assert!(text.contains("\"variant\": \"gnu-cross\""));
+    assert!(text.contains("\"variant\": \"msvc-xwin\""));
+    assert!(
+        !text.contains("conpty_bundle"),
+        "the plain kit names no bundle"
+    );
 }
 
 #[test]
@@ -63,7 +68,7 @@ fn kit_refuses_a_non_windows_executable() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
-    assert!(build_kit(repo, &exe, None, &info(), &out).is_err());
+    assert!(build_kit(repo, &exe, None, &info(), &[], &out).is_err());
     assert!(!out.exists());
 }
 
@@ -205,4 +210,80 @@ fn result_records_the_conpty_in_use() {
     let mut old = sample.clone();
     old.as_object_mut().unwrap().remove("conpty");
     check_result(&old.to_string(), &[]).unwrap();
+}
+
+/// A fake `ConPTY` package with the real entry layout of the `NuGet` package.
+fn fake_nupkg(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        archive
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(bytes).unwrap();
+    }
+    archive.finish().unwrap().into_inner()
+}
+
+#[test]
+fn openconsole_kit_adds_the_conpty_files_and_license() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let package = fake_nupkg(&[
+        ("runtimes/win-x64/native/conpty.dll", b"MZdll"),
+        ("build/native/runtimes/x64/OpenConsole.exe", b"MZexe"),
+        ("runtimes/win-x86/native/conpty.dll", b"MZx86"),
+    ]);
+    let files = xtask::winkit::nupkg_files(&package, repo).unwrap();
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"]
+    );
+    assert_eq!(files[0].1, b"MZdll", "the x64 DLL, not the x86 one");
+    let license = String::from_utf8(files[2].1.clone()).unwrap();
+    assert!(license.contains("MIT License") && license.contains("Microsoft Corporation"));
+
+    let dir = temp_dir("openconsole");
+    let exe = dir.join("duskterm.exe");
+    std::fs::write(&exe, b"MZfake").unwrap();
+    let out = dir.join("kit.zip");
+    let mut info = info();
+    info.conpty_bundle = Some(xtask::winkit::CONPTY_VERSION.to_owned());
+    let names = build_kit(repo, &exe, None, &info, &files, &out).unwrap();
+    assert_eq!(
+        names,
+        [
+            "run.ps1",
+            "build.ps1",
+            "README.md",
+            "duskterm.exe",
+            "conpty.dll",
+            "OpenConsole.exe",
+            "LICENSE-ConPTY.txt",
+            "build-info.json"
+        ]
+    );
+}
+
+#[test]
+fn conpty_package_without_an_entry_or_with_a_wrong_hash_is_refused() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let partial = fake_nupkg(&[("runtimes/win-x64/native/conpty.dll", b"MZdll")]);
+    assert!(xtask::winkit::nupkg_files(&partial, repo).is_err());
+    let not_pe = fake_nupkg(&[
+        ("runtimes/win-x64/native/conpty.dll", b"ELF"),
+        ("build/native/runtimes/x64/OpenConsole.exe", b"MZexe"),
+    ]);
+    assert!(xtask::winkit::nupkg_files(&not_pe, repo).is_err());
+    // SHA-256 of "abc".
+    xtask::winkit::check_sha256(
+        b"abc",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    )
+    .unwrap();
+    assert!(xtask::winkit::check_sha256(b"abd", xtask::winkit::CONPTY_SHA256).is_err());
 }

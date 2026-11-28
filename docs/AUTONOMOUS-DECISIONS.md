@@ -159,6 +159,13 @@ Format: decision, reason, alternative, cost to reverse.
 | Known issues: window and Windows (decision 8) | Fixed: the restored window fits the display's work area (panels, docks and the taskbar left out); a second instance opens cascaded from the first; on Windows the harness's Job Object and priority apply before it runs; harness hook events work on Windows; `PATHEXT` lookup shared and checked on Windows. Details in "Window and Windows fixes (2026-11-27)" |
 | Known issues: tmux | Fixed. tmux control tabs come back after a restart: DuskTerm attaches again to the same session, locally or over SSH. It never creates or kills a session. When the session is gone, DuskTerm shows a notice. Under a 500 MB `cat` a control pane has no stall and no `%pause`, so no output is dropped. It takes 2.3 times a plain pane, over the 1.5 times budget; tmux alone takes 1.65 times (see "tmux control mode (2026-11-27)") |
 
+## Owner decisions (2026-11-28)
+
+| Topic | Decision |
+|---|---|
+| OpenConsole in a bench kit | **Approved**: an extra bench kit bundles Microsoft's `OpenConsole.exe` and `conpty.dll` (MIT, from the official `Microsoft.Windows.Console.ConPTY` NuGet package, over 1 MB), to see on the laptop whether the system conhost behind ConPTY limits `cat` to about 1 MB/s. The normal product does not ship them |
+| gnu kit dropped | Only the msvc build (cargo-xwin, `x86_64-pc-windows-msvc`) ships in the bench kits from now on: it is the toolchain real Windows releases use, and both builds gave the same numbers. The gnu image stays for the cross check of Windows-only code and as the base of the xwin image |
+
 ## Tabby window chrome (after the 2026-11-24 review)
 
 | Choice | Why | Alternative | Cost to reverse |
@@ -513,3 +520,13 @@ First laptop run (see the Windows round plan): `type` of a large file in a pane 
 | ConPTY pipes are 128 KiB instead of the 4 KiB default (vendored portable-pty patch 2) | conhost blocks on a full 4 KiB pipe until the reader has parsed it, which serializes conhost and the parse; the size is read back with `GetNamedPipeInfo` (red at 4 KiB, green at 128 KiB under Wine). **Not shown to be the cause**: the laptop run decides | Overlapped reads; a sideloaded `conpty.dll` + `OpenConsole.exe` (portable-pty already prefers a `conpty.dll` next to the exe) | Low |
 | The remaining limit is most likely conhost and `cmd`'s `type` themselves, which DuskTerm cannot change. The kit now measures them apart: at Low, `duskterm.exe bench-pty` runs the same file with no window through ConPTY (`type` and one bulk PowerShell write, each with bytes only counted and with the parse), plus `type` to `NUL`; and every cat records the reader stages (`cat_pty_*`: bytes and reads per second, read size buckets, time waiting for the next read, time inside the sink, lock wait, parse speed) | If `probe_type_null_mb_s` is also about 1 MB/s, conhost is the limit; if `probe_bulk_*` is much faster, `type`'s small writes are; if the probes are fast but the in-app `cat_pty_read_mb_s` is slow, the UI side is | Shipping Windows Terminal's `OpenConsole.exe` (MIT, over 1 MB: owner decision) if conhost is the limit | Low |
 | Wine cannot measure any of it: Wine 11.22's ConPTY still delivers no child output (`an_unlimited_child_prints` fails, `bench-pty` reads 0 bytes) | Checked again this round | — | — |
+
+## OpenConsole kit (2026-11-28)
+
+| Choice | Why | Alternative | Cost to reverse |
+|---|---|---|---|
+| The vendored portable-pty opens `conpty.dll` only by full path in the executable's directory (patch 3), after kernel32 as before; a DLL without `CreatePseudoConsole`, `ResizePseudoConsole` and `ClosePseudoConsole` falls back to kernel32; `DUSKTERM_CONPTY=system` forces kernel32 | Upstream opened `conpty.dll` by bare name, so the DLL search path (current directory, `PATH`) could supply one. Without the file the app loads nothing more than before: one file check instead of a failed search | Keep the search-path load | Low |
+| `OpenConsole.exe` goes next to `conpty.dll`, not in an `x64\` subfolder as the package's MSBuild targets do | The DLL looks for `OpenConsole.exe` beside itself first, then in an architecture folder, then falls back to the system `conhost.exe` (strings in the DLL: `OpenConsole.exe`, `arm64`, `\conhost.exe`). Because of that silent fallback, `run.ps1` records the console host processes it sees under DuskTerm (`conpty.hosts`): only `OpenConsole.exe` there proves the bundled host ran | Ship both layouts | Low |
+| Package `Microsoft.Windows.Console.ConPTY` 1.25.261109001 (latest stable on 2026-11-28; 1.26 is preview), SHA-256 `3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09`, pinned in `xtask/src/winkit.rs`. The package carries no license file, only the MIT expression; the kit adds microsoft/terminal's `LICENSE` text as `LICENSE-ConPTY.txt` (committed in `bench/windows/conpty/`) | MIT needs the notice beside the binaries | — | Low |
+| The xwin build needs `--accept-xwin-license` on `cargo xtask win-kit --build xwin` | The owner accepted Microsoft's CRT/SDK license on 2026-11-25; the flag keeps that acceptance explicit instead of hidden in the script | Accept silently | Low |
+| `run.ps1 -ConPty system` sets `DUSKTERM_CONPTY=system` for the run | The OpenConsole kit can then measure both console hosts on the same machine with the same binary | Two separate binaries | Low |

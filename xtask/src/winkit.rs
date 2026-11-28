@@ -2,8 +2,13 @@
 //!
 //! The kit is a zip with the instrumented `duskterm.exe` (feature `bench-telemetry`),
 //! `run.ps1`, `build.ps1`, the README and `build-info.json`. The executable is either given
-//! with `--exe` (built on the laptop with `build.ps1`, or with cargo-xwin) or cross-compiled
-//! here for `x86_64-pc-windows-gnu` in the Docker image of `bench/windows/cross`.
+//! with `--exe` (built on the laptop with `build.ps1`) or cross-compiled here for
+//! `x86_64-pc-windows-msvc` with cargo-xwin in the Docker image of `bench/windows/cross`. The
+//! gnu kit was dropped (owner, 2026-11-28): only the msvc build ships.
+//!
+//! The `OpenConsole` kit (owner, 2026-11-28) is the same zip plus Microsoft's `ConPTY` (`conpty.dll`
+//! and the `OpenConsole.exe` host it starts, MIT) from the official `NuGet` package, pinned by
+//! version and SHA-256. The binaries are fetched at kit build time and never committed.
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -26,19 +31,48 @@ pub const KIT_FEATURES: &str = "bench-telemetry";
 /// Features of the optional profiling build: hot-path timings and allocations too.
 pub const PROFILE_FEATURES: &str = "bench-telemetry,hotpath,hotpath-alloc";
 
-pub const GNU_TARGET: &str = "x86_64-pc-windows-gnu";
-pub const GNU_IMAGE: &str = "duskterm-wincross-gnu";
+pub const MSVC_TARGET: &str = "x86_64-pc-windows-msvc";
+/// The cross image cargo-xwin runs in, and the image it builds on (also used for the gnu
+/// cross check of Windows-only code).
+pub const XWIN_IMAGE: &str = "duskterm-wincross-xwin";
+pub const BASE_IMAGE: &str = "duskterm-wincross-gnu";
+
+/// The `ConPTY` `NuGet` package of the `OpenConsole` kit: latest stable on 2026-11-28.
+pub const CONPTY_PACKAGE: &str = "Microsoft.Windows.Console.ConPTY";
+pub const CONPTY_VERSION: &str = "1.25.261109001";
+pub const CONPTY_SHA256: &str = "3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09";
+/// Entries taken from the package (x64), with their name in the kit. The DLL starts the
+/// `OpenConsole.exe` next to it, so both sit beside `duskterm.exe`.
+pub const CONPTY_FILES: &[(&str, &str)] = &[
+    ("runtimes/win-x64/native/conpty.dll", "conpty.dll"),
+    (
+        "build/native/runtimes/x64/OpenConsole.exe",
+        "OpenConsole.exe",
+    ),
+];
+/// The package's license is the MIT expression of microsoft/terminal; its text goes with the
+/// binaries.
+pub const CONPTY_LICENSE: (&str, &str) = (
+    "LICENSE-ConPTY.txt",
+    "bench/windows/conpty/LICENSE-ConPTY.txt",
+);
 
 /// What `build-info.json` says about the executable; `run.ps1` copies it into the result.
 #[derive(Clone, Debug, Serialize)]
 pub struct BuildInfo {
-    /// `gnu-cross`, `msvc-laptop` or `msvc-xwin`.
+    /// `msvc-xwin` or `msvc-laptop` (`gnu-cross` in kits before 2026-11-28).
     pub variant: String,
     pub target: String,
     pub profile: String,
     pub features: String,
     pub commit: String,
+    /// `NuGet` version of the bundled `ConPTY` in the `OpenConsole` kit; absent in the plain kit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conpty_bundle: Option<String>,
 }
+
+/// Files added to a kit as they are, such as the `ConPTY` bundle: (name in the zip, bytes).
+pub type ExtraFiles = Vec<(String, Vec<u8>)>;
 
 /// Writes the kit zip and returns its entry names. Nothing is left at `out` on failure.
 ///
@@ -49,6 +83,7 @@ pub fn build_kit(
     exe: &Path,
     profile_exe: Option<&Path>,
     info: &BuildInfo,
+    extra: &[(String, Vec<u8>)],
     out: &Path,
 ) -> anyhow::Result<Vec<String>> {
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
@@ -65,6 +100,7 @@ pub fn build_kit(
         let bytes = fs::read(profile).with_context(|| format!("reading {}", profile.display()))?;
         entries.push(("duskterm-hotpath.exe".to_owned(), bytes));
     }
+    entries.extend(extra.iter().cloned());
     entries.push((
         "build-info.json".to_owned(),
         serde_json::to_vec_pretty(info)?,
@@ -85,26 +121,45 @@ pub fn build_kit(
     Ok(entries.into_iter().map(|(name, _)| name).collect())
 }
 
-/// Cross-compiles the kit executable for `x86_64-pc-windows-gnu` in Docker and returns its
-/// path under `target/`. The image is built first when missing.
+/// Cross-compiles the kit executable for `x86_64-pc-windows-msvc` with cargo-xwin in Docker
+/// and returns its path under `target/`. The images are built first when missing.
+///
+/// cargo-xwin downloads Microsoft's CRT and Windows SDK, which needs accepting Microsoft's
+/// license (`XWIN_ACCEPT_LICENSE=1`). Only the owner accepts it (done on 2026-11-25), so the
+/// caller passes `accept_license` from an explicit flag.
 ///
 /// # Errors
-/// Returns an error when Docker or the build fails.
-pub fn cross_build_gnu(repo: &Path, features: &str, jobs: u32) -> anyhow::Result<PathBuf> {
-    let image = Command::new("docker")
-        .args(["image", "inspect", GNU_IMAGE])
-        .output()
-        .context("running docker")?;
-    if !image.status.success() {
-        run(Command::new("docker")
-            .args(["build", "-t", GNU_IMAGE])
-            .arg(repo.join("bench/windows/cross")))?;
+/// Returns an error when the license is not accepted, or Docker or the build fails.
+pub fn cross_build_xwin(
+    repo: &Path,
+    features: &str,
+    jobs: u32,
+    accept_license: bool,
+) -> anyhow::Result<PathBuf> {
+    if !accept_license {
+        bail!(
+            "cargo-xwin needs Microsoft's CRT and SDK license accepted: pass --accept-xwin-license \
+             (owner only)"
+        );
+    }
+    let cross = repo.join("bench/windows/cross");
+    for (image, dockerfile) in [(BASE_IMAGE, "Dockerfile"), (XWIN_IMAGE, "xwin.Dockerfile")] {
+        let present = Command::new("docker")
+            .args(["image", "inspect", image])
+            .output()
+            .context("running docker")?;
+        if !present.status.success() {
+            run(Command::new("docker")
+                .args(["build", "-t", image, "-f"])
+                .arg(cross.join(dockerfile))
+                .arg(&cross))?;
+        }
     }
     let out = repo.join("target/win-kit");
     fs::create_dir_all(&out)?;
     let script = format!(
-        "nice cargo build -p duskterm --release --locked --target {GNU_TARGET} -j {jobs} \
-         --features {features} && cp /target/{GNU_TARGET}/release/duskterm.exe /out/duskterm.exe \
+        "nice cargo xwin build -p duskterm --release --locked --target {MSVC_TARGET} -j {jobs} \
+         --features {features} && cp /target/{MSVC_TARGET}/release/duskterm.exe /out/duskterm.exe \
          && chown {uid} /out/duskterm.exe",
         uid = current_uid(),
     );
@@ -117,15 +172,96 @@ pub fn cross_build_gnu(repo: &Path, features: &str, jobs: u32) -> anyhow::Result
             "-v",
             "duskterm-wincross-registry:/root/.cargo/registry",
             "-v",
-            "duskterm-wincross-target:/target",
+            "duskterm-xwin-target:/target",
+            "-v",
+            "duskterm-xwin-cache:/root/.cache",
             "-e",
             "CARGO_TARGET_DIR=/target",
-            GNU_IMAGE,
+            "-e",
+            "XWIN_ACCEPT_LICENSE=1",
+            XWIN_IMAGE,
             "bash",
             "-c",
             &script,
         ]))?;
     Ok(out.join("duskterm.exe"))
+}
+
+/// The `ConPTY` files of the `OpenConsole` kit: downloads the pinned `NuGet` package into
+/// `target/win-kit` (once), checks its SHA-256, and returns [`CONPTY_FILES`] plus the license.
+///
+/// # Errors
+/// Returns an error when the download fails, the hash differs, or an entry is missing.
+pub fn conpty_bundle(repo: &Path) -> anyhow::Result<ExtraFiles> {
+    let dir = repo.join("target/win-kit");
+    fs::create_dir_all(&dir)?;
+    let package = dir.join(format!(
+        "{}.{CONPTY_VERSION}.nupkg",
+        CONPTY_PACKAGE.to_ascii_lowercase()
+    ));
+    if !package.exists() {
+        let id = CONPTY_PACKAGE.to_ascii_lowercase();
+        let url = format!(
+            "https://api.nuget.org/v3-flatcontainer/{id}/{CONPTY_VERSION}/{id}.{CONPTY_VERSION}.nupkg"
+        );
+        let partial = package.with_extension("partial");
+        // A generic client name: nothing about the machine or its user goes in the request.
+        run(Command::new("curl")
+            .args(["-sSfL", "--proto", "=https", "-A", "duskterm-kit", "-o"])
+            .arg(&partial)
+            .arg(&url))?;
+        fs::rename(&partial, &package)?;
+    }
+    let bytes = fs::read(&package)?;
+    if let Err(error) = check_sha256(&bytes, CONPTY_SHA256) {
+        let _ = fs::remove_file(&package);
+        return Err(error);
+    }
+    nupkg_files(&bytes, repo)
+}
+
+/// Checks `bytes` against a lowercase hex SHA-256.
+///
+/// # Errors
+/// Returns an error naming both hashes when they differ.
+pub fn check_sha256(bytes: &[u8], expected: &str) -> anyhow::Result<()> {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    let digest = sha2::Sha256::digest(bytes);
+    let actual = digest.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    });
+    if actual != expected {
+        bail!("SHA-256 mismatch: expected {expected}, got {actual}");
+    }
+    Ok(())
+}
+
+/// Takes [`CONPTY_FILES`] out of a `ConPTY` package and adds the license text from `repo`.
+///
+/// # Errors
+/// Returns an error when the package is not a zip or lacks an entry.
+pub fn nupkg_files(package: &[u8], repo: &Path) -> anyhow::Result<ExtraFiles> {
+    use std::io::Read as _;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(package))
+        .context("the ConPTY package is not a zip")?;
+    let mut files = Vec::new();
+    for (entry, name) in CONPTY_FILES {
+        let mut file = archive
+            .by_name(entry)
+            .with_context(|| format!("the ConPTY package has no {entry}"))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        if bytes.get(..2) != Some(b"MZ".as_slice()) {
+            bail!("{entry} is not a Windows binary");
+        }
+        files.push(((*name).to_owned(), bytes));
+    }
+    let (name, source) = CONPTY_LICENSE;
+    let license = fs::read(repo.join(source)).with_context(|| format!("reading {source}"))?;
+    files.push((name.to_owned(), license));
+    Ok(files)
 }
 
 fn current_uid() -> String {

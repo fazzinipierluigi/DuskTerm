@@ -17,11 +17,11 @@ Record the owner decisions in `docs/AUTONOMOUS-DECISIONS.md`. Disabled path cost
 - [x] Step 1: Failing tests: the ConPTY loader picks `conpty.dll` from the exe directory when it exists and falls back to kernel32 otherwise (or when the DLL lacks the entry points); `DUSKTERM_CONPTY=system` forces kernel32.
 - [x] Step 2: Implement (`CreatePseudoConsole`, `ResizePseudoConsole`, `ClosePseudoConsole` resolved once; load only from the exe directory, never the search path).
 - [x] Step 3: Bench telemetry reports which ConPTY was used (`conpty: bundled|system`) and the DLL version.
-- [ ] Step 4: Tests, Windows cross check, Wine run where possible; commit `feat(windows): use a bundled ConPTY when shipped next to the exe`.
+- [x] Step 4: Tests, Windows cross check, Wine run where possible (Wine run done with the Task 2 msvc build); commit `feat(windows): use a bundled ConPTY when shipped next to the exe`.
 
 ### Task 2: Kits
 
-- [ ] Step 1: Drop the gnu kit from the kit build scripts and docs.
+- [x] Step 1: Drop the gnu kit from the kit build scripts and docs.
 - [ ] Step 2: Fetch the official `Microsoft.Windows.Console.ConPTY` NuGet package (pinned version and SHA-256), extract the x64 `conpty.dll` and `OpenConsole.exe` with their MIT license file; never commit the binaries.
 - [ ] Step 3: Build `dist/duskterm-bench-kit-windows.zip` (msvc, system ConPTY) and `dist/duskterm-bench-kit-windows-openconsole.zip` (same binary plus the bundle); dry run on both shows the right `conpty` field.
 - [ ] Step 4: Commit the scripts and docs; report to the owner in Italian.

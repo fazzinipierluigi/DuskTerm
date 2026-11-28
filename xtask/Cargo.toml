@@ -19,6 +19,8 @@ dt-mod-updater = { path = "../crates/modules/updater" }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
 getrandom = "0.3"
 zeroize = "1"
+# Pinned hash of the ConPTY NuGet package in the OpenConsole kit; already in Cargo.lock.
+sha2 = { version = "0.10", default-features = false }
 
 
 [lints]

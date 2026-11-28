@@ -110,8 +110,10 @@ fn install_desktop(mut args: impl Iterator<Item = String>) -> anyhow::Result<()>
     Ok(())
 }
 
-/// `cargo xtask win-kit [--build gnu | --exe PATH --variant NAME --target TRIPLE]
-/// [--hotpath | --profile-exe PATH] [--jobs N] [--out PATH]`: the Windows benchmark kit zip.
+/// `cargo xtask win-kit [--build xwin --accept-xwin-license | --exe PATH --variant NAME
+/// --target TRIPLE] [--hotpath | --profile-exe PATH] [--openconsole] [--jobs N] [--out PATH]`:
+/// the Windows benchmark kit zip. `--openconsole` also writes `<out>-openconsole.zip`, the same
+/// kit plus the pinned `ConPTY` bundle (`conpty.dll`, `OpenConsole.exe`, license).
 /// `cargo xtask win-kit check FILE [--personal WORD,...]`: checks a result file.
 fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     use xtask::winkit;
@@ -119,8 +121,8 @@ fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let mut out = PathBuf::from("dist/duskterm-bench-kit-windows.zip");
     let (mut exe, mut profile_exe, mut build) = (None, None, None::<String>);
     let mut variant = None;
-    let mut target = winkit::GNU_TARGET.to_owned();
-    let (mut hotpath, mut jobs) = (false, 4_u32);
+    let mut target = winkit::MSVC_TARGET.to_owned();
+    let (mut hotpath, mut jobs, mut accept, mut openconsole) = (false, 4_u32, false, false);
     let mut check = None;
     let mut personal = String::new();
     while let Some(flag) = args.next() {
@@ -136,6 +138,8 @@ fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
             "--target" => target = value()?,
             "--jobs" => jobs = value()?.parse().context("invalid --jobs")?,
             "--hotpath" => hotpath = true,
+            "--accept-xwin-license" => accept = true,
+            "--openconsole" => openconsole = true,
             _ => bail!("unknown win-kit flag: {flag}"),
         }
     }
@@ -147,33 +151,58 @@ fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
         return Ok(());
     }
     match build.as_deref() {
-        Some("gnu") => {
+        Some("xwin") => {
             if hotpath {
-                let profiled = winkit::cross_build_gnu(&repo, winkit::PROFILE_FEATURES, jobs)?;
+                let profiled =
+                    winkit::cross_build_xwin(&repo, winkit::PROFILE_FEATURES, jobs, accept)?;
                 let kept = profiled.with_file_name("duskterm-hotpath.exe");
                 std::fs::rename(&profiled, &kept)?;
                 profile_exe = Some(kept);
             }
-            exe = Some(winkit::cross_build_gnu(&repo, winkit::KIT_FEATURES, jobs)?);
-            variant.get_or_insert_with(|| "gnu-cross".to_owned());
-            winkit::GNU_TARGET.clone_into(&mut target);
+            exe = Some(winkit::cross_build_xwin(
+                &repo,
+                winkit::KIT_FEATURES,
+                jobs,
+                accept,
+            )?);
+            variant.get_or_insert_with(|| "msvc-xwin".to_owned());
+            winkit::MSVC_TARGET.clone_into(&mut target);
         }
         Some(other) => bail!(
-            "unknown --build {other}: only gnu builds here; use build.ps1 or cargo-xwin and --exe"
+            "unknown --build {other}: only xwin builds here (the gnu kit was dropped); \
+             use build.ps1 and --exe for a laptop build"
         ),
         None => {}
     }
-    let exe = exe.context("pass --build gnu or --exe PATH")?;
-    let info = winkit::BuildInfo {
+    let exe = exe.context("pass --build xwin or --exe PATH")?;
+    let bundle = if openconsole {
+        Some(winkit::conpty_bundle(&repo)?)
+    } else {
+        None
+    };
+    let mut info = winkit::BuildInfo {
         variant: variant.unwrap_or_else(|| "unknown".to_owned()),
         target,
         profile: "release".to_owned(),
         features: format!("default,{}", winkit::KIT_FEATURES),
         commit: winkit::commit(&repo),
+        conpty_bundle: None,
     };
-    let names = winkit::build_kit(&repo, &exe, profile_exe.as_deref(), &info, &out)?;
-    let size = std::fs::metadata(&out)?.len();
-    println!("{}: {} files, {size} bytes", out.display(), names.len());
+    let mut kits = vec![(out.clone(), Vec::new())];
+    if let Some(files) = bundle {
+        let stem = out
+            .file_stem()
+            .context("--out needs a file name")?
+            .to_string_lossy()
+            .into_owned();
+        kits.push((out.with_file_name(format!("{stem}-openconsole.zip")), files));
+    }
+    for (path, extra) in kits {
+        info.conpty_bundle = (!extra.is_empty()).then(|| winkit::CONPTY_VERSION.to_owned());
+        let names = winkit::build_kit(&repo, &exe, profile_exe.as_deref(), &info, &extra, &path)?;
+        let size = std::fs::metadata(&path)?.len();
+        println!("{}: {} files, {size} bytes", path.display(), names.len());
+    }
     Ok(())
 }
 
