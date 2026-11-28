@@ -96,8 +96,8 @@ The owner freed the machine on 2026-11-28. Check the load first (`uptime`; load 
 
 ### Task 7: Close
 
-- [ ] **Step 1:** Final whole-branch review, fix wave if needed, `verify.sh` → `verify: ok`.
-- [ ] **Step 2:** Record autonomous choices in `docs/AUTONOMOUS-DECISIONS.md`; report to the owner in Italian (Linux numbers, what to run on the laptop).
+- [x] **Step 1:** Final whole-branch review, fix wave if needed, `verify.sh` → `verify: ok`.
+- [x] **Step 2:** Record autonomous choices in `docs/AUTONOMOUS-DECISIONS.md`; report to the owner in Italian (Linux numbers, what to run on the laptop).
 
 ## After this plan (own plans, in this order)
 
