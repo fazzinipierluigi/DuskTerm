@@ -14,7 +14,7 @@ $telemetry = $env:DT_TELEMETRY_FILE
 $driver = $env:DT_BENCH_DRIVER
 $random = New-Object System.Random 7
 $modules = @(@{ id = 'ai'; on = $true }, @{ id = 'linkifier'; on = $true }, @{ id = 'docker'; on = $false })
-$state = @{ tabs = 1; panes = 1; private = 30MB }
+$state = @{ tabs = 1; panes = 1; private = 30MB; resizes = 0 }
 
 function Write-Telemetry([string]$Body) {
     if ($telemetry) { [IO.File]::AppendAllText($telemetry, "{`"t_ms`":$($clock.ElapsedMilliseconds),$Body}`n", $utf8) }
@@ -32,7 +32,8 @@ while ($true) {
         $nextSample = $clock.ElapsedMilliseconds + 250
         $paints = @(1..(2 + $random.Next(4)) | ForEach-Object { 300 + $random.Next(2500) }) -join ','
         $private = $state.private + $state.tabs * 4MB + $state.panes * 2MB
-        Write-Telemetry "`"event`":`"sample`",`"private_bytes`":$private,`"working_set_bytes`":$($private + 20MB),`"cpu_ms`":$($clock.ElapsedMilliseconds / 50),`"paint_us`":[$paints]"
+        $gpu = "`"gpu_device_lost`":0,`"gpu_recovered`":0,`"gpu_recovery_failed`":0,`"gpu_swap_chain_recreated`":0,`"gpu_resize_buffers`":$($state.resizes),`"gpu_resizes_coalesced`":0,`"gpu_frames_skipped`":0"
+        Write-Telemetry "`"event`":`"sample`",`"private_bytes`":$private,`"working_set_bytes`":$($private + 20MB),`"cpu_ms`":$($clock.ElapsedMilliseconds / 50),`"paint_us`":[$paints],$gpu"
     }
     $text = if (Test-Path $driver) { [IO.File]::ReadAllText($driver) } else { '' }
     $end = $text.LastIndexOf("`n")
@@ -67,7 +68,7 @@ while ($true) {
                 Write-Telemetry "`"event`":`"modules`",`"modules`":[$list]"
             }
             'mark' { Write-Telemetry "`"event`":`"mark`",`"name`":`"$rest`"" }
-            'resize' { Start-Sleep -Milliseconds 2 }
+            'resize' { Start-Sleep -Milliseconds 2; $state.resizes++ }
             'gpu' { }
             'quit' { Write-Telemetry "`"event`":`"ack`",`"n`":$done,`"ok`":true"; exit 0 }
             default { $ok = $false }

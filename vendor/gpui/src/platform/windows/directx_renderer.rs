@@ -1,7 +1,4 @@
-use std::{
-    mem::ManuallyDrop,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 
 use ::util::ResultExt;
 use anyhow::{Context, Result};
@@ -19,7 +16,10 @@ use windows::{
     core::Interface,
 };
 
+#[cfg(feature = "dx-fault-injection")]
+use crate::platform::gpu_recovery::FaultPlan;
 use crate::{
+    platform::gpu_recovery::{FaultOp, FrameOutcome, FrameTarget, GpuFailure, SwapChainState},
     platform::windows::directx_renderer::shader_resources::{
         RawShaderBytes, ShaderModule, ShaderTarget,
     },
@@ -36,15 +36,24 @@ pub(crate) struct FontInfo {
     pub grayscale_enhanced_contrast: f32,
 }
 
+// DuskTerm patch 23: the swap chain's size and health live in `SwapChainState`
+// (`platform/gpu_recovery.rs`). `resize` only records the size; `draw` applies the latest one,
+// rebuilds what a failure released and never touches a lost device. Devices and resources are
+// plain fields (they were `ManuallyDrop`, dropped by hand and then dropped again on a failed
+// resize or a failed recovery attempt).
 pub(crate) struct DirectXRenderer {
     hwnd: HWND,
     atlas: Arc<DirectXAtlas>,
-    devices: ManuallyDrop<DirectXRendererDevices>,
-    resources: ManuallyDrop<DirectXResources>,
+    devices: DirectXRendererDevices,
+    resources: DirectXResources,
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
+    composition_disabled: bool,
     font_info: &'static FontInfo,
+    swap_chain_state: SwapChainState,
+    #[cfg(feature = "dx-fault-injection")]
+    faults: Option<FaultPlan>,
 }
 
 /// Direct3D objects
@@ -58,9 +67,9 @@ pub(crate) struct DirectXRendererDevices {
 }
 
 struct DirectXResources {
-    // Direct3D rendering objects
-    swap_chain: IDXGISwapChain1,
-    render_target: ManuallyDrop<ID3D11Texture2D>,
+    // Direct3D rendering objects. `None` while a failure or a recovery has released them.
+    swap_chain: Option<IDXGISwapChain1>,
+    render_target: Option<ID3D11Texture2D>,
     render_target_view: [Option<ID3D11RenderTargetView>; 1],
 
     // Path intermediate textures (with MSAA)
@@ -69,9 +78,7 @@ struct DirectXResources {
     path_intermediate_msaa_texture: ID3D11Texture2D,
     path_intermediate_msaa_view: [Option<ID3D11RenderTargetView>; 1],
 
-    // Cached window size and viewport
-    width: u32,
-    height: u32,
+    // Cached viewport
     viewport: [D3D11_VIEWPORT; 1],
 }
 
@@ -100,7 +107,7 @@ impl DirectXRendererDevices {
     pub(crate) fn new(
         directx_devices: &DirectXDevices,
         disable_direct_composition: bool,
-    ) -> Result<ManuallyDrop<Self>> {
+    ) -> Result<Self> {
         let DirectXDevices {
             adapter,
             dxgi_factory,
@@ -113,14 +120,29 @@ impl DirectXRendererDevices {
             Some(device.cast().context("Creating DXGI device")?)
         };
 
-        Ok(ManuallyDrop::new(Self {
+        Ok(Self {
             adapter: adapter.clone(),
             dxgi_factory: dxgi_factory.clone(),
             device: device.clone(),
             device_context: device_context.clone(),
             dxgi_device,
-        }))
+        })
     }
+
+    fn dxgi_device(&self) -> Result<&IDXGIDevice> {
+        self.dxgi_device
+            .as_ref()
+            .context("DirectComposition needs a DXGI device")
+    }
+}
+
+/// The `HRESULT` of an error chain, `E_FAIL` when it holds none.
+fn failure(error: &anyhow::Error) -> GpuFailure {
+    let code = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<windows::core::Error>())
+        .map_or(windows::Win32::Foundation::E_FAIL.0, |error| error.code().0);
+    GpuFailure::new(code, format!("{error:#}"))
 }
 
 impl DirectXRenderer {
@@ -147,13 +169,24 @@ impl DirectXRenderer {
         let direct_composition = if disable_direct_composition {
             None
         } else {
-            let composition = DirectComposition::new(devices.dxgi_device.as_ref().unwrap(), hwnd)
+            let composition = DirectComposition::new(devices.dxgi_device()?, hwnd)
                 .context("Creating DirectComposition")?;
             composition
-                .set_swap_chain(&resources.swap_chain)
+                .set_swap_chain(resources.swap_chain()?)
                 .context("Setting swap chain for DirectComposition")?;
             Some(composition)
         };
+
+        #[cfg(feature = "dx-fault-injection")]
+        let faults = std::env::var("DUSKTERM_TEST_DX_FAULTS")
+            .ok()
+            .and_then(|text| {
+                let plan = FaultPlan::parse(&text);
+                if plan.is_none() {
+                    log::warn!("DUSKTERM_TEST_DX_FAULTS has no valid rule: {text}");
+                }
+                plan
+            });
 
         Ok(DirectXRenderer {
             hwnd,
@@ -163,7 +196,11 @@ impl DirectXRenderer {
             globals,
             pipelines,
             direct_composition,
+            composition_disabled: disable_direct_composition,
             font_info: Self::get_font_info(),
+            swap_chain_state: SwapChainState::new((1, 1)),
+            #[cfg(feature = "dx-fault-injection")]
+            faults,
         })
     }
 
@@ -172,9 +209,15 @@ impl DirectXRenderer {
     }
 
     fn pre_draw(&self) -> Result<()> {
+        let global_params = self.globals.global_params_buffer[0]
+            .as_ref()
+            .context("Missing global params buffer")?;
+        let render_target_view = self.resources.render_target_view[0]
+            .as_ref()
+            .context("Drawing without a back buffer")?;
         update_buffer(
             &self.devices.device_context,
-            self.globals.global_params_buffer[0].as_ref().unwrap(),
+            global_params,
             &[GlobalParams {
                 gamma_ratios: self.font_info.gamma_ratios,
                 viewport_size: [
@@ -186,10 +229,9 @@ impl DirectXRenderer {
             }],
         )?;
         unsafe {
-            self.devices.device_context.ClearRenderTargetView(
-                self.resources.render_target_view[0].as_ref().unwrap(),
-                &[0.0; 4],
-            );
+            self.devices
+                .device_context
+                .ClearRenderTargetView(render_target_view, &[0.0; 4]);
             self.devices
                 .device_context
                 .OMSetRenderTargets(Some(&self.resources.render_target_view), None);
@@ -200,90 +242,111 @@ impl DirectXRenderer {
         Ok(())
     }
 
-    #[inline]
-    fn present(&mut self) -> Result<()> {
-        let result = unsafe { self.resources.swap_chain.Present(0, DXGI_PRESENT(0)) };
-        result.ok().context("Presenting swap chain failed")
-    }
-
-    pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) {
-        try_to_recover_from_device_lost(
-            || {
-                self.handle_device_lost_impl(directx_devices)
-                    .context("DirectXRenderer handling device lost")
-            },
-            |_| {},
-            || {
-                log::error!(
-                    "DirectXRenderer failed to recover from device lost after multiple attempts"
-                );
-                // Do something here?
-                // At this point, the device loss is considered unrecoverable.
-            },
-        );
-    }
-
-    fn handle_device_lost_impl(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
-        let disable_direct_composition = self.direct_composition.is_none();
-
-        unsafe {
-            #[cfg(debug_assertions)]
-            report_live_objects(&self.devices.device)
-                .context("Failed to report live objects after device lost")
-                .log_err();
-
-            ManuallyDrop::drop(&mut self.resources);
-            self.devices.device_context.OMSetRenderTargets(None, None);
-            self.devices.device_context.ClearState();
-            self.devices.device_context.Flush();
-
-            #[cfg(debug_assertions)]
-            report_live_objects(&self.devices.device)
-                .context("Failed to report live objects after device lost")
-                .log_err();
-
-            drop(self.direct_composition.take());
-            ManuallyDrop::drop(&mut self.devices);
-        }
-
-        let devices = DirectXRendererDevices::new(directx_devices, disable_direct_composition)
-            .context("Recreating DirectX devices")?;
-        let resources = DirectXResources::new(
-            &devices,
-            self.resources.width,
-            self.resources.height,
-            self.hwnd,
-            disable_direct_composition,
-        )?;
-        let globals = DirectXGlobalElements::new(&devices.device)?;
-        let pipelines = DirectXRenderPipelines::new(&devices.device)?;
-
-        let direct_composition = if disable_direct_composition {
-            None
-        } else {
-            let composition =
-                DirectComposition::new(devices.dxgi_device.as_ref().unwrap(), self.hwnd)?;
-            composition.set_swap_chain(&resources.swap_chain)?;
-            Some(composition)
-        };
-
-        self.atlas
-            .handle_device_lost(&devices.device, &devices.device_context);
-        self.devices = devices;
-        self.resources = resources;
-        self.globals = globals;
-        self.pipelines = pipelines;
-        self.direct_composition = direct_composition;
-
-        unsafe {
-            self.devices
-                .device_context
-                .OMSetRenderTargets(Some(&self.resources.render_target_view), None);
+    /// Test-only fault injection (GPUI feature `dx-fault-injection`).
+    #[allow(unused_variables)]
+    fn injected_fault(&mut self, op: FaultOp) -> Result<(), GpuFailure> {
+        #[cfg(feature = "dx-fault-injection")]
+        if let Some(code) = self.faults.as_mut().and_then(|faults| faults.check(op)) {
+            log::warn!("Injected DirectX fault {op:?}: {code:#010x}");
+            return Err(GpuFailure::new(code, format!("injected {op:?} fault")));
         }
         Ok(())
     }
 
+    /// The platform's VSync thread recreated the devices after a loss: rebuild everything on
+    /// them. Every new object is created before an old one is dropped, except the swap chain and
+    /// the DirectComposition target, which a window can only have one of at a time; when building
+    /// those fails, the next frame tries again on the new device.
+    pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) {
+        match self.rebuild_on(directx_devices) {
+            Ok(size) => {
+                log::info!("DirectXRenderer recovered from device lost at {size:?}");
+                self.swap_chain_state.device_recovered(size);
+            }
+            Err(error) => {
+                log::error!("DirectXRenderer handling device lost: {error:#}");
+                self.swap_chain_state.recovery_failed();
+            }
+        }
+    }
+
+    fn rebuild_on(&mut self, directx_devices: &DirectXDevices) -> Result<(u32, u32)> {
+        #[cfg(debug_assertions)]
+        report_live_objects(&self.devices.device)
+            .context("Failed to report live objects after device lost")
+            .log_err();
+
+        let devices = DirectXRendererDevices::new(directx_devices, self.composition_disabled)
+            .context("Recreating DirectX devices")?;
+        let globals = DirectXGlobalElements::new(&devices.device)?;
+        let pipelines = DirectXRenderPipelines::new(&devices.device)?;
+
+        self.release_swap_chain();
+        self.direct_composition = None;
+        self.atlas
+            .handle_device_lost(&devices.device, &devices.device_context);
+        self.devices = devices;
+        self.globals = globals;
+        self.pipelines = pipelines;
+
+        let size = self.swap_chain_state.target_size();
+        self.resources = DirectXResources::new(
+            &self.devices,
+            size.0,
+            size.1,
+            self.hwnd,
+            self.composition_disabled,
+        )?;
+        self.attach_composition()?;
+        Ok(size)
+    }
+
+    /// Unbinds and drops the swap chain and everything that references it.
+    fn release_swap_chain(&mut self) {
+        FrameTarget::<Scene>::release_back_buffer(self);
+        unsafe {
+            self.devices.device_context.ClearState();
+            self.devices.device_context.Flush();
+        }
+        self.resources.swap_chain = None;
+    }
+
+    /// Gives the swap chain to DirectComposition, creating its target for the window when there is
+    /// none. Without DirectComposition the swap chain is bound to the window already.
+    fn attach_composition(&mut self) -> Result<()> {
+        if self.composition_disabled {
+            return Ok(());
+        }
+        if self.direct_composition.is_none() {
+            self.direct_composition = Some(
+                DirectComposition::new(self.devices.dxgi_device()?, self.hwnd)
+                    .context("Creating DirectComposition")?,
+            );
+        }
+        let swap_chain = self.resources.swap_chain()?;
+        self.direct_composition
+            .as_ref()
+            .context("DirectComposition missing")?
+            .set_swap_chain(swap_chain)
+            .context("Setting swap chain for DirectComposition")
+    }
+
     pub(crate) fn draw(&mut self, scene: &Scene) -> Result<()> {
+        let mut state = std::mem::take(&mut self.swap_chain_state);
+        let outcome = state.draw_frame(self, scene);
+        self.swap_chain_state = state;
+        match outcome {
+            FrameOutcome::Presented | FrameOutcome::Skipped => Ok(()),
+            FrameOutcome::Failed(failure) => Err(anyhow::anyhow!(
+                "{} (HRESULT {:#010x}, swap chain now {:?})",
+                failure.message,
+                failure.code,
+                self.swap_chain_state.health()
+            )),
+        }
+    }
+
+    fn render_scene(&mut self, scene: &Scene) -> Result<()> {
         self.pre_draw()?;
         for batch in scene.batches() {
             match batch {
@@ -312,51 +375,103 @@ impl DirectXRenderer {
                     scene.polychrome_sprites.len(),
                     scene.surfaces.len(),))?;
         }
-        self.present()
+        Ok(())
     }
 
-    pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
+    /// Records the window's new size; the next frame resizes the swap chain to the latest one.
+    /// `WM_SIZE` comes once per `SetWindowPos`, many times a frame in a resize storm.
+    pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) {
         let width = new_size.width.0.max(1) as u32;
         let height = new_size.height.0.max(1) as u32;
-        if self.resources.width == width && self.resources.height == height {
-            return Ok(());
-        }
-        self.resources.width = width;
-        self.resources.height = height;
+        self.swap_chain_state.request_resize((width, height));
+    }
+}
 
-        // Clear the render target before resizing
+impl FrameTarget<Scene> for DirectXRenderer {
+    fn device_removed(&self) -> bool {
+        #[cfg(feature = "dx-fault-injection")]
+        if crate::platform::gpu_recovery::simulated_device_removed() {
+            return true;
+        }
+        unsafe { self.devices.device.GetDeviceRemovedReason() }.is_err()
+    }
+
+    fn release_back_buffer(&mut self) {
+        // ResizeBuffers needs every reference to the buffers gone: unbind the view, drop it and
+        // the texture, and flush, as D3D11 destroys released objects lazily.
         unsafe { self.devices.device_context.OMSetRenderTargets(None, None) };
-        unsafe { ManuallyDrop::drop(&mut self.resources.render_target) };
-        drop(self.resources.render_target_view[0].take().unwrap());
+        self.resources.render_target_view = [None];
+        self.resources.render_target = None;
+        unsafe { self.devices.device_context.Flush() };
+    }
 
-        // Resizing the swap chain requires a call to the underlying DXGI adapter, which can return the device removed error.
-        // The app might have moved to a monitor that's attached to a different graphics device.
-        // When a graphics device is removed or reset, the desktop resolution often changes, resulting in a window size change.
-        // But here we just return the error, because we are handling device lost scenarios elsewhere.
+    fn resize_buffers(&mut self, (width, height): (u32, u32)) -> Result<(), GpuFailure> {
+        self.injected_fault(FaultOp::ResizeBuffers)?;
+        let swap_chain = self
+            .resources
+            .swap_chain()
+            .map_err(|error| failure(&error))?;
         unsafe {
-            self.resources
-                .swap_chain
-                .ResizeBuffers(
-                    BUFFER_COUNT as u32,
-                    width,
-                    height,
-                    RENDER_TARGET_FORMAT,
-                    DXGI_SWAP_CHAIN_FLAG(0),
-                )
-                .context("Failed to resize swap chain")?;
+            swap_chain.ResizeBuffers(
+                BUFFER_COUNT as u32,
+                width,
+                height,
+                RENDER_TARGET_FORMAT,
+                DXGI_SWAP_CHAIN_FLAG(0),
+            )
         }
+        .map_err(|error| GpuFailure::new(error.code().0, "Failed to resize swap chain"))
+    }
 
+    fn create_back_buffer(&mut self, (width, height): (u32, u32)) -> Result<(), GpuFailure> {
+        let swap_chain = self
+            .resources
+            .swap_chain()
+            .map_err(|error| failure(&error))?
+            .clone();
         self.resources
-            .recreate_resources(&self.devices, width, height)?;
+            .recreate_resources(&self.devices, &swap_chain, width, height)
+            .context("Creating the back buffer")
+            .map_err(|error| failure(&error))?;
         unsafe {
             self.devices
                 .device_context
                 .OMSetRenderTargets(Some(&self.resources.render_target_view), None);
         }
-
         Ok(())
     }
 
+    fn recreate_swap_chain(&mut self, (width, height): (u32, u32)) -> Result<(), GpuFailure> {
+        self.release_swap_chain();
+        self.resources = DirectXResources::new(
+            &self.devices,
+            width,
+            height,
+            self.hwnd,
+            self.composition_disabled,
+        )
+        .context("Recreating the swap chain")
+        .map_err(|error| failure(&error))?;
+        self.attach_composition().map_err(|error| failure(&error))
+    }
+
+    fn render(&mut self, scene: &Scene) -> Result<(), GpuFailure> {
+        self.render_scene(scene).map_err(|error| failure(&error))
+    }
+
+    fn present(&mut self) -> Result<(), GpuFailure> {
+        self.injected_fault(FaultOp::Present)?;
+        let swap_chain = self
+            .resources
+            .swap_chain()
+            .map_err(|error| failure(&error))?;
+        unsafe { swap_chain.Present(0, DXGI_PRESENT(0)) }
+            .ok()
+            .map_err(|error| GpuFailure::new(error.code().0, "Presenting swap chain failed"))
+    }
+}
+
+impl DirectXRenderer {
     fn draw_shadows(&mut self, shadows: &[Shadow]) -> Result<()> {
         if shadows.is_empty() {
             return Ok(());
@@ -401,13 +516,13 @@ impl DirectXRenderer {
         }
 
         // Clear intermediate MSAA texture
+        let msaa_view = self.resources.path_intermediate_msaa_view[0]
+            .as_ref()
+            .context("Missing path MSAA view")?;
         unsafe {
-            self.devices.device_context.ClearRenderTargetView(
-                self.resources.path_intermediate_msaa_view[0]
-                    .as_ref()
-                    .unwrap(),
-                &[0.0; 4],
-            );
+            self.devices
+                .device_context
+                .ClearRenderTargetView(msaa_view, &[0.0; 4]);
             // Set intermediate MSAA texture as render target
             self.devices
                 .device_context
@@ -659,7 +774,7 @@ impl DirectXResources {
         height: u32,
         hwnd: HWND,
         disable_direct_composition: bool,
-    ) -> Result<ManuallyDrop<Self>> {
+    ) -> Result<Self> {
         let swap_chain = if disable_direct_composition {
             create_swap_chain(&devices.dxgi_factory, &devices.device, hwnd, width, height)?
         } else {
@@ -682,24 +797,27 @@ impl DirectXResources {
         ) = create_resources(devices, &swap_chain, width, height)?;
         set_rasterizer_state(&devices.device, &devices.device_context)?;
 
-        Ok(ManuallyDrop::new(Self {
-            swap_chain,
-            render_target,
+        Ok(Self {
+            swap_chain: Some(swap_chain),
+            render_target: Some(render_target),
             render_target_view,
             path_intermediate_texture,
             path_intermediate_msaa_texture,
             path_intermediate_msaa_view,
             path_intermediate_srv,
             viewport,
-            width,
-            height,
-        }))
+        })
+    }
+
+    fn swap_chain(&self) -> Result<&IDXGISwapChain1> {
+        self.swap_chain.as_ref().context("No swap chain")
     }
 
     #[inline]
     fn recreate_resources(
         &mut self,
         devices: &DirectXRendererDevices,
+        swap_chain: &IDXGISwapChain1,
         width: u32,
         height: u32,
     ) -> Result<()> {
@@ -711,8 +829,8 @@ impl DirectXResources {
             path_intermediate_msaa_texture,
             path_intermediate_msaa_view,
             viewport,
-        ) = create_resources(devices, &self.swap_chain, width, height)?;
-        self.render_target = render_target;
+        ) = create_resources(devices, swap_chain, width, height)?;
+        self.render_target = Some(render_target);
         self.render_target_view = render_target_view;
         self.path_intermediate_texture = path_intermediate_texture;
         self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
@@ -722,7 +840,6 @@ impl DirectXResources {
         Ok(())
     }
 }
-
 impl DirectXRenderPipelines {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         let shadow_pipeline = PipelineState::new(
@@ -998,18 +1115,6 @@ impl Drop for DirectXRenderer {
     fn drop(&mut self) {
         #[cfg(debug_assertions)]
         report_live_objects(&self.devices.device).ok();
-        unsafe {
-            ManuallyDrop::drop(&mut self.devices);
-            ManuallyDrop::drop(&mut self.resources);
-        }
-    }
-}
-
-impl Drop for DirectXResources {
-    fn drop(&mut self) {
-        unsafe {
-            ManuallyDrop::drop(&mut self.render_target);
-        }
     }
 }
 
@@ -1082,7 +1187,7 @@ fn create_resources(
     width: u32,
     height: u32,
 ) -> Result<(
-    ManuallyDrop<ID3D11Texture2D>,
+    ID3D11Texture2D,
     [Option<ID3D11RenderTargetView>; 1],
     ID3D11Texture2D,
     [Option<ID3D11ShaderResourceView>; 1],
@@ -1112,17 +1217,19 @@ fn create_resources(
 fn create_render_target_and_its_view(
     swap_chain: &IDXGISwapChain1,
     device: &ID3D11Device,
-) -> Result<(
-    ManuallyDrop<ID3D11Texture2D>,
-    [Option<ID3D11RenderTargetView>; 1],
-)> {
+) -> Result<(ID3D11Texture2D, [Option<ID3D11RenderTargetView>; 1])> {
     let render_target: ID3D11Texture2D = unsafe { swap_chain.GetBuffer(0) }?;
     let mut render_target_view = None;
     unsafe { device.CreateRenderTargetView(&render_target, None, Some(&mut render_target_view))? };
     Ok((
-        ManuallyDrop::new(render_target),
-        [Some(render_target_view.unwrap())],
+        render_target,
+        [Some(created(render_target_view, "render target view")?)],
     ))
+}
+
+/// The object a successful `Create*` call wrote, as an error instead of a panic if it did not.
+fn created<T>(object: Option<T>, what: &str) -> Result<T> {
+    object.with_context(|| format!("Direct3D returned no {what}"))
 }
 
 #[inline]
@@ -1149,13 +1256,16 @@ fn create_path_intermediate_texture(
             MiscFlags: 0,
         };
         device.CreateTexture2D(&desc, None, Some(&mut output))?;
-        output.unwrap()
+        created(output, "path intermediate texture")?
     };
 
     let mut shader_resource_view = None;
     unsafe { device.CreateShaderResourceView(&texture, None, Some(&mut shader_resource_view))? };
 
-    Ok((texture, [Some(shader_resource_view.unwrap())]))
+    Ok((
+        texture,
+        [Some(created(shader_resource_view, "path shader resource view")?)],
+    ))
 }
 
 #[inline]
@@ -1182,11 +1292,11 @@ fn create_path_intermediate_msaa_texture_and_view(
             MiscFlags: 0,
         };
         device.CreateTexture2D(&desc, None, Some(&mut output))?;
-        output.unwrap()
+        created(output, "path MSAA texture")?
     };
     let mut msaa_view = None;
     unsafe { device.CreateRenderTargetView(&msaa_texture, None, Some(&mut msaa_view))? };
-    Ok((msaa_texture, [Some(msaa_view.unwrap())]))
+    Ok((msaa_texture, [Some(created(msaa_view, "path MSAA view")?)]))
 }
 
 #[inline]
@@ -1224,7 +1334,7 @@ fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceCont
     let rasterizer_state = unsafe {
         let mut state = None;
         device.CreateRasterizerState(&desc, Some(&mut state))?;
-        state.unwrap()
+        created(state, "rasterizer state")?
     };
     unsafe { device_context.RSSetState(&rasterizer_state) };
     Ok(())

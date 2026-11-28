@@ -10,8 +10,11 @@
 //! Lines, one JSON object each, all with `t_ms` since start:
 //! - `start`: version, OS, architecture and the sampling interval.
 //! - `gpu`: adapter name, driver and whether it is a software renderer (WARP, llvmpipe).
-//! - `sample`: private and working-set bytes, process CPU milliseconds, and the paint time of
-//!   every pane painted since the previous sample, in microseconds.
+//! - `sample`: private and working-set bytes, process CPU milliseconds, the paint time of
+//!   every pane painted since the previous sample, in microseconds, and GPUI's running counts
+//!   of DirectX device losses, recoveries, failed recoveries, swap chains rebuilt,
+//!   `ResizeBuffers` calls, window sizes coalesced before reaching the swap chain and frames
+//!   skipped while the device was lost (`gpu_*`; zero off Windows).
 //! - `ack`: a bench driver command finished (see [`driver_file`]); only its sequence number
 //!   is written, never the command text, so paths typed into the shell stay out of the file.
 //! - `modules`: the built-in module ids and whether each is on.
@@ -132,9 +135,26 @@ mod enabled {
             }
             paints.clear();
             telemetry.line(&format!(
-                "\"event\":\"sample\",\"private_bytes\":{private},\"working_set_bytes\":{working_set},\"cpu_ms\":{cpu_ms},\"paint_us\":[{list}]"
+                "\"event\":\"sample\",\"private_bytes\":{private},\"working_set_bytes\":{working_set},\"cpu_ms\":{cpu_ms},\"paint_us\":[{list}],{}",
+                gpu_counters(gpui::gpu_recovery_counters())
             ));
         }
+    }
+
+    /// GPUI's device loss and swap chain counts, as `sample` fields (all zero off Windows).
+    pub(super) fn gpu_counters(counters: gpui::GpuRecoveryCounters) -> String {
+        let gpui::GpuRecoveryCounters {
+            device_lost,
+            recovered,
+            recovery_failed,
+            swap_chain_recreated,
+            resize_buffers,
+            resizes_coalesced,
+            frames_skipped,
+        } = counters;
+        format!(
+            "\"gpu_device_lost\":{device_lost},\"gpu_recovered\":{recovered},\"gpu_recovery_failed\":{recovery_failed},\"gpu_swap_chain_recreated\":{swap_chain_recreated},\"gpu_resize_buffers\":{resize_buffers},\"gpu_resizes_coalesced\":{resizes_coalesced},\"gpu_frames_skipped\":{frames_skipped}"
+        )
     }
 
     /// Private memory: `PrivateUsage` on Windows (sysinfo's virtual memory there), the
@@ -247,5 +267,24 @@ mod tests {
     #[test]
     fn quote_escapes_json() {
         assert_eq!(super::enabled::quote("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
+    }
+
+    #[test]
+    fn gpu_counters_are_json_fields() {
+        let counters = gpui::GpuRecoveryCounters {
+            device_lost: 1,
+            recovered: 2,
+            recovery_failed: 3,
+            swap_chain_recreated: 4,
+            resize_buffers: 5,
+            resizes_coalesced: 6,
+            frames_skipped: 7,
+        };
+        assert_eq!(
+            super::enabled::gpu_counters(counters),
+            "\"gpu_device_lost\":1,\"gpu_recovered\":2,\"gpu_recovery_failed\":3,\
+             \"gpu_swap_chain_recreated\":4,\"gpu_resize_buffers\":5,\
+             \"gpu_resizes_coalesced\":6,\"gpu_frames_skipped\":7"
+        );
     }
 }

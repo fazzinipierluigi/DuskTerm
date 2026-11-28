@@ -491,6 +491,33 @@ function Get-Telemetry($Session) {
     return @{ Events = $events; Marks = $marks; Acks = $acks; Gpu = $gpu; Modules = $modules }
 }
 
+# GPUI's DirectX device loss and swap chain counters from the last telemetry sample, or $null.
+function Get-GpuCounters($Telemetry) {
+    $samples = @($Telemetry.Events | Where-Object { (Get-Field $_ 'event') -eq 'sample' -and $null -ne (Get-Field $_ 'gpu_device_lost') })
+    if (-not $samples.Count) { return $null }
+    $last = $samples[-1]
+    $counters = [ordered]@{}
+    foreach ($name in @('device_lost', 'recovered', 'recovery_failed', 'swap_chain_recreated', 'resize_buffers', 'resizes_coalesced', 'frames_skipped')) {
+        $counters[$name] = Get-Field $last "gpu_$name"
+    }
+    return $counters
+}
+
+# Records the adapter (the app's first `gpu` event) and the level's last GPU counters. Runs
+# after every level too, so a level that crashes still says which adapter it drew with.
+function Save-GpuState($Session, $Level) {
+    if (-not $Session) { return }
+    $t = Get-Telemetry $Session
+    if ($t.Gpu -and -not $script:Renderer) {
+        $script:Renderer = [ordered]@{
+            device = Get-Field $t.Gpu 'device'; driver = Get-Field $t.Gpu 'driver'
+            driver_info = Get-Field $t.Gpu 'driver_info'; software = Get-Field $t.Gpu 'software'
+        }
+    }
+    $counters = Get-GpuCounters $t
+    if ($counters) { $Level.gpu_recovery = $counters }
+}
+
 # Paint times (ms) of the samples written between two marks.
 function Get-PaintMs($Telemetry, [string]$From, [string]$To) {
     if (-not $Telemetry.Marks.ContainsKey($From)) { return @() }
@@ -706,6 +733,7 @@ function Invoke-Level([string]$Name) {
                 $m.resize_storm_ms = New-Measure 'ms' @([double](Get-Field $t.Acks[$last] 't_ms') - [double](Get-Field $t.Acks[$before + 1] 't_ms'))
             }
             $m.resize_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'resize' 'resize-end')
+            $level.gpu_after_resize_storm = Get-GpuCounters $t
         }
 
         Invoke-Phase $session 'idle after' {
@@ -736,6 +764,7 @@ function Invoke-Level([string]$Name) {
         Add-Failure $Name 'session' "$_"
     } finally {
         Stop-Session $session
+        try { Save-GpuState $session $level } catch { Add-Failure $Name 'gpu telemetry' "$_" }
         if ($session -and (Test-Path $session.Err)) {
             $log = @(Get-Content -LiteralPath $session.Err -Tail 40 -ErrorAction SilentlyContinue)
             $hotpath = Join-Path $session.Dir 'hotpath.json'

@@ -23,6 +23,12 @@ mod test;
 #[cfg(target_os = "windows")]
 mod windows;
 
+// DuskTerm patch 23: swap chain recovery, platform neutral so it is tested on Linux. Only the
+// Windows renderer uses most of it.
+#[allow(dead_code)]
+mod gpu_recovery;
+pub use gpu_recovery::{GpuRecoveryCounters, gpu_recovery_counters};
+
 #[cfg(all(
     feature = "screen-capture",
     any(
