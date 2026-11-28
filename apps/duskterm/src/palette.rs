@@ -6,7 +6,8 @@ use dt_render::FONT_FAMILY;
 use dt_ui::fuzzy::fuzzy_rank;
 use gpui::{
     Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, font, px, rgb,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, font, px, relative,
+    rgb,
 };
 
 const WIDTH: f32 = 560.0;
@@ -354,10 +355,12 @@ impl Render for Palette {
                 .cursor_pointer()
                 .text_color(rgb(theme.foreground))
                 // One line each: the title ends in an ellipsis before the shortcut does.
+                // The title keeps at least 40% of the row, so a long detail (an SSH
+                // fingerprint) truncates instead of squeezing the label to nothing.
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(relative(0.4))
                         .truncate()
                         .child(item.title.clone()),
                 )
