@@ -33,8 +33,8 @@
 
 **Files:** `crates/modules/updater/src/{manifest,check,apply}.rs` and its tests, `docs/updater-manifest.md`, `xtask/src/updater.rs`, `.github/workflows/release.yml`, `docs/BACKLOG.md` (remove the entry), `docs/AUTONOMOUS-DECISIONS.md` (choices made).
 
-- [ ] **Step 1: Failing tests** for each Review Focus line plus manifest round-trip with and without extra files.
-- [ ] **Step 2: Implement** manifest extension, verify-all-then-swap with rollback, `.old` cleanup for extra files.
-- [ ] **Step 3: Publish** the extra files in the manifest from the release workflow / xtask for windows-x86_64 and windows-arm64, same pinned SHA-256 source.
-- [ ] **Step 4:** Docs: format doc, BACKLOG entry removed, decisions rows.
-- [ ] **Step 5:** Tests, Windows cross check, `verify.sh` → `verify: ok`; commit `feat(updater): deliver the ConPTY bundle with Windows updates`.
+- [x] **Step 1: Failing tests** for each Review Focus line plus manifest round-trip with and without extra files.
+- [x] **Step 2: Implement** manifest extension, verify-all-then-swap with rollback, `.old` cleanup for extra files.
+- [x] **Step 3: Publish** the extra files in the manifest from the release workflow / xtask for windows-x86_64 and windows-arm64, same pinned SHA-256 source.
+- [x] **Step 4:** Docs: format doc, BACKLOG entry removed, decisions rows.
+- [x] **Step 5:** Tests, Windows cross check, `verify.sh` → `verify: ok`; commit `feat(updater): deliver the ConPTY bundle with Windows updates`.
