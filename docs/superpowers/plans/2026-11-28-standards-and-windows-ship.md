@@ -53,9 +53,9 @@
 
 **Interfaces:** Consumes `KnownHosts::conflicting(host, port, key) -> Option<&str>` (or the algorithms list) from Task 1.
 
-- [ ] **Step 1: Failing test** `unknown_key_with_other_types_shows_notice`: stored `ssh-ed25519`, offered `ecdsa-sha2-nistp256` → the prompt model carries the notice naming the stored types (`ssh-ed25519`); offered key on a host with no keys → no notice. Cancel stays the default button.
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement** the notice text, English: "This server already has a trusted key of another type (ssh-ed25519). A new key type can mean the server was reconfigured, or that someone is intercepting the connection." Italian in the catalog.
-- [ ] **Step 4: Run** tests + `verify.sh`. **Step 5: Commit** `feat(ssh): warn when another key type is already trusted`.
+- [x] **Step 1: Failing test** `unknown_key_with_other_types_shows_notice`: stored `ssh-ed25519`, offered `ecdsa-sha2-nistp256` → the prompt model carries the notice naming the stored types (`ssh-ed25519`); offered key on a host with no keys → no notice. Cancel stays the default button.
+- [x] **Step 2: Run** → FAIL. **Step 3: Implement** the notice text, English: "This server already has a trusted key of another type (ssh-ed25519). A new key type can mean the server was reconfigured, or that someone is intercepting the connection." Italian in the catalog.
+- [x] **Step 4: Run** tests + `verify.sh`. **Step 5: Commit** `feat(ssh): warn when another key type is already trusted`.
 
 ### Task 3: Linux budget measurements on a quiet machine
 
@@ -63,9 +63,9 @@ The owner freed the machine on 2026-11-28. Check the load first (`uptime`; load 
 
 **Files:** Create `docs/benchmarks/linux-2026-11-28.md`; results JSON under `results/`.
 
-- [ ] **Step 1:** Cold start (≤ 150 ms), idle `Anonymous` and `Private_Clean` from `smaps_rollup` (≤ 35 MB), per tab (≤ 6 MB), idle CPU, latency (≤ 8 ms), 500 MB `cat` vs Alacritty (≤ 1.5×), binary size (≤ 60 MB), with the existing `xtask bench` / `spikes/baseline` tooling, 5 runs each, median and p95.
-- [ ] **Step 2:** Re-run `mcp_ui` 20 times on the quiet machine; record failures and, if any, the root cause.
-- [ ] **Step 3:** Write the results doc (budget, measured, pass/fail, load during the run). Commit `docs(bench): Linux budgets on a quiet machine`.
+- [x] **Step 1:** Cold start (≤ 150 ms), idle `Anonymous` and `Private_Clean` from `smaps_rollup` (≤ 35 MB), per tab (≤ 6 MB), idle CPU, latency (≤ 8 ms), 500 MB `cat` vs Alacritty (≤ 1.5×), binary size (≤ 60 MB), with the existing `xtask bench` / `spikes/baseline` tooling, 5 runs each, median and p95.
+- [x] **Step 2:** Re-run `mcp_ui` 20 times on the quiet machine; record failures and, if any, the root cause.
+- [x] **Step 3:** Write the results doc (budget, measured, pass/fail, load during the run). Commit `docs(bench): Linux budgets on a quiet machine`.
 
 ### Task 4: Windows kit measures DuskTerm, not cmd
 
