@@ -126,18 +126,23 @@ pub(crate) fn trust_id(prefix: &str, key: &HostKey) -> String {
     )
 }
 
-/// The rows of the trust prompt. Cancel comes first, so a stray Enter never trusts a key. When
-/// the server has trusted keys of other algorithms, a last row says so, as `OpenSSH` does; it
-/// answers like Cancel.
-pub(crate) fn trust_items(
+/// The trust prompt: its rows and, when the server already has trusted keys of other
+/// algorithms, a notice shown above them, as `OpenSSH` warns before it asks.
+pub(crate) struct TrustPrompt {
+    pub(crate) items: Vec<PaletteItem>,
+    pub(crate) notice: Option<String>,
+}
+
+/// Builds the trust prompt. Cancel comes first, so a stray Enter never trusts a key.
+pub(crate) fn trust_prompt(
     known: &KnownHosts,
     host: &str,
     port: u16,
     key: &HostKey,
     prefix: &str,
     trust_title: String,
-) -> Vec<PaletteItem> {
-    let mut items = vec![
+) -> TrustPrompt {
+    let items = vec![
         PaletteItem {
             id: String::new(),
             title: dt_core::i18n::tr("Cancel").to_owned(),
@@ -150,17 +155,37 @@ pub(crate) fn trust_items(
         },
     ];
     let types = known.algorithms(host, port).join(", ");
-    if !types.is_empty() {
-        items.push(PaletteItem {
-            id: String::new(),
-            title: dt_core::i18n::tr_with(
-                "This server already has a trusted key of another type ({types}). A new key type can mean the server was reconfigured, or that someone is intercepting the connection.",
-                &[("types", &types)],
-            ),
-            detail: None,
-        });
+    let notice = (!types.is_empty()).then(|| {
+        dt_core::i18n::tr_with(
+            "This server already has a trusted key of another type ({types}). A new key type can mean the server was reconfigured, or that someone is intercepting the connection.",
+            &[("types", &types)],
+        )
+    });
+    TrustPrompt { items, notice }
+}
+
+impl Workspace {
+    /// Opens the trust prompt with its notice, if any, above the rows.
+    pub(crate) fn open_trust_prompt(
+        &mut self,
+        prompt: TrustPrompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_overlay(
+            PaletteKind::SshTrust,
+            prompt.items,
+            String::new(),
+            window,
+            cx,
+        );
+        if let Some((palette, _)) = &self.overlay {
+            palette.update(cx, |palette, cx| {
+                palette.notice = prompt.notice;
+                cx.notify();
+            });
+        }
     }
-    items
 }
 
 /// The key of a trust answer, from the id after its prefix and colon.
@@ -728,15 +753,18 @@ impl Workspace {
                 cx,
             ),
             HostKeyStatus::Unknown => {
-                let items = trust_items(
+                let prompt = trust_prompt(
                     &known,
                     &ssh.host,
                     ssh.port,
                     key,
                     TRUST,
-                    format!("Trust {}:{}", ssh.host, ssh.port),
+                    dt_core::i18n::tr_with(
+                        "Trust {host}:{port}",
+                        &[("host", &ssh.host), ("port", &ssh.port.to_string())],
+                    ),
                 );
-                self.open_overlay(PaletteKind::SshTrust, items, String::new(), window, cx);
+                self.open_trust_prompt(prompt, window, cx);
             }
         }
     }
@@ -1274,7 +1302,7 @@ pub(crate) fn pending_target(profile: &Profile) -> Option<SshTarget> {
 mod tests {
     use super::{
         HostKey, LoginPlan, ProbeTracker, Retry, SshTarget, credential_url, login_plan, trust_id,
-        trust_items, trusted_key, user_known_hosts_from,
+        trust_prompt, trusted_key, user_known_hosts_from,
     };
     use dt_config::SshAuth as Method;
     use dt_mod_ssh::KnownHosts;
@@ -1287,14 +1315,32 @@ mod tests {
         }
     }
 
+    /// A directory removed when dropped, even when the test fails.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> std::io::Result<Self> {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("dt-{tag}-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir)?;
+            Ok(Self(dir))
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
     #[test]
     fn unknown_key_with_other_types_shows_notice() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("dt-notice-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        let mut known = KnownHosts::load_with_user(&dir.join("known_hosts"), None)?;
+        let dir = Scratch::new("notice")?;
+        let mut known = KnownHosts::load_with_user(&dir.0.join("known_hosts"), None)?;
         known.trust_key("host", 22, &key("ssh-ed25519", "SHA256:ed"))?;
         let offered = key("ecdsa-sha2-nistp256", "SHA256:ec");
-        let items = trust_items(
+        let prompt = trust_prompt(
             &known,
             "host",
             22,
@@ -1302,15 +1348,16 @@ mod tests {
             "trust",
             "Trust host:22".to_owned(),
         );
-        // Cancel stays first, so it is the default button.
-        assert_eq!(items[0].id, "");
-        assert_eq!(items[0].title, "Cancel");
-        assert!(items[1].id.starts_with("trust:"));
-        let text = &items[2].title;
-        assert!(text.contains("(ssh-ed25519)"), "{text}");
-        assert_eq!(items[2].id, "");
+        // The notice is a header, not a row: Cancel and Trust only, Cancel first (the default).
+        assert_eq!(prompt.items.len(), 2);
+        assert_eq!(prompt.items[0].id, "");
+        assert_eq!(prompt.items[0].title, "Cancel");
+        assert!(prompt.items[1].id.starts_with("trust:"));
+        let notice = prompt.notice.as_deref().unwrap_or_default();
+        assert!(notice.contains("(ssh-ed25519)"), "{notice}");
+        assert!(notice.contains("intercepting"), "{notice}");
         // A host with no keys gets no notice.
-        let none = trust_items(
+        let none = trust_prompt(
             &KnownHosts::in_memory(),
             "new",
             22,
@@ -1318,8 +1365,8 @@ mod tests {
             "trust",
             "Trust".to_owned(),
         );
-        assert_eq!(none.len(), 2);
-        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(none.items.len(), 2);
+        assert!(none.notice.is_none());
         Ok(())
     }
 

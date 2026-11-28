@@ -302,15 +302,22 @@ impl Workspace {
                 );
             }
             HostKeyStatus::Unknown => {
-                let items = crate::ssh::trust_items(
+                let prompt = crate::ssh::trust_prompt(
                     &known,
                     &target.host,
                     target.port,
                     key,
                     JUMP_TRUST,
-                    format!("Trust {}:{} ({})", target.host, target.port, hop.name),
+                    tr_with(
+                        "Trust {host}:{port} ({name})",
+                        &[
+                            ("host", &target.host),
+                            ("port", &target.port.to_string()),
+                            ("name", &hop.name),
+                        ],
+                    ),
                 );
-                self.open_overlay(PaletteKind::SshTrust, items, String::new(), window, cx);
+                self.open_trust_prompt(prompt, window, cx);
             }
         }
     }

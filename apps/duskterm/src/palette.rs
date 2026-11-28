@@ -186,6 +186,8 @@ pub struct Palette {
     pub(crate) remember_index: usize,
     /// The server's own prompt text, shown in place of the placeholder.
     pub(crate) prompt: Option<String>,
+    /// A warning shown above the rows, wrapped and never part of the list or its filter.
+    pub(crate) notice: Option<String>,
 }
 
 impl EventEmitter<PaletteEvent> for Palette {}
@@ -211,6 +213,7 @@ impl Palette {
             remember: false,
             remember_index: 1,
             prompt: None,
+            notice: None,
         };
         palette.refilter();
         palette
@@ -431,6 +434,14 @@ impl Render for Palette {
                             .text_color(rgb(input_color))
                             .child(shown),
                     )
+                    .children(self.notice.clone().map(|notice| {
+                        div()
+                            .px_3()
+                            .pb_2()
+                            .whitespace_normal()
+                            .text_color(rgb(theme.foreground))
+                            .child(notice)
+                    }))
                     .children(
                         matches!(self.kind, PaletteKind::Password | PaletteKind::VaultUnlock)
                             .then(|| self.render_remember(cx)),
