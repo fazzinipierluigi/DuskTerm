@@ -1070,6 +1070,13 @@ fn should_auto_hide_scrollbars() -> Result<bool> {
 }
 
 fn check_device_lost(device: &ID3D11Device) -> bool {
+    // DuskTerm patch 23: an injected device-lost fault removes the device for the platform too,
+    // so the whole recovery (new devices, text system, atlases, renderers) runs.
+    #[cfg(feature = "dx-fault-injection")]
+    if crate::platform::gpu_recovery::simulated_device_removed() {
+        log::error!("DirectX device lost detected: injected fault");
+        return true;
+    }
     let device_state = unsafe { device.GetDeviceRemovedReason() };
     match device_state {
         Ok(_) => false,
@@ -1104,6 +1111,8 @@ fn handle_gpu_device_lost(
             // std::process::exit(1);
         },
     );
+    #[cfg(feature = "dx-fault-injection")]
+    crate::platform::gpu_recovery::clear_simulated_removal();
     log::info!("DirectX devices successfully recreated.");
 
     unsafe {

@@ -56,8 +56,9 @@ vault = ["dep:dt-secrets", "dep:rpassword"]
 tabby-import = ["vault", "dep:dt-mod-tabby-import"]
 bench-probe = []
 # `DUSKTERM_TEST_*` environment hooks for the real-key flows (src/test_hooks.rs). Never in
-# `default`, release, kit or bench builds: without it the hooks compile out.
-test-hooks = []
+# `default`, release, kit or bench builds: without it the hooks compile out. On Windows it also
+# turns on GPUI's DirectX fault injection (`DUSKTERM_TEST_DX_FAULTS`).
+test-hooks = ["gpui/dx-fault-injection"]
 # Windows benchmark kit build: local JSONL of memory, CPU, GPU adapter and paint times, plus
 # the bench driver. Never in `default`; it writes only to $DT_TELEMETRY_FILE, never the network.
 bench-telemetry = ["bench-probe", "dep:sysinfo"]

@@ -2,32 +2,64 @@ use crate::cmdbuilder::CommandBuilder;
 use crate::win::psuedocon::PsuedoCon;
 use crate::{Child, MasterPty, PtyPair, PtySize, PtySystem, SlavePty};
 use anyhow::Error;
-use filedescriptor::{FileDescriptor, Pipe};
+use filedescriptor::{FileDescriptor, FromRawFileDescriptor};
 use std::sync::{Arc, Mutex};
+use winapi::um::handleapi::INVALID_HANDLE_VALUE;
+use winapi::um::minwinbase::SECURITY_ATTRIBUTES;
+use winapi::um::namedpipeapi::CreatePipe;
 use winapi::um::wincon::COORD;
+use winapi::um::winnt::HANDLE;
+
+/// DuskTerm patch: buffer size of the pipes between the pseudo console and the terminal.
+///
+/// `CreatePipe` with size 0 gets the system default (one page, 4 KiB), so conhost blocks on
+/// a full pipe every 4 KiB until the reader has parsed what is there. 128 KiB lets it keep
+/// writing while the reader parses the previous chunk.
+pub const PIPE_BUFFER: u32 = 128 * 1024;
+
+/// The read and write ends of an anonymous pipe, not inheritable.
+pub fn pipe(size: u32) -> anyhow::Result<(FileDescriptor, FileDescriptor)> {
+    let mut attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        bInheritHandle: 0,
+    };
+    let mut read: HANDLE = INVALID_HANDLE_VALUE;
+    let mut write: HANDLE = INVALID_HANDLE_VALUE;
+    if unsafe { CreatePipe(&mut read, &mut write, &mut attributes, size) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    // SAFETY: both handles were just created and are owned by nothing else.
+    Ok(unsafe {
+        (
+            FileDescriptor::from_raw_file_descriptor(read as _),
+            FileDescriptor::from_raw_file_descriptor(write as _),
+        )
+    })
+}
 
 #[derive(Default)]
 pub struct ConPtySystem {}
 
 impl PtySystem for ConPtySystem {
     fn openpty(&self, size: PtySize) -> anyhow::Result<PtyPair> {
-        let stdin = Pipe::new()?;
-        let stdout = Pipe::new()?;
+        let (stdin_read, stdin_write) = pipe(PIPE_BUFFER)?;
+        let (stdout_read, stdout_write) = pipe(PIPE_BUFFER)?;
 
         let con = PsuedoCon::new(
             COORD {
                 X: size.cols as i16,
                 Y: size.rows as i16,
             },
-            stdin.read,
-            stdout.write,
+            stdin_read,
+            stdout_write,
         )?;
 
         let master = ConPtyMasterPty {
             inner: Arc::new(Mutex::new(Inner {
                 con,
-                readable: stdout.read,
-                writable: Some(stdin.write),
+                readable: stdout_read,
+                writable: Some(stdin_write),
                 size,
             })),
         };
@@ -115,3 +147,4 @@ impl SlavePty for ConPtySlavePty {
         Ok(Box::new(child))
     }
 }
+

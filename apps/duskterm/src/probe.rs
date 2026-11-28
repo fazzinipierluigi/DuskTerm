@@ -1,10 +1,14 @@
 //! Benchmark probes, compiled only with the `bench-probe` feature.
+//!
+//! `$DT_PROBE_FILE`: `ready`, `input` and `frame` events (JSON lines). Startup phases
+//! (`mark`): `$DT_PROBE_MARKS` (text, `name ms` since `main`) and `$DT_PROBE_PHASES` (JSON
+//! lines with the wall clock, read by the Windows benchmark kit).
 
 #[cfg(feature = "bench-probe")]
 mod enabled {
     use std::fs::{File, OpenOptions};
     use std::io::Write;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
     use std::sync::{Mutex, OnceLock};
     use std::time::Instant;
 
@@ -125,22 +129,101 @@ mod enabled {
         }
     }
 
-    /// Appends a named startup phase to `$DT_PROBE_MARKS`, once per name.
+    /// Where startup phases go: `$DT_PROBE_MARKS` (text, `name ms` since `main`) and
+    /// `$DT_PROBE_PHASES` (JSON lines with the wall clock, see [`phase_line`]). Both files are
+    /// opened once, at the first phase (`main`).
+    struct Marks {
+        start: Instant,
+        text: Option<File>,
+        phases: Option<File>,
+        seen: Vec<&'static str>,
+    }
+
+    fn marks() -> Option<&'static Mutex<Marks>> {
+        static MARKS: OnceLock<Option<Mutex<Marks>>> = OnceLock::new();
+        MARKS
+            .get_or_init(|| {
+                let open = |name: &str| {
+                    let path = std::env::var_os(name)?;
+                    OpenOptions::new().create(true).append(true).open(path).ok()
+                };
+                let (text, phases) = (open("DT_PROBE_MARKS"), open("DT_PROBE_PHASES"));
+                (text.is_some() || phases.is_some()).then(|| {
+                    Mutex::new(Marks {
+                        start: Instant::now(),
+                        text,
+                        phases,
+                        seen: Vec::with_capacity(24),
+                    })
+                })
+            })
+            .as_ref()
+    }
+
+    /// One `$DT_PROBE_PHASES` line: the phase, microseconds since `main` and the wall clock in
+    /// microseconds since the Unix epoch, which the benchmark kit compares with the process
+    /// creation time Windows reports, to see the time spent before `main`.
+    pub(super) fn phase_line(name: &str, t_us: u128, unix_us: u128) -> String {
+        format!("{{\"phase\":\"{name}\",\"t_us\":{t_us},\"unix_us\":{unix_us}}}\n")
+    }
+
+    /// Records a named startup phase, once per name. Without a phase file it costs one
+    /// initialized `OnceLock` read, so it can sit on the output path.
     pub fn mark(name: &'static str) {
-        static START: OnceLock<Instant> = OnceLock::new();
-        static SEEN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
-        let start = *START.get_or_init(Instant::now);
-        let Some(path) = std::env::var_os("DT_PROBE_MARKS") else {
-            return;
-        };
-        let Ok(mut seen) = SEEN.lock() else { return };
-        if seen.contains(&name) {
+        let Some(marks) = marks() else { return };
+        let Ok(mut marks) = marks.lock() else { return };
+        if marks.seen.contains(&name) {
             return;
         }
-        seen.push(name);
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{name} {:.3}", start.elapsed().as_secs_f64() * 1000.0);
+        marks.seen.push(name);
+        let elapsed = marks.start.elapsed();
+        if let Some(file) = marks.text.as_mut() {
+            let _ = writeln!(file, "{name} {:.3}", elapsed.as_secs_f64() * 1000.0);
         }
+        if let Some(file) = marks.phases.as_mut() {
+            let unix_us = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_micros());
+            let _ = file.write_all(phase_line(name, elapsed.as_micros(), unix_us).as_bytes());
+        }
+    }
+
+    /// 0: no prompt yet, 1: the shell printed one, 2: a frame painted it.
+    static PROMPT: AtomicU8 = AtomicU8::new(0);
+    static PAINTED: AtomicBool = AtomicBool::new(false);
+
+    /// Whether the output path should still look for the first prompt.
+    pub fn wants_prompt() -> bool {
+        PROMPT.load(Ordering::Relaxed) == 0 && marks().is_some()
+    }
+
+    /// The shell's output left the cursor past the first column: its prompt, as far as a
+    /// terminal can tell (`ConPTY`'s setup sequences never move the cursor, and `cmd.exe`'s banner
+    /// lines end with a line feed).
+    pub fn prompt_output() {
+        if PROMPT
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            mark("prompt_output");
+        }
+    }
+
+    /// A pane finished painting. Records `first_paint_end`, and `prompt_painted` after
+    /// [`prompt_output`]; returns true once, at the first paint, so the caller can time the
+    /// first presented frame.
+    pub fn painted() -> bool {
+        if marks().is_none() {
+            return false;
+        }
+        mark("first_paint_end");
+        if PROMPT
+            .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            mark("prompt_painted");
+        }
+        !PAINTED.swap(true, Ordering::AcqRel)
     }
 
     pub fn auto_input_count() -> usize {
@@ -159,7 +242,8 @@ mod enabled {
 
 #[cfg(feature = "bench-probe")]
 pub(crate) use enabled::{
-    auto_input_count, input, mark, next_frame, output_seen, paint_end, paint_start, window_size,
+    auto_input_count, input, mark, next_frame, output_seen, paint_end, paint_start, painted,
+    prompt_output, wants_prompt, window_size,
 };
 
 #[cfg(not(feature = "bench-probe"))]
@@ -179,6 +263,16 @@ mod disabled {
     #[inline]
     pub const fn mark(_name: &'static str) {}
     #[inline]
+    pub const fn wants_prompt() -> bool {
+        false
+    }
+    #[inline]
+    pub const fn prompt_output() {}
+    #[inline]
+    pub const fn painted() -> bool {
+        false
+    }
+    #[inline]
     pub const fn auto_input_count() -> usize {
         0
     }
@@ -190,5 +284,17 @@ mod disabled {
 
 #[cfg(not(feature = "bench-probe"))]
 pub(crate) use disabled::{
-    auto_input_count, input, mark, next_frame, output_seen, paint_end, paint_start, window_size,
+    auto_input_count, input, mark, next_frame, output_seen, paint_end, paint_start, painted,
+    prompt_output, wants_prompt, window_size,
 };
+
+#[cfg(all(test, feature = "bench-probe"))]
+mod tests {
+    #[test]
+    fn phase_line_is_one_json_object() {
+        assert_eq!(
+            super::enabled::phase_line("first_frame", 1234, 1_700_000_000_000_001),
+            "{\"phase\":\"first_frame\",\"t_us\":1234,\"unix_us\":1700000000000001}\n"
+        );
+    }
+}

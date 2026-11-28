@@ -494,6 +494,81 @@ pub fn local_connector(options: &PaneOptions) -> Connector {
     })
 }
 
+/// Startup phases of the first pane paint (benchmark builds). GPUI draws a new window once
+/// inside `open_window` and presents that frame at the next frame request, so the request
+/// after it has the first frame on screen: `first_frame` is an upper bound, at most one vsync
+/// late.
+fn time_first_frame(window: &mut Window) {
+    if crate::probe::painted() {
+        window.on_next_frame(|window, _| {
+            crate::probe::mark("frame_requested");
+            window.on_next_frame(|_, _| crate::probe::mark("first_frame"));
+        });
+    }
+}
+
+/// What [`start_local`] returns: the process id, or the error to show.
+type Started = Result<Option<u32>, String>;
+
+/// Starts a local shell. On Windows it starts on a background thread, so the window's first
+/// frame never waits for the PTY and the process to be created (`CreatePseudoConsole` starts a
+/// console host before `CreateProcessW` starts the shell); input and the grid size wait in the
+/// backend slot until the session attaches, and a pane closed or disconnected meanwhile drops
+/// the session, which ends the process. Returns `None` then: the pane learns the result later.
+/// Elsewhere a spawn takes about a millisecond and the shell's first output then reaches the
+/// first frame, while in the background it missed it by one vsync (headless mutter, 2026-11-28),
+/// so it stays on this thread and the result is returned.
+fn spawn_local(
+    spawn: SpawnConfig,
+    sink: Arc<dyn PtySink>,
+    backend: &Arc<BackendSlot>,
+    live: &Arc<AtomicBool>,
+    cx: &mut Context<TerminalPane>,
+) -> Option<Started> {
+    let slot = Arc::downgrade(backend);
+    if !cfg!(windows) {
+        return Some(start_local(spawn, sink, &slot, live));
+    }
+    let live = live.clone();
+    // Runs at once on the background executor, even before the app's event loop starts.
+    let started = cx
+        .background_executor()
+        .spawn(async move { start_local(spawn, sink, &slot, &live) });
+    cx.spawn(async move |this, cx| {
+        let started = started.await;
+        let _ = this.update(cx, |view, cx| {
+            match started {
+                Ok(pid) => view.child_pid = pid,
+                Err(error) => view.start_error = Some(error),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    None
+}
+
+/// The blocking part of [`spawn_local`]: starts the session and attaches it to the slot, unless
+/// the pane went away (the slot is gone) or was disconnected (`live` is false), in which case
+/// the session is dropped and its process ends. Returns the process id, or the error to show.
+fn start_local(
+    spawn: SpawnConfig,
+    sink: Arc<dyn PtySink>,
+    slot: &std::sync::Weak<BackendSlot>,
+    live: &AtomicBool,
+) -> Started {
+    crate::probe::mark("pty_spawn_started");
+    let session = PtySession::spawn(spawn, sink).map_err(|error| error.to_string());
+    crate::probe::mark("pty_spawned");
+    session.map(|session| {
+        let pid = session.process_id();
+        if let Some(slot) = slot.upgrade() {
+            slot.attach_if_live(Arc::new(session), live);
+        }
+        pid
+    })
+}
+
 fn start_remote(
     connector: Connector,
     sink: &Arc<dyn PtySink>,
@@ -684,9 +759,8 @@ impl TerminalPane {
             }
             _ => sink,
         };
-        let mut start_error = None;
-        let mut child_pid = None;
         let live = Arc::new(AtomicBool::new(true));
+        let mut started = None;
         // A tmux pane has no process here: tmux draws it, the control client carries it.
         #[cfg(feature = "tmux")]
         let carried = if let Some(TmuxRole::Pane(gateway, pane)) = &tmux {
@@ -720,15 +794,13 @@ impl TerminalPane {
                 cwd: start_cwd.clone(),
                 env,
             };
-            match PtySession::spawn(spawn, sink.clone()) {
-                Ok(session) => {
-                    child_pid = session.process_id();
-                    backend.attach(Arc::new(session));
-                }
-                Err(error) => start_error = Some(error.to_string()),
-            }
+            started = spawn_local(spawn, sink.clone(), &backend, &live, cx);
         }
-        crate::probe::mark("pty_spawned");
+        let (child_pid, start_error) = match started {
+            Some(Ok(pid)) => (pid, None),
+            Some(Err(error)) => (None, Some(error)),
+            None => (None, None),
+        };
         let weak = Arc::downgrade(&backend);
         bridge.set_reply_writer(move |bytes| {
             if let Some(backend) = weak.upgrade() {
@@ -2217,7 +2289,7 @@ impl Render for TerminalPane {
                         }
                     });
                 }
-                crate::probe::mark("first_paint_end");
+                time_first_frame(window);
                 crate::telemetry::paint_end();
                 if crate::probe::paint_end() {
                     window.on_next_frame(|_, _| crate::probe::next_frame());
@@ -2399,6 +2471,66 @@ mod sink_tests {
         old.output(b"late");
         new.output(b"new");
         assert_eq!(logged.lock().unwrap().as_slice(), b"before new");
+    }
+
+    #[cfg(unix)]
+    fn cat_spawn() -> dt_pty::SpawnConfig {
+        dt_pty::SpawnConfig {
+            cols: 40,
+            rows: 5,
+            command: Some(dt_pty::CommandSpec::new("cat", Vec::<String>::new())),
+            cwd: None,
+            env: Vec::new(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn wait_for(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// The shell started off the UI thread attaches to the pane's slot, which then sends it
+    /// the input typed before it existed.
+    #[cfg(unix)]
+    #[test]
+    fn a_local_shell_started_in_the_background_gets_the_held_input() {
+        let pane = Arc::new(Recorder::default());
+        let slot = Arc::new(crate::backend::BackendSlot::default());
+        slot.write(b"early-typed\n".to_vec());
+        let live = AtomicBool::new(true);
+        let pid =
+            super::start_local(cat_spawn(), pane.clone(), &Arc::downgrade(&slot), &live).unwrap();
+        assert!(pid.is_some());
+        assert_eq!(slot.attaches(), 1);
+        wait_for("the held input echoed", || {
+            String::from_utf8_lossy(&pane.output.lock().unwrap()).contains("early-typed")
+        });
+    }
+
+    /// A pane closed (its slot gone) or disconnected before its shell started never keeps
+    /// the shell: the session is dropped and the process ends.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_shell_started_for_a_gone_pane_ends() {
+        for gone in [true, false] {
+            let slot = Arc::new(crate::backend::BackendSlot::default());
+            let weak = Arc::downgrade(&slot);
+            if gone {
+                drop(slot);
+            }
+            let live = AtomicBool::new(gone);
+            let pid = super::start_local(cat_spawn(), Arc::new(Recorder::default()), &weak, &live)
+                .unwrap()
+                .unwrap();
+            wait_for("the process ended", || {
+                std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .map_or(true, |stat| stat.contains(") Z "))
+            });
+        }
     }
 }
 

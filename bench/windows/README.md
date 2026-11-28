@@ -53,8 +53,16 @@ DuskTerm settings are never read or changed. The shell is `cmd.exe`.
 For every level: time to the first prompt, idle memory and CPU at the start and at the end,
 time and memory per tab and per split, memory with each module off and on (one at a time),
 output throughput and paint times, the time of many short commands, scrollback memory, and a
-resize storm. Separately, startup to the first prompt: the first launch (cold) and the next
-ones (warm). During the whole run the machine load (CPU, RAM, GPU) is sampled once a second.
+resize storm. During the output the app also reports what its PTY reader threads got
+(`cat_pty_*`: bytes read per second, read sizes, time waiting for the next read, time handing
+reads to the terminal, lock wait and parse speed). At the Low level the same file also goes
+through the console with no DuskTerm window (`duskterm.exe bench-pty`, `probe_*`): `type` to
+`NUL`, `type` through ConPTY, and one bulk write through ConPTY, each with bytes only counted
+and with the terminal parse, so a slow console host shows apart from DuskTerm. Separately,
+startup to the first prompt: the first launch (cold) and the next ones (warm), each with the
+time of every startup phase since the process was created (GPU device, window, configuration,
+shell spawn, first frame, first output, prompt painted). During the whole run the machine load
+(CPU, RAM, GPU) is sampled once a second.
 
 Memory is read two ways: from Windows (private bytes and working set of DuskTerm alone, and of
 DuskTerm with its shells and console hosts) and from the app itself.

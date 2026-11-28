@@ -12,3 +12,8 @@ vendored copy.
    apply before any of the child's code runs and cover every process it starts. Without a hook
    the spawn is unchanged. The hook is skipped by `serde_support`, compared by pointer and
    printed as `BeforeResume`.
+2. **128 KiB ConPTY pipes:** `win/conpty.rs` creates the input and output pipes with
+   `CreatePipe(.., PIPE_BUFFER)` (`pub fn pipe`, `PIPE_BUFFER` = 128 KiB) instead of
+   `filedescriptor::Pipe::new`, whose size 0 gives the 4 KiB system default. With 4 KiB conhost
+   blocks on a full pipe every 4 KiB until the reader has parsed what is there. `pipe` is public
+   so a test can read the size back with `GetNamedPipeInfo`. Adds the `minwinbase` winapi feature.

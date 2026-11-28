@@ -48,9 +48,18 @@ impl DirectXAtlas {
         &self,
         id: AtlasTextureId,
     ) -> [Option<ID3D11ShaderResourceView>; 1] {
+        // DuskTerm patch 23: a scene built before a device loss reset the atlas can name a
+        // texture that is gone; draw nothing with it instead of panicking.
         let lock = self.0.lock();
-        let tex = lock.texture(id);
-        tex.view.clone()
+        let textures = match id.kind {
+            crate::AtlasTextureKind::Monochrome => &lock.monochrome_textures,
+            crate::AtlasTextureKind::Polychrome => &lock.polychrome_textures,
+        };
+        textures
+            .textures
+            .get(id.index as usize)
+            .and_then(Option::as_ref)
+            .map_or([None], |texture| texture.view.clone())
     }
 
     pub(crate) fn handle_device_lost(

@@ -294,6 +294,7 @@ function Start-Session([string]$Name, [switch]$ProbeOnly) {
         Name = $Name; Dir = $dir; Seq = 0
         Telemetry = Join-Path $dir 'telemetry.jsonl'; Driver = Join-Path $dir 'driver.txt'
         Probe = Join-Path $dir 'probe.jsonl'; Err = Join-Path $dir 'stderr.txt'; Out = Join-Path $dir 'stdout.txt'
+        Phases = Join-Path $dir 'phases.jsonl'; LaunchUtc = $null
         Process = $null; StartupMs = $null; ProbeOnly = [bool]$ProbeOnly
         # Telemetry is read incrementally: bytes already parsed are never read again.
         TelOffset = [int64]0; TelEvents = (New-Object System.Collections.Generic.List[object]); Acks = @{}; Checked = 0
@@ -301,7 +302,7 @@ function Start-Session([string]$Name, [switch]$ProbeOnly) {
     }
     [IO.File]::WriteAllText($session.Driver, '', $Utf8)
     $vars = @{
-        DT_PROBE_FILE = $session.Probe; DT_PROBE_WINDOW = '1280x800'; DUSKTERM_CONFIG_DIR = $ConfigDir
+        DT_PROBE_FILE = $session.Probe; DT_PROBE_PHASES = $session.Phases; DT_PROBE_WINDOW = '1280x800'; DUSKTERM_CONFIG_DIR = $ConfigDir
         DT_BENCH_DATA = $DataDir; DUSKTERM_LOG = 'warn'; DUSKTERM_NO_SHELL_INTEGRATION = '1'
         # Only read by duskterm-hotpath.exe: no metrics server (no port opened), JSON report.
         HOTPATH_METRICS_SERVER_OFF = '1'; HOTPATH_OUTPUT_FORMAT = 'json'; HOTPATH_OUTPUT_PATH = (Join-Path $dir 'hotpath.json')
@@ -312,6 +313,7 @@ function Start-Session([string]$Name, [switch]$ProbeOnly) {
         $vars.DT_TELEMETRY_INTERVAL_MS = '250'
     }
     foreach ($key in $vars.Keys) { [Environment]::SetEnvironmentVariable($key, $vars[$key], 'Process') }
+    $session.LaunchUtc = [DateTime]::UtcNow
     $watch = [Diagnostics.Stopwatch]::StartNew()
     try {
         if ($DryRun) {
@@ -491,6 +493,33 @@ function Get-Telemetry($Session) {
     return @{ Events = $events; Marks = $marks; Acks = $acks; Gpu = $gpu; Modules = $modules }
 }
 
+# GPUI's DirectX device loss and swap chain counters from the last telemetry sample, or $null.
+function Get-GpuCounters($Telemetry) {
+    $samples = @($Telemetry.Events | Where-Object { (Get-Field $_ 'event') -eq 'sample' -and $null -ne (Get-Field $_ 'gpu_device_lost') })
+    if (-not $samples.Count) { return $null }
+    $last = $samples[-1]
+    $counters = [ordered]@{}
+    foreach ($name in @('device_lost', 'recovered', 'recovery_failed', 'swap_chain_recreated', 'resize_buffers', 'resizes_coalesced', 'frames_skipped')) {
+        $counters[$name] = Get-Field $last "gpu_$name"
+    }
+    return $counters
+}
+
+# Records the adapter (the app's first `gpu` event) and the level's last GPU counters. Runs
+# after every level too, so a level that crashes still says which adapter it drew with.
+function Save-GpuState($Session, $Level) {
+    if (-not $Session) { return }
+    $t = Get-Telemetry $Session
+    if ($t.Gpu -and -not $script:Renderer) {
+        $script:Renderer = [ordered]@{
+            device = Get-Field $t.Gpu 'device'; driver = Get-Field $t.Gpu 'driver'
+            driver_info = Get-Field $t.Gpu 'driver_info'; software = Get-Field $t.Gpu 'software'
+        }
+    }
+    $counters = Get-GpuCounters $t
+    if ($counters) { $Level.gpu_recovery = $counters }
+}
+
 # Paint times (ms) of the samples written between two marks.
 function Get-PaintMs($Telemetry, [string]$From, [string]$To) {
     if (-not $Telemetry.Marks.ContainsKey($From)) { return @() }
@@ -504,6 +533,69 @@ function Get-PaintMs($Telemetry, [string]$From, [string]$To) {
         foreach ($us in @(Get-Field $event 'paint_us')) { if ($null -ne $us) { $values.Add([double]$us / 1000) } }
     }
     return , $values.ToArray()
+}
+
+# PTY output stages (the `pty` object of each sample) summed between two marks, with the wall
+# time between them; $null when the build writes no stages.
+function Get-PtyStages($Telemetry, [string]$From, [string]$To) {
+    if (-not ($Telemetry.Marks.ContainsKey($From) -and $Telemetry.Marks.ContainsKey($To))) { return $null }
+    $start = $Telemetry.Marks[$From]
+    $end = $Telemetry.Marks[$To]
+    $sum = [ordered]@{ wall_ms = $end - $start; bytes = 0.0; reads = 0.0; max_read = 0.0; wait_us = 0.0; sink_us = 0.0; lock_us = 0.0; parse_us = 0.0; sizes = @(0.0, 0.0, 0.0, 0.0, 0.0) }
+    $seen = $false
+    foreach ($event in $Telemetry.Events) {
+        if ((Get-Field $event 'event') -ne 'sample') { continue }
+        $t = [double](Get-Field $event 't_ms')
+        if ($t -le $start -or $t -gt $end + 300) { continue }
+        $pty = Get-Field $event 'pty'
+        if ($null -eq $pty) { continue }
+        $seen = $true
+        foreach ($key in @('bytes', 'reads', 'wait_us', 'sink_us', 'lock_us', 'parse_us')) { $sum[$key] += [double](Get-Field $pty $key) }
+        $sum.max_read = [math]::Max($sum.max_read, [double](Get-Field $pty 'max_read'))
+        $sizes = @(Get-Field $pty 'sizes')
+        for ($i = 0; $i -lt [math]::Min(5, $sizes.Count); $i++) { $sum.sizes[$i] += [double]$sizes[$i] }
+    }
+    if (-not $seen -or $sum.wall_ms -le 0) { return $null }
+    return $sum
+}
+
+# The in-app stages of the cat phase as measurements: what the reader threads got and where
+# their time went, so a slow cat shows whether the pseudo console or DuskTerm waits.
+function Add-PtyMeasures($Measures, $Stages) {
+    if ($null -eq $Stages) { return }
+    $wallS = $Stages.wall_ms / 1000
+    $Measures.cat_pty_read_mb_s = New-Measure 'MB/s' @([math]::Round($Stages.bytes / 1MB / $wallS, 2))
+    $Measures.cat_pty_reads_per_s = New-Measure '/s' @([math]::Round($Stages.reads / $wallS, 1))
+    $Measures.cat_pty_mean_read_bytes = New-Measure 'B' @([math]::Round($Stages.bytes / [math]::Max(1, $Stages.reads), 0))
+    $Measures.cat_pty_max_read_bytes = New-Measure 'B' @($Stages.max_read)
+    $Measures.cat_pty_read_wait_pct = New-Measure '%' @([math]::Round(100 * $Stages.wait_us / 1000 / $Stages.wall_ms, 1))
+    $Measures.cat_pty_sink_busy_pct = New-Measure '%' @([math]::Round(100 * $Stages.sink_us / 1000 / $Stages.wall_ms, 1))
+    $Measures.cat_pty_lock_wait_ms = New-Measure 'ms' @([math]::Round($Stages.lock_us / 1000, 1))
+    if ($Stages.parse_us -gt 0) { $Measures.cat_pty_parse_mb_s = New-Measure 'MB/s' @([math]::Round($Stages.bytes / 1MB / ($Stages.parse_us / 1e6), 1)) }
+    $names = @('lt1k', 'lt4k', 'lt16k', 'lt64k', 'full64k')
+    for ($i = 0; $i -lt 5; $i++) { $Measures["cat_pty_reads_$($names[$i])"] = New-Measure 'reads' @($Stages.sizes[$i]) }
+}
+
+# `duskterm bench-pty`: the same file through the PTY session with no window (see
+# apps/duskterm/src/bench_pty.rs). Returns its JSON line as an object.
+function Invoke-PtyProbe([string]$File, [string]$Writer, [string]$Sink) {
+    $out = Join-Path $Work "bench-pty-$Writer-$Sink.txt"
+    $argList = @('bench-pty', "`"$File`"", '--writer', $Writer, '--sink', $Sink)
+    if ($DryRun) {
+        $shell = (Get-Process -Id $PID).Path
+        $process = Start-Process -FilePath $shell -PassThru -ArgumentList (@('-NoProfile', '-File', $Exe) + $argList) `
+            -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    } else {
+        $process = Start-Process -FilePath $Exe -PassThru -ArgumentList $argList -WorkingDirectory $DataDir `
+            -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    }
+    if (-not $process.WaitForExit(1000 * $StepTimeoutSec)) {
+        try { $process.Kill() } catch { }
+        throw "bench-pty $Writer/$Sink did not finish in $StepTimeoutSec s"
+    }
+    $line = Get-Content -LiteralPath $out -ErrorAction SilentlyContinue | Where-Object { $_ -like '*"bench_pty"*' } | Select-Object -Last 1
+    if (-not $line) { throw "bench-pty $Writer/$Sink printed no result (exit $($process.ExitCode))" }
+    return ($line | ConvertFrom-Json)
 }
 
 # Milliseconds between consecutive acks first..last, from the app's own clock.
@@ -660,8 +752,33 @@ function Invoke-Level([string]$Name) {
             $m.cat_ms = New-Measure 'ms' $times.ToArray()
             $mbs = @($times | ForEach-Object { [math]::Round(($size / 1MB) * $p.cat_parallel / ($_ / 1000), 2) })
             $m.cat_throughput_mb_s = New-Measure 'MB/s' $mbs
-            $m.cat_paint_ms = New-Measure 'ms' (Get-PaintMs (Get-Telemetry $session) 'cat' 'cat-end')
+            $t = Get-Telemetry $session
+            $m.cat_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'cat' 'cat-end')
+            Add-PtyMeasures $m (Get-PtyStages $t 'cat' 'cat-end')
             $level.memory.after_cat = Get-AppMemory $session
+        }
+
+        # The pseudo console's own throughput, without DuskTerm's window: the Low level only
+        # (10 MB file), as each run at ~1 MB/s takes as long as the in-app cat.
+        if ($Name -eq 'Low') {
+            Invoke-Phase $session 'pty probe' {
+                $file = New-DataFile $p.cat_mb
+                $mb = (Get-Item -LiteralPath $file).Length / 1MB
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                if ($OnWindows) { & cmd.exe /c "type `"$file`" > NUL" } else { & sh -c "cat '$file' > /dev/null" }
+                $m.probe_type_to_nul_mb_s = New-Measure 'MB/s' @([math]::Round($mb / [math]::Max(0.001, $watch.Elapsed.TotalSeconds), 2))
+                $runs = New-Object System.Collections.Generic.List[object]
+                foreach ($run in @(@('type', 'null'), @('type', 'parse'), @('bulk', 'null'), @('bulk', 'parse'))) {
+                    try {
+                        $r = Invoke-PtyProbe $file $run[0] $run[1]
+                        $runs.Add($r)
+                        $key = "probe_$($run[0])_$($run[1])"
+                        $m["$($key)_mb_s"] = New-Measure 'MB/s' @([double]$r.file_mb_s)
+                        $m["$($key)_mean_read_bytes"] = New-Measure 'B' @([double]$r.mean_read)
+                    } catch { Add-Failure $Name 'pty probe' "$($run[0])/$($run[1]): $_" }
+                }
+                $level.pty_probe = $runs.ToArray()
+            }
         }
 
         Invoke-Phase $session 'short commands' {
@@ -706,6 +823,7 @@ function Invoke-Level([string]$Name) {
                 $m.resize_storm_ms = New-Measure 'ms' @([double](Get-Field $t.Acks[$last] 't_ms') - [double](Get-Field $t.Acks[$before + 1] 't_ms'))
             }
             $m.resize_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'resize' 'resize-end')
+            $level.gpu_after_resize_storm = Get-GpuCounters $t
         }
 
         Invoke-Phase $session 'idle after' {
@@ -736,6 +854,7 @@ function Invoke-Level([string]$Name) {
         Add-Failure $Name 'session' "$_"
     } finally {
         Stop-Session $session
+        try { Save-GpuState $session $level } catch { Add-Failure $Name 'gpu telemetry' "$_" }
         if ($session -and (Test-Path $session.Err)) {
             $log = @(Get-Content -LiteralPath $session.Err -Tail 40 -ErrorAction SilentlyContinue)
             $hotpath = Join-Path $session.Dir 'hotpath.json'
@@ -752,24 +871,70 @@ function Invoke-Level([string]$Name) {
     return $level
 }
 
+# Startup phases of one launch, from the app's $DT_PROBE_PHASES lines: milliseconds since the
+# process was created (Windows' creation time of the process, against the app's wall clock),
+# sorted by time. `launch_ms` is the harness's own cost: the Start-Process call to the creation.
+function Get-StartupPhases($Session) {
+    $created = $null
+    try { $created = $Session.Process.StartTime.ToUniversalTime() } catch { }
+    $phases = [ordered]@{}
+    $launch = $null
+    if ($created) {
+        $createdUs = ($created.Ticks - 621355968000000000) / 10
+        $launch = [math]::Round(($created - $Session.LaunchUtc).TotalMilliseconds, 1)
+        $rows = foreach ($line in ((Read-Shared $Session.Phases) -split "`n")) {
+            $line = $line.Trim()
+            if (-not $line) { continue }
+            try { $row = $line | ConvertFrom-Json } catch { continue }
+            $name = Get-Field $row 'phase'
+            $unix = Get-Field $row 'unix_us'
+            if ($name -and $null -ne $unix) { [pscustomobject]@{ name = [string]$name; ms = [math]::Round(([double]$unix - $createdUs) / 1000, 1) } }
+        }
+        foreach ($row in @($rows | Sort-Object ms)) { $phases[$row.name] = $row.ms }
+    }
+    return [ordered]@{ launch_ms = $launch; phases_ms = $phases }
+}
+
 function Measure-Startup {
     Set-Level 'startup'
     Write-Host 'Startup (cold, then warm)'
     $times = New-Object System.Collections.Generic.List[double]
+    $runs = New-Object System.Collections.Generic.List[object]
     for ($run = 1; $run -le $StartupRuns; $run++) {
         $session = $null
         try {
             $session = Start-Session "startup-$run" -ProbeOnly
             $times.Add($session.StartupMs)
+            # The prompt is painted, and the first frame known, a little after `ready` (the
+            # first paint after any output); a launch that never gets there keeps what it has.
+            $phasesFile = $session.Phases
+            try { Wait-Until { $t = Read-Shared $phasesFile; $t.Contains('"prompt_painted"') -and $t.Contains('"first_frame"') } 3 'the prompt phases' $session } catch { }
+            $entry = [ordered]@{ run = $run; kind = $(if ($run -eq 1) { 'cold' } else { 'warm' }); ready_ms = [math]::Round($session.StartupMs, 1) }
+            $phases = Get-StartupPhases $session
+            foreach ($key in $phases.Keys) { $entry[$key] = $phases[$key] }
+            $runs.Add($entry)
         } catch { Add-Failure 'startup' "run $run" "$_" }
         finally { Stop-Session $session }
         Wait-Settle 1
     }
     $all = $times.ToArray()
+    # Median of every phase over the warm launches, in time order.
+    $warm = @($runs | Where-Object { $_.kind -eq 'warm' })
+    $names = New-Object System.Collections.Generic.List[string]
+    foreach ($entry in $warm) { foreach ($name in $entry.phases_ms.Keys) { if (-not $names.Contains($name)) { $names.Add($name) } } }
+    $medians = @(foreach ($name in $names) {
+            $stats = Get-Stats @($warm | ForEach-Object { if ($_.phases_ms.Contains($name)) { $_.phases_ms[$name] } })
+            if ($stats) { [pscustomobject]@{ name = $name; ms = $stats.median } }
+        })
+    $warmPhases = [ordered]@{}
+    foreach ($row in @($medians | Sort-Object ms)) { $warmPhases[$row.name] = $row.ms }
     $result = [ordered]@{
         definition = 'process start to the first shell prompt painted; cold = first launch of this run (the OS file cache may still hold the files), warm = the following launches'
         cold_ms = if ($all.Count) { [math]::Round($all[0], 1) } else { $null }
         warm_ms = New-Measure 'ms' @($all | Select-Object -Skip 1)
+        phases_definition = 'per launch: ready_ms = Start-Process to the probe ready line (as cold_ms/warm_ms); launch_ms = Start-Process to the process creation time Windows reports; phases_ms = milliseconds from the process creation to each app phase (main, gpu_device = DirectX devices and DirectWrite, fonts_registered, window_created = window, swap chain and shaders, config_loaded, modules_started, watchers_started, view_new, pty_spawn_started/pty_spawned = ConPTY and the shell process created on a background thread, window_opened, first_paint_end, frame_requested, first_frame = first frame presented (upper bound, at most one vsync late), first_pty_output, prompt_output = the cursor left column 0, prompt_painted); the creation time may be coarse (up to 16 ms)'
+        runs = $runs.ToArray()
+        warm_phases_median_ms = $warmPhases
     }
     return $result
 }
@@ -869,6 +1034,14 @@ if ($script:Renderer) { Add-Line "Renderer: $($script:Renderer.device), software
 Add-Line "Build: $($build.variant), $([math]::Round([double]$build.size_bytes / 1MB, 1)) MB"
 Add-Line "Updater: enabled $($updater.enabled), feed set $($updater.url_set), checked $($updater.checked)"
 Add-Line "Startup to prompt: cold $($startup.cold_ms) ms, warm median $(if ($startup.warm_ms.n) { $startup.warm_ms.median }) ms"
+$coldRun = @($startup.runs | Where-Object { $_.kind -eq 'cold' }) | Select-Object -First 1
+if ($startup.warm_phases_median_ms.Count) {
+    Add-Line '  phase (ms since process creation)  cold      warm median'
+    foreach ($name in $startup.warm_phases_median_ms.Keys) {
+        $cold = if ($coldRun -and $coldRun.phases_ms.Contains($name)) { $coldRun.phases_ms[$name] } else { '-' }
+        Add-Line ('  {0,-34} {1,8} {2,10}' -f $name, $cold, $startup.warm_phases_median_ms[$name])
+    }
+}
 foreach ($level in $levelResults) {
     Add-Line ''
     Add-Line "== $($level.name) =="

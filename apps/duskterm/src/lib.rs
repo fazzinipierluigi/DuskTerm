@@ -26,6 +26,8 @@ pub(crate) fn open_external(url: &str, cx: &gpui::App) {
     }
 }
 mod backend;
+#[cfg(feature = "bench-telemetry")]
+pub mod bench_pty;
 pub mod bridge;
 mod chrome;
 mod color_picker;
