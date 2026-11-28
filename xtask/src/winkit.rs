@@ -6,7 +6,8 @@
 //! `x86_64-pc-windows-msvc` with cargo-xwin in the Docker image of `bench/windows/cross`. The
 //! gnu kit was dropped (owner, 2026-11-28): only the msvc build ships.
 //!
-//! The kit (owner, 2026-11-28) bundles by default; `--system-conpty` adds a plain variant. The bundle is Microsoft's `ConPTY` (`conpty.dll`
+//! The kit (owner, 2026-11-28) includes the `ConPTY` bundle by default, and `--system-conpty`
+//! adds a plain variant without it. The bundle is Microsoft's `ConPTY` (`conpty.dll`
 //! and the `OpenConsole.exe` host it starts, MIT) from the official `NuGet` package, pinned by
 //! version and SHA-256. The binaries are fetched at kit build time and never committed.
 
@@ -201,9 +202,22 @@ pub fn conpty_bundle(repo: &Path) -> anyhow::Result<ExtraFiles> {
         let partial = package.with_extension("partial");
         // A generic client name: nothing about the machine or its user goes in the request.
         run(Command::new("curl")
-            .args(["-sSfL", "--proto", "=https", "-A", "duskterm-kit", "-o"])
+            .args(["-sSfL", "--proto", "=https", "-A", "duskterm-kit"])
+            .args([
+                "--connect-timeout",
+                "20",
+                "--max-time",
+                "180",
+                "--retry",
+                "2",
+                "-o",
+            ])
             .arg(&partial)
-            .arg(&url))?;
+            .arg(&url))
+        .context("downloading the pinned ConPTY package failed (offline? pre-seed target/win-kit)")
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&partial);
+        })?;
         fs::rename(&partial, &package)?;
     }
     let bytes = fs::read(&package)?;
@@ -212,6 +226,27 @@ pub fn conpty_bundle(repo: &Path) -> anyhow::Result<ExtraFiles> {
         return Err(error);
     }
     nupkg_files(&bytes, repo)
+}
+
+/// Copies the `ConPTY` bundle into `dir` (for a release job that builds `duskterm.exe` itself and
+/// zips the folder): `conpty.dll`, `OpenConsole.exe` and `LICENSE-ConPTY.txt`. Returns the names.
+///
+/// # Errors
+/// Returns an error when the bundle lacks a file or `dir` cannot be written.
+pub fn stage_bundle(bundle: &[(String, Vec<u8>)], dir: &Path) -> anyhow::Result<Vec<String>> {
+    for (_, name) in CONPTY_FILES
+        .iter()
+        .chain([&(CONPTY_LICENSE.1, CONPTY_LICENSE.0)])
+    {
+        if !bundle.iter().any(|(entry, _)| entry == name) {
+            bail!("the bundle has no {name}");
+        }
+    }
+    fs::create_dir_all(dir)?;
+    for (name, bytes) in bundle {
+        fs::write(dir.join(name), bytes)?;
+    }
+    Ok(bundle.iter().map(|(name, _)| name.clone()).collect())
 }
 
 /// Writes the Windows product zip: `duskterm.exe` plus the `ConPTY` bundle (`conpty.dll`,

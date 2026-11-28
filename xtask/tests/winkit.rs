@@ -349,3 +349,22 @@ fn conpty_license_check_needs_the_mit_text() {
     let empty = temp_dir("nolicense");
     assert!(xtask::winkit::check_conpty_license(&empty).is_err());
 }
+
+#[test]
+fn staging_copies_the_bundle_and_needs_all_files() {
+    let bundle: Vec<(String, Vec<u8>)> = ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"]
+        .iter()
+        .map(|name| ((*name).to_owned(), name.as_bytes().to_vec()))
+        .collect();
+    let dir = temp_dir("stage");
+    let names = xtask::winkit::stage_bundle(&bundle, &dir.join("package")).unwrap();
+    assert_eq!(
+        names,
+        ["conpty.dll", "OpenConsole.exe", "LICENSE-ConPTY.txt"]
+    );
+    assert_eq!(
+        std::fs::read(dir.join("package/conpty.dll")).unwrap(),
+        b"conpty.dll"
+    );
+    assert!(xtask::winkit::stage_bundle(&bundle[..2], &dir.join("p2")).is_err());
+}

@@ -117,7 +117,10 @@ fn install_desktop(mut args: impl Iterator<Item = String>) -> anyhow::Result<()>
 /// `OpenConsole.exe`, license) as the product ships it. `--system-conpty` also writes
 /// `<out>-system.zip`, the same kit without the bundle, for comparisons.
 /// `cargo xtask win-package [--exe PATH | --build xwin --accept-xwin-license] [--jobs N]
-/// [--out PATH]`: `dist/duskterm-windows-x64.zip`, the product build plus the bundle.
+/// [--out PATH]`: `dist/duskterm-windows-x64.zip`, the product build plus the bundle. With no
+/// `--exe`, it builds in the xwin image (needs `--accept-xwin-license`). `--exe` takes any
+/// Windows executable and does not check that it is the product build (no telemetry).
+/// `win-package --stage DIR` only copies the bundle files into `DIR` (the release workflow).
 /// `cargo xtask win-kit check FILE [--personal WORD,...]`: checks a result file.
 fn win_kit(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     use xtask::winkit;
@@ -203,17 +206,24 @@ fn win_package(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     use xtask::winkit;
     let repo = std::env::current_dir()?;
     let mut out = PathBuf::from("dist/duskterm-windows-x64.zip");
+    let mut stage = None;
     let (mut exe, mut build, mut jobs, mut accept) = (None, None::<String>, 4_u32, false);
     while let Some(flag) = args.next() {
         let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
         match flag.as_str() {
             "--out" => out = PathBuf::from(value()?),
+            "--stage" => stage = Some(PathBuf::from(value()?)),
             "--exe" => exe = Some(PathBuf::from(value()?)),
             "--build" => build = Some(value()?),
             "--jobs" => jobs = value()?.parse().context("invalid --jobs")?,
             "--accept-xwin-license" => accept = true,
             _ => bail!("unknown win-package flag: {flag}"),
         }
+    }
+    if let Some(dir) = stage {
+        let names = winkit::stage_bundle(&winkit::conpty_bundle(&repo)?, &dir)?;
+        println!("{}: {}", dir.display(), names.join(", "));
+        return Ok(());
     }
     let exe = match (exe, build.as_deref()) {
         (Some(exe), None) => exe,
