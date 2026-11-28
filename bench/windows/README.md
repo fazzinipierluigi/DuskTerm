@@ -70,7 +70,16 @@ resize storm. During the output the app also reports what its PTY reader threads
 reads to the terminal, lock wait and parse speed). At the Low level the same file also goes
 through the console with no DuskTerm window (`duskterm.exe bench-pty`, `probe_*`): `type` to
 `NUL`, `type` through ConPTY, and one bulk write through ConPTY, each with bytes only counted
-and with the terminal parse, so a slow console host shows apart from DuskTerm. Separately,
+and with the terminal parse, so a slow console host shows apart from DuskTerm. Each probe also records `probe_<writer>_<sink>_exit_code`; a non-zero or unknown code is a
+failure and gives no `*_mb_s` (the failed run stays in `pty_probe`). `type` writes one line per
+console call, so the in-app `cat_*` mostly times cmd. Every level therefore also runs the same
+file through a bulk writer (PowerShell, one large write) inside the pane: `cat_bulk_ms` (raw,
+PowerShell start included), `cat_bulk_startup_ms` (PowerShell on a 1-byte file),
+`cat_bulk_throughput_mb_s` (file size over `cat_bulk_ms` minus the startup, so the stream only),
+`cat_bulk_paint_ms` and `cat_bulk_pty_*` (the same stage counters as `cat_pty_*`), plus
+`memory.after_cat_bulk`. If PowerShell is in Constrained Language Mode, exits non-zero, or the
+pane reads far fewer bytes than were written, the step fails with that reason and records no
+`cat_bulk_throughput_mb_s`. Separately,
 startup to the first prompt: the first launch (cold) and the next ones (warm), each with the
 time of every startup phase since the process was created (GPU device, window, configuration,
 shell spawn, first frame, first output, prompt painted). During the whole run the machine load

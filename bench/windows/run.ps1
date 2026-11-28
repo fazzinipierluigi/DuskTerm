@@ -633,12 +633,7 @@ function Invoke-PtyProbe([string]$File, [string]$Writer, [string]$Sink) {
     }
     $line = Get-Content -LiteralPath $out -ErrorAction SilentlyContinue | Where-Object { $_ -like '*"bench_pty"*' } | Select-Object -Last 1
     if (-not $line) { throw "bench-pty $Writer/$Sink printed no result (exit $($process.ExitCode))" }
-    $result = $line | ConvertFrom-Json
-    # The writer's own exit code: a failed `type` or PowerShell must not pass as a slow probe.
-    if ($null -ne $result.exit_code -and [int]$result.exit_code -ne 0) {
-        throw "bench-pty $Writer/$Sink - the writer exited with code $($result.exit_code) after $($result.pty_bytes) bytes"
-    }
-    return $result
+    return ($line | ConvertFrom-Json)
 }
 
 # Milliseconds between consecutive acks first..last, from the app's own clock.
@@ -679,6 +674,25 @@ function Measure-Shell($Session, [string]$Command, [string]$Flag) {
     Send-Driver $Session @(Format-Send "$Command & echo done>`"%DT_BENCH_DATA%\$Flag.flag`"") | Out-Null
     Wait-Flag $flagPath $Session
     return $watch.Elapsed.TotalMilliseconds
+}
+
+# Types the bulk writer (PowerShell, one big Write to stdout) into the pane and returns elapsed
+# ms, PowerShell start included. The path comes from $env:DT_BENCH_DATA inside PowerShell, so
+# no path text is parsed by two shells. The flag says done or fail (the writer's exit code), and
+# a fail throws instead of leaving a throughput made from an error message.
+function Measure-Bulk($Session, [string]$Leaf, [string]$Flag) {
+    $flagPath = Join-Path $DataDir "$Flag.flag"
+    Remove-Item -LiteralPath $flagPath -ErrorAction SilentlyContinue
+    $ps = "`$b=[IO.File]::ReadAllBytes(`$env:DT_BENCH_DATA+'\$Leaf'); `$o=[Console]::OpenStandardOutput(); `$o.Write(`$b,0,`$b.Length); `$o.Flush()"
+    $line = "powershell -NoProfile -NonInteractive -Command `"$ps`" && echo done>`"%DT_BENCH_DATA%\$Flag.flag`" || echo fail>`"%DT_BENCH_DATA%\$Flag.flag`""
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    Send-Driver $Session @(Format-Send $line) | Out-Null
+    Wait-Flag $flagPath $Session
+    $ms = $watch.Elapsed.TotalMilliseconds
+    if ((Get-Content -LiteralPath $flagPath -Raw) -like 'fail*') {
+        throw "the bulk writer in the pane failed (PowerShell exited non-zero: Constrained Language Mode, a missing powershell.exe or an unreadable file); the pane shows its error"
+    }
+    return $ms
 }
 
 function Invoke-Level([string]$Name) {
@@ -798,22 +812,35 @@ function Invoke-Level([string]$Name) {
             $t = Get-Telemetry $session
             $m.cat_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'cat' 'cat-end')
             Add-PtyMeasures $m (Get-PtyStages $t 'cat' 'cat-end')
+            $level.memory.after_cat = Get-AppMemory $session
             # cmd's `type` writes one line per WriteConsole, so `cat` mostly times cmd. The same
             # file written in large chunks by PowerShell times DuskTerm's own pipeline.
+            if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+                throw "cat_bulk needs FullLanguage PowerShell for [IO.File] and [Console]; this machine runs $($ExecutionContext.SessionState.LanguageMode)"
+            }
+            # PowerShell's own start on a 1-byte file, taken off the timed runs: the figures are the stream.
+            [IO.File]::WriteAllBytes((Join-Path $DataDir 'bulk-noop.bin'), [byte[]]@(65))
+            $startup = Measure-Bulk $session 'bulk-noop.bin' 'cat-bulk-noop'
+            Invoke-Driver $session @((Format-Send 'cls')) 60 | Out-Null
+            $m.cat_bulk_startup_ms = New-Measure 'ms' @($startup)
             Set-Mark $session 'cat-bulk'
             $bulkTimes = New-Object System.Collections.Generic.List[double]
-            $bulk = "powershell -NoProfile -NonInteractive -Command `"`$b=[IO.File]::ReadAllBytes('%DT_BENCH_DATA%\$leaf'); `$o=[Console]::OpenStandardOutput(); `$o.Write(`$b,0,`$b.Length); `$o.Flush()`""
             for ($r = 1; $r -le $p.cat_repeats; $r++) {
-                $bulkTimes.Add((Measure-Shell $session $bulk "cat-bulk-$r"))
+                $bulkTimes.Add((Measure-Bulk $session $leaf "cat-bulk-$r"))
                 Invoke-Driver $session @((Format-Send 'cls')) 60 | Out-Null
             }
             Set-Mark $session 'cat-bulk-end'
             $m.cat_bulk_ms = New-Measure 'ms' $bulkTimes.ToArray()
-            $m.cat_bulk_throughput_mb_s = New-Measure 'MB/s' @($bulkTimes | ForEach-Object { [math]::Round(($size / 1MB) / ($_ / 1000), 2) })
+            $m.cat_bulk_throughput_mb_s = New-Measure 'MB/s' @($bulkTimes | ForEach-Object { [math]::Round(($size / 1MB) / ([math]::Max(1.0, $_ - $startup) / 1000), 2) })
             $t = Get-Telemetry $session
             $m.cat_bulk_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'cat-bulk' 'cat-bulk-end')
-            Add-PtyMeasures $m (Get-PtyStages $t 'cat-bulk' 'cat-bulk-end') 'cat_bulk'
-            $level.memory.after_cat = Get-AppMemory $session
+            $bulkStages = Get-PtyStages $t 'cat-bulk' 'cat-bulk-end'
+            Add-PtyMeasures $m $bulkStages 'cat_bulk'
+            # Far fewer bytes through the pane than were written means the writer did not run.
+            if (-not $DryRun -and $null -ne $bulkStages -and $bulkStages.bytes -lt 0.9 * $size * $p.cat_repeats) {
+                throw "cat_bulk: the pane read $([int64]$bulkStages.bytes) bytes for $([int64]($size * $p.cat_repeats)) written"
+            }
+            $level.memory.after_cat_bulk = Get-AppMemory $session
         }
 
         # The pseudo console's own throughput, without DuskTerm's window: the Low level only
@@ -825,17 +852,22 @@ function Invoke-Level([string]$Name) {
                 $watch = [Diagnostics.Stopwatch]::StartNew()
                 if ($OnWindows) { & cmd.exe /c "type `"$file`" > NUL" } else { & sh -c "cat '$file' > /dev/null" }
                 $nulExit = $LASTEXITCODE
-                if ($nulExit -ne 0) { Add-Failure $Name 'pty probe' "type to NUL exited with code $nulExit"; $m.probe_type_to_nul_exit_code = New-Measure 'code' @([double]$nulExit) }
-                $m.probe_type_to_nul_mb_s = New-Measure 'MB/s' @([math]::Round($mb / [math]::Max(0.001, $watch.Elapsed.TotalSeconds), 2))
+                $nulSeconds = $watch.Elapsed.TotalSeconds
+                $m.probe_type_to_nul_exit_code = New-Measure 'code' @([double]$nulExit)
+                if ($nulExit -ne 0) { Add-Failure $Name 'pty probe' "type to NUL exited with code $nulExit" }
+                else { $m.probe_type_to_nul_mb_s = New-Measure 'MB/s' @([math]::Round($mb / [math]::Max(0.001, $nulSeconds), 2)) }
                 $runs = New-Object System.Collections.Generic.List[object]
                 foreach ($run in @(@('type', 'null'), @('type', 'parse'), @('bulk', 'null'), @('bulk', 'parse'))) {
                     try {
                         $r = Invoke-PtyProbe $file $run[0] $run[1]
                         $runs.Add($r)
                         $key = "probe_$($run[0])_$($run[1])"
+                        if ($null -eq $r.exit_code) { throw "the writer's exit code is unknown" }
+                        $m["$($key)_exit_code"] = New-Measure 'code' @([double]$r.exit_code)
+                        # A failed writer (cmd's error text, a PowerShell error) gives no throughput.
+                        if ([int]$r.exit_code -ne 0) { throw "the writer exited with code $($r.exit_code) after $($r.pty_bytes) bytes" }
                         $m["$($key)_mb_s"] = New-Measure 'MB/s' @([double]$r.file_mb_s)
                         $m["$($key)_mean_read_bytes"] = New-Measure 'B' @([double]$r.mean_read)
-                        $m["$($key)_exit_code"] = New-Measure 'code' @([double]$r.exit_code)
                     } catch { Add-Failure $Name 'pty probe' "$($run[0])/$($run[1]): $_" }
                 }
                 $level.pty_probe = $runs.ToArray()
