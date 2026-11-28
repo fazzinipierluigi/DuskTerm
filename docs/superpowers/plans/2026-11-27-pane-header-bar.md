@@ -44,6 +44,6 @@ while not dragging), latency and 500 MB `cat` unchanged. tmux control panes map 
 ### Task 4: Close
 
 - [x] Step 1: Optimization check: idle memory/CPU with the bar shown, latency and 500 MB `cat` unchanged.
-- [ ] Step 2: Report to the owner in Italian.
+- [x] Step 2: Report to the owner in Italian.
 - [x] Fix before measuring: tmux control panes sized under the bar (refresh-client and per-pane mapping), flow check of pane_height
 - [x] Fix before measuring: one cursor blink per window (only the focused pane blinks), idle CPU and repaints/s before and after

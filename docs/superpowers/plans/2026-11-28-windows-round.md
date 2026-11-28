@@ -43,5 +43,5 @@ next kit run needs to confirm the fix. Verify: `.superpowers/sdd/2026-11-26-pre-
 
 ### Task 4: Kits and owner check
 
-- [ ] Step 1: Merge, verify, rebuild both kits (gnu and msvc-xwin) with the new telemetry.
-- [ ] Step 2: Report to the owner in Italian with what to look at on the laptop.
+- [x] Step 1: Merge, verify, rebuild both kits (gnu and msvc-xwin) with the new telemetry.
+- [x] Step 2: Report to the owner in Italian with what to look at on the laptop.
