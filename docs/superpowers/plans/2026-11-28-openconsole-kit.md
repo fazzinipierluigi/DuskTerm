@@ -22,6 +22,6 @@ Record the owner decisions in `docs/AUTONOMOUS-DECISIONS.md`. Disabled path cost
 ### Task 2: Kits
 
 - [x] Step 1: Drop the gnu kit from the kit build scripts and docs.
-- [ ] Step 2: Fetch the official `Microsoft.Windows.Console.ConPTY` NuGet package (pinned version and SHA-256), extract the x64 `conpty.dll` and `OpenConsole.exe` with their MIT license file; never commit the binaries.
-- [ ] Step 3: Build `dist/duskterm-bench-kit-windows.zip` (msvc, system ConPTY) and `dist/duskterm-bench-kit-windows-openconsole.zip` (same binary plus the bundle); dry run on both shows the right `conpty` field.
-- [ ] Step 4: Commit the scripts and docs; report to the owner in Italian.
+- [x] Step 2: Fetch the official `Microsoft.Windows.Console.ConPTY` NuGet package (pinned version and SHA-256), extract the x64 `conpty.dll` and `OpenConsole.exe` with their MIT license file; never commit the binaries.
+- [x] Step 3: Build `dist/duskterm-bench-kit-windows.zip` (msvc, system ConPTY) and `dist/duskterm-bench-kit-windows-openconsole.zip` (same binary plus the bundle); dry run on both shows the right `conpty` field.
+- [x] Step 4: Commit the scripts and docs; report to the owner in Italian.
