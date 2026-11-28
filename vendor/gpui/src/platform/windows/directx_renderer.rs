@@ -1120,7 +1120,10 @@ impl Drop for DirectXRenderer {
 
 #[inline]
 fn get_comp_device(dxgi_device: &IDXGIDevice) -> Result<IDCompositionDevice> {
-    Ok(unsafe { DCompositionCreateDevice(dxgi_device)? })
+    let device = unsafe { DCompositionCreateDevice(dxgi_device)? };
+    // DuskTerm patch 25: a startup mark (the app's probe keeps the first window's only).
+    crate::platform::startup_mark("dcomp_device");
+    Ok(device)
 }
 
 fn create_swap_chain_for_composition(

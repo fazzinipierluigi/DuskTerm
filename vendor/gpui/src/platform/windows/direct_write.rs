@@ -69,11 +69,69 @@ struct FontIdentifier {
     style: i32,
 }
 
+/// DuskTerm patch 25: the system font collection, loaded on a short-lived thread while the
+/// platform creates its `DirectX` devices, which need no font. `GetSystemFontCollection` reads the
+/// font cache (every installed family) and used to run after the devices, on the main thread.
+/// The text system still has the collection before it is built, as before: only the wait moved.
+/// The shared factory and its collections are free-threaded (`windows` marks them `Send`).
+pub(crate) struct SystemFontPrefetch {
+    factory: IDWriteFactory5,
+    pending: Option<std::thread::JoinHandle<Result<IDWriteFontCollection1>>>,
+}
+
+impl SystemFontPrefetch {
+    /// Creates the shared factory and starts loading its system font collection.
+    pub(crate) fn start() -> Result<Self> {
+        let factory: IDWriteFactory5 = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        crate::platform::startup_mark("dwrite_factory");
+        let loader = factory.clone();
+        let pending = std::thread::Builder::new()
+            .name("system-fonts".to_owned())
+            .spawn(move || {
+                let collection = load_system_font_collection(&loader);
+                crate::platform::startup_mark("system_fonts");
+                collection
+            })
+            .log_err();
+        Ok(Self { factory, pending })
+    }
+
+    /// The factory and its system font collection, loaded here if the thread failed.
+    fn finish(self) -> Result<(IDWriteFactory5, IDWriteFontCollection1)> {
+        let loaded = match self.pending.map(std::thread::JoinHandle::join) {
+            Some(Ok(Ok(collection))) => Some(collection),
+            Some(Ok(Err(error))) => {
+                log::warn!("loading the system fonts on a thread failed: {error:#}");
+                None
+            }
+            Some(Err(_)) => {
+                log::warn!("the system font thread panicked");
+                None
+            }
+            None => None,
+        };
+        let collection = match loaded {
+            Some(collection) => collection,
+            None => load_system_font_collection(&self.factory)?,
+        };
+        Ok((self.factory, collection))
+    }
+}
+
+/// DuskTerm patch 24: no forced check for font changes at startup (`checkForUpdates` false).
+/// With true, DirectWrite compares the whole font folder and registry against its cache before
+/// the first window can open; with false the font cache service still reports changes, a little
+/// later. A family that is not found still checks again (`update_system_font_collection`).
+fn load_system_font_collection(factory: &IDWriteFactory5) -> Result<IDWriteFontCollection1> {
+    let mut result = None;
+    unsafe { factory.GetSystemFontCollection(false, &mut result, false)? };
+    result.context("DirectWrite returned no system font collection")
+}
+
 impl DirectWriteComponent {
-    pub fn new(directx_devices: &DirectXDevices) -> Result<Self> {
+    pub fn new(directx_devices: &DirectXDevices, factory: IDWriteFactory5) -> Result<Self> {
         // todo: ideally this would not be a large unsafe block but smaller isolated ones for easier auditing
         unsafe {
-            let factory: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             // The `IDWriteInMemoryFontFileLoader` here is supported starting from
             // Windows 10 Creators Update, which consequently requires the entire
             // `DirectWriteTextSystem` to run on `win10 1703`+.
@@ -183,20 +241,11 @@ impl GPUState {
 }
 
 impl DirectWriteTextSystem {
-    pub(crate) fn new(directx_devices: &DirectXDevices) -> Result<Self> {
-        let components = DirectWriteComponent::new(directx_devices)?;
-        // DuskTerm patch 24: no forced check for font changes at startup (`checkForUpdates`
-        // false). With true, DirectWrite compares the whole font folder and registry against its
-        // cache before the first window can open; with false the font cache service still
-        // reports changes, a little later. A family that is not found still checks again
-        // (`update_system_font_collection`).
-        let system_font_collection = unsafe {
-            let mut result = std::mem::zeroed();
-            components
-                .factory
-                .GetSystemFontCollection(false, &mut result, false)?;
-            result.unwrap()
-        };
+    /// DuskTerm patch 25: takes the factory and system fonts from `fonts`, which started loading
+    /// before the `DirectX` devices (see [`SystemFontPrefetch`]).
+    pub(crate) fn new(directx_devices: &DirectXDevices, fonts: SystemFontPrefetch) -> Result<Self> {
+        let (factory, system_font_collection) = fonts.finish()?;
+        let components = DirectWriteComponent::new(directx_devices, factory)?;
         let custom_font_set = unsafe { components.builder.CreateFontSet()? };
         let custom_font_collection = unsafe {
             components

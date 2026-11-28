@@ -91,6 +91,11 @@ pub fn run() -> anyhow::Result<()> {
     gpu_check::limit_vulkan_drivers();
     gpu_check::install_panic_hook();
     crate::probe::mark("gpu_check");
+    // GPUI marks the steps of its platform setup (Windows: dwrite_factory, dxgi_factory,
+    // adapters_enumerated, d3d_device, system_fonts on its own thread, text_system; later
+    // dcomp_device for the first window) through this hook.
+    #[cfg(feature = "bench-probe")]
+    gpui::set_startup_mark_hook(crate::probe::mark);
 
     // The platform: on Windows OLE, the DirectX devices (adapter choice included) and the
     // DirectWrite text system with the system font collection.

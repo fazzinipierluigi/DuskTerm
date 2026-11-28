@@ -29,6 +29,13 @@ mod windows;
 mod gpu_recovery;
 pub use gpu_recovery::{GpuRecoveryCounters, gpu_recovery_counters};
 
+// DuskTerm patch 25: startup phase marks from the platform's own initialization.
+#[allow(dead_code)]
+mod startup_marks;
+pub use startup_marks::set_startup_mark_hook;
+#[allow(unused_imports)]
+pub(crate) use startup_marks::startup_mark;
+
 #[cfg(all(
     feature = "screen-capture",
     any(

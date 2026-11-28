@@ -314,7 +314,8 @@ impl SwapChainState {
     }
 }
 
-/// A Direct3D 11 capable adapter, as the platform enumerates them.
+/// An adapter as DXGI lists it (whether it has a usable Direct3D 11 is only known once a device
+/// is created on it, see [`first_usable_adapter`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdapterInfo {
     /// `EnumAdapters1` index.
@@ -349,6 +350,30 @@ pub fn choose_adapter(adapters: &[AdapterInfo], forced: Option<&str>) -> Option<
         .position(|adapter| adapter.drives_primary && !adapter.software)
         .or_else(|| adapters.iter().position(|adapter| !adapter.software))
         .or_else(|| (!adapters.is_empty()).then_some(0))
+}
+
+/// Patch 25: the adapter [`choose_adapter`] picks among those `create` accepts, trying
+/// one adapter at a time in that rule's order. `create` gets a position in `adapters` and returns
+/// its device, or `None` when the adapter has no usable Direct3D 11. The result is what choosing
+/// among the adapters that all passed a device test gives, but only the adapters tried get a
+/// device: on a hybrid laptop creating one on the discrete GPU powers it up and loads its driver,
+/// hundreds of milliseconds at startup.
+pub fn first_usable_adapter<T>(
+    adapters: &[AdapterInfo],
+    forced: Option<&str>,
+    mut create: impl FnMut(usize) -> Option<T>,
+) -> Option<(usize, T)> {
+    let mut candidates = adapters.to_vec();
+    let mut positions: Vec<usize> = (0..adapters.len()).collect();
+    while let Some(choice) = choose_adapter(&candidates, forced) {
+        let position = positions[choice];
+        if let Some(device) = create(position) {
+            return Some((position, device));
+        }
+        candidates.remove(choice);
+        positions.remove(choice);
+    }
+    None
 }
 
 /// A GPU call that a fault plan can make fail.
@@ -735,6 +760,51 @@ mod tests {
         assert_eq!(choose_adapter(&adapters, None), Some(1));
         assert_eq!(choose_adapter(&adapters[..1], None), Some(0));
         assert_eq!(choose_adapter(&[], None), None);
+    }
+
+    /// Only the chosen adapter gets a device: on the Optimus laptop the GTX 1050 (which a
+    /// device would wake) and WARP are never tried.
+    #[test]
+    fn a_device_is_created_on_the_chosen_adapter_only() {
+        let mut tried = Vec::new();
+        let chosen = first_usable_adapter(&optimus(), None, |position| {
+            tried.push(position);
+            Some(position * 10)
+        });
+        assert_eq!(chosen, Some((1, 10)));
+        assert_eq!(tried, [1]);
+    }
+
+    /// An adapter without a usable Direct3D 11 device is dropped and the rule runs again on the
+    /// rest, which picks what the old "test every adapter first" loop picked.
+    #[test]
+    fn a_failing_adapter_falls_back_by_the_same_rule() {
+        let mut tried = Vec::new();
+        let chosen = first_usable_adapter(&optimus(), None, |position| {
+            tried.push(position);
+            (position != 1).then_some(())
+        });
+        assert_eq!(chosen, Some((0, ())));
+        assert_eq!(tried, [1, 0]);
+
+        // A forced adapter that fails falls back to the monitor rule.
+        let mut tried = Vec::new();
+        let chosen = first_usable_adapter(&optimus(), Some("gtx"), |position| {
+            tried.push(position);
+            (position != 0).then_some(())
+        });
+        assert_eq!(chosen, Some((1, ())));
+        assert_eq!(tried, [0, 1]);
+
+        // Nothing usable.
+        let mut tried = Vec::new();
+        let chosen: Option<(usize, ())> = first_usable_adapter(&optimus(), None, |position| {
+            tried.push(position);
+            None
+        });
+        assert_eq!(chosen, None);
+        assert_eq!(tried, [1, 0, 2]);
+        assert_eq!(first_usable_adapter(&[], None, |_| Some(())), None);
     }
 
     #[test]

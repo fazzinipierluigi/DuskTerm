@@ -36,7 +36,7 @@ function Write-Phase([string]$Name) {
     [IO.File]::AppendAllText($env:DT_PROBE_PHASES, "{`"phase`":`"$Name`",`"t_us`":$([int64]($clock.Elapsed.Ticks / 10)),`"unix_us`":$unix}`n", $utf8)
 }
 
-foreach ($phase in @('main', 'gpu_device', 'fonts_registered', 'window_created', 'config_loaded', 'pty_spawn_started', 'window_opened', 'pty_spawned', 'first_paint_end')) {
+foreach ($phase in @('main', 'gpu_check', 'dwrite_factory', 'dxgi_factory', 'adapters_enumerated', 'system_fonts', 'd3d_device', 'text_system', 'gpu_device', 'fonts_registered', 'dcomp_device', 'window_created', 'config_loaded', 'pty_spawn_started', 'window_opened', 'pty_spawned', 'first_paint_end')) {
     Write-Phase $phase
     Start-Sleep -Milliseconds (10 + $random.Next(20))
 }

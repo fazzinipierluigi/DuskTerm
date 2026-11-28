@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use util::ResultExt;
-use crate::platform::gpu_recovery::{AdapterInfo, choose_adapter};
+use crate::platform::gpu_recovery::{AdapterInfo, first_usable_adapter};
+use crate::platform::startup_mark;
 use windows::Win32::{
     Foundation::{HMODULE, POINT},
     Graphics::{
@@ -52,39 +53,28 @@ pub(crate) struct DirectXDevices {
 }
 
 impl DirectXDevices {
+    /// DuskTerm patch 25: the device is created once, on the chosen adapter only (see
+    /// [`get_adapter`]), and each step sends a startup mark.
     pub(crate) fn new() -> Result<Self> {
         let debug_layer_available = check_debug_layer_available();
         let dxgi_factory =
             get_dxgi_factory(debug_layer_available).context("Creating DXGI factory")?;
-        let adapter =
+        startup_mark("dxgi_factory");
+        let (adapter, (device, device_context, feature_level)) =
             get_adapter(&dxgi_factory, debug_layer_available).context("Getting DXGI adapter")?;
-        let (device, device_context) = {
-            let mut context: Option<ID3D11DeviceContext> = None;
-            let mut feature_level = D3D_FEATURE_LEVEL::default();
-            let device = get_device(
-                &adapter,
-                Some(&mut context),
-                Some(&mut feature_level),
-                debug_layer_available,
-            )
-            .context("Creating Direct3D device")?;
-            match feature_level {
-                D3D_FEATURE_LEVEL_11_1 => {
-                    log::info!("Created device with Direct3D 11.1 feature level.")
-                }
-                D3D_FEATURE_LEVEL_11_0 => {
-                    log::info!("Created device with Direct3D 11.0 feature level.")
-                }
-                D3D_FEATURE_LEVEL_10_1 => {
-                    log::info!("Created device with Direct3D 10.1 feature level.")
-                }
-                level => log::info!("Created device with feature level {level:?}."),
+        startup_mark("d3d_device");
+        match feature_level {
+            D3D_FEATURE_LEVEL_11_1 => {
+                log::info!("Created device with Direct3D 11.1 feature level.")
             }
-            (
-                device,
-                context.context("Direct3D returned no device context")?,
-            )
-        };
+            D3D_FEATURE_LEVEL_11_0 => {
+                log::info!("Created device with Direct3D 11.0 feature level.")
+            }
+            D3D_FEATURE_LEVEL_10_1 => {
+                log::info!("Created device with Direct3D 10.1 feature level.")
+            }
+            level => log::info!("Created device with feature level {level:?}."),
+        }
 
         Ok(Self {
             adapter,
@@ -130,8 +120,19 @@ fn get_dxgi_factory(debug_layer_available: bool) -> Result<IDXGIFactory6> {
 /// laptop set to "high performance" it is the discrete GPU, which has no outputs: every frame was
 /// copied across adapters to the integrated GPU that drives the panel. `DUSKTERM_GPU` (an index
 /// or part of a name) still forces one.
+///
+/// DuskTerm patch 25: the adapters are listed from their descriptions and outputs only, which
+/// DXGI answers without the adapter's driver, and the device is created on the chosen one
+/// ([`first_usable_adapter`]). Patch 23 created a test device on every adapter and then the
+/// real one again: on an Optimus laptop that powered up the discrete GPU and loaded its driver at
+/// every start, and it also made a device on WARP.
+///
+/// [`choose_adapter`]: crate::platform::gpu_recovery::choose_adapter
 #[inline]
-fn get_adapter(dxgi_factory: &IDXGIFactory6, debug_layer_available: bool) -> Result<IDXGIAdapter1> {
+fn get_adapter(
+    dxgi_factory: &IDXGIFactory6,
+    debug_layer_available: bool,
+) -> Result<(IDXGIAdapter1, Device)> {
     let primary = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
     let mut adapters = Vec::new();
     let mut infos = Vec::new();
@@ -146,12 +147,6 @@ fn get_adapter(dxgi_factory: &IDXGIFactory6, debug_layer_available: bool) -> Res
         let name = String::from_utf16_lossy(&desc.Description)
             .trim_matches(char::from(0))
             .to_string();
-        // Check to see whether the adapter supports Direct3D 11, but don't
-        // create the actual device yet.
-        if let Err(error) = get_device(&adapter, None, None, debug_layer_available) {
-            log::info!("GPU {index}: {name}: no usable Direct3D 11 ({error:#})");
-            continue;
-        }
         let software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
         let drives_primary = adapter_drives_monitor(&adapter, primary);
         log::info!(
@@ -167,11 +162,22 @@ fn get_adapter(dxgi_factory: &IDXGIFactory6, debug_layer_available: bool) -> Res
         });
         adapters.push(adapter);
     }
+    startup_mark("adapters_enumerated");
     let forced = std::env::var("DUSKTERM_GPU").ok();
-    let chosen = choose_adapter(&infos, forced.as_deref())
-        .context("No GPU adapter supports Direct3D 11")?;
+    let (chosen, device) = first_usable_adapter(&infos, forced.as_deref(), |position| {
+        get_device(&adapters[position], debug_layer_available)
+            .map_err(|error| {
+                log::info!(
+                    "GPU {}: {}: no usable Direct3D 11 ({error:#})",
+                    infos[position].index,
+                    infos[position].name
+                );
+            })
+            .ok()
+    })
+    .context("No GPU adapter supports Direct3D 11")?;
     log::info!("Using GPU: {}", infos[chosen].name);
-    Ok(adapters.swap_remove(chosen))
+    Ok((adapters.swap_remove(chosen), device))
 }
 
 /// One of the adapter's outputs is `monitor`.
@@ -180,14 +186,14 @@ fn adapter_drives_monitor(adapter: &IDXGIAdapter1, monitor: HMONITOR) -> bool {
         .map_while(|index| unsafe { adapter.EnumOutputs(index) }.ok())
         .any(|output| unsafe { output.GetDesc() }.is_ok_and(|desc| desc.Monitor == monitor))
 }
+/// A Direct3D 11 device, its immediate context and its feature level.
+type Device = (ID3D11Device, ID3D11DeviceContext, D3D_FEATURE_LEVEL);
+
 #[inline]
-fn get_device(
-    adapter: &IDXGIAdapter1,
-    context: Option<*mut Option<ID3D11DeviceContext>>,
-    feature_level: Option<*mut D3D_FEATURE_LEVEL>,
-    debug_layer_available: bool,
-) -> Result<ID3D11Device> {
+fn get_device(adapter: &IDXGIAdapter1, debug_layer_available: bool) -> Result<Device> {
     let mut device: Option<ID3D11Device> = None;
+    let mut context: Option<ID3D11DeviceContext> = None;
+    let mut feature_level = D3D_FEATURE_LEVEL::default();
     let device_flags = if debug_layer_available {
         D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_DEBUG
     } else {
@@ -207,8 +213,8 @@ fn get_device(
             ]),
             D3D11_SDK_VERSION,
             Some(&mut device),
-            feature_level,
-            context,
+            Some(&mut feature_level),
+            Some(&mut context),
         )?;
     }
     let device = device.context("Direct3D returned no device")?;
@@ -226,7 +232,8 @@ fn get_device(
         .ComputeShaders_Plus_RawAndStructuredBuffers_Via_Shader_4_x
         .as_bool()
     {
-        Ok(device)
+        let context = context.context("Direct3D returned no device context")?;
+        Ok((device, context, feature_level))
     } else {
         Err(anyhow::anyhow!(
             "Required feature StructuredBuffer is not supported by GPU/driver"

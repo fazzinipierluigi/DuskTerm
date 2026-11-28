@@ -89,6 +89,10 @@ impl WindowsPlatformState {
 
 impl WindowsPlatform {
     pub(crate) fn new() -> Result<Self> {
+        // DuskTerm patch 25: the system fonts load on a thread while OLE and the DirectX devices
+        // start; `DirectWriteTextSystem::new` waits for them.
+        let system_fonts =
+            SystemFontPrefetch::start().context("Error creating DirectWrite factory")?;
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
@@ -101,9 +105,10 @@ impl WindowsPlatform {
         };
         let raw_window_handles = Arc::new(RwLock::new(SmallVec::new()));
         let text_system = Arc::new(
-            DirectWriteTextSystem::new(&directx_devices)
+            DirectWriteTextSystem::new(&directx_devices, system_fonts)
                 .context("Error creating DirectWriteTextSystem")?,
         );
+        crate::platform::startup_mark("text_system");
         register_platform_window_class();
         let mut context = PlatformWindowCreateContext {
             inner: None,
