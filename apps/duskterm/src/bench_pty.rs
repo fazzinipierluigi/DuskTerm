@@ -272,9 +272,10 @@ mod tests {
     use super::command_for;
 
     #[test]
-    fn type_writer_passes_path_as_own_arg() {
-        let spec = command_for("type", "C:\\a b\\f.txt", true).expect("spec");
+    fn type_writer_passes_path_as_own_arg() -> anyhow::Result<()> {
+        let spec = command_for("type", "C:\\a b\\f.txt", true)?;
         assert_eq!(spec.program, "cmd.exe");
         assert_eq!(spec.args, ["/c", "type", "C:\\a b\\f.txt"]);
+        Ok(())
     }
 }
