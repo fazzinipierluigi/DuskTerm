@@ -38,6 +38,22 @@ fn dirs() -> Dirs {
     }
 }
 
+/// Gives the run a `DuskTerm` vault, so imported secrets go there. Without one they go to the
+/// system keychain, which CI machines do not have; the product still refuses to import then.
+fn with_app_vault(dirs: &Dirs) {
+    Vault::create(
+        &dirs.config.join("vault.bin"),
+        VAULT_PHRASE,
+        dt_secrets::KdfParams::DEFAULT,
+    )
+    .unwrap()
+    .save()
+    .unwrap();
+}
+
+const VAULT_PHRASE: &str = "app phrase";
+const VAULT_INPUT: &str = "app phrase\n";
+
 fn run(dirs: &Dirs, extra: &[&str], stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_duskterm"))
         .arg("--import-tabby")
@@ -45,6 +61,8 @@ fn run(dirs: &Dirs, extra: &[&str], stdin: &str) -> Output {
         .args(extra)
         .env("DUSKTERM_CONFIG_DIR", &dirs.config)
         .env_remove("TABBY_CONFIG_DIRECTORY")
+        // Never reach a real Secret Service: the tests must pass the same with or without one.
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -116,7 +134,8 @@ fn apply_writes_a_backup_first() {
     );
     let original = original.as_str();
     fs::write(dirs.config.join("config.toml"), original).unwrap();
-    let output = run(&dirs, &["--apply"], "");
+    with_app_vault(&dirs);
+    let output = run(&dirs, &["--apply"], VAULT_INPUT);
     assert!(
         output.status.success(),
         "{}",
@@ -142,7 +161,8 @@ fn apply_writes_a_backup_first() {
 fn source_file_is_never_modified() {
     let dirs = dirs();
     let before = fs::metadata(&dirs.source).unwrap().modified().unwrap();
-    assert!(run(&dirs, &["--apply"], "").status.success());
+    with_app_vault(&dirs);
+    assert!(run(&dirs, &["--apply"], VAULT_INPUT).status.success());
     assert_eq!(fs::read_to_string(&dirs.source).unwrap(), SOURCE);
     assert_eq!(
         fs::metadata(&dirs.source).unwrap().modified().unwrap(),
@@ -154,9 +174,10 @@ fn source_file_is_never_modified() {
 #[test]
 fn applying_twice_adds_nothing() {
     let dirs = dirs();
-    assert!(run(&dirs, &["--apply"], "").status.success());
+    with_app_vault(&dirs);
+    assert!(run(&dirs, &["--apply"], VAULT_INPUT).status.success());
     let first = fs::read_to_string(dirs.config.join("config.toml")).unwrap();
-    assert!(run(&dirs, &["--apply"], "").status.success());
+    assert!(run(&dirs, &["--apply"], VAULT_INPUT).status.success());
     assert_eq!(
         fs::read_to_string(dirs.config.join("config.toml")).unwrap(),
         first
