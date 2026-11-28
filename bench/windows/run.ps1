@@ -678,19 +678,30 @@ function Measure-Shell($Session, [string]$Command, [string]$Flag) {
 
 # Types the bulk writer (PowerShell, one big Write to stdout) into the pane and returns elapsed
 # ms, PowerShell start included. The path comes from $env:DT_BENCH_DATA inside PowerShell, so
-# no path text is parsed by two shells. The flag says done or fail (the writer's exit code), and
-# a fail throws instead of leaving a throughput made from an error message.
+# no path text is parsed by two shells. PowerShell first writes its language mode to a side
+# file and exits 3 unless it is FullLanguage (the .NET calls are blocked otherwise); any error
+# exits non-zero ($ErrorActionPreference). The flag says done or fail, and a fail throws with
+# the reason instead of leaving a throughput made from an error message.
 function Measure-Bulk($Session, [string]$Leaf, [string]$Flag) {
     $flagPath = Join-Path $DataDir "$Flag.flag"
-    Remove-Item -LiteralPath $flagPath -ErrorAction SilentlyContinue
-    $ps = "`$b=[IO.File]::ReadAllBytes(`$env:DT_BENCH_DATA+'\$Leaf'); `$o=[Console]::OpenStandardOutput(); `$o.Write(`$b,0,`$b.Length); `$o.Flush()"
+    $modePath = Join-Path $DataDir "$Flag.mode"
+    Remove-Item -LiteralPath $flagPath, $modePath -ErrorAction SilentlyContinue
+    $ps = "`$ErrorActionPreference='Stop'; Set-Content -Path (`$env:DT_BENCH_DATA+'\$Flag.mode') -Value `$ExecutionContext.SessionState.LanguageMode; " +
+        "if (`$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { exit 3 }; " +
+        "`$b=[IO.File]::ReadAllBytes(`$env:DT_BENCH_DATA+'\$Leaf'); `$o=[Console]::OpenStandardOutput(); `$o.Write(`$b,0,`$b.Length); `$o.Flush()"
     $line = "powershell -NoProfile -NonInteractive -Command `"$ps`" && echo done>`"%DT_BENCH_DATA%\$Flag.flag`" || echo fail>`"%DT_BENCH_DATA%\$Flag.flag`""
     $watch = [Diagnostics.Stopwatch]::StartNew()
     Send-Driver $Session @(Format-Send $line) | Out-Null
     Wait-Flag $flagPath $Session
     $ms = $watch.Elapsed.TotalMilliseconds
-    if ((Get-Content -LiteralPath $flagPath -Raw) -like 'fail*') {
-        throw "the bulk writer in the pane failed (PowerShell exited non-zero: Constrained Language Mode, a missing powershell.exe or an unreadable file); the pane shows its error"
+    # The flag can exist before cmd has written its text: wait for content.
+    $text = ''
+    Wait-Until { $script:flagText = "$(Get-Content -LiteralPath $flagPath -Raw -ErrorAction SilentlyContinue)"; $script:flagText -match '\S' } 10 "the text of $Flag.flag" $Session
+    $text = $script:flagText
+    if ($text -like 'fail*') {
+        $mode = "$(Get-Content -LiteralPath $modePath -Raw -ErrorAction SilentlyContinue)".Trim()
+        if ($mode -and $mode -ne 'FullLanguage') { throw "the bulk writer needs FullLanguage PowerShell; the pane's PowerShell runs in $mode" }
+        throw "the bulk writer in the pane failed (PowerShell exited non-zero: a missing powershell.exe or an unreadable file); the pane shows its error"
     }
     return $ms
 }
@@ -815,31 +826,49 @@ function Invoke-Level([string]$Name) {
             $level.memory.after_cat = Get-AppMemory $session
             # cmd's `type` writes one line per WriteConsole, so `cat` mostly times cmd. The same
             # file written in large chunks by PowerShell times DuskTerm's own pipeline.
-            if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
-                throw "cat_bulk needs FullLanguage PowerShell for [IO.File] and [Console]; this machine runs $($ExecutionContext.SessionState.LanguageMode)"
-            }
-            # PowerShell's own start on a 1-byte file, taken off the timed runs: the figures are the stream.
+            # The bulk file is at least 100 MB so the stream dominates PowerShell's start (Low's
+            # 10 MB file would take a few ms against a startup of hundreds).
+            $bulkMb = [math]::Max(100, $p.cat_mb)
+            $bulkSize = [int64]$bulkMb * 1MB * $Scale
+            if (-not (Test-DiskSpace $bulkSize)) { throw "not enough free disk space for a $bulkMb MB bulk file" }
+            $bulkLeaf = [IO.Path]::GetFileName((New-DataFile $bulkMb))
+            # PowerShell's own start on a 1-byte file (one run discarded, then the median of three),
+            # taken off the timed runs so the throughput is the stream only.
             [IO.File]::WriteAllBytes((Join-Path $DataDir 'bulk-noop.bin'), [byte[]]@(65))
-            $startup = Measure-Bulk $session 'bulk-noop.bin' 'cat-bulk-noop'
-            Invoke-Driver $session @((Format-Send 'cls')) 60 | Out-Null
-            $m.cat_bulk_startup_ms = New-Measure 'ms' @($startup)
+            $starts = New-Object System.Collections.Generic.List[double]
+            for ($k = 0; $k -le 3; $k++) {
+                $ms = Measure-Bulk $session 'bulk-noop.bin' "cat-bulk-noop-$k"
+                Invoke-Driver $session @((Format-Send 'cls')) 60 | Out-Null
+                if ($k -gt 0) { $starts.Add($ms) }
+            }
+            $startup = @($starts | Sort-Object)[1]
+            $m.cat_bulk_startup_ms = New-Measure 'ms' $starts.ToArray()
             Set-Mark $session 'cat-bulk'
             $bulkTimes = New-Object System.Collections.Generic.List[double]
             for ($r = 1; $r -le $p.cat_repeats; $r++) {
-                $bulkTimes.Add((Measure-Bulk $session $leaf "cat-bulk-$r"))
+                $bulkTimes.Add((Measure-Bulk $session $bulkLeaf "cat-bulk-$r"))
                 Invoke-Driver $session @((Format-Send 'cls')) 60 | Out-Null
             }
             Set-Mark $session 'cat-bulk-end'
             $m.cat_bulk_ms = New-Measure 'ms' $bulkTimes.ToArray()
-            $m.cat_bulk_throughput_mb_s = New-Measure 'MB/s' @($bulkTimes | ForEach-Object { [math]::Round(($size / 1MB) / ([math]::Max(1.0, $_ - $startup) / 1000), 2) })
             $t = Get-Telemetry $session
             $m.cat_bulk_paint_ms = New-Measure 'ms' (Get-PaintMs $t 'cat-bulk' 'cat-bulk-end')
             $bulkStages = Get-PtyStages $t 'cat-bulk' 'cat-bulk-end'
             Add-PtyMeasures $m $bulkStages 'cat_bulk'
-            # Far fewer bytes through the pane than were written means the writer did not run.
-            if (-not $DryRun -and $null -ne $bulkStages -and $bulkStages.bytes -lt 0.9 * $size * $p.cat_repeats) {
-                throw "cat_bulk: the pane read $([int64]$bulkStages.bytes) bytes for $([int64]($size * $p.cat_repeats)) written"
+            # Throughput only when it can be trusted; otherwise a reason in cat_bulk_note.
+            $note = $null
+            if ($null -eq $bulkStages) { $note = 'no PTY samples in the bulk window: the byte check was skipped, no throughput' }
+            elseif (-not $DryRun -and $bulkStages.bytes -lt 0.9 * $bulkSize * $p.cat_repeats) {
+                throw "cat_bulk: the pane read $([int64]$bulkStages.bytes) bytes for $([int64]($bulkSize * $p.cat_repeats)) written"
+            } else {
+                $net = @($bulkTimes | ForEach-Object { $_ - $startup })
+                $floor = @($bulkTimes | ForEach-Object { [math]::Max(50.0, 0.1 * $_) })
+                $ok = $true
+                for ($i = 0; $i -lt $net.Count; $i++) { if ($net[$i] -lt $floor[$i]) { $ok = $false } }
+                if ($ok) { $m.cat_bulk_throughput_mb_s = New-Measure 'MB/s' @($net | ForEach-Object { [math]::Round(($bulkSize / 1MB) / ($_ / 1000), 2) }) }
+                else { $note = "the run minus PowerShell's start (median $([math]::Round($startup)) ms) is below max(50 ms, 10% of the run): no throughput; cat_bulk_pty_read_mb_s is the stream figure" }
             }
+            if ($note) { $level.cat_bulk_note = $note }
             $level.memory.after_cat_bulk = Get-AppMemory $session
         }
 

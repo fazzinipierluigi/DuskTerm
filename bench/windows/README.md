@@ -72,13 +72,16 @@ through the console with no DuskTerm window (`duskterm.exe bench-pty`, `probe_*`
 `NUL`, `type` through ConPTY, and one bulk write through ConPTY, each with bytes only counted
 and with the terminal parse, so a slow console host shows apart from DuskTerm. Each probe also records `probe_<writer>_<sink>_exit_code`; a non-zero or unknown code is a
 failure and gives no `*_mb_s` (the failed run stays in `pty_probe`). `type` writes one line per
-console call, so the in-app `cat_*` mostly times cmd. Every level therefore also runs the same
-file through a bulk writer (PowerShell, one large write) inside the pane: `cat_bulk_ms` (raw,
-PowerShell start included), `cat_bulk_startup_ms` (PowerShell on a 1-byte file),
-`cat_bulk_throughput_mb_s` (file size over `cat_bulk_ms` minus the startup, so the stream only),
-`cat_bulk_paint_ms` and `cat_bulk_pty_*` (the same stage counters as `cat_pty_*`), plus
-`memory.after_cat_bulk`. If PowerShell is in Constrained Language Mode, exits non-zero, or the
-pane reads far fewer bytes than were written, the step fails with that reason and records no
+console call, so the in-app `cat_*` mostly times cmd. Every level therefore also runs a bulk file (at least 100 MB, so the stream dominates) through a
+bulk writer (PowerShell, one large write) inside the pane: `cat_bulk_ms` (raw, PowerShell start
+included), `cat_bulk_startup_ms` (PowerShell on a 1-byte file: three warm runs after one
+discarded), `cat_bulk_throughput_mb_s` (size over `cat_bulk_ms` minus the median startup, so the
+stream only), `cat_bulk_paint_ms`, `cat_bulk_pty_*` (the same stage counters as `cat_pty_*`) and
+`memory.after_cat_bulk`. When a run minus the startup is under max(50 ms, 10% of the run), or
+the window has no PTY samples, there is no `cat_bulk_throughput_mb_s` and the level's
+`cat_bulk_note` says why (then `cat_bulk_pty_read_mb_s` is the stream figure). The pane's
+PowerShell reports its language mode in a side file; Constrained Language Mode, a non-zero exit,
+or fewer than 90% of the bytes read by the pane fails the step with that reason and records no
 `cat_bulk_throughput_mb_s`. Separately,
 startup to the first prompt: the first launch (cold) and the next ones (warm), each with the
 time of every startup phase since the process was created (GPU device, window, configuration,
