@@ -247,6 +247,8 @@ impl Needs {
         self.0 & bit != 0
     }
 
+    // Only the Linux and Windows local readers ask these; macOS has no local source yet.
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) const fn cpu(self) -> bool {
         self.has(Self::CPU) || self.has(Self::CORES)
     }
@@ -257,18 +259,23 @@ impl Needs {
     pub(crate) const fn cores(self) -> bool {
         self.has(Self::CORES)
     }
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) const fn mem(self) -> bool {
         self.has(Self::MEM)
     }
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) const fn net(self) -> bool {
         self.has(Self::NET)
     }
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) const fn disk(self) -> bool {
         self.has(Self::DISK)
     }
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) const fn load(self) -> bool {
         self.has(Self::LOAD)
     }
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) const fn uptime(self) -> bool {
         self.has(Self::UPTIME)
     }
@@ -286,6 +293,7 @@ impl Needs {
     pub(crate) const fn thermal(self) -> bool {
         self.has(Self::THERMAL)
     }
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) const fn battery(self) -> bool {
         self.has(Self::BATTERY)
     }
