@@ -158,8 +158,8 @@ impl Workspace {
         }
     }
 
-    /// At start: removes what an earlier update left, then checks when the module is on, the
-    /// feed URL is set, "Automatic Updates" is on and the last check is a day old.
+    /// At start: removes what an earlier update left, then checks when the module is on,
+    /// "Automatic Updates" is on and the last check is a day old.
     pub(crate) fn start_updater(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.module_enabled(ID) || STARTED.swap(true, Ordering::SeqCst) {
             return;
@@ -173,7 +173,7 @@ impl Workspace {
             })
             .detach();
         let settings = settings_from(self.config.module_settings.get(ID));
-        if settings.check_on_start && !settings.url.is_empty() && due(settings.last_check, now()) {
+        if settings.check_on_start && due(settings.last_check, now()) {
             self.check_updates(false, window, cx);
         }
     }
@@ -195,19 +195,9 @@ impl Workspace {
             }
             return;
         }
-        let url = settings_from(self.config.module_settings.get(ID)).url;
-        if url.is_empty() {
-            if manual {
-                self.update_notice(
-                    tr("Set the update feed in Settings, Application, first"),
-                    window,
-                    cx,
-                );
-            }
-            return;
-        }
-        let cancel = self.updater.start();
         let current = running_version();
+        let url = settings_from(self.config.module_settings.get(ID)).feed_url(current);
+        let cancel = self.updater.start();
         let job = cx.background_executor().spawn(async move {
             let keys = feed_keys()?;
             let checked = check(&url, current, &keys)?;

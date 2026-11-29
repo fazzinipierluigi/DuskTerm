@@ -76,15 +76,17 @@ fn every_disabled_module_is_inert() {
     // Modules that start work of their own when on must be covered here too.
     #[cfg(feature = "updater")]
     assert!(manifests.contains(&"updater"), "{manifests:?}");
+    // On by default (owner, 2026-11-29); it activates only on its command, so startup still
+    // starts nothing for it.
     #[cfg(feature = "updater")]
     assert!(
-        !builtin()
+        builtin()
             .iter()
             .find(|module| module.manifest().id == "updater")
             .unwrap()
             .manifest()
             .default_enabled,
-        "the updater stays off until the public feed exists"
+        "the updater is on by default"
     );
     // The stats bar samples and opens SSH channels only while its module is on.
     #[cfg(feature = "stats")]

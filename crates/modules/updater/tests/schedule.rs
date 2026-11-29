@@ -35,6 +35,7 @@ fn settings_have_their_defaults() {
     assert_eq!(
         settings_from(None),
         Settings {
+            channel: None,
             url: String::new(),
             check_on_start: true,
             last_check: None,
@@ -47,6 +48,7 @@ fn settings_have_their_defaults() {
     assert_eq!(
         settings_from(Some(&table)),
         Settings {
+            channel: None,
             url: "https://example.invalid/latest.json".to_owned(),
             check_on_start: false,
             last_check: Some(42),
@@ -210,4 +212,20 @@ fn traversal_name_fails_the_check_before_any_download() {
         matches!(result, Err(UpdateError::Manifest(_))),
         "{result:?}"
     );
+}
+
+/// A channel with no release yet answers 404: that is no update, not an error.
+#[test]
+fn missing_feed_is_up_to_date() {
+    let (base, server) = serve(vec![("/unused".to_owned(), Vec::new())]);
+    let key = SigningKey::from_bytes(&[3; 32]).verifying_key();
+    let checked = check(
+        &format!("{base}/latest.json"),
+        Version::new(0, 1, 0),
+        &[key],
+    )
+    .unwrap();
+    assert_eq!(checked.result, CheckResult::UpToDate);
+    assert!(checked.artifact.is_none());
+    server.join().unwrap();
 }

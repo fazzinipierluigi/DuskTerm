@@ -165,6 +165,16 @@ impl Settings {
                 } if self.font_status.is_some() => self.font_status.clone().map(SharedString::from),
                 #[cfg(feature = "updater")]
                 Kind::Picker {
+                    picker: Picker::UpdateChannel,
+                    ..
+                } => Some(SharedString::from(
+                    crate::settings_model::channel_description(
+                        &self.config,
+                        dt_mod_updater::current_version(),
+                    ),
+                )),
+                #[cfg(feature = "updater")]
+                Kind::Picker {
                     picker: Picker::UpdateCheck,
                     ..
                 } => Some(SharedString::from(crate::settings_model::last_check_text(

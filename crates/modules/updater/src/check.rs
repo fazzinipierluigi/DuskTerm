@@ -24,10 +24,49 @@ pub const fn due(last_check: Option<u64>, now: u64) -> bool {
     }
 }
 
+/// The stable channel's feed: the newest final release.
+pub const STABLE_FEED: &str =
+    "https://github.com/fazzinipierluigi/DuskTerm/releases/latest/download/update.json";
+
+/// The canary channel's feed: the newest release, pre-releases included.
+pub const CANARY_FEED: &str =
+    "https://github.com/fazzinipierluigi/DuskTerm/releases/download/canary/update.json";
+
+/// Which releases a build updates to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    /// Final releases only.
+    Stable,
+    /// Also release candidates, alpha and beta builds.
+    Canary,
+}
+
+impl Channel {
+    /// The value stored in the settings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Canary => "canary",
+        }
+    }
+
+    /// This channel's feed URL.
+    #[must_use]
+    pub const fn feed(self) -> &'static str {
+        match self {
+            Self::Stable => STABLE_FEED,
+            Self::Canary => CANARY_FEED,
+        }
+    }
+}
+
 /// `[module_settings.updater]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// The manifest URL; empty turns every check off.
+    /// The channel the user chose; `None` when never chosen (or not a known channel).
+    pub channel: Option<Channel>,
+    /// A feed URL that replaces the channel's, for tests and mirrors; empty when unused.
     pub url: String,
     /// Check once a day at start.
     pub check_on_start: bool,
@@ -40,6 +79,11 @@ pub struct Settings {
 pub fn settings_from(table: Option<&toml::Table>) -> Settings {
     let get = |key: &str| table.and_then(|table| table.get(key));
     Settings {
+        channel: match get("channel").and_then(toml::Value::as_str) {
+            Some("stable") => Some(Channel::Stable),
+            Some("canary") => Some(Channel::Canary),
+            _ => None,
+        },
         url: get("url")
             .and_then(toml::Value::as_str)
             .map_or_else(String::new, |url| url.trim().to_owned()),
@@ -52,12 +96,35 @@ pub fn settings_from(table: Option<&toml::Table>) -> Settings {
     }
 }
 
+impl Settings {
+    /// The channel in use: the saved one, else canary for a pre-release build (people testing a
+    /// release candidate keep getting the next one), else stable.
+    #[must_use]
+    pub fn channel_for(&self, current: Version) -> Channel {
+        self.channel.unwrap_or(if current.is_prerelease() {
+            Channel::Canary
+        } else {
+            Channel::Stable
+        })
+    }
+
+    /// The feed to check: the URL override when set, else the channel's feed.
+    #[must_use]
+    pub fn feed_url(&self, current: Version) -> String {
+        if self.url.is_empty() {
+            self.channel_for(current).feed().to_owned()
+        } else {
+            self.url.clone()
+        }
+    }
+}
+
 /// What a check found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckResult {
     UpToDate,
     Available(Version),
-    /// No feed URL: nothing was fetched.
+    /// An empty feed URL: nothing was fetched.
     Disabled,
 }
 
@@ -95,8 +162,15 @@ pub fn check(url: &str, current: Version, keys: &[VerifyingKey]) -> Result<Check
         });
     }
     let client = dt_http::Client::new();
-    let bytes = fetch(&client, url, MANIFEST_LIMIT)?;
+    // A channel with no release yet has no feed: nothing to update to.
+    let Some(bytes) = fetch(&client, url, MANIFEST_LIMIT)? else {
+        return Ok(Checked {
+            result: CheckResult::UpToDate,
+            artifact: None,
+        });
+    };
     let signature: [u8; 64] = fetch(&client, &format!("{url}.sig"), 64)?
+        .ok_or(UpdateError::Signature)?
         .try_into()
         .map_err(|_| UpdateError::Signature)?;
     let manifest = verify_with_any(&bytes, &signature, keys)?;
@@ -112,12 +186,15 @@ pub fn check(url: &str, current: Version, keys: &[VerifyingKey]) -> Result<Check
     })
 }
 
-/// GETs up to `limit` bytes; a longer answer is refused rather than cut.
-fn fetch(client: &dt_http::Client, url: &str, limit: u64) -> Result<Vec<u8>, UpdateError> {
+/// GETs up to `limit` bytes; a longer answer is refused rather than cut. `None` when the server
+/// answers 404.
+fn fetch(client: &dt_http::Client, url: &str, limit: u64) -> Result<Option<Vec<u8>>, UpdateError> {
     let http = |error: &dyn std::fmt::Display| UpdateError::Http(error.to_string());
-    let body = client
-        .get_stream(url, &[("accept-encoding", "identity")], CHECK_TIMEOUT)
-        .map_err(|error| http(&error))?;
+    let body = match client.get_stream(url, &[("accept-encoding", "identity")], CHECK_TIMEOUT) {
+        Ok(body) => body,
+        Err(dt_http::HttpError::Status { status: 404, .. }) => return Ok(None),
+        Err(error) => return Err(http(&error)),
+    };
     let mut data = Vec::new();
     body.take(limit + 1)
         .read_to_end(&mut data)
@@ -127,5 +204,5 @@ fn fetch(client: &dt_http::Client, url: &str, limit: u64) -> Result<Vec<u8>, Upd
             "{url} is larger than {limit} bytes"
         )));
     }
-    Ok(data)
+    Ok(Some(data))
 }

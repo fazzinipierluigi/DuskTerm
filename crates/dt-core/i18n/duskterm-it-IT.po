@@ -1196,11 +1196,20 @@ msgstr "Aggiornamenti"
 msgid "Check for a new version once a day at start"
 msgstr "Cerca una nuova versione una volta al giorno all'avvio"
 
-msgid "Update feed"
-msgstr "Feed degli aggiornamenti"
+msgid "Update channel"
+msgstr "Canale di aggiornamento"
 
-msgid "The address of the signed update manifest; empty turns checks off"
-msgstr "L'indirizzo del manifesto firmato degli aggiornamenti; vuoto disattiva le verifiche"
+msgid "Stable gets final releases; Canary also gets release candidates, alpha and beta builds"
+msgstr "Stabile riceve le versioni definitive; Canary riceve anche release candidate, alpha e beta"
+
+msgid "This version stays until a stable release is newer"
+msgstr "Questa versione resta finché una versione stabile non è più recente"
+
+msgid "Stable"
+msgstr "Stabile"
+
+msgid "Canary"
+msgstr "Canary"
 
 msgid "Check"
 msgstr "Verifica"
@@ -1213,9 +1222,6 @@ msgstr "Ultima verifica: {date}"
 
 msgid "Checking for updates…"
 msgstr "Verifica degli aggiornamenti in corso…"
-
-msgid "Set the update feed in Settings, Application, first"
-msgstr "Imposta prima il feed degli aggiornamenti in Impostazioni, Applicazione"
 
 msgid "Could not check for updates"
 msgstr "Impossibile verificare gli aggiornamenti"

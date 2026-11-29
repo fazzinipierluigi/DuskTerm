@@ -340,7 +340,7 @@ pub enum Picker {
     AgentPipePath,
     /// The updater's feed URL.
     #[cfg_attr(not(feature = "updater"), allow(dead_code))]
-    UpdateUrl,
+    UpdateChannel,
     /// "Check for updates".
     #[cfg_attr(not(feature = "updater"), allow(dead_code))]
     UpdateCheck,
@@ -489,18 +489,11 @@ const UPDATES: &[Field] = &[
         |c, on| set_module_value(c, "updater", "check_on_start", toml::Value::Boolean(on)),
     ),
     Field {
-        title: "Update feed",
-        description: Some("The address of the signed update manifest; empty turns checks off"),
+        title: "Update channel",
+        description: Some(CHANNEL_DESCRIPTION),
         kind: Kind::Picker {
-            picker: Picker::UpdateUrl,
-            get: |c| {
-                let url = updater_settings(c).url;
-                if url.is_empty() {
-                    dt_core::i18n::tr("Off").to_owned()
-                } else {
-                    url
-                }
-            },
+            picker: Picker::UpdateChannel,
+            get: |c| channel_text(c, dt_mod_updater::current_version()),
         },
     },
     Field {
@@ -516,6 +509,48 @@ const UPDATES: &[Field] = &[
 #[cfg(feature = "updater")]
 fn updater_settings(config: &Config) -> dt_mod_updater::Settings {
     dt_mod_updater::settings_from(config.module_settings.get(dt_mod_updater::ID))
+}
+
+#[cfg(feature = "updater")]
+const CHANNEL_DESCRIPTION: &str =
+    "Stable gets final releases; Canary also gets release candidates, alpha and beta builds";
+
+/// The "Update channel" row's value for a build of version `current`.
+#[cfg(feature = "updater")]
+#[must_use]
+pub fn channel_text(config: &Config, current: dt_mod_updater::Version) -> String {
+    match updater_settings(config).channel_for(current) {
+        dt_mod_updater::Channel::Stable => dt_core::i18n::tr("Stable"),
+        dt_mod_updater::Channel::Canary => dt_core::i18n::tr("Canary"),
+    }
+    .to_owned()
+}
+
+/// The "Update channel" row's description; on Stable, a pre-release build says it stays.
+#[cfg(feature = "updater")]
+#[must_use]
+pub fn channel_description(config: &Config, current: dt_mod_updater::Version) -> String {
+    let mut text = dt_core::i18n::tr(CHANNEL_DESCRIPTION).to_owned();
+    if current.is_prerelease()
+        && updater_settings(config).channel_for(current) == dt_mod_updater::Channel::Stable
+    {
+        text.push_str(". ");
+        text.push_str(dt_core::i18n::tr(
+            "This version stays until a stable release is newer",
+        ));
+    }
+    text
+}
+
+/// Saves the chosen update channel.
+#[cfg(feature = "updater")]
+pub fn set_channel(config: &mut Config, channel: dt_mod_updater::Channel) {
+    set_module_value(
+        config,
+        dt_mod_updater::ID,
+        "channel",
+        toml::Value::String(channel.as_str().to_owned()),
+    );
 }
 
 /// The "Check for updates" row's description: when the last check ran.
@@ -1938,7 +1973,7 @@ mod tests {
                 "Import from Tabby",
                 "Updates",
                 "Automatic Updates",
-                "Update feed",
+                "Update channel",
                 "Check for updates",
                 "Accessibility",
                 "Enable animations",
@@ -1969,6 +2004,32 @@ mod tests {
             "{}",
             last_check_text(&config)
         );
+    }
+
+    #[cfg(feature = "updater")]
+    #[test]
+    fn channel_row_reads_and_writes() {
+        use dt_mod_updater::{Pre, PreKind, Version};
+        let mut config = Config::default();
+        let stable = Version::new(0, 1, 0);
+        let rc = Version {
+            pre: Some(Pre {
+                kind: PreKind::Rc,
+                n: 1,
+            }),
+            ..Version::new(0, 2, 0)
+        };
+        assert_eq!(channel_text(&config, stable), "Stable");
+        assert_eq!(channel_text(&config, rc), "Canary");
+        set_channel(&mut config, dt_mod_updater::Channel::Stable);
+        assert_eq!(
+            config.module_settings["updater"]["channel"],
+            toml::Value::String("stable".to_owned())
+        );
+        assert!(channel_description(&config, rc).contains("stays until a stable release is newer"));
+        assert!(!channel_description(&config, stable).contains("stays until"));
+        set_channel(&mut config, dt_mod_updater::Channel::Canary);
+        assert_eq!(channel_text(&config, stable), "Canary");
     }
 
     #[test]

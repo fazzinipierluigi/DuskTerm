@@ -15,7 +15,8 @@ pub use apply::{
     cleanup_old, download, download_update, download_within, plan_for, recover_update,
 };
 pub use check::{
-    CHECK_INTERVAL, CheckResult, Checked, Settings, check, current_version, due, settings_from,
+    CANARY_FEED, CHECK_INTERVAL, Channel, CheckResult, Checked, STABLE_FEED, Settings, check,
+    current_version, due, settings_from,
 };
 pub use ed25519_dalek::VerifyingKey;
 
@@ -43,8 +44,8 @@ static MANIFEST: ModuleManifest = ModuleManifest {
         id: CHECK,
         title: "Check for updates",
     }],
-    // Off until the public feed exists.
-    default_enabled: false,
+    // On by default (owner, 2026-11-29): the stable channel's feed is public.
+    default_enabled: true,
     estimated_kib: 64,
 };
 

@@ -103,21 +103,16 @@ impl Settings {
             #[cfg(not(feature = "harness"))]
             Picker::Harness(_) => {}
             Picker::ThemeEditor => self.open_theme_editor(window, cx),
-            Picker::UpdateUrl => {
-                let options = vec![
-                    SelectorOption {
-                        id: String::new(),
-                        name: tr("Off").to_owned(),
+            Picker::UpdateChannel => {
+                let options = [("stable", "Stable"), ("canary", "Canary")]
+                    .into_iter()
+                    .map(|(id, name)| SelectorOption {
+                        id: id.to_owned(),
+                        name: tr(name).to_owned(),
                         ..SelectorOption::default()
-                    },
-                    SelectorOption {
-                        id: "free".to_owned(),
-                        free_input_pattern: Some(tr("Use \"%s\"").to_owned()),
-                        weight: 10,
-                        ..SelectorOption::default()
-                    },
-                ];
-                self.show_picker("Update feed", options, picker, window, cx);
+                    })
+                    .collect();
+                self.show_picker("Update channel", options, picker, window, cx);
             }
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
@@ -361,16 +356,18 @@ impl Settings {
                         this.config.terminal.word_separator = value;
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
-                    Picker::UpdateUrl => {
-                        let value = if id == "free" { query.trim() } else { "" };
-                        crate::settings_model::set_module_value(
-                            &mut this.config,
-                            "updater",
-                            "url",
-                            toml::Value::String(value.to_owned()),
-                        );
+                    #[cfg(feature = "updater")]
+                    Picker::UpdateChannel => {
+                        let channel = if id == "canary" {
+                            dt_mod_updater::Channel::Canary
+                        } else {
+                            dt_mod_updater::Channel::Stable
+                        };
+                        crate::settings_model::set_channel(&mut this.config, channel);
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
+                    #[cfg(not(feature = "updater"))]
+                    Picker::UpdateChannel => {}
                     Picker::AgentPipePath => {
                         let value = if id == "free" { query.trim() } else { "" };
                         this.config.ssh.agent_path = (!value.is_empty()).then(|| value.to_owned());
