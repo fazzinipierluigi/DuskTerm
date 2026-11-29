@@ -2387,6 +2387,7 @@ dependencies = [
  "dt-term",
  "dt-ui",
  "dt-wasm-host",
+ "embed-resource",
  "futures",
  "gpui",
  "hotpath",
