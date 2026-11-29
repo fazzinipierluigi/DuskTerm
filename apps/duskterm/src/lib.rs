@@ -120,3 +120,26 @@ pub mod workspace;
 mod zmodem;
 
 pub use app::run;
+
+/// The Windows resource script `build.rs` embeds.
+#[cfg(test)]
+mod resource_script_tests {
+    use std::path::Path;
+
+    include!("../build/resource.rs");
+
+    #[test]
+    fn resource_version_ignores_prerelease() {
+        let script = resource_script(Path::new("C:\\icons\\duskterm.ico"), "0.2.1-rc1");
+        assert!(script.contains("FILEVERSION 0,2,1,0"), "{script}");
+        assert!(script.contains("PRODUCTVERSION 0,2,1,0"), "{script}");
+        assert!(
+            script.contains("VALUE \"FileVersion\", \"0.2.1-rc1\""),
+            "{script}"
+        );
+        assert!(
+            script.contains("1 ICON \"C:/icons/duskterm.ico\""),
+            "{script}"
+        );
+    }
+}

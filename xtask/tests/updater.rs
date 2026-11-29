@@ -192,3 +192,24 @@ fn ci_key_name_is_known() {
     );
     assert!(xtask::updater::KEY_NAMES.contains(&"ci"));
 }
+
+/// The release's signing job checks update.json against `packaging/release/feeds.py`, which
+/// lists the update files again (it runs no cargo): both lists must stay the same.
+#[test]
+fn feeds_py_lists_the_same_update_files() {
+    let feeds = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../packaging/release/feeds.py"),
+    )
+    .unwrap();
+    for (asset, target, binary, bundle) in xtask::updater::UPDATE_ASSETS {
+        let line = format!(
+            "(\"{asset}\", \"{binary}\", {})",
+            if bundle { "True" } else { "False" }
+        );
+        assert!(feeds.contains(&line), "{line}");
+        assert!(feeds.contains(&format!("\"{target}\"")), "{target}");
+    }
+    for file in dt_mod_updater::EXTRA_FILES {
+        assert!(feeds.contains(&format!("\"{file}\"")), "{file}");
+    }
+}

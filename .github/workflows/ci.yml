@@ -41,6 +41,9 @@ jobs:
       - run: cargo clippy -p duskterm --all-targets --locked --no-default-features -- -D warnings
       - run: cargo clippy -p duskterm --all-targets --locked --features bench-telemetry -- -D warnings
       - run: cargo test --workspace --locked
+      - name: Release-job checks (packaging/release/feeds.py)
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s packaging/release
 
   deny:
     name: ci-deny
