@@ -42,11 +42,11 @@
 **Interfaces:**
 - Produces: `pub struct Version { pub major: u32, pub minor: u32, pub patch: u32, pub pre: Option<Pre> }`, `pub struct Pre { pub kind: PreKind, pub n: u32 }`, `pub enum PreKind { Alpha, Beta, Rc }` (suffixes `a`, `b`, `rc`); `Version::new(major, minor, patch) -> Version`; `Version::is_prerelease(&self) -> bool`; `FromStr`, `Display` (round-trips), `Ord` per Global Constraints. Re-exported from `dt_mod_updater`.
 
-- [ ] **Step 1: Write the failing tests** `prerelease_versions_parse_and_print` (`"0.1.0"`, `"1.2.3-a1"`, `"1.2.3-b2"`, `"1.2.3-rc10"` parse and `to_string()` gives the same text), `invalid_versions_are_refused` (`"v1.2.3"`, `"1.2.3-rc"`, `"1.2.3-rc0"`, `"1.2.3-rc01"`, `"1.2.3-rc.1"`, `"1.2.3-c1"`, `"1.2.3-rc1+b"`, `"01.2.3"`, `"1.2"`, `"canary"`), `versions_order` (sorted list `1.2.3-a1 < 1.2.3-a2 < 1.2.3-b1 < 1.2.3-rc2 < 1.2.3-rc10 < 1.2.3 < 1.2.4-a1`), `is_prerelease` true only with a suffix.
-- [ ] **Step 2: Run** `cargo test -p dt-mod-updater --test manifest` — expected FAIL (no `Pre`).
-- [ ] **Step 3: Implement** the types; `Ord` compares `(major, minor, patch)` then `pre` with `None` greatest, `kind` then `n`. Update call sites to `Version::new`; `current_version()` falls back to `Version::new(0, 0, 0)`.
-- [ ] **Step 4: Run** `cargo test -p dt-mod-updater && cargo clippy -p dt-mod-updater --all-targets -- -D warnings` — expected PASS.
-- [ ] **Step 5: Commit** `feat(updater): pre-release versions -aN, -bN and -rcN`
+- [x] **Step 1: Write the failing tests** `prerelease_versions_parse_and_print` (`"0.1.0"`, `"1.2.3-a1"`, `"1.2.3-b2"`, `"1.2.3-rc10"` parse and `to_string()` gives the same text), `invalid_versions_are_refused` (`"v1.2.3"`, `"1.2.3-rc"`, `"1.2.3-rc0"`, `"1.2.3-rc01"`, `"1.2.3-rc.1"`, `"1.2.3-c1"`, `"1.2.3-rc1+b"`, `"01.2.3"`, `"1.2"`, `"canary"`), `versions_order` (sorted list `1.2.3-a1 < 1.2.3-a2 < 1.2.3-b1 < 1.2.3-rc2 < 1.2.3-rc10 < 1.2.3 < 1.2.4-a1`), `is_prerelease` true only with a suffix.
+- [x] **Step 2: Run** `cargo test -p dt-mod-updater --test manifest` — expected FAIL (no `Pre`).
+- [x] **Step 3: Implement** the types; `Ord` compares `(major, minor, patch)` then `pre` with `None` greatest, `kind` then `n`. Update call sites to `Version::new`; `current_version()` falls back to `Version::new(0, 0, 0)`.
+- [x] **Step 4: Run** `cargo test -p dt-mod-updater && cargo clippy -p dt-mod-updater --all-targets -- -D warnings` — expected PASS.
+- [x] **Step 5: Commit** `feat(updater): pre-release versions -aN, -bN and -rcN`
 
 ### Task 2: CI key and recovery key
 
@@ -180,3 +180,17 @@
 - [ ] **Step 1:** Look for large wins in what this plan touched (CLAUDE.md rule): start-up cost of the update check, module activation, release build size with the new deps (none expected). Record findings in `docs/benchmarks/`.
 - [ ] **Step 2:** `cargo test --workspace --locked && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo fmt --check` — expected PASS.
 - [ ] **Step 3:** Update `docs/AUTONOMOUS-DECISIONS.md` with the calls made in this plan; commit `docs: close the channels and modules plan`.
+
+### Task 11: Interface font separate from the terminal font (owner request, 2026-11-29)
+
+The owner asked mid-plan: a second font field for the interface. The existing font field becomes the terminal font only (default JetBrains Mono Nerd Font, Nerd Fonts download or any system font, as today). The interface font defaults to the system UI font and the user can pick another.
+
+**Files:** config schema (`crates/dt-config`), the Appearance settings page and font picker (`apps/duskterm/src/settings_model.rs`, `apps/duskterm/src/settings/sections/font_picker.rs`), where the UI text style is set (`apps/duskterm/src/app.rs` / theme), `crates/dt-core/i18n/duskterm-it-IT.po`.
+
+**Interfaces:** `appearance.ui_font: Option<String>` (absent = system UI font); `fn system_ui_font() -> String`: Windows "Segoe UI", macOS ".SystemUIFont" (GPUI's name for San Francisco), Linux the desktop's interface font (`gsettings get org.gnome.desktop.interface font-name` family when available, else fontconfig `sans-serif` match), resolved once at start.
+
+- [ ] **Step 1: Write the failing tests** `ui_font_defaults_to_system` (config without `ui_font` resolves to `system_ui_font()`), `ui_font_setting_is_kept` (round-trip), `terminal_font_unchanged` (existing font key still drives the terminal), `gnome_font_name_parsing` (`"'Cantarell 11'"` gives `Cantarell`, `"'Noto Sans Bold 10'"` gives `Noto Sans Bold`), settings titles list with "Interface font" beside the terminal "Font".
+- [ ] **Step 2: Run** `cargo test -p dt-config -p duskterm` — expected FAIL.
+- [ ] **Step 3: Implement**: the new row "Interface font" ("System default" plus system fonts, no Nerd Fonts download), the old row renamed "Terminal font"; every UI text element uses the interface font. A config migration only if the schema version needs it (no on-disk change for existing users: absent key = system font).
+- [ ] **Step 4: Run** `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
+- [ ] **Step 5: Commit** `feat(appearance): interface font separate from the terminal font`
