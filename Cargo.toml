@@ -14,7 +14,8 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 futures = "0.3"
 gpui = "0.2"
-notify = { version = "9", default-features = false }
+# FSEvents on macOS: without a macOS backend feature, notify 9 does not build there.
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
 portable-pty = "0.9"
 thiserror = "2"
