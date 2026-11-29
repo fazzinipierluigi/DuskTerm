@@ -45,3 +45,10 @@ DuskTerm, il tutto andrà anche documentato con esempi".
 
 - SFTP panel like Tabby's: the SFTP core (list, upload, download, safe file names) is tested but has no panel yet.
 - Telnet, serial, ZMODEM: tested cores, no UI.
+
+## Before 1.0.0 (owner, 2026-11-29)
+
+- macOS: a shell started from the Dock or Finder is not a login shell, so it misses the `PATH`
+  set in `~/.zprofile` and `/etc/zprofile` (Homebrew, `path_helper`). Terminal.app, iTerm2 and
+  Alacritty start login shells on macOS. The fix must keep shell integration working: a login
+  bash ignores `--rcfile`.
