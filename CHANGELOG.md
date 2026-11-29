@@ -36,8 +36,9 @@ and report them.
 
 ### Platforms and updates
 
-- Linux x86-64 and aarch64, macOS universal, Windows x64 and arm64 with Microsoft's ConPTY and
-  OpenConsole bundled.
+- Linux x86-64 and aarch64 with an install script (system-wide or per user, menu entry and
+  icon), macOS universal as `DuskTerm.app`, Windows x64 and arm64 with Microsoft's ConPTY and
+  OpenConsole bundled and the icon in the exe.
 - Signed self-updater for Linux x86-64 and Windows, which also updates the ConPTY bundle.
 
 ### Known limits
