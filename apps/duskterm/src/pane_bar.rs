@@ -18,14 +18,13 @@ use crate::icons;
 use crate::tab_bar::{TitleRules, apply_title_rules};
 use crate::workspace::{Tab, Workspace};
 use dt_config::PaneHeader;
-use dt_render::FONT_FAMILY;
 use dt_ui::pane_move::Destination;
 use dt_ui::split::{Direction, DropZone, PaneId, Rect, drop_zone};
 use dt_ui::tabs::TabId;
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, SharedString, Size,
-    StatefulInteractiveElement, Styled, Window, canvas, div, font, px, relative, rgb, svg,
+    StatefulInteractiveElement, Styled, Window, canvas, div, px, relative, rgb, svg,
 };
 
 /// Bar height in pixels: a line of 12 px text with room for 20 px buttons, small enough for
@@ -283,7 +282,7 @@ impl Workspace {
             // The divider color under the bar, as between panes.
             .border_b_1()
             .border_color(rgb(theme.panel))
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(12.0))
             .text_color(rgb(if focused {
                 theme.foreground

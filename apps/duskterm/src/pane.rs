@@ -21,7 +21,7 @@ use dt_pty::{
     CommandSpec, PtySession, PtySink, SpawnConfig, TerminalBackend, detect_default_shell,
     inject_integration,
 };
-use dt_render::{FONT_FAMILY, Geometry, GridShaper, SharedTerminal, TerminalElement};
+use dt_render::{Geometry, GridShaper, SharedTerminal, TerminalElement};
 use dt_term::{MouseMode, Selection, SelectionKind, TermEvent, Terminal, TerminalConfig};
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
@@ -29,7 +29,7 @@ use gpui::{
     AppContext as _, ClipboardItem, Context, DispatchPhase, ElementInputHandler, EventEmitter,
     FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PromptLevel, Render,
-    ScrollWheelEvent, Styled, Task, Window, canvas, div, font, px, rgb,
+    ScrollWheelEvent, Styled, Task, Window, canvas, div, px, rgb,
 };
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -2200,7 +2200,7 @@ impl TerminalPane {
             .border_color(rgb(self.theme.accent))
             .bg(rgb(self.theme.panel))
             .text_color(rgb(self.theme.foreground))
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(13.0))
             .flex()
             .flex_col()
@@ -2235,7 +2235,7 @@ impl TerminalPane {
                 .py_1()
                 .bg(rgb(self.theme.panel))
                 .text_color(rgb(self.theme.accent))
-                .font(font(FONT_FAMILY))
+                .font(crate::ui_font::font())
                 .text_size(px(14.0))
                 .child(text)
         })
@@ -2266,7 +2266,7 @@ impl TerminalPane {
                 .h(px(metrics.height))
                 .bg(rgb(self.theme.panel))
                 .text_color(rgb(self.theme.accent))
-                .font(font(FONT_FAMILY))
+                .font(crate::ui_font::font())
                 .text_size(px(metrics.font_size))
                 .underline()
                 .child(text),

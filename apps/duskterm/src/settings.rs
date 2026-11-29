@@ -16,11 +16,10 @@ use crate::text_field::TextField;
 use dt_config::Config;
 use dt_core::i18n::tr;
 use dt_core::theme::Theme;
-use dt_render::FONT_FAMILY;
 use gpui::{
     AppContext, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window,
-    div, font, prelude::FluentBuilder, px, rgb, svg,
+    div, prelude::FluentBuilder, px, rgb, svg,
 };
 
 /// Tabby's `.nav` width, kept at every window width as Tabby does: its settings tab has no
@@ -926,7 +925,7 @@ impl Render for Settings {
             .flex()
             .overflow_hidden()
             .bg(crate::chrome::surface(theme.background, &theme))
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(14.0))
             .child(self.render_sidebar(cx))
             .child(body)

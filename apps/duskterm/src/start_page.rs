@@ -4,10 +4,9 @@
 use crate::icons;
 use crate::workspace::Workspace;
 use dt_core::i18n::tr;
-use dt_render::FONT_FAMILY;
 use gpui::{
     Context, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, font, img, prelude::FluentBuilder, px, rgb, svg,
+    Styled, div, img, prelude::FluentBuilder, px, rgb, svg,
 };
 
 /// Tabby's start page commands: label, icon and the action they run.
@@ -62,7 +61,7 @@ impl Workspace {
             .inset_0()
             .flex()
             .flex_col()
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(14.0))
             .text_color(rgb(theme.foreground))
             .child(

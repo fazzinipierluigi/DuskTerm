@@ -228,7 +228,7 @@ check palette_generate_saved "$(wait_for 1 count 'palette_generate = true')" 1
 key Escape
 # Appearance: the Padding row steps by one pixel and saves.
 key ctrl+comma; key Tab
-check padding_page "$(wait_for Font row)" "Font"
+check padding_page "$(wait_for "Terminal font" row)" "Terminal font"
 move_to Down "Padding"
 check padding_row_reached "$(row)" "Padding"
 key Right
@@ -237,7 +237,7 @@ key Escape
 # Appearance: the font picker lists installed families; choosing one saves it. Run this flow
 # with --network none: the Nerd Fonts list is then empty and nothing is downloaded.
 key ctrl+comma; key Tab
-check font_first_row "$(wait_for Font row)" "Font"
+check font_first_row "$(wait_for "Terminal font" row)" "Terminal font"
 key Return
 for _ in $(seq 1 50); do grep -q '^picker=open' $T/dump.txt && break; sleep 0.2; done
 check font_picker_opens "$(grep -c '^picker=open' $T/dump.txt)" 1

@@ -2,12 +2,10 @@
 
 use dt_core::i18n::tr;
 use dt_core::theme::Theme;
-use dt_render::FONT_FAMILY;
 use dt_ui::fuzzy::fuzzy_rank;
 use gpui::{
     Context, EventEmitter, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, font, px, relative,
-    rgb,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, px, relative, rgb,
 };
 
 const WIDTH: f32 = 560.0;
@@ -428,7 +426,7 @@ impl Render for Palette {
                     .border_1()
                     .border_color(rgb(theme.accent))
                     .rounded_md()
-                    .font(font(FONT_FAMILY))
+                    .font(crate::ui_font::font())
                     .text_size(px(14.0))
                     .child(
                         div()

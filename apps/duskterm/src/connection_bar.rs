@@ -5,10 +5,8 @@ use crate::icons;
 use dt_core::i18n::tr;
 use dt_core::profiles::Profile;
 use dt_core::theme::Theme;
-use dt_render::FONT_FAMILY;
 use gpui::{
-    App, Bounds, Div, Hsla, MouseButton, Pixels, Window, canvas, div, font, prelude::*, px, rgb,
-    svg,
+    App, Bounds, Div, Hsla, MouseButton, Pixels, Window, canvas, div, prelude::*, px, rgb, svg,
 };
 use std::rc::Rc;
 
@@ -314,7 +312,7 @@ pub(crate) fn render(
         .px_2()
         .bg(rgb(theme.panel))
         .text_color(rgb(theme.foreground))
-        .font(font(FONT_FAMILY))
+        .font(crate::ui_font::font())
         .text_size(px(12.0))
         // Clicks on the bar never reach the terminal below.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

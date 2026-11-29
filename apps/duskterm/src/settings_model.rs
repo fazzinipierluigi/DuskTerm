@@ -343,6 +343,7 @@ pub enum Picker {
     /// The updater's feed URL.
     #[cfg_attr(not(feature = "updater"), allow(dead_code))]
     UpdateChannel,
+    UiFont,
     /// "Check for updates".
     #[cfg_attr(not(feature = "updater"), allow(dead_code))]
     UpdateCheck,
@@ -643,11 +644,24 @@ const CURSORS: [CursorStyle; 3] = [
 
 const APPEARANCE: &[Field] = &[
     Field {
-        title: "Font",
+        title: "Terminal font",
         description: Some("Included, Nerd Fonts (downloaded when chosen) or installed fonts"),
         kind: Kind::Picker {
             picker: Picker::Font,
             get: crate::fonts::label,
+        },
+    },
+    Field {
+        title: "Interface font",
+        description: Some("Tabs, menus and settings; the system's interface font by default"),
+        kind: Kind::Picker {
+            picker: Picker::UiFont,
+            get: |c| {
+                c.appearance
+                    .ui_font
+                    .clone()
+                    .unwrap_or_else(|| dt_core::i18n::tr("System default").to_owned())
+            },
         },
     },
     Field {
@@ -2171,7 +2185,8 @@ mod tests {
         assert_eq!(
             titles(Section::Appearance),
             [
-                "Font",
+                "Terminal font",
+                "Interface font",
                 "Font size",
                 "Enable font ligatures",
                 "Normal font weight",

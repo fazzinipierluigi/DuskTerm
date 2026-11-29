@@ -20,10 +20,9 @@ use dt_core::profile_form::{
 };
 use dt_core::selector::SelectorOption;
 use dt_core::theme::Theme;
-use dt_render::FONT_FAMILY;
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, Render, SharedString, Subscription, Window, div, font, prelude::*, px, rgb, svg,
+    MouseButton, Render, SharedString, Subscription, Window, div, prelude::*, px, rgb, svg,
 };
 
 /// Where a password is saved: the SSH user, host and port.
@@ -1830,7 +1829,7 @@ impl Render for ProfileEditor {
             .p_4()
             .bg(Hsla::from(rgb(0x00_00_00)).opacity(0.5))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(14.0))
             .text_color(rgb(theme.foreground))
             .child(card)

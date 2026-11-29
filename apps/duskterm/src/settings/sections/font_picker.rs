@@ -114,6 +114,25 @@ impl Settings {
                     .collect();
                 self.show_picker("Update channel", options, picker, window, cx);
             }
+            Picker::UiFont => {
+                let mut options = vec![SelectorOption {
+                    id: String::new(),
+                    name: tr("System default").to_owned(),
+                    ..SelectorOption::default()
+                }];
+                let mut names: Vec<&String> = system
+                    .iter()
+                    .filter(|name| !name.starts_with('.'))
+                    .collect();
+                names.sort_by_key(|name| name.to_lowercase());
+                names.dedup();
+                options.extend(names.into_iter().map(|name| SelectorOption {
+                    id: name.clone(),
+                    name: name.clone(),
+                    ..SelectorOption::default()
+                }));
+                self.show_picker("Search fonts", options, picker, window, cx);
+            }
             Picker::FallbackFont => {
                 let mut options = vec![SelectorOption {
                     id: String::new(),
@@ -294,6 +313,25 @@ impl Settings {
         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
     }
 
+    /// Stores a choice of a picker that only sets one config value (an empty `id` clears it).
+    fn set_picked_value(&mut self, picker: Picker, id: &str) {
+        let value = (!id.is_empty()).then(|| id.to_owned());
+        match picker {
+            Picker::FallbackFont => self.config.terminal.fallback_font = value,
+            Picker::UiFont => self.config.appearance.ui_font = value,
+            #[cfg(feature = "updater")]
+            Picker::UpdateChannel => {
+                let channel = if id == "canary" {
+                    dt_mod_updater::Channel::Canary
+                } else {
+                    dt_mod_updater::Channel::Stable
+                };
+                crate::settings_model::set_channel(&mut self.config, channel);
+            }
+            _ => {}
+        }
+    }
+
     fn show_picker(
         &mut self,
         placeholder: &str,
@@ -356,18 +394,6 @@ impl Settings {
                         this.config.terminal.word_separator = value;
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
-                    #[cfg(feature = "updater")]
-                    Picker::UpdateChannel => {
-                        let channel = if id == "canary" {
-                            dt_mod_updater::Channel::Canary
-                        } else {
-                            dt_mod_updater::Channel::Stable
-                        };
-                        crate::settings_model::set_channel(&mut this.config, channel);
-                        cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
-                    }
-                    #[cfg(not(feature = "updater"))]
-                    Picker::UpdateChannel => {}
                     Picker::AgentPipePath => {
                         let value = if id == "free" { query.trim() } else { "" };
                         this.config.ssh.agent_path = (!value.is_empty()).then(|| value.to_owned());
@@ -389,8 +415,8 @@ impl Settings {
                     | Picker::SyncNow
                     | Picker::SyncRestore
                     | Picker::TabbyImport => {}
-                    Picker::FallbackFont => {
-                        this.config.terminal.fallback_font = (!id.is_empty()).then(|| id.clone());
+                    Picker::FallbackFont | Picker::UiFont | Picker::UpdateChannel => {
+                        this.set_picked_value(picker, id);
                         cx.emit(SettingsEvent::Changed(Box::new(this.config.clone())));
                     }
                     Picker::Font => this.choose_font(id, window, cx),

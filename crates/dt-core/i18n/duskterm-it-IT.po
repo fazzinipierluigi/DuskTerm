@@ -2059,3 +2059,15 @@ msgstr "Il modulo {module} è spento: accendilo in Impostazioni, Moduli, e apri 
 
 msgid "Found a Tabby configuration"
 msgstr "Trovata una configurazione di Tabby"
+
+msgid "Terminal font"
+msgstr "Font del terminale"
+
+msgid "Interface font"
+msgstr "Font dell'interfaccia"
+
+msgid "Tabs, menus and settings; the system's interface font by default"
+msgstr "Schede, menu e impostazioni; di default il font dell'interfaccia del sistema"
+
+msgid "System default"
+msgstr "Predefinito di sistema"

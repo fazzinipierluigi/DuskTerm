@@ -5,10 +5,9 @@ use crate::icons;
 use dt_core::i18n::tr;
 use dt_core::selector::{SelectorOption, filter, option_text};
 use dt_core::theme::Theme;
-use dt_render::FONT_FAMILY;
 use gpui::{
     ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Render,
-    SharedString, Window, div, font, prelude::*, px, rgb, svg,
+    SharedString, Window, div, prelude::*, px, rgb, svg,
 };
 
 /// Rows `PageUp` and `PageDown` move, as Tabby.
@@ -431,7 +430,7 @@ impl Render for Selector {
                     .overflow_hidden()
                     .rounded(px(6.0))
                     .bg(rgb(theme.panel))
-                    .font(font(FONT_FAMILY))
+                    .font(crate::ui_font::font())
                     .text_size(px(14.0))
                     .child(
                         div()

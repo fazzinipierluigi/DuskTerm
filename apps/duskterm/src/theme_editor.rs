@@ -13,10 +13,9 @@ use crate::text_field::{TextField, TextFieldEvent};
 use dt_core::i18n::{tr, tr_with};
 use dt_core::theme::{MIN_CONTRAST, Theme, ThemeColor, UiTheme, builtin_ui_themes, is_dark};
 use dt_core::ui_themes::ThemeDraft;
-use dt_render::FONT_FAMILY;
 use gpui::{
     AppContext, Context, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    Render, SharedString, Subscription, Window, div, font, prelude::*, px, rgb,
+    Render, SharedString, Subscription, Window, div, prelude::*, px, rgb,
 };
 use std::path::PathBuf;
 
@@ -593,7 +592,7 @@ impl Render for ThemeEditor {
             .bg(rgb(theme.panel))
             .border_l_1()
             .border_color(faded(theme.foreground, 0.2))
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(14.0))
             .text_color(rgb(theme.foreground))
             .children(crate::layout_probe::probe("theme-editor", 16.0))

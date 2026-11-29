@@ -6,11 +6,10 @@ use crate::sftp_format;
 use dt_core::i18n::{tr, tr_with};
 use dt_core::theme::Theme;
 use dt_mod_sftp::{RemoteEntry, SftpClient};
-use dt_render::FONT_FAMILY;
 use gpui::{
     Context, EventEmitter, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, font, prelude::FluentBuilder, px, relative, rgb, svg,
+    div, prelude::FluentBuilder, px, relative, rgb, svg,
 };
 use std::sync::{Arc, Mutex};
 
@@ -589,7 +588,7 @@ impl Render for SftpPanel {
             .bg(rgb(theme.panel))
             .border_t_1()
             .border_color(rgb(theme.chrome))
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(13.0))
             .text_color(rgb(theme.foreground))
             .child(header)

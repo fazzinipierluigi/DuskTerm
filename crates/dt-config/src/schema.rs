@@ -249,6 +249,10 @@ pub struct Appearance {
     pub dock_fill: f32,
     /// Size along the docked edge, as a fraction of the screen.
     pub dock_space: f32,
+    /// The interface font family; absent means the system's UI font. The terminal's font is
+    /// `terminal.font_family`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_font: Option<String>,
 }
 
 impl Default for Appearance {
@@ -275,6 +279,7 @@ impl Default for Appearance {
             dock_always_on_top: true,
             dock_fill: 0.5,
             dock_space: 1.0,
+            ui_font: None,
         }
     }
 }

@@ -1006,7 +1006,7 @@ pub(crate) fn strip(side: Side, theme: &Theme) -> Div {
         .text_color(rgb(theme.chrome_text))
         // Set here, not inherited: the settings page uses another font, and the preview must
         // draw exactly what the bar draws.
-        .font_family(dt_render::FONT_FAMILY)
+        .font_family(crate::ui_font::family())
         .text_size(px(12.0))
         .line_height(px(16.0));
     if side.vertical() {

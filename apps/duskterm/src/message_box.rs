@@ -6,10 +6,9 @@
 use crate::workspace::Workspace;
 use dt_core::i18n::tr;
 use dt_core::theme::Theme;
-use dt_render::FONT_FAMILY;
 use gpui::{
     AppContext as _, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Render,
-    SharedString, Window, div, font, prelude::*, px, rgb,
+    SharedString, Window, div, prelude::*, px, rgb,
 };
 
 /// The index of the chosen button.
@@ -264,7 +263,7 @@ impl Render for MessageBox {
                     .p_4()
                     .rounded(px(6.0))
                     .bg(rgb(theme.panel))
-                    .font(font(FONT_FAMILY))
+                    .font(crate::ui_font::font())
                     .text_size(px(14.0))
                     .text_color(rgb(theme.foreground))
                     .child(div().flex_none().child(self.message.clone()))

@@ -109,6 +109,7 @@ mod theme_editor;
 mod tmux;
 #[cfg(feature = "tmux")]
 mod tmux_control;
+mod ui_font;
 #[cfg(feature = "updater")]
 mod updater_ui;
 #[cfg(feature = "vault")]

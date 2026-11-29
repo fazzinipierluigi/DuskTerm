@@ -672,7 +672,31 @@ impl Workspace {
         if !command_mode {
             workspace.start_updater(window, cx);
         }
+        workspace.start_ui_font(cx);
         workspace
+    }
+
+    /// The interface font from the config; on Linux, the desktop's interface font is read off
+    /// the UI thread and applied when it answers.
+    fn start_ui_font(&self, cx: &mut Context<Self>) {
+        crate::ui_font::apply(&self.config);
+        #[cfg(target_os = "linux")]
+        if !self.secondary {
+            let job = cx
+                .background_executor()
+                .spawn(async { crate::ui_font::desktop_family() });
+            cx.spawn(async move |this, cx| {
+                let family = job.await;
+                let _ = this.update(cx, |this, cx| {
+                    crate::ui_font::set_system(family);
+                    crate::ui_font::apply(&this.config);
+                    cx.refresh_windows();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = cx;
     }
 
     /// Follows the window's size and state, and saves them with the session when the window
@@ -807,6 +831,7 @@ impl Workspace {
         }
         self.theme = self.look(&config);
         apply_language(&config);
+        crate::ui_font::apply(&config);
         if config.terminal.font_family != self.config.terminal.font_family
             || config.terminal.fallback_font != self.config.terminal.fallback_font
         {

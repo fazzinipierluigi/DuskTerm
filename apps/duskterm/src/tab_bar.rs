@@ -5,12 +5,11 @@ use crate::{chrome, icons};
 use dt_config::TabsLocation;
 use dt_core::i18n::tr;
 use dt_core::theme::Theme;
-use dt_render::FONT_FAMILY;
 use dt_ui::tabs::TabId;
 use gpui::{
     App, AppContext, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
-    canvas, div, font, prelude::FluentBuilder, px, rgb, svg,
+    canvas, div, prelude::FluentBuilder, px, rgb, svg,
 };
 
 /// Tab bar height and tab width, as Tabby at spaciness 1.
@@ -375,7 +374,7 @@ impl Workspace {
             .flex()
             .flex_none()
             .bg(crate::chrome::surface(theme.chrome, &theme))
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(13.0));
         if vertical {
             bar = bar

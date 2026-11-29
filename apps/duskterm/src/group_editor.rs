@@ -5,10 +5,9 @@ use crate::text_field::{TextField, TextFieldEvent};
 use dt_config::ProfileGroup;
 use dt_core::i18n::tr;
 use dt_core::theme::Theme;
-use dt_render::FONT_FAMILY;
 use gpui::{
     AppContext, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Render,
-    Subscription, Window, div, font, prelude::*, px, rgb,
+    Subscription, Window, div, prelude::*, px, rgb,
 };
 
 pub(crate) enum GroupEditorEvent {
@@ -198,7 +197,7 @@ impl Render for GroupEditor {
                     .p_4()
                     .rounded(px(6.0))
                     .bg(rgb(theme.panel))
-                    .font(font(FONT_FAMILY))
+                    .font(crate::ui_font::font())
                     .text_size(px(14.0))
                     .text_color(rgb(theme.foreground))
                     .child(div().text_size(px(20.0)).child(title))

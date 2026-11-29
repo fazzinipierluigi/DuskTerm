@@ -1,10 +1,9 @@
 //! First-run card. It never takes keyboard focus from the shell.
 
 use crate::workspace::Workspace;
-use dt_render::FONT_FAMILY;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, font, px, rgb,
+    div, px, rgb,
 };
 use std::path::PathBuf;
 
@@ -45,7 +44,7 @@ impl Workspace {
             .border_1()
             .border_color(rgb(theme.accent))
             .rounded_md()
-            .font(font(FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(13.0))
             .text_color(rgb(theme.foreground))
             .child(

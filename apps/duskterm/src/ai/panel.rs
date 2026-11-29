@@ -390,7 +390,7 @@ impl Render for AiChat {
             .border_color(Hsla::from(rgb(theme.foreground)).opacity(0.1))
             .bg(rgb(theme.background))
             .text_color(rgb(theme.foreground))
-            .font(gpui::font(dt_render::FONT_FAMILY))
+            .font(crate::ui_font::font())
             .text_size(px(13.0))
             .child(
                 div()
