@@ -638,9 +638,6 @@ msgstr "Poi non è stato possibile leggere il portachiavi di sistema: {error}"
 msgid "Then the system keychain could not be written: {error}"
 msgstr "Poi non è stato possibile scrivere nel portachiavi di sistema: {error}"
 
-msgid "Import from Tabby: Settings, Application, Import from Tabby"
-msgstr "Importa da Tabby: Impostazioni, Applicazione, Importa da Tabby"
-
 msgid "Config sync: Sync now"
 msgstr "Sincronizzazione: sincronizza ora"
 
@@ -2059,3 +2056,6 @@ msgstr "Il modulo seriale è spento"
 
 msgid "The {module} module is off: turn it on in Settings, Modules, and open this profile again"
 msgstr "Il modulo {module} è spento: accendilo in Impostazioni, Moduli, e apri di nuovo questo profilo"
+
+msgid "Found a Tabby configuration"
+msgstr "Trovata una configurazione di Tabby"

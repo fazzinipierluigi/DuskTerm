@@ -223,6 +223,8 @@ pub struct Workspace {
     session_lock: Option<File>,
     save_task: Option<Task<()>>,
     welcome: bool,
+    /// The first-run card offers the Tabby import: a Tabby configuration was found.
+    pub(crate) welcome_tabby: bool,
     modules: Option<Registry>,
     module_picks: Vec<String>,
     /// A Tabby import waiting for the user's confirmation.
@@ -587,6 +589,7 @@ impl Workspace {
             session_lock,
             save_task: None,
             welcome,
+            welcome_tabby: welcome && crate::welcome::tabby_config_found(),
             modules,
             module_picks: Vec::new(),
             highlighter: None,
