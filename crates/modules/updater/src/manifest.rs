@@ -47,6 +47,9 @@ pub const TARGET: &str = "aarch64-pc-windows-msvc";
 /// The manifest target this build updates from.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
+/// The [`TARGET`] of a build with no published target: [`pick`] never matches it.
+const UNSUPPORTED_TARGET: &str = "unsupported";
+
 /// No published target: no manifest entry ever matches.
 #[cfg(not(any(
     all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
@@ -54,7 +57,7 @@ pub const TARGET: &str = "x86_64-unknown-linux-gnu";
     all(target_os = "windows", target_arch = "aarch64", target_env = "msvc"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
 )))]
-pub const TARGET: &str = "unsupported";
+pub const TARGET: &str = UNSUPPORTED_TARGET;
 
 /// The only names an extra file is installed under: Microsoft's `ConPTY` bundle beside the
 /// binary. Another plain name is skipped with a warning (a file of a later format); a path,
@@ -437,13 +440,16 @@ pub fn verify_with_any(
 }
 
 /// The artifact for `target` when the manifest is strictly newer than `current`.
+///
+/// The `"unsupported"` placeholder [`TARGET`] of a build with no in-app updates (macOS, other
+/// architectures) never matches, even if a feed carries an entry under that name.
 #[must_use]
 pub fn pick<'a>(
     manifest: &'a UpdateManifest,
     target: &str,
     current: Version,
 ) -> Option<&'a Artifact> {
-    (manifest.version > current)
+    (manifest.version > current && target != UNSUPPORTED_TARGET)
         .then(|| manifest.targets.get(target))
         .flatten()
 }

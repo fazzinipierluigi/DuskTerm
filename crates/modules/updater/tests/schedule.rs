@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use dt_mod_updater::{
-    CheckResult, Settings, TARGET, UpdateError, Version, check, due, settings_from,
+    CheckResult, Settings, TARGET, UpdateError, Version, check, due, pick, settings_from,
+    verify_manifest,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use std::io::{Read, Write};
@@ -130,6 +131,21 @@ fn newer_signed_version_is_available() {
         CheckResult::Available(Version::new(0, 3, 0))
     );
     assert_eq!(checked.artifact.unwrap().size, 10);
+}
+
+/// A build with no in-app updates (macOS) has the `"unsupported"` target: a feed entry under
+/// that name is never offered, on any platform.
+#[test]
+fn unsupported_target_never_matches() {
+    let key = SigningKey::from_bytes(&[5; 32]);
+    let bytes = format!(
+        "{{\"version\":\"9.0.0\",\"targets\":{{\"unsupported\":{{\"url\":\"https://example.invalid/duskterm\",\"sha256\":\"{}\",\"size\":10}}}}}}",
+        "a".repeat(64)
+    )
+    .into_bytes();
+    let signature = key.sign(&bytes).to_bytes();
+    let manifest = verify_manifest(&bytes, &signature, &key.verifying_key()).unwrap();
+    assert!(pick(&manifest, "unsupported", Version::new(0, 0, 1)).is_none());
 }
 
 #[test]

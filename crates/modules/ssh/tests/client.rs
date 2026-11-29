@@ -383,9 +383,22 @@ fn server_with(keys: Vec<PrivateKey>) -> TestServer {
             .build()
             .unwrap();
         runtime.block_on(async move {
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-                .await
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            // russh, on both ends here, writes its whole outgoing buffer before it reads again.
+            // A large paste echoed back then needs the socket buffers to hold what each side
+            // has in flight (up to one 2 MiB channel window), or both block in a write. macOS
+            // loopback buffers are too small for that; Linux autotunes them past it, and an
+            // explicit size would turn its autotuning off. Real servers (OpenSSH) keep reading
+            // while they write, so the client never meets this.
+            #[cfg(target_os = "macos")]
+            {
+                socket.set_send_buffer_size(4 << 20).unwrap();
+                socket.set_recv_buffer_size(4 << 20).unwrap();
+            }
+            socket
+                .bind(std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
                 .unwrap();
+            let listener = socket.listen(128).unwrap();
             port_tx.send(listener.local_addr().unwrap().port()).unwrap();
             let config = Arc::new(russh::server::Config {
                 keys,

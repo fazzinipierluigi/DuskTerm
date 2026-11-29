@@ -26,19 +26,36 @@ impl PtySink for Recorder {
     }
 }
 
+/// The cursor position request conhost sends at start (`PSEUDOCONSOLE_INHERIT_CURSOR`). It holds
+/// back the child's output until the terminal answers, as the product terminal does.
+const CURSOR_REQUEST: &str = "\x1b[6n";
+
 impl Recorder {
-    fn wait_output(&self, needle: &str) -> bool {
+    /// Waits until the output holds one of `needles`, and returns the first one found.
+    fn wait_any<'a>(&self, needles: &[&'a str]) -> Option<&'a str> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut output = self.output.lock().unwrap();
         loop {
-            if String::from_utf8_lossy(&output).contains(needle) {
-                return true;
+            let text = String::from_utf8_lossy(&output);
+            if let Some(found) = needles.iter().find(|needle| text.contains(**needle)) {
+                return Some(*found);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return false;
+                return None;
             }
             output = self.changed.wait_timeout(output, left).unwrap().0;
+        }
+    }
+
+    /// Waits for `needle`, answering conhost's cursor position request on the way.
+    fn wait_ready(&self, session: &PtySession, needle: &str) -> bool {
+        match self.wait_any(&[needle, CURSOR_REQUEST]) {
+            Some(found) if found == CURSOR_REQUEST => {
+                session.write(b"\x1b[1;1R".to_vec());
+                self.wait_any(&[needle]).is_some()
+            }
+            found => found.is_some(),
         }
     }
 }
@@ -74,8 +91,8 @@ fn spawn(command: CommandSpec, recorder: &std::sync::Arc<Recorder>) -> PtySessio
 fn an_unlimited_child_prints() {
     // The spawn without a hook, as before the suspended start.
     let recorder = std::sync::Arc::new(Recorder::default());
-    let _session = spawn(CommandSpec::new("cmd.exe", ["/c", "echo ready"]), &recorder);
-    assert!(recorder.wait_output("ready"));
+    let session = spawn(CommandSpec::new("cmd.exe", ["/c", "echo ready"]), &recorder);
+    assert!(recorder.wait_ready(&session, "ready"));
 }
 
 #[test]
@@ -88,6 +105,6 @@ fn a_limited_child_runs_inside_its_job() {
     };
     let session = spawn(command, &recorder);
     // The suspended child was resumed: it runs and prints.
-    assert!(recorder.wait_output("ready"));
+    assert!(recorder.wait_ready(&session, "ready"));
     assert!(in_a_job(session.process_id().unwrap()));
 }

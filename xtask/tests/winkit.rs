@@ -2,10 +2,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::Read;
+use std::sync::LazyLock;
 use xtask::winkit::{BuildInfo, ResultError, build_kit, check_result};
 
-/// A `run.ps1 -DryRun` result made in the PowerShell container (see the kit README).
-const SAMPLE: &str = include_str!("../../bench/windows/dryrun/sample-result.json");
+/// A `run.ps1 -DryRun` result made in the PowerShell container (see the kit README), with LF
+/// line ends: the tests match multi-line snippets, and a Windows checkout may store CRLF.
+static SAMPLE: LazyLock<String> = LazyLock::new(|| {
+    include_str!("../../bench/windows/dryrun/sample-result.json").replace("\r\n", "\n")
+});
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("dt-winkit-{name}-{}", std::process::id()));
@@ -74,7 +78,7 @@ fn kit_refuses_a_non_windows_executable() {
 
 #[test]
 fn dry_run_result_matches_the_schema() {
-    check_result(SAMPLE, &[]).unwrap();
+    check_result(&SAMPLE, &[]).unwrap();
 }
 
 #[test]
@@ -89,7 +93,7 @@ fn result_with_a_profile_path_is_refused() {
 #[test]
 fn result_with_a_named_word_is_refused() {
     assert!(matches!(
-        check_result(SAMPLE, &["Fake Adapter"]),
+        check_result(&SAMPLE, &["Fake Adapter"]),
         Err(ResultError::Personal { .. })
     ));
 }
@@ -147,7 +151,7 @@ fn result_records_startup_phases_per_launch() {
         Err(ResultError::Field("startup.runs[0].phases_ms".to_owned()))
     );
     // A result from a kit without phases (before 2026-11-28) still passes.
-    let mut old: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+    let mut old: serde_json::Value = serde_json::from_str(&SAMPLE).unwrap();
     let startup = old["startup"].as_object_mut().unwrap();
     for key in ["runs", "warm_phases_median_ms", "phases_definition"] {
         startup.remove(key);
@@ -167,7 +171,7 @@ fn kit_builds_leave_test_hooks_out() {
 
 #[test]
 fn result_records_the_conpty_in_use() {
-    let sample: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+    let sample: serde_json::Value = serde_json::from_str(&SAMPLE).unwrap();
     assert_eq!(
         sample["conpty"]["used"], "system",
         "the dry run sample has no conpty or a bundled one"

@@ -5,6 +5,7 @@ if [[ -r "$HOME/.bashrc" ]]; then source "$HOME/.bashrc"; fi
 if [[ $- == *i* && -z "${__DUSKTERM_LOADED:-}" ]]; then
     __DUSKTERM_LOADED=1
     __dt_started=0
+    __dt_waiting=0
 
     __dt_encode_path() {
         local LC_ALL=C text=$1 out= char index
@@ -20,6 +21,7 @@ if [[ $- == *i* && -z "${__DUSKTERM_LOADED:-}" ]]; then
 
     __dt_before_prompt() {
         local status=$?
+        __dt_waiting=0
         if ((__dt_started)); then printf '\e]133;D;%s\a' "$status"; fi
         __dt_started=1
         printf '\e]7;file://%s%s\a' "${HOSTNAME:-localhost}" "$(__dt_encode_path "$PWD")"
@@ -31,6 +33,7 @@ if [[ $- == *i* && -z "${__DUSKTERM_LOADED:-}" ]]; then
         local status=$?
         local mark='\[\e]133;B\a\]'
         PS1=${PS1%"$mark"}$mark
+        __dt_waiting=1
         return "$status"
     }
 
@@ -42,5 +45,18 @@ if [[ $- == *i* && -z "${__DUSKTERM_LOADED:-}" ]]; then
         PROMPT_COMMAND="__dt_before_prompt${__dt_user_command:+; $__dt_user_command}; __dt_after_prompt"
         unset __dt_user_command
     fi
-    PS0=${PS0:-}$'\e]133;C\a'
+    if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))); then
+        PS0=${PS0:-}$'\e]133;C\a'
+    elif [[ -z "$(trap -p DEBUG)" ]]; then
+        # Bash before 4.4 (the macOS system bash is 3.2) has no PS0: the DEBUG trap marks the
+        # output start before the first command read after the prompt. PROMPT_COMMAND clears
+        # the flag first, so an empty line marks nothing. A user DEBUG trap is left alone.
+        __dt_before_command() {
+            if ((__dt_waiting)) && [[ $BASH_COMMAND != __dt_before_prompt* ]]; then
+                __dt_waiting=0
+                printf '\e]133;C\a'
+            fi
+        }
+        trap '__dt_before_command' DEBUG
+    fi
 fi

@@ -46,8 +46,26 @@ mod tests {
     use super::{Change, change_of, writes_only};
     use notify::{RecursiveMode, Watcher as _};
     use std::path::Path;
-    use std::sync::mpsc::channel;
-    use std::time::Duration;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::{Duration, Instant};
+
+    type Events = Receiver<notify::Result<notify::Event>>;
+
+    /// Drops what arrives until `events` stays quiet for 300 ms, for at most 5 s. `FSEvents`
+    /// (macOS) can still report the setup writes made just before the watch started: their
+    /// event IDs are assigned late, after the stream's starting ID. They are not reads.
+    fn settle(events: &Events) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && events.recv_timeout(Duration::from_millis(300)).is_ok() {
+        }
+    }
+
+    /// Fails with the event when one arrives within 300 ms.
+    fn assert_quiet(events: &Events) {
+        if let Ok(event) = events.recv_timeout(Duration::from_millis(300)) {
+            panic!("unexpected event: {event:?}");
+        }
+    }
 
     #[test]
     fn events_are_classified_by_file() {
@@ -77,9 +95,10 @@ mod tests {
         })
         .unwrap();
         watcher.watch(&dir, RecursiveMode::NonRecursive).unwrap();
+        settle(&events);
         let (themes, errors) = dt_core::ui_themes::load_ui_themes(&dir);
         assert_eq!((themes.len(), errors.len()), (1, 0));
-        assert!(events.recv_timeout(Duration::from_millis(300)).is_err());
+        assert_quiet(&events);
         std::fs::write(
             &file,
             "version = 1\nname = \"Forest\"\nchrome = \"#000000\"\n",
@@ -102,8 +121,9 @@ mod tests {
         })
         .unwrap();
         watcher.watch(&dir, RecursiveMode::NonRecursive).unwrap();
+        settle(&events);
         std::fs::read(&file).unwrap();
-        assert!(events.recv_timeout(Duration::from_millis(300)).is_err());
+        assert_quiet(&events);
         std::fs::write(&file, "version = 1\n# edited\n").unwrap();
         assert!(events.recv_timeout(Duration::from_secs(5)).is_ok());
         drop(watcher);

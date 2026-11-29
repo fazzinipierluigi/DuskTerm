@@ -32,7 +32,7 @@ use core_foundation::{
     boolean::CFBoolean,
     data::CFData,
     dictionary::{CFDictionary, CFDictionaryRef, CFMutableDictionary},
-    runloop::CFRunLoopRun,
+    runloop::{CFRunLoopGetMain, CFRunLoopRun, CFRunLoopStop},
     string::{CFString, CFStringRef},
 };
 use ctor::ctor;
@@ -477,6 +477,9 @@ impl Platform for MacPlatform {
             drop(state);
             on_finish_launching();
             unsafe { CFRunLoopRun() };
+            // DuskTerm patch: `quit` stops the run loop of a headless app, which then returns
+            // here instead of starting `NSApplication`.
+            return;
         } else {
             state.finish_launching = Some(on_finish_launching);
             drop(state);
@@ -510,8 +513,22 @@ impl Platform for MacPlatform {
 
         use super::dispatcher::{dispatch_get_main_queue, dispatch_sys::dispatch_async_f};
 
+        // DuskTerm patch: a headless app never started `NSApplication`, whose `terminate:` ends
+        // the process at once, so `run` could not return to its caller. It stops the run loop
+        // `run` waits in instead.
+        if self.0.lock().headless {
+            unsafe {
+                dispatch_async_f(dispatch_get_main_queue(), ptr::null_mut(), Some(stop));
+            }
+            return;
+        }
+
         unsafe {
             dispatch_async_f(dispatch_get_main_queue(), ptr::null_mut(), Some(quit));
+        }
+
+        unsafe extern "C" fn stop(_: *mut c_void) {
+            unsafe { CFRunLoopStop(CFRunLoopGetMain()) };
         }
 
         unsafe extern "C" fn quit(_: *mut c_void) {

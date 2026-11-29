@@ -1,72 +1,14 @@
 //! Every compiled module must stay inert while disabled.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::assert_is_empty)]
 
-use dt_module_api::{
-    Activation, ActiveModule, CommandDecl, CommandOutcome, Module, ModuleContext, ModuleManifest,
-    Registry,
-};
+use dt_module_api::{Activation, Registry};
 
-const NOISE_KIB: i64 = 120;
-const BALLAST: usize = 8 * 1024 * 1024;
-
-static BALLAST_MANIFEST: ModuleManifest = ModuleManifest {
-    id: "ballast",
-    name: "Ballast",
-    description: "",
-    depends_on: &[],
-    activation: &[Activation::OnCommand("ballast.run")],
-    commands: &[CommandDecl {
-        id: "ballast.run",
-        title: "Ballast",
-    }],
-    default_enabled: false,
-    estimated_kib: 8192,
-};
-
-static BALLAST_MODULE: Ballast = Ballast;
-
-struct Ballast;
-struct ActiveBallast(Vec<u8>);
-
-impl Module for Ballast {
-    fn manifest(&self) -> &ModuleManifest {
-        &BALLAST_MANIFEST
-    }
-
-    fn activate(&self, _: &mut ModuleContext) -> Result<Box<dyn ActiveModule>, String> {
-        Ok(Box::new(ActiveBallast(vec![1; BALLAST])))
-    }
-}
-
-impl ActiveModule for ActiveBallast {
-    fn run_command(&mut self, _: &str, _: &mut ModuleContext) -> Result<CommandOutcome, String> {
-        Ok(CommandOutcome::Message(self.0.len().to_string()))
-    }
-}
-
-fn rss_kib() -> i64 {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap();
-    let line = status
-        .lines()
-        .find(|line| line.starts_with("VmRSS:"))
-        .unwrap();
-    line.split_whitespace().nth(1).unwrap().parse().unwrap()
-}
-
-fn disabled_lifecycle(modules: Vec<&'static dyn Module>) {
-    let mut registry = Registry::new(modules).unwrap();
-    registry.startup().unwrap();
-    assert!(registry.run_command("ballast.run").is_err());
-}
 use duskterm_app::modules::builtin;
-
-fn thread_count() -> usize {
-    std::fs::read_dir("/proc/self/task").map_or(0, Iterator::count)
-}
 
 #[test]
 fn every_disabled_module_is_inert() {
-    let before = thread_count();
+    #[cfg(target_os = "linux")]
+    let before = proc_figures::thread_count();
     let mut registry = Registry::new(builtin()).unwrap();
     registry.startup().unwrap();
     let manifests: Vec<_> = builtin()
@@ -143,28 +85,105 @@ fn every_disabled_module_is_inert() {
     }
     assert!(registry.commands().is_empty());
     assert!(registry.profile_entries().is_empty());
-    assert_eq!(thread_count(), before);
+    #[cfg(target_os = "linux")]
+    assert_eq!(proc_figures::thread_count(), before);
     drop(registry);
+    #[cfg(target_os = "linux")]
+    proc_figures::disabled_modules_cost_no_memory();
+}
 
-    let with_ballast = || {
-        let mut modules = builtin();
-        modules.push(&BALLAST_MODULE);
-        modules
+/// Thread and RSS figures read from `/proc`, which only Linux has. The registry checks above run
+/// on every platform; these measure the "no threads, no allocations" rule where it can be read.
+#[cfg(target_os = "linux")]
+mod proc_figures {
+    use super::builtin;
+    use dt_module_api::{
+        Activation, ActiveModule, CommandDecl, CommandOutcome, Module, ModuleContext,
+        ModuleManifest, Registry,
     };
-    disabled_lifecycle(with_ballast());
-    let rss = rss_kib();
-    disabled_lifecycle(with_ballast());
-    assert!(
-        rss_kib() - rss <= NOISE_KIB,
-        "a disabled module raised RSS by {} KiB",
-        rss_kib() - rss
-    );
 
-    let mut active = Registry::new(with_ballast()).unwrap();
-    active.set_enabled("ballast", true).unwrap();
-    active.run_command("ballast.run").unwrap();
-    assert!(
-        rss_kib() - rss >= 4096,
-        "the positive control did not raise RSS"
-    );
+    const NOISE_KIB: i64 = 120;
+    const BALLAST: usize = 8 * 1024 * 1024;
+
+    static BALLAST_MANIFEST: ModuleManifest = ModuleManifest {
+        id: "ballast",
+        name: "Ballast",
+        description: "",
+        depends_on: &[],
+        activation: &[Activation::OnCommand("ballast.run")],
+        commands: &[CommandDecl {
+            id: "ballast.run",
+            title: "Ballast",
+        }],
+        default_enabled: false,
+        estimated_kib: 8192,
+    };
+
+    static BALLAST_MODULE: Ballast = Ballast;
+
+    struct Ballast;
+    struct ActiveBallast(Vec<u8>);
+
+    impl Module for Ballast {
+        fn manifest(&self) -> &ModuleManifest {
+            &BALLAST_MANIFEST
+        }
+
+        fn activate(&self, _: &mut ModuleContext) -> Result<Box<dyn ActiveModule>, String> {
+            Ok(Box::new(ActiveBallast(vec![1; BALLAST])))
+        }
+    }
+
+    impl ActiveModule for ActiveBallast {
+        fn run_command(
+            &mut self,
+            _: &str,
+            _: &mut ModuleContext,
+        ) -> Result<CommandOutcome, String> {
+            Ok(CommandOutcome::Message(self.0.len().to_string()))
+        }
+    }
+
+    fn rss_kib() -> i64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status
+            .lines()
+            .find(|line| line.starts_with("VmRSS:"))
+            .unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
+    fn disabled_lifecycle(modules: Vec<&'static dyn Module>) {
+        let mut registry = Registry::new(modules).unwrap();
+        registry.startup().unwrap();
+        assert!(registry.run_command("ballast.run").is_err());
+    }
+
+    pub(super) fn thread_count() -> usize {
+        std::fs::read_dir("/proc/self/task").map_or(0, Iterator::count)
+    }
+
+    pub(super) fn disabled_modules_cost_no_memory() {
+        let with_ballast = || {
+            let mut modules = builtin();
+            modules.push(&BALLAST_MODULE);
+            modules
+        };
+        disabled_lifecycle(with_ballast());
+        let rss = rss_kib();
+        disabled_lifecycle(with_ballast());
+        assert!(
+            rss_kib() - rss <= NOISE_KIB,
+            "a disabled module raised RSS by {} KiB",
+            rss_kib() - rss
+        );
+
+        let mut active = Registry::new(with_ballast()).unwrap();
+        active.set_enabled("ballast", true).unwrap();
+        active.run_command("ballast.run").unwrap();
+        assert!(
+            rss_kib() - rss >= 4096,
+            "the positive control did not raise RSS"
+        );
+    }
 }

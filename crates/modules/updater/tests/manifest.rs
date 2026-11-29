@@ -244,10 +244,12 @@ fn target_names_a_known_triple() {
 /// The example in `docs/updater-manifest.md` is a valid manifest.
 #[test]
 fn documented_example_parses() {
+    // A Windows checkout may turn the doc's line ends into CRLF.
     let doc = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs/updater-manifest.md"),
     )
-    .unwrap();
+    .unwrap()
+    .replace("\r\n", "\n");
     let start = doc.find("```json\n").expect("a ```json block") + "```json\n".len();
     let end = start + doc[start..].find("```").unwrap();
     let example = &doc.as_bytes()[start..end];

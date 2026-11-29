@@ -398,7 +398,8 @@ fn old_hello_manifest_still_loads() {
 #[test]
 fn docs_example_parses() {
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plugin-manifest.md");
-    let text = std::fs::read_to_string(docs).unwrap();
+    // A Windows checkout may turn the doc's line ends into CRLF.
+    let text = std::fs::read_to_string(docs).unwrap().replace("\r\n", "\n");
     let example = text
         .split("```toml\n")
         .nth(1)

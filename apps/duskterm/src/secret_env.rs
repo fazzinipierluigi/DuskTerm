@@ -220,12 +220,15 @@ mod tests {
 
     #[test]
     fn plain_values_expand_and_references_wait() {
+        // Windows profiles write variables as `%NAME%`, the others as `$NAME`.
+        let unset = if cfg!(windows) {
+            "%DUSKTERM_SURELY_UNSET_VAR%!"
+        } else {
+            "$DUSKTERM_SURELY_UNSET_VAR!"
+        };
         let env = vec![
             ("REF".to_owned(), "secret:env/p/REF".to_owned()),
-            (
-                "UNKNOWN".to_owned(),
-                "$DUSKTERM_SURELY_UNSET_VAR!".to_owned(),
-            ),
+            ("UNKNOWN".to_owned(), unset.to_owned()),
         ];
         let expanded = expand_plain(env);
         assert_eq!(expanded[0].1, "secret:env/p/REF");
