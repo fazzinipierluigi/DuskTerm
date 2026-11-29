@@ -54,7 +54,8 @@ fn control_bytes_in_hexdump_are_not_interpreted() {
     assert!(!line.contains('\u{1b}'));
 }
 
-#[cfg(unix)]
+// A pty stands in for the port; macOS refuses serial ioctls on a pty.
+#[cfg(target_os = "linux")]
 #[test]
 fn session_exchanges_data_over_a_port() {
     use dt_mod_serial::{InputMode, NewlineConversion, SerialConfig, SerialSession};
@@ -223,7 +224,8 @@ fn newline_conversion_follows_tabby() {
 }
 
 /// A sink that answers output by writing to the session, as login scripts do, must not deadlock.
-#[cfg(unix)]
+// A pty stands in for the port; macOS refuses serial ioctls on a pty.
+#[cfg(target_os = "linux")]
 #[test]
 fn sink_may_write_back_from_output() {
     use dt_mod_serial::{InputMode, NewlineConversion, SerialConfig, SerialSession};
@@ -342,7 +344,8 @@ fn closed_port_holds_lines_and_refuses_keys() {
     );
 }
 
-#[cfg(unix)]
+// A pty stands in for the port; macOS refuses serial ioctls on a pty.
+#[cfg(target_os = "linux")]
 mod port {
     use dt_mod_serial::{
         InputMode, LineEditor, NewlineConversion, OutputMode, SerialConfig, SerialSession,

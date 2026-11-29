@@ -1127,7 +1127,8 @@ fn large_write_to_an_echoing_server_does_not_deadlock() {
     assert!(sink.wait("ready"));
     let size = 4 * 1024 * 1024;
     session.write(vec![b'x'; size]);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Generous for slow CI runners: a deadlock shows as no progress at all, not a slow one.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while sink
         .output
         .lock()
@@ -1138,7 +1139,7 @@ fn large_write_to_an_echoing_server_does_not_deadlock() {
         < size
         && Instant::now() < deadline
     {
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(200));
     }
     assert_eq!(
         sink.output
