@@ -164,26 +164,16 @@ fn ci_gate_uses_latest_attempt() {
 
 #[test]
 fn release_key_check_refuses_only_the_development_key() {
-    let (dev, release) = ([1_u8; 32], [2_u8; 32]);
+    let (dev, ci, release) = ([1_u8; 32], [2_u8; 32], [3_u8; 32]);
     assert!(matches!(
-        release_key_check(&dev, &dev),
+        release_key_check(&[ci, dev], &dev),
         Err(ReleaseError::DevKeyEmbedded)
     ));
-    release_key_check(&release, &dev).unwrap();
+    release_key_check(&[ci, release], &dev).unwrap();
 }
 
-/// Today the build embeds the development key, so the release check must refuse it.
-/// Switching `PUBLIC_KEY` to `RELEASE_PUBLIC_KEY` makes the same test require a pass.
+/// The build trusts the CI and recovery keys, never the development key.
 #[test]
 fn release_key_is_embedded() {
-    let result = xtask::release_check::release_key_is_embedded();
-    if dt_mod_updater::PUBLIC_KEY == dt_mod_updater::DEV_PUBLIC_KEY {
-        let message = result.unwrap_err().to_string();
-        assert_eq!(
-            message,
-            "development key embedded: set PUBLIC_KEY = RELEASE_PUBLIC_KEY in crates/modules/updater/src/manifest.rs"
-        );
-    } else {
-        result.unwrap();
-    }
+    xtask::release_check::release_key_is_embedded().unwrap();
 }

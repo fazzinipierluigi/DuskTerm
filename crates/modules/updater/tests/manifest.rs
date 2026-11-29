@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use dt_mod_updater::{
-    DEV_PUBLIC_KEY, PUBLIC_KEY, Pre, PreKind, RELEASE_PUBLIC_KEY, UpdateError, Version, pick,
-    verify_manifest,
+    CI_PUBLIC_KEY, DEV_PUBLIC_KEY, Pre, PreKind, RELEASE_PUBLIC_KEY, TRUSTED_KEYS, UpdateError,
+    Version, pick, trusted_keys, verify_manifest, verify_with_any,
 };
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use std::path::PathBuf;
@@ -187,7 +187,42 @@ fn embedded_keys_are_valid_and_distinct() {
     assert_ne!(DEV_PUBLIC_KEY, [0; 32]);
     VerifyingKey::from_bytes(&DEV_PUBLIC_KEY).unwrap();
     VerifyingKey::from_bytes(&RELEASE_PUBLIC_KEY).unwrap();
-    assert!(PUBLIC_KEY == DEV_PUBLIC_KEY || PUBLIC_KEY == RELEASE_PUBLIC_KEY);
+}
+
+#[test]
+fn trusted_keys_are_ci_and_recovery() {
+    assert_eq!(TRUSTED_KEYS, [CI_PUBLIC_KEY, RELEASE_PUBLIC_KEY]);
+    assert!(!TRUSTED_KEYS.contains(&DEV_PUBLIC_KEY));
+    assert_ne!(CI_PUBLIC_KEY, RELEASE_PUBLIC_KEY);
+    assert_eq!(trusted_keys().unwrap().len(), 2);
+}
+
+#[test]
+fn either_trusted_key_verifies() {
+    let (a, b) = (test_key(21), test_key(22));
+    let bytes = fixture("manifest.json");
+    let signature = sign(&a, &bytes);
+    for keys in [
+        [a.verifying_key(), b.verifying_key()],
+        [b.verifying_key(), a.verifying_key()],
+    ] {
+        verify_with_any(&bytes, &signature, &keys).unwrap();
+    }
+}
+
+#[test]
+fn untrusted_key_is_refused() {
+    let bytes = fixture("manifest.json");
+    let signature = sign(&test_key(21), &bytes);
+    let keys = [test_key(22).verifying_key(), test_key(23).verifying_key()];
+    assert!(matches!(
+        verify_with_any(&bytes, &signature, &keys),
+        Err(UpdateError::Signature)
+    ));
+    assert!(matches!(
+        verify_with_any(&bytes, &signature, &[]),
+        Err(UpdateError::Signature)
+    ));
 }
 
 #[test]

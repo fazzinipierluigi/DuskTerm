@@ -16,15 +16,24 @@ pub const DEV_PUBLIC_KEY: [u8; 32] = [
     0xf6, 0xdf, 0xc4, 0x85, 0xab, 0x39, 0xb7, 0x9c, 0x74, 0x21, 0xbd, 0x31, 0x13, 0x71, 0xaa, 0x5a,
 ];
 
-/// Release public key. Its private half is kept offline by the owner.
+/// Recovery public key. Its private half is kept offline by the owner; it signs a manifest only
+/// when the CI key is lost or must be replaced.
 pub const RELEASE_PUBLIC_KEY: [u8; 32] = [
     0xbc, 0x9e, 0xea, 0xeb, 0xe8, 0x0f, 0xc0, 0xde, 0xdb, 0xbf, 0x2a, 0x91, 0x0f, 0x75, 0xb8, 0xec,
     0xaa, 0x8b, 0xc9, 0xeb, 0x7c, 0x10, 0x95, 0x10, 0xac, 0xb7, 0x44, 0x4d, 0x56, 0xdd, 0x78, 0xc4,
 ];
 
-/// The key this build trusts. Set it to `RELEASE_PUBLIC_KEY` before the first release;
-/// `cargo xtask release-check` refuses a release while it is the development key.
-pub const PUBLIC_KEY: [u8; 32] = RELEASE_PUBLIC_KEY;
+/// CI public key. The release workflow signs every feed with its private half, the GitHub
+/// secret `UPDATER_SIGNING_KEY`.
+pub const CI_PUBLIC_KEY: [u8; 32] = [
+    0xca, 0xfd, 0xa0, 0x7e, 0xfb, 0x0e, 0x7f, 0x5b, 0x49, 0x66, 0x29, 0x77, 0xcd, 0x4c, 0x61, 0x75,
+    0xe0, 0xaf, 0x5d, 0x7f, 0x69, 0x7f, 0x7f, 0xbc, 0x1a, 0x7f, 0xa2, 0xfb, 0x4b, 0xb3, 0x16, 0xf8,
+];
+
+/// The keys this build trusts: a manifest signed by either one is accepted, so losing one key
+/// does not stop updates. A build signed by a still-trusted key can carry a new set.
+/// `cargo xtask release-check` refuses a release that trusts the development key.
+pub const TRUSTED_KEYS: [[u8; 32]; 2] = [CI_PUBLIC_KEY, RELEASE_PUBLIC_KEY];
 
 /// The manifest target this build updates from.
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
@@ -407,6 +416,26 @@ pub fn verify_manifest(
     Ok(UpdateManifest { version, targets })
 }
 
+/// [`verify_manifest`] with the first of `keys` the signature verifies with.
+///
+/// # Errors
+/// [`UpdateError::Signature`] when no key verifies it (or `keys` is empty);
+/// [`UpdateError::Manifest`] when signed bytes are not a valid manifest.
+pub fn verify_with_any(
+    bytes: &[u8],
+    signature: &[u8; 64],
+    keys: &[VerifyingKey],
+) -> Result<UpdateManifest, UpdateError> {
+    let key = keys
+        .iter()
+        .find(|key| {
+            key.verify_strict(bytes, &Signature::from_bytes(signature))
+                .is_ok()
+        })
+        .ok_or(UpdateError::Signature)?;
+    verify_manifest(bytes, signature, key)
+}
+
 /// The artifact for `target` when the manifest is strictly newer than `current`.
 #[must_use]
 pub fn pick<'a>(
@@ -419,10 +448,13 @@ pub fn pick<'a>(
         .flatten()
 }
 
-/// The embedded trusted key as a verifying key.
+/// The embedded trusted keys ([`TRUSTED_KEYS`]) as verifying keys.
 ///
 /// # Errors
-/// [`UpdateError::Signature`] if the embedded bytes are not a valid ed25519 point.
-pub fn trusted_key() -> Result<VerifyingKey, UpdateError> {
-    VerifyingKey::from_bytes(&PUBLIC_KEY).map_err(|_| UpdateError::Signature)
+/// [`UpdateError::Signature`] if embedded bytes are not a valid ed25519 point.
+pub fn trusted_keys() -> Result<Vec<VerifyingKey>, UpdateError> {
+    TRUSTED_KEYS
+        .iter()
+        .map(|key| VerifyingKey::from_bytes(key).map_err(|_| UpdateError::Signature))
+        .collect()
 }

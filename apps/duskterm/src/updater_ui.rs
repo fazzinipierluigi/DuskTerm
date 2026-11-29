@@ -11,7 +11,7 @@ use dt_core::i18n::{tr, tr_with};
 use dt_mod_updater::{
     ApplyPlan, Artifact, CheckResult, Checked, ID, READ_TIMEOUT, UpdateError, VerifyingKey,
     Version, apply_update, check, cleanup_old, current_version, download_update, due, plan_for,
-    recover_update, settings_from, trusted_key,
+    recover_update, settings_from, trusted_keys,
 };
 use gpui::{Context, Window};
 use std::path::{Path, PathBuf};
@@ -54,9 +54,9 @@ fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// The key the feed must be signed with. The flows sign a local feed with a throwaway key,
+/// The keys the feed may be signed with. The flows sign a local feed with a throwaway key,
 /// passed as 64 hex characters; the hook exists only in `test-hooks` builds.
-fn feed_key() -> Result<VerifyingKey, UpdateError> {
+fn feed_keys() -> Result<Vec<VerifyingKey>, UpdateError> {
     if let Some(hex) = crate::test_hooks::var("DUSKTERM_TEST_UPDATER_KEY") {
         let hex = hex.to_string_lossy();
         let bytes: Option<Vec<u8>> = (0..hex.len())
@@ -66,9 +66,11 @@ fn feed_key() -> Result<VerifyingKey, UpdateError> {
         let bytes: [u8; 32] = bytes
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or(UpdateError::Signature)?;
-        return VerifyingKey::from_bytes(&bytes).map_err(|_| UpdateError::Signature);
+        return VerifyingKey::from_bytes(&bytes)
+            .map(|key| vec![key])
+            .map_err(|_| UpdateError::Signature);
     }
-    trusted_key()
+    trusted_keys()
 }
 
 /// The version this build reports. The flows stand in for a newer binary with the hook, since
@@ -207,8 +209,8 @@ impl Workspace {
         let cancel = self.updater.start();
         let current = running_version();
         let job = cx.background_executor().spawn(async move {
-            let key = feed_key()?;
-            let checked = check(&url, current, &key)?;
+            let keys = feed_keys()?;
+            let checked = check(&url, current, &keys)?;
             let exe = checked.artifact.as_ref().and_then(|_| installed_exe());
             let plan = exe.as_deref().map(plan_for);
             Ok::<_, UpdateError>(Found { checked, plan, exe })

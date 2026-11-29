@@ -5,7 +5,8 @@
 //! `.private/` directory. Its bytes are never printed: only the public key is.
 
 use dt_mod_updater::{
-    DEV_PUBLIC_KEY, EXTRA_FILES, RELEASE_PUBLIC_KEY, UpdateManifest, Version, verify_manifest,
+    CI_PUBLIC_KEY, DEV_PUBLIC_KEY, EXTRA_FILES, RELEASE_PUBLIC_KEY, UpdateManifest, Version,
+    verify_manifest,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use std::fs::{self, OpenOptions};
@@ -14,13 +15,14 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-/// The two key names: `dev` signs test feeds, `release` signs published releases.
-pub const KEY_NAMES: [&str; 2] = ["dev", "release"];
+/// The key names: `dev` signs test feeds, `ci` is the release workflow's key (its private half
+/// is the GitHub secret `UPDATER_SIGNING_KEY`), `release` is the offline recovery key.
+pub const KEY_NAMES: [&str; 3] = ["dev", "release", "ci"];
 
 /// Why a key or signature command failed. Never carries key bytes.
 #[derive(Debug, Error)]
 pub enum KeyError {
-    #[error("unknown key name {0:?}: use dev or release")]
+    #[error("unknown key name {0:?}: use dev, release or ci")]
     UnknownName(String),
     #[error("{0} already exists: refusing to overwrite a key")]
     Exists(PathBuf),
@@ -48,7 +50,7 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> KeyError + '_ {
 /// `<dir>/updater-<name>.key` for a known key name.
 ///
 /// # Errors
-/// [`KeyError::UnknownName`] when `name` is neither `dev` nor `release`.
+/// [`KeyError::UnknownName`] when `name` is not one of [`KEY_NAMES`].
 pub fn key_path(dir: &Path, name: &str) -> Result<PathBuf, KeyError> {
     if KEY_NAMES.contains(&name) {
         Ok(dir.join(format!("updater-{name}.key")))
@@ -65,6 +67,7 @@ pub fn embedded_public_key(name: &str) -> Result<[u8; 32], KeyError> {
     match name {
         "dev" => Ok(DEV_PUBLIC_KEY),
         "release" => Ok(RELEASE_PUBLIC_KEY),
+        "ci" => Ok(CI_PUBLIC_KEY),
         other => Err(KeyError::UnknownName(other.to_owned())),
     }
 }

@@ -44,7 +44,7 @@ pub enum ReleaseError {
     #[error("invalid Cargo.toml at the tagged commit: {0}")]
     Manifest(String),
     #[error(
-        "development key embedded: set PUBLIC_KEY = RELEASE_PUBLIC_KEY in crates/modules/updater/src/manifest.rs"
+        "development key trusted: remove DEV_PUBLIC_KEY from TRUSTED_KEYS in crates/modules/updater/src/manifest.rs"
     )]
     DevKeyEmbedded,
 }
@@ -84,24 +84,27 @@ pub fn ci_green(runs: &[CheckRun]) -> Result<(), ReleaseError> {
     Ok(())
 }
 
-/// Refuses a release whose trusted updater key `embedded` is the development key `dev`.
+/// Refuses a trusted key set that contains the development key.
 ///
 /// # Errors
-/// Returns [`ReleaseError::DevKeyEmbedded`] when the two keys are equal.
-pub fn release_key_check(embedded: &[u8; 32], dev: &[u8; 32]) -> Result<(), ReleaseError> {
-    if embedded == dev {
+/// [`ReleaseError::DevKeyEmbedded`] when `trusted` contains `dev`.
+pub fn release_key_check(trusted: &[[u8; 32]], dev: &[u8; 32]) -> Result<(), ReleaseError> {
+    if trusted.contains(dev) {
         Err(ReleaseError::DevKeyEmbedded)
     } else {
         Ok(())
     }
 }
 
-/// Requires the updater compiled into this build to trust the release key.
+/// Requires the updater compiled into this build to trust only release keys.
 ///
 /// # Errors
-/// Returns [`ReleaseError::DevKeyEmbedded`] while `PUBLIC_KEY` is `DEV_PUBLIC_KEY`.
+/// Returns [`ReleaseError::DevKeyEmbedded`] while `TRUSTED_KEYS` contains `DEV_PUBLIC_KEY`.
 pub fn release_key_is_embedded() -> Result<(), ReleaseError> {
-    release_key_check(&dt_mod_updater::PUBLIC_KEY, &dt_mod_updater::DEV_PUBLIC_KEY)
+    release_key_check(
+        &dt_mod_updater::TRUSTED_KEYS,
+        &dt_mod_updater::DEV_PUBLIC_KEY,
+    )
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output, ReleaseError> {

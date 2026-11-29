@@ -183,3 +183,12 @@ fn release_manifest_lists_every_target_and_the_windows_bundle() {
     ));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn ci_key_name_is_known() {
+    assert_eq!(
+        xtask::updater::embedded_public_key("ci").unwrap(),
+        dt_mod_updater::CI_PUBLIC_KEY
+    );
+    assert!(xtask::updater::KEY_NAMES.contains(&"ci"));
+}

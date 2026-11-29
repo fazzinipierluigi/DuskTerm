@@ -1,6 +1,6 @@
 //! The update check: when it is due, its settings, and one fetch of the signed feed.
 
-use crate::manifest::{Artifact, TARGET, UpdateError, Version, pick, verify_manifest};
+use crate::manifest::{Artifact, TARGET, UpdateError, Version, pick, verify_with_any};
 use ed25519_dalek::VerifyingKey;
 use std::io::Read;
 use std::time::Duration;
@@ -76,7 +76,7 @@ pub fn current_version() -> Version {
         .unwrap_or(Version::new(0, 0, 0))
 }
 
-/// Fetches the manifest at `url` and its signature at `<url>.sig`, verifies them with `key`
+/// Fetches the manifest at `url` and its signature at `<url>.sig`, verifies them with one of `keys`
 /// and compares the version with `current`. Blocking: run it off the UI thread.
 ///
 /// An empty `url` returns [`CheckResult::Disabled`] without creating a client or touching
@@ -86,7 +86,7 @@ pub fn current_version() -> Version {
 /// [`UpdateError::Http`] for network failures and stalls, [`UpdateError::Signature`] for a
 /// signature that is not 64 bytes or does not verify, [`UpdateError::Manifest`] for a signed
 /// manifest that is not valid.
-pub fn check(url: &str, current: Version, key: &VerifyingKey) -> Result<Checked, UpdateError> {
+pub fn check(url: &str, current: Version, keys: &[VerifyingKey]) -> Result<Checked, UpdateError> {
     let url = url.trim();
     if url.is_empty() {
         return Ok(Checked {
@@ -99,7 +99,7 @@ pub fn check(url: &str, current: Version, key: &VerifyingKey) -> Result<Checked,
     let signature: [u8; 64] = fetch(&client, &format!("{url}.sig"), 64)?
         .try_into()
         .map_err(|_| UpdateError::Signature)?;
-    let manifest = verify_manifest(&bytes, &signature, key)?;
+    let manifest = verify_with_any(&bytes, &signature, keys)?;
     Ok(match pick(&manifest, TARGET, current) {
         Some(artifact) => Checked {
             result: CheckResult::Available(manifest.version),

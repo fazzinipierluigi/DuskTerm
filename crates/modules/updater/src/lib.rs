@@ -20,8 +20,9 @@ pub use check::{
 pub use ed25519_dalek::VerifyingKey;
 
 pub use manifest::{
-    Artifact, DEV_PUBLIC_KEY, EXTRA_FILES, ExtraFile, PUBLIC_KEY, Pre, PreKind, RELEASE_PUBLIC_KEY,
-    TARGET, UpdateError, UpdateManifest, Version, pick, trusted_key, verify_manifest,
+    Artifact, CI_PUBLIC_KEY, DEV_PUBLIC_KEY, EXTRA_FILES, ExtraFile, Pre, PreKind,
+    RELEASE_PUBLIC_KEY, TARGET, TRUSTED_KEYS, UpdateError, UpdateManifest, Version, pick,
+    trusted_keys, verify_manifest, verify_with_any,
 };
 
 use dt_module_api::{
