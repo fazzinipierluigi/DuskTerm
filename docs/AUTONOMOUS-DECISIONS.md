@@ -571,3 +571,24 @@ above that says the self-updater replaces only `duskterm.exe`.
 | Bundle swaps, recoveries and the `.old` cleanup in `cleanup_old` hold an exclusive `File::try_lock` on `.duskterm-update.lock` beside the binary. The empty file is never deleted (fix round 3); a busy lock gives `UpdateError::Busy` for an update and skips recovery and cleanup, retried later | Re-review Minor 1: a second instance must not undo a swap in progress or delete its rollback copies. An OS lock dies with the process. Deleting the file could let two processes lock different files | A PID in the journal (no liveness check on Windows); compare file identity on Windows | Low |
 | Every update first runs the recovery; if it cannot finish, `UpdateError::Interrupted` ("restart DuskTerm and try again") and nothing is touched | Re-review Minor 2: `remove_stale` must never delete `.old` copies a journal needs | Merge the journal | Low |
 | Fix round 3: journal lines carry hashes (`aside <name> <old> <new>`, `new <name> <new>`). Recovery decides for the whole journal before changing a file: restore when `.old` has the old hash and the file is missing or has the new hash, remove a `new` file with the new hash, nothing when the file has the old hash and no `.old`. Any other state (something else installed the bundle, such as the zip) drops the journal and its `.old` copies with a warning and touches nothing; so does an unreadable journal | Re-review 2 Important: a stale journal judged by presence could undo a fresh reinstall | Journal timestamps (zip extraction keeps archive times) | Low |
+
+## Channels, CI signing and switchable modules (2026-11-29)
+
+Owner decisions: two update channels, Stable (default) and Canary; pre-release tags `X.Y.Z-aN`,
+`-bN`, `-rcN` only from `develop`, stable tags only from `main`; the first release is `0.1.0` on
+Stable; signing by a CI key plus an offline recovery key; minisign dropped; the updater on by
+default; serial, Gist sync and Tabby import as modules off by default, SSH, SFTP, Telnet, ZMODEM
+and quake as modules on by default, the vault always on; an interface font separate from the
+terminal font. Specs: `docs/superpowers/specs/2026-11-29-update-channels-design.md`,
+`docs/superpowers/specs/2026-11-29-switchable-modules-design.md`.
+
+| Decision | Reason | Alternative | Risk |
+| --- | --- | --- | --- |
+| A pre-release build with no saved channel uses Canary | People testing an rc keep getting the next one | Always Stable | Low |
+| A channel feed answering 404 reads as "up to date" | A channel with no release yet stays quiet | Show an error daily | Low |
+| The canary feed is a rolling GitHub release tagged `canary` that only moves forward | GitHub has no "latest including pre-releases" URL | GitHub Pages | Low |
+| The signing job checks `update.json` against the release files with `packaging/release/feeds.py` before signing | `update.json` comes from a job that builds project code | Trust it | Low |
+| Choosing a profile whose module is off turns the module on and opens it | The user chose it on purpose | Refuse with a notice | Low |
+| A restored tab of a kind whose module is off reopens as a waiting pane with the reason | Keeps the layout, no new dialog | Skip the tab | Low |
+| Multi-line text areas keep the terminal font | Login scripts read better monospaced | Interface font | Low |
+| The Linux interface font comes from GNOME `gsettings` or KDE `kdeglobals`, read in the background | GPUI's `.SystemUIFont` means IBM Plex Sans on Linux | Block the start on `gsettings` | Low |

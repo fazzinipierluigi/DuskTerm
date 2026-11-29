@@ -58,12 +58,12 @@
 - Consumes: nothing new.
 - Produces: `pub const CI_PUBLIC_KEY: [u8; 32]`; `RELEASE_PUBLIC_KEY` stays (the recovery key, doc comment says so); `pub const TRUSTED_KEYS: [[u8; 32]; 2] = [CI_PUBLIC_KEY, RELEASE_PUBLIC_KEY]` replaces `PUBLIC_KEY`; `pub fn trusted_keys() -> Result<Vec<VerifyingKey>, UpdateError>`; `pub fn verify_with_any(bytes: &[u8], signature: &[u8; 64], keys: &[VerifyingKey]) -> Result<UpdateManifest, UpdateError>`; `check(url, current, keys: &[VerifyingKey])`. `KEY_NAMES = ["dev", "release", "ci"]`. `release_key_is_embedded()` fails when `TRUSTED_KEYS` contains `DEV_PUBLIC_KEY`.
 
-- [ ] **Step 1: Generate the CI key** on this machine: `cargo xtask updater-keygen --name ci` after adding `"ci"` to `KEY_NAMES` and `embedded_public_key` (`"ci" => Ok(CI_PUBLIC_KEY)`). It writes `.private/updater-ci.key` (0600, git-ignored) and prints the public array; paste it into `CI_PUBLIC_KEY`. Never print or commit the private key.
-- [ ] **Step 2: Write the failing tests** `either_trusted_key_verifies` (manifest signed by key A accepted with `[A, B]` and `[B, A]`), `untrusted_key_is_refused` (`UpdateError::Signature` with `[B, C]`), `trusted_keys_are_ci_and_recovery` (`TRUSTED_KEYS == [CI_PUBLIC_KEY, RELEASE_PUBLIC_KEY]`, neither equals `DEV_PUBLIC_KEY`), xtask `ci_key_name_is_known`.
-- [ ] **Step 3: Run** `cargo test -p dt-mod-updater -p xtask` — expected FAIL.
-- [ ] **Step 4: Implement**; `feed_key()` becomes `feed_keys() -> Result<Vec<VerifyingKey>, UpdateError>`, the test hook still returns its single key.
-- [ ] **Step 5: Run** `cargo test -p dt-mod-updater -p xtask -p duskterm updater && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
-- [ ] **Step 6: Commit** `feat(updater): trust a CI key and an offline recovery key`
+- [x] **Step 1: Generate the CI key** on this machine: `cargo xtask updater-keygen --name ci` after adding `"ci"` to `KEY_NAMES` and `embedded_public_key` (`"ci" => Ok(CI_PUBLIC_KEY)`). It writes `.private/updater-ci.key` (0600, git-ignored) and prints the public array; paste it into `CI_PUBLIC_KEY`. Never print or commit the private key.
+- [x] **Step 2: Write the failing tests** `either_trusted_key_verifies` (manifest signed by key A accepted with `[A, B]` and `[B, A]`), `untrusted_key_is_refused` (`UpdateError::Signature` with `[B, C]`), `trusted_keys_are_ci_and_recovery` (`TRUSTED_KEYS == [CI_PUBLIC_KEY, RELEASE_PUBLIC_KEY]`, neither equals `DEV_PUBLIC_KEY`), xtask `ci_key_name_is_known`.
+- [x] **Step 3: Run** `cargo test -p dt-mod-updater -p xtask` — expected FAIL.
+- [x] **Step 4: Implement**; `feed_key()` becomes `feed_keys() -> Result<Vec<VerifyingKey>, UpdateError>`, the test hook still returns its single key.
+- [x] **Step 5: Run** `cargo test -p dt-mod-updater -p xtask -p duskterm updater && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
+- [x] **Step 6: Commit** `feat(updater): trust a CI key and an offline recovery key`
 
 ### Task 3: Channels in the updater and its settings
 
@@ -75,11 +75,11 @@
 - Consumes: Task 1 `Version::is_prerelease`.
 - Produces: `pub enum Channel { Stable, Canary }` with `as_str()` (`"stable"`, `"canary"`); `pub const STABLE_FEED: &str`, `pub const CANARY_FEED: &str` (Global Constraints URLs); `Settings { channel: Option<Channel>, url: String, check_on_start: bool, last_check: Option<u64> }`; `Settings::channel_for(&self, current: Version) -> Channel` (saved value, else `Canary` when `current.is_prerelease()`, else `Stable`); `Settings::feed_url(&self, current: Version) -> String` (non-empty `url` override wins, else the channel's feed). `CheckResult::Disabled` stays for an empty override only. Module `default_enabled: true`.
 
-- [ ] **Step 1: Write the failing tests** `stable_feed_url_for_stable_build` (no channel, `0.1.0` gives `STABLE_FEED`), `prerelease_build_defaults_to_canary` (`0.2.0-rc1` gives `CANARY_FEED`), `saved_channel_wins` (`channel = "stable"` with `0.2.0-rc1` gives `STABLE_FEED`), `unknown_channel_reads_as_unset` (`channel = "nightly"`), `url_override_wins`, `missing_feed_is_up_to_date` (`check` against a URL answering 404 returns `CheckResult::UpToDate`; serve it with the HTTP test helper the existing `tests/apply.rs` uses, or `std::net::TcpListener` answering `HTTP/1.1 404`), `updater_is_on_by_default`, settings titles list with `"Update channel"` in place of `"Update feed"`.
-- [ ] **Step 2: Run** `cargo test -p dt-mod-updater -p duskterm settings_model` — expected FAIL.
-- [ ] **Step 3: Implement**. `fetch` maps `HttpError::Status { status: 404, .. }` on the manifest to "no feed yet"; `check` then returns `UpToDate`. The settings row "Update channel" (description "Stable gets final releases; Canary also gets release candidates, alpha and beta builds") picks Stable/Canary and writes `channel`; under it, when the installed version is a pre-release newer than anything stable can offer and the channel is Stable, the muted text "This version stays until a stable release is newer". Italian strings: "Canale di aggiornamento", "Stabile", "Canary", and translations of the two sentences. Remove the "Off until the public feed exists" comment.
-- [ ] **Step 4: Run** `cargo test -p dt-mod-updater -p duskterm && cargo clippy --workspace --all-targets -- -D warnings` and the i18n test `every_duskterm_entry_is_translated` — expected PASS.
-- [ ] **Step 5: Commit** `feat(updater): stable and canary channels, on by default`
+- [x] **Step 1: Write the failing tests** `stable_feed_url_for_stable_build` (no channel, `0.1.0` gives `STABLE_FEED`), `prerelease_build_defaults_to_canary` (`0.2.0-rc1` gives `CANARY_FEED`), `saved_channel_wins` (`channel = "stable"` with `0.2.0-rc1` gives `STABLE_FEED`), `unknown_channel_reads_as_unset` (`channel = "nightly"`), `url_override_wins`, `missing_feed_is_up_to_date` (`check` against a URL answering 404 returns `CheckResult::UpToDate`; serve it with the HTTP test helper the existing `tests/apply.rs` uses, or `std::net::TcpListener` answering `HTTP/1.1 404`), `updater_is_on_by_default`, settings titles list with `"Update channel"` in place of `"Update feed"`.
+- [x] **Step 2: Run** `cargo test -p dt-mod-updater -p duskterm settings_model` — expected FAIL.
+- [x] **Step 3: Implement**. `fetch` maps `HttpError::Status { status: 404, .. }` on the manifest to "no feed yet"; `check` then returns `UpToDate`. The settings row "Update channel" (description "Stable gets final releases; Canary also gets release candidates, alpha and beta builds") picks Stable/Canary and writes `channel`; under it, when the installed version is a pre-release newer than anything stable can offer and the channel is Stable, the muted text "This version stays until a stable release is newer". Italian strings: "Canale di aggiornamento", "Stabile", "Canary", and translations of the two sentences. Remove the "Off until the public feed exists" comment.
+- [x] **Step 4: Run** `cargo test -p dt-mod-updater -p duskterm && cargo clippy --workspace --all-targets -- -D warnings` and the i18n test `every_duskterm_entry_is_translated` — expected PASS.
+- [x] **Step 5: Commit** `feat(updater): stable and canary channels, on by default`
 
 ### Task 4: Release checks for pre-release tags
 
@@ -91,11 +91,11 @@
 - Consumes: Task 1 `Version` (`valid_tag(tag) = tag.parse::<dt_mod_updater::Version>().is_ok()`).
 - Produces: `check_release(repo, tag, sha, main_ref, develop_ref) -> Result<(), ReleaseError>`; new `ReleaseError::NotOnDevelop { sha, develop_ref }`.
 
-- [ ] **Step 1: Write the failing tests** (temp git repos as the existing tests build them): `prerelease_tag_on_develop_passes`, `prerelease_tag_only_on_main_fails` (`NotOnDevelop`), `stable_tag_only_on_develop_fails` (`NotOnMain`), `prerelease_tag_grammar` (`"0.2.0-rc1"` valid, `"0.2.0-rc.1"` and `"canary"` invalid), version mismatch still refused for `0.2.0-rc1` tag with `0.2.0` workspace version.
-- [ ] **Step 2: Run** `cargo test -p xtask --test release_check` — expected FAIL.
-- [ ] **Step 3: Implement**; CLAUDE.md line becomes: "Release tags are exactly `X.Y.Z` (stable, from `main`) or `X.Y.Z-aN`, `X.Y.Z-bN`, `X.Y.Z-rcN` (pre-releases, from `develop`), with no `v`."
-- [ ] **Step 4: Run** `cargo test -p xtask && cargo clippy -p xtask --all-targets -- -D warnings` — expected PASS.
-- [ ] **Step 5: Commit** `feat(release): pre-release tags from develop`
+- [x] **Step 1: Write the failing tests** (temp git repos as the existing tests build them): `prerelease_tag_on_develop_passes`, `prerelease_tag_only_on_main_fails` (`NotOnDevelop`), `stable_tag_only_on_develop_fails` (`NotOnMain`), `prerelease_tag_grammar` (`"0.2.0-rc1"` valid, `"0.2.0-rc.1"` and `"canary"` invalid), version mismatch still refused for `0.2.0-rc1` tag with `0.2.0` workspace version.
+- [x] **Step 2: Run** `cargo test -p xtask --test release_check` — expected FAIL.
+- [x] **Step 3: Implement**; CLAUDE.md line becomes: "Release tags are exactly `X.Y.Z` (stable, from `main`) or `X.Y.Z-aN`, `X.Y.Z-bN`, `X.Y.Z-rcN` (pre-releases, from `develop`), with no `v`."
+- [x] **Step 4: Run** `cargo test -p xtask && cargo clippy -p xtask --all-targets -- -D warnings` — expected PASS.
+- [x] **Step 5: Commit** `feat(release): pre-release tags from develop`
 
 ### Task 5: Release workflow: CI signing and the two feeds
 
@@ -107,18 +107,18 @@
 - Consumes: Task 4 `release-check --develop-ref`; the `update-manifest` job output `update.json` (unchanged generator).
 - Produces: `feeds.py verify-manifest --manifest F --dir D --version V --base-url U` (exit 1 unless every target's `url` is `U/<file>`, and `sha256`/`size` match the file of that name in `D`, for exactly the expected files); `feeds.py newer --candidate V --current V` (exit 0 when candidate is newer, by the Task 1 order; `--current` empty means newer); release assets `update.json`, `update.json.sig`.
 
-- [ ] **Step 1: Write the failing tests** in `test_feeds.py`: `version_order` (same list as Task 1), `canary_never_moves_back` (`newer("0.1.1", "0.2.0-rc1")` false, `newer("0.2.0", "0.2.0-rc1")` true, `newer("0.2.0-rc1", "")` true), `manifest_with_wrong_hash_is_refused`, `manifest_with_foreign_url_is_refused`, `manifest_with_missing_file_is_refused`, `good_manifest_passes`.
-- [ ] **Step 2: Run** `python3 -m unittest discover -s packaging/release` — expected FAIL.
-- [ ] **Step 3: Implement `feeds.py`.**
-- [ ] **Step 4: Edit `release.yml`:**
+- [x] **Step 1: Write the failing tests** in `test_feeds.py`: `version_order` (same list as Task 1), `canary_never_moves_back` (`newer("0.1.1", "0.2.0-rc1")` false, `newer("0.2.0", "0.2.0-rc1")` true, `newer("0.2.0-rc1", "")` true), `manifest_with_wrong_hash_is_refused`, `manifest_with_foreign_url_is_refused`, `manifest_with_missing_file_is_refused`, `good_manifest_passes`.
+- [x] **Step 2: Run** `python3 -m unittest discover -s packaging/release` — expected FAIL.
+- [x] **Step 3: Implement `feeds.py`.**
+- [x] **Step 4: Edit `release.yml`:**
   - triggers `['[0-9]+.[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+-*']`;
   - macOS: `CFBundleShortVersionString` and `CFBundleVersion` take the tag without its `-…` suffix (Apple accepts only numbers and dots); `apps/duskterm/build.rs` `resource_script` likewise drops the suffix before splitting (test `resource_version_ignores_prerelease`: `0.2.1-rc1` gives `0,2,1,0` and `"0.2.1-rc1"` as the text); `concurrency: { group: release, cancel-in-progress: false }`;
   - `validate` also fetches `+refs/heads/develop:refs/remotes/origin/develop`;
   - new job `sign` (needs `update-manifest`, `build`; `permissions: contents: read`; env `UPDATER_SIGNING_KEY`): checkout, download the three update artifacts and `update-manifest` by name, `python3 packaging/release/feeds.py verify-manifest …`, write the seed to a `mktemp` file removed by `trap`, wrap it as a PKCS#8 ed25519 DER (`302e020100300506032b657004220420` + seed) for `openssl pkey -inform DER`, `openssl pkeyutl -sign -rawin -in update.json -out update.json.sig`, check 64 bytes, `openssl pkeyutl -verify -rawin` with the public key derived from it, and fail unless that public key's raw 32 bytes equal `CI_PUBLIC_KEY` (hex committed in `packaging/release/ci-public-key.hex`); upload `update.json` and `update.json.sig` as artifact `signed-feed`;
   - `publish` needs `sign`; takes `update.json` and `update.json.sig` from `signed-feed` (expected-list updated), drops the minisign step and `SHA256SUMS.minisig`; `gh release create` with `--prerelease --latest=false` when the tag has a `-` suffix, else `--latest`;
   - `publish` then updates the canary feed: reads the current canary version from `https://github.com/$REPO/releases/download/canary/update.json` (404 = none), runs `feeds.py newer`; when newer, creates the `canary` release if missing (`--prerelease --latest=false --title Canary`, tag `canary` on the tagged commit), and `gh release upload canary --clobber` with `update.json`, `update.json.sig`, the stable-name archives `duskterm-<asset>.<ext>`, `SHA256SUMS` and `install.sh`.
-- [ ] **Step 5: Lint** `actionlint .github/workflows/*.yml` if installed (else `python3 -c "import yaml…"` parse) and run the tests again — expected PASS.
-- [ ] **Step 6: Commit** `feat(release): sign update feeds in CI and publish the canary channel`
+- [x] **Step 5: Lint** `actionlint .github/workflows/*.yml` if installed (else `python3 -c "import yaml…"` parse) and run the tests again — expected PASS.
+- [x] **Step 6: Commit** `feat(release): sign update feeds in CI and publish the canary channel`
 
 ### Task 6: Install script, docs and owner instructions
 
@@ -126,10 +126,10 @@
 - Modify: `packaging/linux/install.sh` (`--canary`), `README.md` (Install, In-app updates), `CHANGELOG.md` (0.1.0 wording), `docs/updater-manifest.md` (version grammar, two keys, channels, CI signing, no manual signing), `docs/AUTONOMOUS-DECISIONS.md` (owner decisions of 2026-11-29)
 - Create: `docs/RELEASING.md`
 
-- [ ] **Step 1: `install.sh --canary`** sets the base to `https://github.com/$REPO/releases/download/canary`; `DUSKTERM_BASE_URL` still wins. Re-run the container tests of the earlier install plan (Debian 13 root, user without sudo, Alpine `wget`) plus `--canary` against the local fake server. Expected: all install, the bad-checksum case fails.
-- [ ] **Step 2: README**: Linux canary line (`… | sh -s -- --canary`); "In-app updates": channel Stable (default) or Canary in Settings > Application, no feed URL. CHANGELOG 0.1.0 intro: "First public preview, released on the stable channel."
-- [ ] **Step 3: `docs/RELEASING.md`**, step by step for the owner: back up `.private/updater-ci.key` and `.private/updater-release.key` off the machine; `base64 -w0 .private/updater-ci.key | gh secret set UPDATER_SIGNING_KEY`; `gh secret list` shows it; stable release (merge `develop` into `main`, tag `X.Y.Z` on `main`, push the tag); pre-release (tag `X.Y.Z-rcN` on `develop`); recovery if the CI key is lost (sign one manifest with `cargo xtask updater-sign --key release`, ship a build trusting a new CI key, replace the secret).
-- [ ] **Step 4: Commit** `docs: release channels, CI signing and owner release steps`
+- [x] **Step 1: `install.sh --canary`** sets the base to `https://github.com/$REPO/releases/download/canary`; `DUSKTERM_BASE_URL` still wins. Re-run the container tests of the earlier install plan (Debian 13 root, user without sudo, Alpine `wget`) plus `--canary` against the local fake server. Expected: all install, the bad-checksum case fails.
+- [x] **Step 2: README**: Linux canary line (`… | sh -s -- --canary`); "In-app updates": channel Stable (default) or Canary in Settings > Application, no feed URL. CHANGELOG 0.1.0 intro: "First public preview, released on the stable channel."
+- [x] **Step 3: `docs/RELEASING.md`**, step by step for the owner: back up `.private/updater-ci.key` and `.private/updater-release.key` off the machine; `base64 -w0 .private/updater-ci.key | gh secret set UPDATER_SIGNING_KEY`; `gh secret list` shows it; stable release (merge `develop` into `main`, tag `X.Y.Z` on `main`, push the tag); pre-release (tag `X.Y.Z-rcN` on `develop`); recovery if the CI key is lost (sign one manifest with `cargo xtask updater-sign --key release`, ship a build trusting a new CI key, replace the secret).
+- [x] **Step 4: Commit** `docs: release channels, CI signing and owner release steps`
 
 ### Task 7: Module manifests for built-in features
 
@@ -140,11 +140,11 @@
 **Interfaces:**
 - Produces: ids `ssh`, `sftp` (`depends_on: &["ssh"]`), `telnet`, `serial`, `zmodem`, `quake`, `sync`, `tabby-import`; names "SSH", "SFTP", "Telnet", "Serial", "ZMODEM", "Quake console", "Config sync", "Import from Tabby"; `default_enabled` per Global Constraints. `pub(crate) fn kind_module(kind: &ProfileKind) -> Option<&'static str>` in `modules.rs` (ssh/telnet/serial). `Workspace::kind_enabled(&self, kind) -> bool`. `fn action_module(action: &str) -> Option<&'static str>` mapping `restart-ssh-session`/`open-sftp`/`sftp-*`/`restart-telnet-session`/`restart-serial-session`/`sync-now`/`toggle-window` to their module; palette and hotkey lists skip actions of disabled modules.
 
-- [ ] **Step 1: Write the failing tests** `builtin_lists_new_modules_with_defaults` (ids and `default_enabled` exactly as above), `sftp_needs_ssh`, `disabled_kind_profiles_are_kept_and_marked` (selector with serial off lists the saved serial profile with note "Serial module is off" and no launch; templates and quick connect omit serial), `actions_of_disabled_modules_are_hidden` (`sync-now` absent from the palette list with sync off).
-- [ ] **Step 2: Run** `cargo test -p duskterm modules && cargo test -p dt-core profile_selector` — expected FAIL.
-- [ ] **Step 3: Implement**. Restore: tabs whose kind is disabled are skipped and one notice "Some tabs were not reopened because their module is off" offers "Turn on" (enables the modules and reopens them). Hotkey dispatch at `workspace.rs:2765-2770` ignores actions of disabled modules.
-- [ ] **Step 4: Run** `cargo test -p duskterm -p dt-core && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
-- [ ] **Step 5: Commit** `feat(modules): SSH, SFTP, Telnet, serial, ZMODEM, quake, sync and Tabby import as modules`
+- [x] **Step 1: Write the failing tests** `builtin_lists_new_modules_with_defaults` (ids and `default_enabled` exactly as above), `sftp_needs_ssh`, `disabled_kind_profiles_are_kept_and_marked` (selector with serial off lists the saved serial profile with note "Serial module is off" and no launch; templates and quick connect omit serial), `actions_of_disabled_modules_are_hidden` (`sync-now` absent from the palette list with sync off).
+- [x] **Step 2: Run** `cargo test -p duskterm modules && cargo test -p dt-core profile_selector` — expected FAIL.
+- [x] **Step 3: Implement**. Restore: tabs whose kind is disabled are skipped and one notice "Some tabs were not reopened because their module is off" offers "Turn on" (enables the modules and reopens them). Hotkey dispatch at `workspace.rs:2765-2770` ignores actions of disabled modules.
+- [x] **Step 4: Run** `cargo test -p duskterm -p dt-core && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
+- [x] **Step 5: Commit** `feat(modules): SSH, SFTP, Telnet, serial, ZMODEM, quake, sync and Tabby import as modules`
 
 ### Task 8: Per-feature gates and zero cost when off
 
@@ -152,12 +152,12 @@
 - Modify: `apps/duskterm/src/settings_model.rs:55-58,163,461,849,903,1255-1295,1452` (sections `Ssh`, `ConfigSync` and rows hidden when their module is off, via `module()`), `apps/duskterm/src/workspace.rs:2920,2981,3095` and `connection_bar.rs:269`, `tab_bar.rs:357` (SFTP buttons), `apps/duskterm/src/pane.rs:736-741` (ZMODEM wrap only when on), `apps/duskterm/src/workspace.rs:658-661` and `sync_ui.rs:419` (sync start and timer only when on), `apps/duskterm/src/quake.rs:32,148` and `workspace.rs:3072` (quake hotkey thread and `sync_quake` only when on), `apps/duskterm/src/app.rs:78` (CLI `--import-tabby` keeps working: it is an explicit request)
 - Test: unit tests beside each gate; `apps/duskterm/src/settings_model.rs` tests
 
-- [ ] **Step 1: Write the failing tests** `ssh_page_hidden_when_ssh_off`, `config_sync_page_hidden_when_sync_off`, `docking_rows_hidden_when_quake_off`, `import_row_hidden_when_tabby_import_off`, `pane_without_zmodem_does_not_wrap` (pane built with zmodem off has no `zmodem::Shared`), `no_auto_sync_when_sync_off`.
-- [ ] **Step 2: Run** `cargo test -p duskterm` — expected FAIL.
-- [ ] **Step 3: Implement** the gates. Turning a module off at run time: ZMODEM applies to new panes, quake drops its hotkey thread and X11 connection, sync cancels its timer.
-- [ ] **Step 4: Measure** idle anonymous memory and threads with the existing budget scripts (`docs/benchmarks/`, Linux budgets) with all switchable modules off vs defaults; record both in `docs/benchmarks/` and check "disabled module ~0".
-- [ ] **Step 5: Run** `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
-- [ ] **Step 6: Commit** `feat(modules): gate settings, buttons and background work of switchable modules`
+- [x] **Step 1: Write the failing tests** `ssh_page_hidden_when_ssh_off`, `config_sync_page_hidden_when_sync_off`, `docking_rows_hidden_when_quake_off`, `import_row_hidden_when_tabby_import_off`, `pane_without_zmodem_does_not_wrap` (pane built with zmodem off has no `zmodem::Shared`), `no_auto_sync_when_sync_off`.
+- [x] **Step 2: Run** `cargo test -p duskterm` — expected FAIL.
+- [x] **Step 3: Implement** the gates. Turning a module off at run time: ZMODEM applies to new panes, quake drops its hotkey thread and X11 connection, sync cancels its timer.
+- [x] **Step 4: Measure** idle anonymous memory and threads with the existing budget scripts (`docs/benchmarks/`, Linux budgets) with all switchable modules off vs defaults; record both in `docs/benchmarks/` and check "disabled module ~0".
+- [x] **Step 5: Run** `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
+- [x] **Step 6: Commit** `feat(modules): gate settings, buttons and background work of switchable modules`
 
 ### Task 9: Tabby import from the welcome tab
 
@@ -169,11 +169,11 @@
 - Consumes: Task 7 module id `tabby-import`; `import::candidates() -> Vec<PathBuf>`.
 - Produces: `fn tabby_config_found() -> bool` (first candidate that `is_file()`), evaluated only when the welcome tab is built.
 
-- [ ] **Step 1: Write the failing tests** `welcome_offers_import_when_tabby_config_exists` (with `TABBY_CONFIG_DIRECTORY` pointing at a temp dir holding `config.yaml`: button "Import from Tabby" present), `welcome_without_tabby_config_has_no_button`.
-- [ ] **Step 2: Run** `cargo test -p duskterm welcome` — expected FAIL.
-- [ ] **Step 3: Implement**: the button turns on `tabby-import`, saves the config, and starts the same preview `extras.rs:437` runs; the old static hint line goes. Italian: "Importa da Tabby", "Trovata una configurazione di Tabby".
-- [ ] **Step 4: Run** `cargo test -p duskterm && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
-- [ ] **Step 5: Commit** `feat(welcome): offer the Tabby import when a Tabby config exists`
+- [x] **Step 1: Write the failing tests** `welcome_offers_import_when_tabby_config_exists` (with `TABBY_CONFIG_DIRECTORY` pointing at a temp dir holding `config.yaml`: button "Import from Tabby" present), `welcome_without_tabby_config_has_no_button`.
+- [x] **Step 2: Run** `cargo test -p duskterm welcome` — expected FAIL.
+- [x] **Step 3: Implement**: the button turns on `tabby-import`, saves the config, and starts the same preview `extras.rs:437` runs; the old static hint line goes. Italian: "Importa da Tabby", "Trovata una configurazione di Tabby".
+- [x] **Step 4: Run** `cargo test -p duskterm && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
+- [x] **Step 5: Commit** `feat(welcome): offer the Tabby import when a Tabby config exists`
 
 ### Task 10: Optimization round and phase close
 
@@ -189,8 +189,8 @@ The owner asked mid-plan: a second font field for the interface. The existing fo
 
 **Interfaces:** `appearance.ui_font: Option<String>` (absent = system UI font); `fn system_ui_font() -> String`: Windows "Segoe UI", macOS ".SystemUIFont" (GPUI's name for San Francisco), Linux the desktop's interface font (`gsettings get org.gnome.desktop.interface font-name` family when available, else fontconfig `sans-serif` match), resolved once at start.
 
-- [ ] **Step 1: Write the failing tests** `ui_font_defaults_to_system` (config without `ui_font` resolves to `system_ui_font()`), `ui_font_setting_is_kept` (round-trip), `terminal_font_unchanged` (existing font key still drives the terminal), `gnome_font_name_parsing` (`"'Cantarell 11'"` gives `Cantarell`, `"'Noto Sans Bold 10'"` gives `Noto Sans Bold`), settings titles list with "Interface font" beside the terminal "Font".
-- [ ] **Step 2: Run** `cargo test -p dt-config -p duskterm` — expected FAIL.
-- [ ] **Step 3: Implement**: the new row "Interface font" ("System default" plus system fonts, no Nerd Fonts download), the old row renamed "Terminal font"; every UI text element uses the interface font. A config migration only if the schema version needs it (no on-disk change for existing users: absent key = system font).
-- [ ] **Step 4: Run** `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
-- [ ] **Step 5: Commit** `feat(appearance): interface font separate from the terminal font`
+- [x] **Step 1: Write the failing tests** `ui_font_defaults_to_system` (config without `ui_font` resolves to `system_ui_font()`), `ui_font_setting_is_kept` (round-trip), `terminal_font_unchanged` (existing font key still drives the terminal), `gnome_font_name_parsing` (`"'Cantarell 11'"` gives `Cantarell`, `"'Noto Sans Bold 10'"` gives `Noto Sans Bold`), settings titles list with "Interface font" beside the terminal "Font".
+- [x] **Step 2: Run** `cargo test -p dt-config -p duskterm` — expected FAIL.
+- [x] **Step 3: Implement**: the new row "Interface font" ("System default" plus system fonts, no Nerd Fonts download), the old row renamed "Terminal font"; every UI text element uses the interface font. A config migration only if the schema version needs it (no on-disk change for existing users: absent key = system font).
+- [x] **Step 4: Run** `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` — expected PASS.
+- [x] **Step 5: Commit** `feat(appearance): interface font separate from the terminal font`
