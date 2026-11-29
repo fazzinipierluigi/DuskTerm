@@ -24,7 +24,7 @@ fn empty_url_is_disabled() {
     // Nothing listens anywhere: any HTTP call would fail with an error, not `Disabled`.
     let key = SigningKey::from_bytes(&[3; 32]).verifying_key();
     for url in ["", "   "] {
-        let checked = check(url, Version(0, 0, 0), &key).unwrap();
+        let checked = check(url, Version::new(0, 0, 0), &key).unwrap();
         assert_eq!(checked.result, CheckResult::Disabled, "{url:?}");
         assert!(checked.artifact.is_none());
     }
@@ -113,7 +113,7 @@ fn newer_signed_version_is_available() {
     ]);
     let checked = check(
         &format!("{base}/latest.json"),
-        Version(0, 2, 9),
+        Version::new(0, 2, 9),
         &key.verifying_key(),
     )
     .unwrap();
@@ -122,7 +122,10 @@ fn newer_signed_version_is_available() {
         assert_eq!(checked.result, CheckResult::UpToDate);
         return;
     }
-    assert_eq!(checked.result, CheckResult::Available(Version(0, 3, 0)));
+    assert_eq!(
+        checked.result,
+        CheckResult::Available(Version::new(0, 3, 0))
+    );
     assert_eq!(checked.artifact.unwrap().size, 10);
 }
 
@@ -137,7 +140,7 @@ fn same_version_is_up_to_date() {
     ]);
     let checked = check(
         &format!("{base}/latest.json"),
-        Version(0, 3, 0),
+        Version::new(0, 3, 0),
         &key.verifying_key(),
     )
     .unwrap();
@@ -156,7 +159,11 @@ fn feed_signed_by_another_key_is_refused() {
         ("/latest.json".to_owned(), bytes),
         ("/latest.json.sig".to_owned(), signature),
     ]);
-    let result = check(&format!("{base}/latest.json"), Version(0, 0, 1), &trusted);
+    let result = check(
+        &format!("{base}/latest.json"),
+        Version::new(0, 0, 1),
+        &trusted,
+    );
     server.join().unwrap();
     assert!(matches!(result, Err(UpdateError::Signature)), "{result:?}");
 }
@@ -171,7 +178,7 @@ fn short_signature_is_refused() {
     ]);
     let result = check(
         &format!("{base}/latest.json"),
-        Version(0, 0, 1),
+        Version::new(0, 0, 1),
         &key.verifying_key(),
     );
     server.join().unwrap();
@@ -195,7 +202,7 @@ fn traversal_name_fails_the_check_before_any_download() {
     ]);
     let result = check(
         &format!("{base}/latest.json"),
-        Version(0, 0, 1),
+        Version::new(0, 0, 1),
         &key.verifying_key(),
     );
     server.join().unwrap();

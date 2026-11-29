@@ -73,7 +73,7 @@ pub struct Checked {
 pub fn current_version() -> Version {
     env!("CARGO_PKG_VERSION")
         .parse()
-        .unwrap_or(Version(0, 0, 0))
+        .unwrap_or(Version::new(0, 0, 0))
 }
 
 /// Fetches the manifest at `url` and its signature at `<url>.sig`, verifies them with `key`

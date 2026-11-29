@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use dt_mod_updater::{
-    DEV_PUBLIC_KEY, PUBLIC_KEY, RELEASE_PUBLIC_KEY, UpdateError, Version, pick, verify_manifest,
+    DEV_PUBLIC_KEY, PUBLIC_KEY, Pre, PreKind, RELEASE_PUBLIC_KEY, UpdateError, Version, pick,
+    verify_manifest,
 };
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use std::path::PathBuf;
@@ -122,8 +123,8 @@ fn version_needs_three_parts() {
     ] {
         assert!(bad.parse::<Version>().is_err(), "{bad:?}");
     }
-    assert_eq!(version("0.0.0"), Version(0, 0, 0));
-    assert_eq!(version("1.10.0"), Version(1, 10, 0));
+    assert_eq!(version("0.0.0"), Version::new(0, 0, 0));
+    assert_eq!(version("1.10.0"), Version::new(1, 10, 0));
     assert!(version("1.10.0") > version("1.9.99"));
     assert!(version("2.0.0") > version("1.99.99"));
     assert_eq!(version("4.5.6").to_string(), "4.5.6");
@@ -131,7 +132,7 @@ fn version_needs_three_parts() {
     for bad in ["01.2.0", "1.02.0", "1.2.00", "00.0.0"] {
         assert!(bad.parse::<Version>().is_err(), "{bad:?}");
     }
-    assert_eq!(version("10.20.30"), Version(10, 20, 30));
+    assert_eq!(version("10.20.30"), Version::new(10, 20, 30));
 }
 
 /// `http://` is accepted only when the host itself is a loopback name, never through userinfo,
@@ -458,4 +459,74 @@ fn extra_files_need_url_sha256_and_size() {
     let manifest = parse_signed(&windows_manifest("[]")).unwrap();
     let files = &manifest.targets["x86_64-pc-windows-msvc"].files;
     assert!(files.is_empty(), "{files:?}");
+}
+
+#[test]
+fn prerelease_versions_parse_and_print() {
+    for text in ["0.1.0", "1.2.3-a1", "1.2.3-b2", "1.2.3-rc10"] {
+        assert_eq!(version(text).to_string(), text);
+    }
+    assert_eq!(
+        version("1.2.3-rc10").pre,
+        Some(Pre {
+            kind: PreKind::Rc,
+            n: 10
+        })
+    );
+    assert_eq!(
+        version("1.2.3-a1").pre.map(|pre| pre.kind),
+        Some(PreKind::Alpha)
+    );
+    assert_eq!(
+        version("1.2.3-b2").pre.map(|pre| pre.kind),
+        Some(PreKind::Beta)
+    );
+}
+
+#[test]
+fn invalid_versions_are_refused() {
+    for bad in [
+        "v1.2.3",
+        "1.2.3-rc",
+        "1.2.3-rc0",
+        "1.2.3-rc01",
+        "1.2.3-rc.1",
+        "1.2.3-c1",
+        "1.2.3-rc1+b",
+        "1.2.3-",
+        "1.2.3-RC1",
+        "01.2.3",
+        "1.2",
+        "canary",
+    ] {
+        assert!(bad.parse::<Version>().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn versions_order() {
+    let order = [
+        "1.2.3-a1",
+        "1.2.3-a2",
+        "1.2.3-b1",
+        "1.2.3-rc2",
+        "1.2.3-rc10",
+        "1.2.3",
+        "1.2.4-a1",
+    ];
+    for pair in order.windows(2) {
+        assert!(
+            version(pair[0]) < version(pair[1]),
+            "{} < {}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+#[test]
+fn is_prerelease_only_with_a_suffix() {
+    assert!(!version("1.2.3").is_prerelease());
+    assert!(version("1.2.3-a1").is_prerelease());
+    assert!(version("1.2.3-rc1").is_prerelease());
 }

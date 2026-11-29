@@ -86,37 +86,136 @@ pub enum UpdateError {
     LeftAside(std::path::PathBuf),
 }
 
-/// A release version, exactly `X.Y.Z` with ASCII digits like the release tags (no `v`), each
-/// part without leading zeros.
+/// A release version like the release tags (no `v`): `X.Y.Z`, or a pre-release `X.Y.Z-aN`
+/// (alpha), `X.Y.Z-bN` (beta) or `X.Y.Z-rcN` (release candidate). Every number is ASCII digits
+/// without leading zeros, `N` is at least 1. Pre-releases come before their final version:
+/// `-aN` < `-bN` < `-rcN` < `X.Y.Z`, and the same kind orders by `N`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Version {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    pub pre: Option<Pre>,
+}
+
+/// The pre-release part of a [`Version`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Version(pub u32, pub u32, pub u32);
+pub struct Pre {
+    pub kind: PreKind,
+    pub n: u32,
+}
+
+/// Pre-release kinds, in release order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PreKind {
+    Alpha,
+    Beta,
+    Rc,
+}
+
+impl PreKind {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Alpha => "a",
+            Self::Beta => "b",
+            Self::Rc => "rc",
+        }
+    }
+}
+
+impl Version {
+    /// A final version `major.minor.patch`.
+    #[must_use]
+    pub const fn new(major: u32, minor: u32, patch: u32) -> Self {
+        Self {
+            major,
+            minor,
+            patch,
+            pre: None,
+        }
+    }
+
+    /// Whether this is an alpha, beta or release candidate.
+    #[must_use]
+    pub const fn is_prerelease(&self) -> bool {
+        self.pre.is_some()
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.major, self.minor, self.patch)
+            .cmp(&(other.major, other.minor, other.patch))
+            .then_with(|| match (self.pre, other.pre) {
+                (None, None) => std::cmp::Ordering::Equal,
+                // A final version comes after its pre-releases.
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (Some(left), Some(right)) => left.cmp(&right),
+            })
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// A number without leading zeros, as in semver: `0` and `10` are fine, `01` is refused.
+fn number(text: &str) -> Option<u32> {
+    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    (digits && (text.len() == 1 || !text.starts_with('0')))
+        .then(|| text.parse().ok())
+        .flatten()
+}
 
 impl FromStr for Version {
     type Err = UpdateError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let invalid = || UpdateError::Manifest(format!("version {text:?} is not X.Y.Z"));
-        let mut parts = text.split('.').map(|part| {
-            let digits = !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-            // No leading zeros, as in semver: `01.2.0` is refused, `0.2.0` is fine.
-            if digits && (part.len() == 1 || !part.starts_with('0')) {
-                part.parse::<u32>().map_err(|_| invalid())
-            } else {
-                Err(invalid())
-            }
-        });
-        let (Some(major), Some(minor), Some(patch), None) =
+        let invalid = || {
+            UpdateError::Manifest(format!(
+                "version {text:?} is not X.Y.Z, X.Y.Z-aN, X.Y.Z-bN or X.Y.Z-rcN"
+            ))
+        };
+        let (release, pre) = match text.split_once('-') {
+            Some((release, pre)) => (release, Some(pre)),
+            None => (text, None),
+        };
+        let pre = pre
+            .map(|pre| {
+                [PreKind::Rc, PreKind::Alpha, PreKind::Beta]
+                    .into_iter()
+                    .find_map(|kind| {
+                        let n = number(pre.strip_prefix(kind.suffix())?)?;
+                        (n >= 1).then_some(Pre { kind, n })
+                    })
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
+        let mut parts = release.split('.').map(number);
+        let (Some(Some(major)), Some(Some(minor)), Some(Some(patch)), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
             return Err(invalid());
         };
-        Ok(Self(major?, minor?, patch?))
+        Ok(Self {
+            major,
+            minor,
+            patch,
+            pre,
+        })
     }
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}.{}.{}", self.0, self.1, self.2)
+        write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if let Some(pre) = self.pre {
+            write!(formatter, "-{}{}", pre.kind.suffix(), pre.n)?;
+        }
+        Ok(())
     }
 }
 
