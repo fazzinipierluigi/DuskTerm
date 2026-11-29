@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dt-module-api = { path = "../../dt-module-api" }
 base64 = "0.22"
 dt-http = { path = "../../dt-http" }
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }

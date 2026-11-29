@@ -2,6 +2,9 @@
 //!
 //! All behavior sits behind [`SyncBackend`]. The GitHub transport is [`gist::GistBackend`].
 
+mod module;
+pub use module::{ID, MODULE};
+
 mod bundle;
 mod crypto;
 pub mod diff;

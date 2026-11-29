@@ -1,5 +1,8 @@
 //! `DuskTerm` tabby-import module. Tabby files are only ever read.
 
+mod module;
+pub use module::{ID, MODULE};
+
 mod env;
 mod keychain;
 mod plan;

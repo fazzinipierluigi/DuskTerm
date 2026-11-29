@@ -2047,3 +2047,15 @@ msgstr "Un riquadro tmux si sposta solo tra le schede della sua sessione tmux"
 
 msgid "Only a pane of the same tmux session can join a tmux tab"
 msgstr "In una scheda tmux può entrare solo un riquadro della stessa sessione tmux"
+
+msgid "SSH module is off"
+msgstr "Il modulo SSH è spento"
+
+msgid "Telnet module is off"
+msgstr "Il modulo Telnet è spento"
+
+msgid "Serial module is off"
+msgstr "Il modulo seriale è spento"
+
+msgid "The {module} module is off: turn it on in Settings, Modules, and open this profile again"
+msgstr "Il modulo {module} è spento: accendilo in Impostazioni, Moduli, e apri di nuovo questo profilo"

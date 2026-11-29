@@ -880,6 +880,13 @@ impl Workspace {
         })
     }
 
+    /// Turns a module on, as its switch in Settings does.
+    pub(crate) fn enable_module(&mut self, id: &str, cx: &mut Context<Self>) {
+        let mut config = self.config.clone();
+        config.modules.insert(id.to_owned(), true);
+        self.commit_config(config, cx);
+    }
+
     fn toggle_module(&mut self, id: &str, cx: &mut Context<Self>) {
         // A plugin is off until the user turns it on; its choice is kept with the modules'.
         if id.starts_with("plugin:") {
@@ -1877,6 +1884,22 @@ impl Workspace {
                     .find(|profile| profile.id == *id)
                     .cloned()
             });
+            // A connection tab whose module is off stays closed in place, with the reason.
+            if profile.is_none()
+                && let Some(kind) = pane
+                    .profile
+                    .as_ref()
+                    .and_then(|id| self.config.profiles.iter().find(|p| p.id == *id))
+                    .and_then(dt_core::profile_selector::profile_kind)
+                && !self.module_enabled(kind)
+            {
+                let options = PaneOptions {
+                    waiting: Some(crate::modules::module_off_message(kind)),
+                    profile_id: pane.profile.clone(),
+                    ..PaneOptions::default()
+                };
+                return self.spawn_slot(options, window, cx);
+            }
             // A Telnet tab reconnects at once: it has nothing to ask.
             #[cfg(feature = "telnet")]
             if let Some(options) = profile.as_ref().and_then(crate::telnet::options) {
@@ -2373,6 +2396,8 @@ impl Workspace {
             .iter()
             .filter(|action| {
                 !NOT_IN_PALETTE.contains(&action.id)
+                    && crate::modules::action_module(action.id)
+                        .is_none_or(|module| self.module_enabled(module))
                     && !action.id.starts_with("tab-")
                     && action
                         .id
@@ -2457,14 +2482,14 @@ impl Workspace {
 
     pub(crate) fn profiles(&self) -> Vec<Profile> {
         let mut profiles = all_profiles(&self.config, detect_shells(&system_probe()));
-        // Connection profiles open only when their module is built in.
+        // Connection profiles open only when their module is built in and on.
         profiles.retain(|profile| {
             if profile.ssh.is_some() {
-                cfg!(feature = "ssh")
+                cfg!(feature = "ssh") && self.module_enabled("ssh")
             } else if profile.telnet.is_some() {
-                cfg!(feature = "telnet")
+                cfg!(feature = "telnet") && self.module_enabled("telnet")
             } else if profile.serial.is_some() {
-                cfg!(feature = "serial")
+                cfg!(feature = "serial") && self.module_enabled("serial")
             } else {
                 !profile.command.is_empty()
             }
@@ -2765,6 +2790,10 @@ impl Workspace {
         match self.hotkeys.press(to_chord(&event.keystroke)) {
             // Undocked and with Tabby's default chord, Ctrl-Space stays the terminal's NUL.
             HotkeyResult::Matched(id) if id == "toggle-window" && !self.quake_enabled() => {}
+            // The keys of a module that is off reach the terminal.
+            HotkeyResult::Matched(id)
+                if crate::modules::action_module(&id)
+                    .is_some_and(|module| !self.module_enabled(module)) => {}
             HotkeyResult::Matched(id) => {
                 cx.stop_propagation();
                 self.run_action(&id, window, cx);

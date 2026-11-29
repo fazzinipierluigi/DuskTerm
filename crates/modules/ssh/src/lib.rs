@@ -1,5 +1,8 @@
 //! `DuskTerm` ssh module: an SSH2 client exposing a terminal byte stream.
 
+mod module;
+pub use module::{ID, MODULE};
+
 mod client;
 mod known_hosts;
 mod x11;

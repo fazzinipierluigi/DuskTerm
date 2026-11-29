@@ -1,5 +1,8 @@
 //! `DuskTerm` telnet module. Telnet is unencrypted, so it is meant for trusted networks.
 
+mod module;
+pub use module::{ID, MODULE};
+
 use dt_pty::{PtySink, TerminalBackend};
 use std::collections::HashSet;
 use std::io::{Read, Write};

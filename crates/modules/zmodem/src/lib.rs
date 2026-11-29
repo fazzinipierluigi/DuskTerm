@@ -1,5 +1,8 @@
 //! `DuskTerm` zmodem module: protocol framing, transfer state machines and file name safety.
 
+mod module;
+pub use module::{ID, MODULE};
+
 mod codec;
 mod transfer;
 

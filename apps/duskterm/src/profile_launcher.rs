@@ -48,7 +48,8 @@ impl Workspace {
             .store
             .as_ref()
             .map_or_else(Vec::new, |store| store.local().recent_profiles.clone());
-        let options = profile_options(&self.config, &builtin, &recent);
+        let off = crate::modules::off_kinds(|id| self.module_enabled(id));
+        let options = profile_options(&self.config, &builtin, &recent, &off);
         self.open_selector(
             SelectorPurpose::Profiles,
             "Select profile or enter an address",
@@ -109,6 +110,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A profile whose module is off: choosing it turns the module on, then opens it.
+        if let Some((kind, profile)) = id
+            .strip_prefix("module-off:")
+            .and_then(|rest| rest.split_once(':'))
+        {
+            self.enable_module(kind, cx);
+            self.remember_recent(profile);
+            self.open_profile(profile, window, cx);
+            return;
+        }
         if let Some(profile) = id
             .strip_prefix("profile:")
             .or_else(|| id.strip_prefix("recent:"))

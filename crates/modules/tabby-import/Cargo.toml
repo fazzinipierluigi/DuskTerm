@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dt-module-api = { path = "../../dt-module-api" }
 aes = "0.8"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc"] }

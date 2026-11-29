@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dt-module-api = { path = "../../dt-module-api" }
 data-encoding = "2"
 dt-config = { path = "../../dt-config" }
 dt-pty.workspace = true

@@ -21,6 +21,10 @@ impl Settings {
         actions()
             .iter()
             .filter(|entry| {
+                crate::modules::action_module(entry.id)
+                    .is_none_or(|module| crate::modules::enabled_in(&self.config, module))
+            })
+            .filter(|entry| {
                 filter.is_empty()
                     || entry.title.to_lowercase().contains(&filter)
                     || entry.id.contains(&filter)

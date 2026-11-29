@@ -90,6 +90,8 @@ dt-mod-auto-sudo = { path = "../../crates/modules/auto-sudo", optional = true }
 dt-mod-sftp = { path = "../../crates/modules/sftp", optional = true }
 dt-mod-telnet = { path = "../../crates/modules/telnet", optional = true }
 dt-mod-serial = { path = "../../crates/modules/serial", optional = true }
+# The quake console has no cargo feature: its module only lets users turn it off.
+dt-mod-quake = { path = "../../crates/modules/quake" }
 dt-mod-zmodem = { path = "../../crates/modules/zmodem", optional = true }
 dt-mod-ssh = { path = "../../crates/modules/ssh", optional = true }
 dt-mod-tabby-import = { path = "../../crates/modules/tabby-import", optional = true }

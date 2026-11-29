@@ -179,12 +179,43 @@ fn profile_option(config: &Config, profile: &ProfileConfig) -> SelectorOption {
     }
 }
 
+/// The module a connection profile needs (`ssh`, `telnet` or `serial`); `None` for a local
+/// shell. The module ids are the app's.
+#[must_use]
+pub fn profile_kind(profile: &ProfileConfig) -> Option<&'static str> {
+    if profile.ssh.is_some() {
+        Some("ssh")
+    } else if profile.telnet.is_some() {
+        Some("telnet")
+    } else if profile.serial.is_some() {
+        Some("serial")
+    } else {
+        None
+    }
+}
+
+/// The note on a profile whose module is off.
+fn module_off_note(kind: &str) -> String {
+    let name = match kind {
+        "ssh" => "SSH",
+        "telnet" => "Telnet",
+        "serial" => "Serial",
+        other => other,
+    };
+    format!("{name} module is off")
+}
+
 /// The options of the profile selector, as Tabby's `showProfileSelector`.
 #[must_use]
+///
+/// `off` lists the connection kinds whose module is off ([`profile_kind`]): their profiles stay,
+/// marked and with the id `module-off:<kind>:<profile id>` instead of `profile:<id>`, and their
+/// quick connect is left out.
 pub fn profile_options(
     config: &Config,
     builtin: &[Profile],
     recent: &[String],
+    off: &[&str],
 ) -> Vec<SelectorOption> {
     let builtins: Vec<ProfileConfig> = builtin.iter().map(builtin_config).collect();
     let find = |id: &str| {
@@ -197,6 +228,7 @@ pub fn profile_options(
     let recent: Vec<&ProfileConfig> = recent
         .iter()
         .filter_map(|id| find(id))
+        .filter(|profile| profile_kind(profile).is_none_or(|kind| !off.contains(&kind)))
         .take(config.terminal.show_recent_profiles)
         .collect();
     let count = i32::try_from(recent.len()).unwrap_or(i32::MAX);
@@ -239,6 +271,10 @@ pub fn profile_options(
         if show_builtin && option.icon.is_none() {
             option.icon = Some("fas fa-network-wired".to_owned());
         }
+        if let Some(kind) = profile_kind(profile).filter(|kind| off.contains(kind)) {
+            option.id = format!("module-off:{kind}:{}", profile.id);
+            option.description = Some(module_off_note(kind));
+        }
         options.push(option);
     }
     options.push(SelectorOption {
@@ -249,6 +285,9 @@ pub fn profile_options(
         ..SelectorOption::default()
     });
     for (kind, label) in [("ssh", "SSH"), ("telnet", "TELNET")] {
+        if off.contains(&kind) {
+            continue;
+        }
         options.push(SelectorOption {
             id: format!("quick:{kind}"),
             name: "Quick connect".to_owned(),
@@ -264,7 +303,13 @@ pub fn profile_options(
 
 /// The options of "Select a base profile to use as a template", as Tabby's `newProfile`.
 #[must_use]
-pub fn base_profile_options(config: &Config, builtin: &[Profile]) -> Vec<SelectorOption> {
+///
+/// Templates and profiles of a kind in `off` (its module is off) are left out.
+pub fn base_profile_options(
+    config: &Config,
+    builtin: &[Profile],
+    off: &[&str],
+) -> Vec<SelectorOption> {
     let templates = [
         ("template:ssh", "SSH connection", "fas fa-desktop"),
         ("template:telnet", "Telnet session", "fas fa-network-wired"),
@@ -272,6 +317,10 @@ pub fn base_profile_options(config: &Config, builtin: &[Profile]) -> Vec<Selecto
     ];
     let mut options: Vec<SelectorOption> = templates
         .into_iter()
+        .filter(|(id, _, _)| {
+            id.strip_prefix("template:")
+                .is_none_or(|kind| !off.contains(&kind))
+        })
         .map(|(id, name, icon)| SelectorOption {
             id: id.to_owned(),
             name: name.to_owned(),
@@ -283,7 +332,9 @@ pub fn base_profile_options(config: &Config, builtin: &[Profile]) -> Vec<Selecto
         .collect();
     let builtins: Vec<ProfileConfig> = builtin.iter().map(builtin_config).collect();
     for profile in config.profiles.iter().chain(&builtins) {
-        if config.profile_blacklist.contains(&profile.id) {
+        if config.profile_blacklist.contains(&profile.id)
+            || profile_kind(profile).is_some_and(|kind| off.contains(&kind))
+        {
             continue;
         }
         let name = match profile.group.as_deref() {

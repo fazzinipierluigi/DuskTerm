@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+dt-module-api = { path = "../../dt-module-api" }
 dt-core.workspace = true
 thiserror.workspace = true
 

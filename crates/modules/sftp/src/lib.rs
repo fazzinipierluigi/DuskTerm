@@ -1,5 +1,8 @@
 //! `DuskTerm` sftp module: file transfer over an authenticated SSH connection.
 
+mod module;
+pub use module::{ID, MODULE};
+
 use dt_core::files::safe_file_name;
 use dt_mod_ssh::{
     KnownHosts, SshConfig, SshConnection, SshError, SshSession, SshStream, open_subsystem,

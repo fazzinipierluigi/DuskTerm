@@ -1,5 +1,8 @@
 //! `DuskTerm` serial module.
 
+mod module;
+pub use module::{ID, MODULE};
+
 mod input;
 
 pub use input::{

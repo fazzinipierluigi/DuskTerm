@@ -224,7 +224,8 @@ impl Settings {
                 ..Profile::default()
             })
             .collect();
-        let options = base_profile_options(&self.config, &builtin);
+        let off = crate::modules::off_kinds(|id| crate::modules::enabled_in(&self.config, id));
+        let options = base_profile_options(&self.config, &builtin, &off);
         let theme = self.theme;
         let selector = cx.new(|cx| {
             Selector::new(

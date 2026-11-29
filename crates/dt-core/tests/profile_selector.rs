@@ -182,7 +182,7 @@ fn profile_options_match_tabby() {
         "missing".to_owned(),
         "local:bash".to_owned(),
     ];
-    let options = profile_options(&config, &builtin, &recent);
+    let options = profile_options(&config, &builtin, &recent, &[]);
 
     let web = find(&options, "profile:web");
     assert_eq!(web.group.as_deref(), Some("Servers 🡒 Web"));
@@ -241,7 +241,7 @@ fn selector_options_follow_the_selector_settings() {
     config.terminal.show_builtin_profiles = false;
     config.terminal.show_recent_profiles = 0;
     config.default_quick_connect = "telnet".to_owned();
-    let options = profile_options(&config, &[shell("bash")], &["web".to_owned()]);
+    let options = profile_options(&config, &[shell("bash")], &["web".to_owned()], &[]);
     assert!(
         options
             .iter()
@@ -255,7 +255,7 @@ fn selector_options_follow_the_selector_settings() {
 #[test]
 fn base_profile_options_offer_templates_and_copies() {
     let config = grouped_config();
-    let options = base_profile_options(&config, &[shell("bash")]);
+    let options = base_profile_options(&config, &[shell("bash")], &[]);
     let template = find(&options, "template:ssh");
     assert_eq!(
         (
@@ -274,4 +274,36 @@ fn base_profile_options_offer_templates_and_copies() {
     );
     assert_eq!(find(&options, "profile:local:bash").name, "bash");
     assert!(options.iter().all(|o| o.id != "profile:hidden"));
+}
+
+#[test]
+fn disabled_kind_profiles_are_kept_and_marked() {
+    let mut config = Config::default();
+    config.profiles.push(ProfileConfig {
+        id: "board".to_owned(),
+        name: "Board".to_owned(),
+        serial: Some(SerialProfile::default()),
+        ..ProfileConfig::default()
+    });
+    config
+        .profiles
+        .push(ssh("web", "Web", "dusk", "web.test", 22));
+    let options = profile_options(&config, &[], &[], &["serial", "ssh"]);
+    let board = find(&options, "module-off:serial:board");
+    assert_eq!(board.name, "Board");
+    assert_eq!(board.description.as_deref(), Some("Serial module is off"));
+    assert!(options.iter().all(|option| option.id != "profile:board"));
+    assert_eq!(
+        find(&options, "module-off:ssh:web").description.as_deref(),
+        Some("SSH module is off")
+    );
+    assert!(options.iter().all(|option| option.id != "quick:ssh"));
+    find(&options, "quick:telnet");
+    let templates = base_profile_options(&config, &[], &["serial"]);
+    assert!(
+        templates
+            .iter()
+            .all(|option| option.id != "template:serial")
+    );
+    find(&templates, "template:ssh");
 }
