@@ -676,6 +676,8 @@ fn user_request_survives_context_trimming() {
     assert_eq!(last[0].role, Role::System);
 }
 
+// `/dev/full` opens but refuses every write; only Linux has it.
+#[cfg(target_os = "linux")]
 #[test]
 fn command_does_not_run_if_it_cannot_be_audited() {
     let log = AuditLog::open(std::path::Path::new("/dev/full"), Redactor::new(&[], &[])).unwrap();
