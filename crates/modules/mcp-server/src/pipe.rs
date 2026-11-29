@@ -55,7 +55,7 @@ mod imp {
     use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
     use std::time::Duration;
     use windows_sys::Win32::Foundation::{
-        ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+        ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Security::{
         EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
@@ -133,15 +133,23 @@ mod imp {
         /// Waits for the next sender and returns its stream to read; a new instance waits for
         /// the one after.
         ///
+        /// A sender that already wrote and closed before the wait still counts: its line is
+        /// in the pipe, and reading the stream returns it, then the end.
+        ///
         /// # Errors
-        /// When the wait fails (a sender that left at once) or no new instance can be made.
+        /// When the wait fails or no new instance can be made.
         pub fn accept(&mut self) -> io::Result<File> {
             // SAFETY: a live pipe instance; synchronous wait.
             let connected =
                 unsafe { ConnectNamedPipe(self.waiting.as_raw_handle(), std::ptr::null_mut()) };
+            // ERROR_PIPE_CONNECTED: the sender came first. ERROR_NO_DATA: it also left already.
             let error = (connected == 0)
                 .then(io::Error::last_os_error)
-                .filter(|error| error.raw_os_error() != Some(ERROR_PIPE_CONNECTED.cast_signed()));
+                .filter(|error| {
+                    ![ERROR_PIPE_CONNECTED, ERROR_NO_DATA]
+                        .iter()
+                        .any(|code| error.raw_os_error() == Some(code.cast_signed()))
+                });
             let next = instance(&self.name, false)?;
             let served = std::mem::replace(&mut self.waiting, next);
             match error {

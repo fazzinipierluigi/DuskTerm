@@ -292,7 +292,7 @@ impl Workspace {
                         break;
                     }
                     let Ok(stream) = stream else {
-                        // A sender that left at once; never a busy loop if the pipe fails.
+                        // The pipe failed: never a busy loop.
                         std::thread::sleep(std::time::Duration::from_millis(100));
                         continue;
                     };
