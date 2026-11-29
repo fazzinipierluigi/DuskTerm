@@ -661,7 +661,7 @@ impl Workspace {
         #[cfg(feature = "bench-telemetry")]
         workspace.start_bench_driver(window, cx);
         #[cfg(feature = "sync")]
-        if !command_mode && crate::sync_ui::flag(&workspace.config, "auto", false) {
+        if !command_mode && crate::sync_ui::auto_sync(&workspace.config) {
             workspace.sync.quiet = true;
             workspace.run_sync(std::collections::BTreeMap::new(), window, cx);
         }
@@ -753,6 +753,8 @@ impl Workspace {
         let mut settings =
             PaneSettings::from_config(&self.config.terminal, self.theme, self.font_size);
         settings.links = self.module_enabled("linkifier");
+        settings.zmodem = self.module_enabled("zmodem");
+        settings.sftp = self.module_enabled("sftp");
         #[cfg(feature = "harness")]
         {
             settings.export_pane_id = self.module_enabled(dt_mod_harness::ID);
@@ -872,12 +874,9 @@ impl Workspace {
 
     /// Whether a compiled module is enabled in the current config.
     pub(crate) fn module_enabled(&self, id: &str) -> bool {
-        self.modules.as_ref().is_some_and(|registry| {
-            registry
-                .status()
-                .iter()
-                .any(|status| status.manifest.id == id && status.enabled)
-        })
+        self.modules
+            .as_ref()
+            .is_some_and(|registry| registry.is_enabled(id))
     }
 
     /// Turns a module on, as its switch in Settings does.
@@ -3008,12 +3007,9 @@ impl Workspace {
                     0.0
                 };
                 #[cfg(feature = "sftp")]
-                let sftp_button = slot
-                    .pane
-                    .read(cx)
-                    .ssh_link
-                    .is_some()
-                    .then(|| self.render_sftp_button(*id, top, cx));
+                let sftp_button = (slot.pane.read(cx).ssh_link.is_some()
+                    && self.module_enabled("sftp"))
+                .then(|| self.render_sftp_button(*id, top, cx));
                 #[cfg(not(feature = "sftp"))]
                 let sftp_button: Option<gpui::AnyElement> = None;
                 root = root.child(

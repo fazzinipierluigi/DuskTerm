@@ -36,6 +36,11 @@ pub(crate) fn gist_id(config: &Config) -> String {
         .to_owned()
 }
 
+/// Tabby's "Sync automatically", only while the sync module is on.
+pub(crate) fn auto_sync(config: &Config) -> bool {
+    crate::modules::enabled_in(config, "sync") && flag(config, "auto", false)
+}
+
 pub(crate) fn flag(config: &Config, key: &str, default: bool) -> bool {
     table(config)
         .and_then(|table| table.get(key))
@@ -417,7 +422,7 @@ impl Workspace {
 
     /// Tabby's "Sync automatically": after the user changes settings, sync quietly a little later.
     pub(crate) fn schedule_auto_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sync.from_remote || !flag(&self.config, "auto", false) {
+        if self.sync.from_remote || !auto_sync(&self.config) {
             return;
         }
         self.sync.auto = Some(cx.spawn_in(window, async move |this, cx| {
@@ -465,6 +470,22 @@ fn error_text(error: &SyncError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_auto_sync_when_sync_off() {
+        let mut config = Config::default();
+        crate::settings_model::set_module_value(
+            &mut config,
+            "sync",
+            "auto",
+            toml::Value::Boolean(true),
+        );
+        assert!(!auto_sync(&config), "the module is off by default");
+        config.modules.insert("sync".to_owned(), true);
+        assert!(auto_sync(&config));
+        config.modules.insert("sync".to_owned(), false);
+        assert!(!auto_sync(&config));
+    }
 
     #[test]
     fn conflict_lines_color_the_changed_key() {

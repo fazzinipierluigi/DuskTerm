@@ -19,7 +19,9 @@ import phase1  # noqa: E402
 phase1.RUNS = runs
 CFG = Path(scratch) / "cfg"
 CFG.mkdir(parents=True, exist_ok=True)
-(CFG / "config.toml").write_text("version = 2\n[terminal]\ncursor_blink = false\n")
+# BUDGET_CONFIG_EXTRA appends TOML, for a run with modules switched (Task 8 of 2026-11-29).
+(CFG / "config.toml").write_text("version = 2\n[terminal]\ncursor_blink = false\n"
+                                 + os.environ.get("BUDGET_CONFIG_EXTRA", ""))
 os.environ.update({"DUSKTERM_CONFIG_DIR": str(CFG), "SHELL": "/bin/sh"})
 result = json.loads(out.read_text()) if out.exists() else {}
 

@@ -449,6 +449,17 @@ impl Settings {
     /// Application page's Updates block while the updater is on, and the Window page's dark and
     /// light themes while the theme follows the system.
     fn current_fields(&self) -> &'static [Field] {
+        let on = |id: &str| {
+            self.modules
+                .iter()
+                .find(|module| module.id == id)
+                .is_none_or(|module| module.enabled)
+        };
+        crate::settings_model::visible_fields(self.page_fields(), on)
+    }
+
+    /// The page's rows before the module filter of [`Self::current_fields`].
+    fn page_fields(&self) -> &'static [Field] {
         if self.current() == Section::Window {
             return crate::settings_model::window_fields(&self.config);
         }

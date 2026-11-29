@@ -238,6 +238,14 @@ impl Registry {
         Ok(())
     }
 
+    /// Whether module `id` is on, without allocating (for checks that run on every frame).
+    #[must_use]
+    pub fn is_enabled(&self, id: &str) -> bool {
+        self.index
+            .get(id)
+            .is_some_and(|position| self.enabled.contains(position))
+    }
+
     #[must_use]
     pub fn is_active(&self, id: &str) -> bool {
         self.index

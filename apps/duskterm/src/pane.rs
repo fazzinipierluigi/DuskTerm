@@ -75,6 +75,10 @@ pub struct PaneSettings {
     pub bell: Bell,
     /// The linkifier module is on: text that looks like a link opens on click.
     pub links: bool,
+    /// Whether new panes divert ZMODEM transfers (the module is on).
+    pub zmodem: bool,
+    /// Whether the connection bar offers SFTP (the module is on).
+    pub sftp: bool,
     pub link_modifier: LinkModifier,
     /// The harness module is on: the pane's id is exported to its process as `DUSKTERM_PANE`.
     pub export_pane_id: bool,
@@ -117,10 +121,18 @@ impl PaneSettings {
             trim_whitespace_on_paste: config.trim_whitespace_on_paste,
             bell: config.bell,
             links: false,
+            zmodem: true,
+            sftp: true,
             link_modifier: config.link_modifier,
             export_pane_id: false,
         }
     }
+}
+
+/// Whether a new pane wraps its output in the ZMODEM tee.
+#[cfg_attr(not(feature = "zmodem"), allow(dead_code))]
+pub(crate) const fn wraps_zmodem(settings: &PaneSettings) -> bool {
+    cfg!(feature = "zmodem") && settings.zmodem
 }
 
 impl Default for PaneSettings {
@@ -285,8 +297,9 @@ pub struct TerminalPane {
     bridge: Arc<TerminalBridge>,
     /// Where sessions write their output: the bridge, through the ZMODEM tee when built in.
     sink: Arc<dyn PtySink>,
+    /// The ZMODEM tee, when the module was on as the pane started.
     #[cfg(feature = "zmodem")]
-    zmodem: Arc<crate::zmodem::Shared>,
+    zmodem: Option<Arc<crate::zmodem::Shared>>,
     backend: Arc<BackendSlot>,
     start_error: Option<String>,
     theme: Theme,
@@ -733,12 +746,15 @@ impl TerminalPane {
         }));
         let backend = Arc::new(BackendSlot::default());
         // Output reaches the terminal through the ZMODEM tee, which diverts transfers.
+        // With the module off, no tee, no task and no channel for it.
         #[cfg(feature = "zmodem")]
-        let (sink, zmodem) = {
+        let (sink, zmodem): (Arc<dyn PtySink>, _) = if wraps_zmodem(&options.settings) {
             let (shared, sink, requests) =
                 crate::zmodem::wrap(bridge.clone(), Arc::downgrade(&backend));
             crate::zmodem::watch(requests, shared.clone(), cx);
-            (sink, shared)
+            (sink, Some(shared))
+        } else {
+            (bridge.clone(), None)
         };
         #[cfg(not(feature = "zmodem"))]
         let sink: Arc<dyn PtySink> = bridge.clone();
@@ -1647,7 +1663,11 @@ impl TerminalPane {
             return;
         }
         #[cfg(feature = "zmodem")]
-        if self.zmodem.is_active() {
+        if self
+            .zmodem
+            .as_ref()
+            .is_some_and(|zmodem| zmodem.is_active())
+        {
             return;
         }
         if self.settings.scroll_on_input
@@ -1793,10 +1813,18 @@ impl TerminalPane {
         }
         // Keys would corrupt a running transfer. Ctrl+C cancels it, as in Tabby.
         #[cfg(feature = "zmodem")]
-        if self.zmodem.is_active() {
+        if self
+            .zmodem
+            .as_ref()
+            .is_some_and(|zmodem| zmodem.is_active())
+        {
             let held = event.keystroke.modifiers;
-            if held.control && !held.shift && event.keystroke.key == "c" {
-                self.zmodem.cancel();
+            if held.control
+                && !held.shift
+                && event.keystroke.key == "c"
+                && let Some(zmodem) = &self.zmodem
+            {
+                zmodem.cancel();
             }
             cx.stop_propagation();
             return;
@@ -2109,7 +2137,14 @@ impl TerminalPane {
             let on_click: connection_bar::BarHandler = Rc::new(move |click, window, cx| {
                 let _ = view.update(cx, |pane, cx| pane.on_bar_click(click, window, cx));
             });
-            connection_bar::render(connection, self.conn_state(), pinned, &self.theme, on_click)
+            connection_bar::render(
+                connection,
+                self.conn_state(),
+                pinned,
+                self.settings.sftp,
+                &self.theme,
+                on_click,
+            )
         });
         match bar {
             Some(bar) if pinned => (Some(bar), None),
@@ -2344,6 +2379,20 @@ impl Render for TerminalPane {
 #[cfg(all(test, feature = "serial"))]
 mod tests {
     use super::SerialState;
+
+    #[test]
+    fn pane_without_zmodem_does_not_wrap() {
+        // New panes wrap their output in the ZMODEM tee only when the module is on; the
+        // workspace sets this from the module state.
+        assert!(super::PaneSettings::default().zmodem);
+        let off = super::PaneSettings {
+            zmodem: false,
+            ..super::PaneSettings::default()
+        };
+        assert!(!super::wraps_zmodem(&off));
+        let on = super::PaneSettings::default();
+        assert_eq!(super::wraps_zmodem(&on), cfg!(feature = "zmodem"));
+    }
     use std::time::Duration;
 
     #[test]

@@ -260,3 +260,13 @@ fn contributions_are_removed() {
     registry.set_enabled("a", false).unwrap();
     assert!(registry.profile_entries().is_empty());
 }
+
+#[test]
+fn is_enabled_follows_the_switch() {
+    let events = log();
+    let mut registry = Registry::new(vec![module("e", &[], &[], CMD, false, events)]).unwrap();
+    assert!(!registry.is_enabled("e"));
+    registry.set_enabled("e", true).unwrap();
+    assert!(registry.is_enabled("e"));
+    assert!(!registry.is_enabled("missing"));
+}

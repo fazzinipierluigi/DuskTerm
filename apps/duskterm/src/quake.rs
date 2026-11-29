@@ -137,10 +137,11 @@ impl Workspace {
 
     /// Whether the toggle-window hotkey acts; when not, its chord goes to the terminal.
     pub(crate) fn quake_enabled(&self) -> bool {
-        quake_enabled(
-            self.config.appearance.dock,
-            self.config.hotkeys.contains_key("toggle-window"),
-        )
+        self.module_enabled(dt_mod_quake::ID)
+            && quake_enabled(
+                self.config.appearance.dock,
+                self.config.hotkeys.contains_key("toggle-window"),
+            )
     }
 
     /// Applies docking and the global hotkey when the settings change; runs on every render,
@@ -148,6 +149,25 @@ impl Workspace {
     pub(crate) fn sync_quake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Docking and its hotkey belong to the first window.
         if self.secondary {
+            return;
+        }
+        // With the module off: no grab, no X11 connection; drops them once if they were set.
+        if !self.module_enabled(dt_mod_quake::ID) {
+            if self
+                .quake
+                .applied
+                .as_ref()
+                .is_some_and(|applied| quake_enabled(applied.dock, applied.explicit))
+            {
+                let off = Applied {
+                    dock: Dock::Off,
+                    explicit: false,
+                    ..self.wanted_quake()
+                };
+                self.quake.applied = Some(off.clone());
+                #[cfg(target_os = "linux")]
+                self.sync_x11_quake(&off, true, window, cx);
+            }
             return;
         }
         let first_active = !self.quake.placed_when_active && window.is_window_active();

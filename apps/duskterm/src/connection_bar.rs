@@ -140,6 +140,16 @@ pub(crate) fn bar_buttons(kind: ConnKind, state: ConnState) -> Vec<BarButton> {
     }
 }
 
+/// The buttons the bar shows: [`bar_buttons`] without SFTP when it is not built or its module
+/// is off (`sftp`).
+pub(crate) fn shown_buttons(kind: ConnKind, state: ConnState, sftp: bool) -> Vec<BarButton> {
+    let mut buttons = bar_buttons(kind, state);
+    if !(cfg!(feature = "sftp") && sftp) {
+        buttons.retain(|button| *button != BarButton::Sftp);
+    }
+    buttons
+}
+
 /// What the workspace does when a session ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EndAction {
@@ -259,16 +269,14 @@ pub(crate) fn render(
     connection: &Connection,
     state: ConnState,
     pinned: bool,
+    sftp: bool,
     theme: &Theme,
     on_click: BarHandler,
 ) -> Div {
     let dot = status_dot(state, theme);
     // On a narrow pane the buttons keep their icons and their labels end in an ellipsis.
     let mut buttons = div().flex().items_center().gap_1().min_w_0();
-    for button in bar_buttons(connection.kind, state) {
-        if button == BarButton::Sftp && !cfg!(feature = "sftp") {
-            continue;
-        }
+    for button in shown_buttons(connection.kind, state, sftp) {
         let click = on_click.clone();
         let name = match button {
             BarButton::Reconnect => "Reconnect",
@@ -326,6 +334,17 @@ pub(crate) fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sftp_button_needs_the_sftp_module() {
+        use BarButton::{Ports, Reconnect, Sftp};
+        assert_eq!(
+            shown_buttons(ConnKind::Ssh, ConnState::Open, false),
+            [Reconnect, Ports]
+        );
+        let on = shown_buttons(ConnKind::Ssh, ConnState::Open, true);
+        assert_eq!(on.contains(&Sftp), cfg!(feature = "sftp"));
+    }
 
     #[test]
     fn status_dot_follows_the_ui_theme() {

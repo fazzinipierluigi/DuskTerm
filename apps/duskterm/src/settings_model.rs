@@ -170,6 +170,8 @@ impl Section {
             Self::SaveOutput => Some("save-output"),
             Self::Stats => Some("stats"),
             Self::Harnesses => Some("harness"),
+            Self::Ssh => Some("ssh"),
+            Self::ConfigSync => Some("sync"),
             _ => None,
         }
     }
@@ -566,6 +568,53 @@ pub fn last_check_text(config: &Config) -> String {
             )
         },
     )
+}
+
+/// The module a row belongs to, for rows of a page that shows whatever the module's state.
+fn row_module(title: &str) -> Option<&'static str> {
+    match title {
+        "Import from Tabby" => Some("tabby-import"),
+        "Docking"
+        | "Dock the terminal"
+        | "Dock always on top"
+        | "Docked terminal size"
+        | "Docked terminal space" => Some("quake"),
+        _ => None,
+    }
+}
+
+/// `base` without the rows of modules that are off. Each distinct result is built once and
+/// kept, as the pages are `'static` (a handful of combinations at most).
+pub fn visible_fields(base: &'static [Field], enabled: impl Fn(&str) -> bool) -> &'static [Field] {
+    type Key = (usize, Vec<&'static str>);
+    static PAGES: std::sync::Mutex<Vec<(Key, &'static [Field])>> =
+        std::sync::Mutex::new(Vec::new());
+    let mut hidden: Vec<&'static str> = base
+        .iter()
+        .filter_map(|field| row_module(field.title))
+        .filter(|module| !enabled(module))
+        .collect();
+    if hidden.is_empty() {
+        return base;
+    }
+    hidden.sort_unstable();
+    hidden.dedup();
+    let key = (base.as_ptr() as usize, hidden);
+    let Ok(mut pages) = PAGES.lock() else {
+        return base;
+    };
+    if let Some((_, page)) = pages.iter().find(|(known, _)| *known == key) {
+        return page;
+    }
+    let page: &'static [Field] = Box::leak(
+        base.iter()
+            .filter(|field| row_module(field.title).is_none_or(|module| !key.1.contains(&module)))
+            .copied()
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+    pages.push((key, page));
+    page
 }
 
 /// The Application page with the Updates block before Accessibility.
@@ -2030,6 +2079,46 @@ mod tests {
         assert!(!channel_description(&config, stable).contains("stays until"));
         set_channel(&mut config, dt_mod_updater::Channel::Canary);
         assert_eq!(channel_text(&config, stable), "Canary");
+    }
+
+    #[test]
+    fn ssh_page_hidden_when_ssh_off() {
+        assert!(!Section::Ssh.shown(|id| id != "ssh"));
+        assert!(Section::Ssh.shown(|_| true));
+    }
+
+    #[test]
+    fn config_sync_page_hidden_when_sync_off() {
+        assert!(!Section::ConfigSync.shown(|id| id != "sync"));
+        assert!(Section::ConfigSync.shown(|_| true));
+    }
+
+    fn titles_of(rows: &[Field]) -> Vec<&'static str> {
+        rows.iter().map(|field| field.title).collect()
+    }
+
+    #[test]
+    fn docking_rows_hidden_when_quake_off() {
+        let base = fields(Section::Window);
+        let off = titles_of(visible_fields(base, |id| id != "quake"));
+        for row in [
+            "Docking",
+            "Dock the terminal",
+            "Dock always on top",
+            "Docked terminal size",
+        ] {
+            assert!(!off.contains(&row), "{row}");
+        }
+        assert!(off.contains(&"Tabs location"));
+        assert_eq!(titles_of(visible_fields(base, |_| true)), titles_of(base));
+    }
+
+    #[test]
+    fn import_row_hidden_when_tabby_import_off() {
+        let base = fields(Section::Application);
+        let off = titles_of(visible_fields(base, |id| id != "tabby-import"));
+        assert!(!off.contains(&"Import from Tabby"));
+        assert!(titles_of(visible_fields(base, |_| true)).contains(&"Import from Tabby"));
     }
 
     #[test]
