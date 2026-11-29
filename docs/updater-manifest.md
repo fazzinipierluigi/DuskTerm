@@ -21,7 +21,7 @@ identifiers.
 
 | Key | Required | Type | Must contain |
 | --- | --- | --- | --- |
-| `version` | yes | string | The release version, exactly `X.Y.Z`: three groups of ASCII digits separated by dots, each fitting in a 32-bit unsigned number and without leading zeros, as in semver (`0.2.0` is accepted, `01.2.0` is refused). No `v` prefix, no pre-release or build suffix (`1.2.0-rc1` is refused). It is the same string as the release tag. |
+| `version` | yes | string | The release version: `X.Y.Z`, or a pre-release `X.Y.Z-aN` (alpha), `X.Y.Z-bN` (beta) or `X.Y.Z-rcN` (release candidate). Every number is ASCII digits fitting in a 32-bit unsigned number, without leading zeros as in semver (`0.2.0` is accepted, `01.2.0` is refused), and `N` is at least 1. No `v` prefix, no other suffix (`1.2.0-rc.1`, `1.2.0-beta1` and `1.2.0+build` are refused). It is the same string as the release tag. |
 | `targets` | yes | object | At least one entry. Each key is a Rust target triple, each value an artifact object (below). |
 
 ### Artifact object (each value of `targets`)
@@ -131,9 +131,11 @@ files of the Windows MSVC target.
 ### Computing it
 
 ```sh
-cargo xtask updater-sign --key release path/to/latest.json   # writes path/to/latest.json.sig
 cargo xtask updater-sign --key dev path/to/latest.json       # for test feeds
+cargo xtask updater-sign --key release path/to/latest.json   # recovery only: see docs/RELEASING.md
 ```
+
+Releases are signed by the release workflow with the CI key (see "Publishing").
 
 `updater-sign` reads `.private/updater-<name>.key`, refuses a key file readable by other users,
 refuses a key that does not match the public key embedded for that name, signs the manifest,
@@ -143,7 +145,8 @@ checks that the signed manifest passes `verify_manifest`, and only then writes `
 
 `verify_manifest(bytes, signature, key)` runs in this order:
 
-1. `verify_strict` of the signature over the exact bytes with the embedded `PUBLIC_KEY`. On
+1. `verify_strict` of the signature over the exact bytes with the trusted key
+   (`verify_with_any` tries each of `TRUSTED_KEYS`, the CI key and the recovery key). On
    failure it returns `UpdateError::Signature`, and nothing in the bytes is parsed.
 2. Parse the JSON and check every rule in the tables above (`UpdateError::Manifest` on failure).
 
@@ -153,16 +156,18 @@ fails step 1.
 Then `pick(manifest, TARGET, current)` returns the artifact only when `version` is strictly
 newer than the running version; an equal or older version returns nothing, so a manifest can
 never downgrade a build. Versions compare numerically by major, then minor, then patch
-(`1.10.0` is newer than `1.9.9`).
+(`1.10.0` is newer than `1.9.9`); a pre-release comes before its final version, `-aN` before
+`-bN` before `-rcN`, and the same kind by `N` (`1.2.0-rc2` < `1.2.0-rc10` < `1.2.0`).
 
 ## Checks and settings
 
-The module `updater` is off by default until the public feed exists. Its settings are in
+The module `updater` is on by default (owner, 2026-11-29). Its settings are in
 `[module_settings.updater]`:
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `url` | string | empty | The manifest URL. Empty turns every check off: nothing is fetched. |
+| `channel` | string | absent | `stable` or `canary` ("Update channel"). Absent or unknown: `canary` for a pre-release build, else `stable`. |
+| `url` | string | empty | A feed URL that replaces the channel's, for tests and mirrors. Not shown in the settings. |
 | `check_on_start` | boolean | `true` | "Automatic Updates": check at start when the last check is at least 86400 seconds old. |
 | `last_check` | integer | absent | Unix seconds of the last check that reached the feed. |
 
@@ -233,6 +238,16 @@ removes them, or renames a `<name>.old` back when `<name>` is missing (a rollbac
 not finish). Unix
 removes them at once.
 
+## Channels
+
+| Channel | Feed | Gets |
+| --- | --- | --- |
+| `stable` | `https://github.com/fazzinipierluigi/DuskTerm/releases/latest/download/update.json` | Final releases (tags `X.Y.Z` on `main`). |
+| `canary` | `https://github.com/fazzinipierluigi/DuskTerm/releases/download/canary/update.json` | Every release, pre-releases (tags `X.Y.Z-aN`, `-bN`, `-rcN` on `develop`) included. |
+
+The signature is at `<feed>.sig`. A feed that answers 404 (a channel with no release yet) reads
+as "up to date", without an error.
+
 ## Publishing
 
 The release workflow (`.github/workflows/release.yml`) publishes the files the updater
@@ -254,27 +269,21 @@ by exact name into its own folder, checks that each holds exactly its expected f
 them into `dist/`, and fails unless `dist/` then holds exactly the expected list, before
 anything is hashed, signed, attested or uploaded.
 
-`update.json` is published unsigned because the release key never leaves the owner's machine.
-Signing it vouches for every hash in it, so check it first, on the owner's machine, in the
-repository checkout of the tag:
+The `sign` job holds the CI key (the secret `UPDATER_SIGNING_KEY`, the base64 of the 32-byte
+seed) and runs no cargo. It downloads the update files and `update.json` by exact name, runs
+`packaging/release/feeds.py verify-manifest` (every target, URL, SHA-256 and size must match the
+files exactly, since `update.json` comes from a job that builds project code), checks that the
+secret's public half equals `packaging/release/ci-public-key.hex` (the `CI_PUBLIC_KEY` the app
+trusts), signs with `openssl pkeyutl -sign -rawin`, and verifies the signature before handing
+`update.json` and `update.json.sig` to `publish`.
 
-```sh
-V=X.Y.Z; R=<owner>/<repo>
-mkdir -p "target/sign-$V" && cd "target/sign-$V"
-gh release download "$V" -R "$R" -p update.json -p 'duskterm-update-*' -p 'SHA256SUMS*'
-# The files are the ones the release workflow built (build provenance).
-for f in update.json duskterm-update-*; do gh attestation verify "$f" -R "$R" || exit 1; done
-# The manifest lists exactly these files with their hashes and sizes: rebuild it and compare.
-cargo xtask updater-manifest --version "$V" --dir . \
-  --base-url "https://github.com/$R/releases/download/$V" --out rebuilt.json
-cmp update.json rebuilt.json && echo "update.json matches the release assets"
-cargo xtask updater-sign --key release update.json
-gh release upload "$V" -R "$R" update.json.sig
-```
+`publish` creates the release: a pre-release tag gives a GitHub pre-release that is never
+`latest`, so `releases/latest` is always the newest stable release. It then moves the rolling
+`canary` release (tag `canary`) forward when this release is newer than the canary feed's
+version (`feeds.py newer`): it replaces `update.json`, `update.json.sig`, the stable-name
+archives, `SHA256SUMS` and `install.sh` there. A stable `0.1.1` after `0.2.0-rc1` leaves canary
+on `0.2.0-rc1`.
 
-`cmp` must print nothing before `updater-sign` runs. `updater-manifest` writes the same bytes
-for the same files and arguments: nothing else (no date, no order of the directory listing)
-goes into it.
 The release's `latest.json` is a different file (a list of the archives) and is not an update
 manifest.
 
@@ -297,35 +306,18 @@ first public release.
 
 ## Signing keys
 
-There are two key pairs, both generated on 2026-11-26:
-
 | Name | Private key | Public key constant | Use |
 | --- | --- | --- | --- |
-| `dev` | `.private/updater-dev.key` | `DEV_PUBLIC_KEY` | Development builds and local test feeds. |
-| `release` | `.private/updater-release.key` | `RELEASE_PUBLIC_KEY` | Published releases. |
+| `dev` | `.private/updater-dev.key` | `DEV_PUBLIC_KEY` | Development builds and local test feeds. Never trusted by a release. |
+| `ci` | `.private/updater-ci.key`, and the GitHub secret `UPDATER_SIGNING_KEY` | `CI_PUBLIC_KEY` | Signs every release feed in the release workflow. Generated on 2026-11-29. |
+| `release` | `.private/updater-release.key` | `RELEASE_PUBLIC_KEY` | Recovery key, kept offline. Generated on 2026-11-26. |
 
+- Builds trust `TRUSTED_KEYS = [CI_PUBLIC_KEY, RELEASE_PUBLIC_KEY]`: a feed signed by either is
+  accepted, so losing one key does not stop updates. `cargo xtask release-check` refuses a
+  release while `TRUSTED_KEYS` contains the development key.
 - A private key file holds the raw 32-byte ed25519 seed, mode 0600, in `.private/`, which is
   git-ignored. Private keys are never committed, printed, logged or put in reports.
-- `cargo xtask updater-keygen --name dev|release` creates a key and prints only its public key
-  as a Rust array. It refuses to overwrite an existing key file.
-- **The owner must back up `.private/updater-release.key` offline** (for example on an
-  encrypted USB key kept apart from this machine). If it is lost, every shipped binary can never
-  verify another update, and users would have to reinstall by hand.
-
-### Switching to the release key
-
-Builds embed the development public key. Before the first release, change this one line in
-`crates/modules/updater/src/manifest.rs`:
-
-```rust
-pub const PUBLIC_KEY: [u8; 32] = DEV_PUBLIC_KEY;
-```
-
-to:
-
-```rust
-pub const PUBLIC_KEY: [u8; 32] = RELEASE_PUBLIC_KEY;
-```
-
-`cargo xtask release-check` fails with "development key embedded" while `PUBLIC_KEY` is the
-development key, so a release cannot ship with it by mistake.
+- `cargo xtask updater-keygen --name dev|release|ci` creates a key and prints only its public
+  key as a Rust array. It refuses to overwrite an existing key file.
+- The owner keeps copies of `.private/updater-ci.key` and `.private/updater-release.key` off
+  this machine. Steps, and how to replace a lost key, are in `docs/RELEASING.md`.

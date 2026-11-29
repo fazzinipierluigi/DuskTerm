@@ -6,8 +6,8 @@ All notable changes are documented here. Entries are generated from Conventional
 
 ## 0.1.0
 
-First release candidate. DuskTerm is usable day to day but still a preview: expect rough edges
-and report them.
+First public preview, released on the stable channel. DuskTerm is usable day to day: expect
+rough edges and report them.
 
 ### Terminal
 
@@ -39,7 +39,8 @@ and report them.
 - Linux x86-64 and aarch64 with an install script (system-wide or per user, menu entry and
   icon), macOS universal as `DuskTerm.app`, Windows x64 and arm64 with Microsoft's ConPTY and
   OpenConsole bundled and the icon in the exe.
-- Signed self-updater for Linux x86-64 and Windows, which also updates the ConPTY bundle.
+- Signed self-updater for Linux x86-64 and Windows, which also updates the ConPTY bundle, with
+  two channels: Stable (default) and Canary (also release candidates, alpha and beta builds).
 
 ### Known limits
 

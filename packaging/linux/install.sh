@@ -13,6 +13,7 @@
 #   --user       install for the current user only, without asking for sudo
 #   --system     install under /usr/local, and fail if root privileges are not available
 #   --uninstall  remove what this script installed, in both places
+#   --canary     install the newest release, pre-releases included (the canary channel)
 #
 # Environment:
 #   DUSKTERM_VERSION   a release such as 0.1.0 instead of the latest one
@@ -29,13 +30,15 @@ fail() { printf '%s\n' "duskterm-install: error: $*" >&2; exit 1; }
 
 mode=auto
 action=install
+channel=stable
 for arg in "$@"; do
     case "$arg" in
         --user) mode=user ;;
         --system) mode=system ;;
         --uninstall) action=uninstall ;;
+        --canary) channel=canary ;;
         -h|--help)
-            echo "usage: install.sh [--user | --system] [--uninstall]"
+            echo "usage: install.sh [--user | --system] [--canary] [--uninstall]"
             echo "  env DUSKTERM_VERSION=X.Y.Z picks a release, DUSKTERM_BASE_URL a mirror"
             exit 0 ;;
         *) fail "unknown option: $arg" ;;
@@ -121,6 +124,9 @@ if [ -n "${DUSKTERM_BASE_URL:-}" ]; then
     base="$DUSKTERM_BASE_URL"
 elif [ -n "${DUSKTERM_VERSION:-}" ]; then
     base="https://github.com/$REPO/releases/download/$DUSKTERM_VERSION"
+elif [ "$channel" = canary ]; then
+    # The rolling `canary` release carries the newest release's archives and SHA256SUMS.
+    base="https://github.com/$REPO/releases/download/canary"
 else
     base="https://github.com/$REPO/releases/latest/download"
 fi

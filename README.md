@@ -10,7 +10,7 @@
   <img src="docs/assets/web/mascot-720.webp" width="560" alt="Dusk, the DuskTerm mascot: a hacker raccoon in a binary-code hoodie typing among holographic terminal screens">
 </p>
 
-**Status:** first release candidate (0.1.0), a preview. See the [changelog](CHANGELOG.md).
+**Status:** 0.1.0, a first public preview. See the [changelog](CHANGELOG.md).
 
 Licensed under the [MIT License](LICENSE). See [third-party notices](NOTICE.md).
 
@@ -42,6 +42,7 @@ curl -fsSL https://github.com/fazzinipierluigi/DuskTerm/releases/latest/download
 - `--user` installs in `~/.local` without asking for `sudo`.
 - `--system` installs in `/usr/local` and fails without root privileges.
 - `--uninstall` removes DuskTerm and keeps your settings in `~/.config/duskterm`.
+- `--canary` installs the newest release, release candidates, alpha and beta builds included.
 - `DUSKTERM_VERSION=0.1.0` before `sh` installs that release instead of the latest one.
 
 Run the script again to update.
@@ -77,10 +78,14 @@ folder.
 
 ### In-app updates
 
-On Windows and on Linux x86-64 installed with `--user`, DuskTerm can update itself. Turn on the
-Updater module and set its feed in **Settings > Application** to
-`https://github.com/fazzinipierluigi/DuskTerm/releases/latest/download/update.json`. Every
-update is checked against DuskTerm's signing key before it is installed.
+On Windows and on Linux x86-64 installed with `--user`, DuskTerm updates itself. In
+**Settings > Application**, choose the update channel:
+
+- **Stable** (the default): final releases only.
+- **Canary**: also release candidates, alpha and beta builds.
+
+Every update is checked against DuskTerm's signing keys before it is installed. Moving from
+Canary back to Stable keeps the installed version until a stable release is newer.
 
 ### Checking a download
 
