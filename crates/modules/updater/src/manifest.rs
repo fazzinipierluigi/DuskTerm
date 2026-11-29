@@ -24,7 +24,7 @@ pub const RELEASE_PUBLIC_KEY: [u8; 32] = [
 
 /// The key this build trusts. Set it to `RELEASE_PUBLIC_KEY` before the first release;
 /// `cargo xtask release-check` refuses a release while it is the development key.
-pub const PUBLIC_KEY: [u8; 32] = DEV_PUBLIC_KEY;
+pub const PUBLIC_KEY: [u8; 32] = RELEASE_PUBLIC_KEY;
 
 /// The manifest target this build updates from.
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]

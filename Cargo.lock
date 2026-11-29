@@ -1940,7 +1940,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "dt-config"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "dt-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-config",
  "regex-lite",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "dt-fonts"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "flate2",
  "serde",
@@ -1974,7 +1974,7 @@ dependencies = [
 
 [[package]]
 name = "dt-git-fetch"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-http",
  "flate2",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "dt-http"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustls",
  "thiserror 2.0.21",
@@ -1995,7 +1995,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-ai"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-http",
  "dt-module-api",
@@ -2008,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-auto-sudo"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
  "regex-lite",
@@ -2016,21 +2016,21 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-background"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
 ]
 
 [[package]]
 name = "dt-mod-docker"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
 ]
 
 [[package]]
 name = "dt-mod-harness"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
  "serde_json",
@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-highlight"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
  "regex",
@@ -2047,7 +2047,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-linkifier"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
  "regex",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-mcp-server"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-mod-ai",
  "dt-module-api",
@@ -2065,11 +2065,11 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-quake"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "dt-mod-quick-cmds"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
  "serde",
@@ -2078,21 +2078,21 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-save-output"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
 ]
 
 [[package]]
 name = "dt-mod-search-web"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
 ]
 
 [[package]]
 name = "dt-mod-serial"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-pty",
  "portable-pty",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-sftp"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-core",
  "dt-mod-ssh",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-ssh"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "data-encoding",
  "dt-config",
@@ -2139,7 +2139,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-stats"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
  "rustix 1.1.6",
@@ -2150,7 +2150,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-sync-gist"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-tabby-import"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -2188,7 +2188,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-telnet"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-pty",
  "thiserror 2.0.21",
@@ -2197,14 +2197,14 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-title-control"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
 ]
 
 [[package]]
 name = "dt-mod-tmux"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
  "thiserror 2.0.21",
@@ -2212,7 +2212,7 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-updater"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-http",
  "dt-module-api",
@@ -2227,18 +2227,18 @@ dependencies = [
 
 [[package]]
 name = "dt-mod-vault"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "dt-mod-workspaces"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-module-api",
 ]
 
 [[package]]
 name = "dt-mod-zmodem"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-core",
  "thiserror 2.0.21",
@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "dt-module-api"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
@@ -2254,11 +2254,11 @@ dependencies = [
 
 [[package]]
 name = "dt-plugin-wasm"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "dt-pty"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "portable-pty",
  "thiserror 2.0.21",
@@ -2268,7 +2268,7 @@ dependencies = [
 
 [[package]]
 name = "dt-render"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-core",
  "dt-term",
@@ -2282,7 +2282,7 @@ dependencies = [
 
 [[package]]
 name = "dt-secrets"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -2293,7 +2293,7 @@ dependencies = [
 
 [[package]]
 name = "dt-term"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "hotpath",
  "lz4_flex",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "dt-ui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-config",
  "serde",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "dt-wasm-host"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dt-git-fetch",
  "dt-http",
@@ -2347,7 +2347,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "duskterm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aes 0.8.4",
  "anyhow",
@@ -9704,7 +9704,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "dt-mod-updater",

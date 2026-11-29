@@ -10,7 +10,7 @@
   <img src="docs/assets/web/mascot-720.webp" width="560" alt="Dusk, the DuskTerm mascot: a hacker raccoon in a binary-code hoodie typing among holographic terminal screens">
 </p>
 
-**Status:** Phase 0, no usable release yet.
+**Status:** first release candidate (0.1.0), a preview. See the [changelog](CHANGELOG.md).
 
 Licensed under the [MIT License](LICENSE). See [third-party notices](NOTICE.md).
 
