@@ -27,6 +27,7 @@ fn family_for<'a>(chosen: Option<&'a str>, system: &'a str) -> &'a str {
 
 /// The family in GNOME's `org.gnome.desktop.interface font-name`, as `gsettings get` prints it
 /// (`'Cantarell 11'`): the name without its size.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn gnome_family(value: &str) -> Option<String> {
     let value = value.trim().trim_matches('\'');
     let name = match value.rsplit_once(' ') {
@@ -38,6 +39,7 @@ fn gnome_family(value: &str) -> Option<String> {
 }
 
 /// The family of `font=` in the `[General]` group of KDE's `kdeglobals`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn kde_family(globals: &str) -> Option<String> {
     let mut general = false;
     for line in globals.lines().map(str::trim) {
@@ -51,28 +53,46 @@ fn kde_family(globals: &str) -> Option<String> {
     None
 }
 
-/// The Linux desktop's interface font: GNOME's setting, else KDE's. Blocking (it runs
-/// `gsettings`): call it off the UI thread.
+/// Whether `XDG_CURRENT_DESKTOP` names KDE, whose own setting then wins over a GNOME schema
+/// that is often installed beside it with GNOME's default font.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kde_first(current_desktop: &str) -> bool {
+    current_desktop
+        .split(':')
+        .any(|desktop| desktop.eq_ignore_ascii_case("KDE"))
+}
+
+/// The Linux desktop's interface font: KDE's setting on KDE, else GNOME's, else the other one.
+/// Blocking (it runs `gsettings`): call it off the UI thread.
 #[cfg(target_os = "linux")]
 pub(crate) fn desktop_family() -> Option<String> {
-    let gnome = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "font-name"])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| gnome_family(&String::from_utf8_lossy(&output.stdout)));
-    gnome.or_else(|| {
+    let gnome = || {
+        std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "font-name"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| gnome_family(&String::from_utf8_lossy(&output.stdout)))
+    };
+    let kde = || {
         let dir = std::env::var_os("XDG_CONFIG_HOME")
             .map(std::path::PathBuf::from)
             .or_else(|| {
                 std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".config"))
             })?;
         kde_family(&std::fs::read_to_string(dir.join("kdeglobals")).ok()?)
-    })
+    };
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if kde_first(&desktop) {
+        kde().or_else(gnome)
+    } else {
+        gnome().or_else(kde)
+    }
 }
 
 /// Records the system UI font family the desktop reported (Linux).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn set_system(family: Option<String>) {
     if let Ok(mut system) = SYSTEM_FAMILY.write() {
         *system = family.map(SharedString::from);
@@ -108,7 +128,7 @@ pub(crate) fn font() -> Font {
 
 #[cfg(test)]
 mod tests {
-    use super::{family_for, gnome_family, kde_family};
+    use super::{family_for, gnome_family, kde_family, kde_first};
 
     #[test]
     fn gnome_font_name_parsing() {
@@ -130,6 +150,15 @@ mod tests {
         assert_eq!(kde_family(globals).as_deref(), Some("Noto Sans"));
         assert_eq!(kde_family("[General]\n"), None);
         assert_eq!(kde_family("[WM]\nfont=Other,9\n"), None);
+    }
+
+    #[test]
+    fn kde_desktop_reads_kde_first() {
+        assert!(kde_first("KDE"));
+        assert!(kde_first("ubuntu:KDE"));
+        assert!(!kde_first("GNOME"));
+        assert!(!kde_first("ubuntu:GNOME"));
+        assert!(!kde_first(""));
     }
 
     #[test]

@@ -144,7 +144,9 @@ pub fn current_version() -> Version {
 }
 
 /// Fetches the manifest at `url` and its signature at `<url>.sig`, verifies them with one of `keys`
-/// and compares the version with `current`. Blocking: run it off the UI thread.
+/// and compares the version with `current`. Blocking: run it off the UI thread. A pre-release counts as an update only with
+/// `allow_prerelease` (the canary channel): a stable-channel build never takes one, whatever the
+/// feed says.
 ///
 /// An empty `url` returns [`CheckResult::Disabled`] without creating a client or touching
 /// the network.
@@ -153,7 +155,12 @@ pub fn current_version() -> Version {
 /// [`UpdateError::Http`] for network failures and stalls, [`UpdateError::Signature`] for a
 /// signature that is not 64 bytes or does not verify, [`UpdateError::Manifest`] for a signed
 /// manifest that is not valid.
-pub fn check(url: &str, current: Version, keys: &[VerifyingKey]) -> Result<Checked, UpdateError> {
+pub fn check(
+    url: &str,
+    current: Version,
+    keys: &[VerifyingKey],
+    allow_prerelease: bool,
+) -> Result<Checked, UpdateError> {
     let url = url.trim();
     if url.is_empty() {
         return Ok(Checked {
@@ -174,6 +181,12 @@ pub fn check(url: &str, current: Version, keys: &[VerifyingKey]) -> Result<Check
         .try_into()
         .map_err(|_| UpdateError::Signature)?;
     let manifest = verify_with_any(&bytes, &signature, keys)?;
+    if manifest.version.is_prerelease() && !allow_prerelease {
+        return Ok(Checked {
+            result: CheckResult::UpToDate,
+            artifact: None,
+        });
+    }
     Ok(match pick(&manifest, TARGET, current) {
         Some(artifact) => Checked {
             result: CheckResult::Available(manifest.version),

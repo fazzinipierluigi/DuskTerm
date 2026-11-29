@@ -377,25 +377,41 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # The canary channel reads the rolling `canary` release: every release replaces its
-          # feed, archives, SHA256SUMS and install.sh, unless the canary feed is already newer
-          # (a 0.1.1 stable after 0.2.0-rc1 leaves canary on 0.2.0-rc1).
+          # files unless the canary feed is already newer (a 0.1.1 stable after 0.2.0-rc1 leaves
+          # canary on 0.2.0-rc1). The same version moves it again, so a rerun repairs an upload
+          # that stopped halfway.
           set -euo pipefail
           current=""
-          if curl -fsSL -o canary.json \
-              "https://github.com/$GITHUB_REPOSITORY/releases/download/canary/update.json"; then
-            current=$(python3 -c 'import json; print(json.load(open("canary.json"))["version"])')
-          fi
-          if ! python3 packaging/release/feeds.py newer --candidate "$TAG" --current "$current"; then
-            echo "canary stays on $current"
-            exit 0
-          fi
-          if ! gh release view canary >/dev/null 2>&1; then
+          if gh release view canary --json assets -q '.assets[].name' > canary-assets.txt 2>/dev/null; then
+            if grep -qx update.json canary-assets.txt; then
+              # The rolling release exists: its feed must be read, or the step fails, so a network
+              # error never counts as "no canary yet".
+              for attempt in 1 2 3; do
+                gh release download canary -p update.json -O canary.json --clobber && break
+                [ "$attempt" = 3 ] && exit 1
+                sleep 10
+              done
+              current=$(python3 -c 'import json; print(json.load(open("canary.json"))["version"])')
+            fi
+          else
             gh release create canary --prerelease --latest=false --title Canary \
               --target "$GITHUB_SHA" \
               --notes "The newest DuskTerm release, pre-releases included. Its files move with every release."
           fi
+          set +e
+          python3 packaging/release/feeds.py newer --candidate "$TAG" --current "$current" --or-equal
+          verdict=$?
+          set -e
+          case "$verdict" in
+            0) ;;
+            1) echo "canary stays on $current"; exit 0 ;;
+            *) exit 1 ;;
+          esac
           cd dist
-          gh release upload canary --clobber update.json update.json.sig SHA256SUMS install.sh \
+          # Archives first, the feed and its signature last: an app never reads a new feed that
+          # points to files not uploaded yet.
+          gh release upload canary --clobber SHA256SUMS install.sh \
             duskterm-linux-x86_64.tar.gz duskterm-linux-aarch64.tar.gz \
             duskterm-macos-universal.tar.gz duskterm-windows-x86_64.zip duskterm-windows-arm64.zip
+          gh release upload canary --clobber update.json.sig update.json
           echo "canary moved to $TAG"

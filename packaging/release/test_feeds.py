@@ -23,6 +23,15 @@ class Versions(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 feeds.version_key(bad)
 
+    def test_same_version_can_be_repaired(self):
+        self.assertTrue(feeds.newer("0.2.0-rc1", "0.2.0-rc1", or_equal=True))
+        self.assertFalse(feeds.newer("0.1.1", "0.2.0-rc1", or_equal=True))
+
+    def test_garbage_version_is_an_error_not_older(self):
+        self.assertEqual(feeds.main(["newer", "--candidate", "0.2.0", "--current", "junk"]), 2)
+        self.assertEqual(feeds.main(["newer", "--candidate", "0.2.0", "--current", "0.1.0"]), 0)
+        self.assertEqual(feeds.main(["newer", "--candidate", "0.1.0", "--current", "0.2.0"]), 1)
+
     def test_canary_never_moves_back(self):
         self.assertFalse(feeds.newer("0.1.1", "0.2.0-rc1"))
         self.assertTrue(feeds.newer("0.2.0", "0.2.0-rc1"))

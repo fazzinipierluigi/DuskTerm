@@ -5,9 +5,10 @@
         URL U/<name> and the SHA-256 and size of that file, for version V. The signing job runs
         this before it signs: the manifest comes from a job that builds project code.
 
-    feeds.py newer --candidate V --current W
-        Exit 0 when V is newer than W (an empty W means no feed yet), else 1. The canary feed
-        only moves forward.
+    feeds.py newer --candidate V --current W [--or-equal]
+        Exit 0 when V is newer than W (an empty W means no feed yet), or equal with --or-equal
+        (a rerun repairs a half-moved feed), else 1. Exit 2 when a version cannot be read: the
+        workflow fails instead of reading it as "not newer". The canary feed only moves forward.
 
 The version grammar and order are the updater's (crates/modules/updater/src/manifest.rs);
 the update files are xtask's UPDATE_ASSETS and the updater's EXTRA_FILES.
@@ -50,9 +51,14 @@ def version_key(text):
     return release + (0, _KINDS[kind], int(n))
 
 
-def newer(candidate, current):
-    """Whether `candidate` is newer than `current`; an empty `current` means no feed yet."""
-    return not current or version_key(candidate) > version_key(current)
+def newer(candidate, current, or_equal=False):
+    """Whether `candidate` is newer than `current` (or equal, with `or_equal`); an empty
+    `current` means no feed yet."""
+    if not current:
+        return True
+    if or_equal:
+        return version_key(candidate) >= version_key(current)
+    return version_key(candidate) > version_key(current)
 
 
 def _expect(entry, directory, name, base_url):
@@ -98,6 +104,7 @@ def main(argv):
     compare = sub.add_parser("newer")
     compare.add_argument("--candidate", required=True)
     compare.add_argument("--current", default="")
+    compare.add_argument("--or-equal", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "verify-manifest":
         try:
@@ -108,7 +115,11 @@ def main(argv):
             return 1
         print("update manifest matches the release files")
         return 0
-    return 0 if newer(args.candidate, args.current) else 1
+    try:
+        return 0 if newer(args.candidate, args.current, args.or_equal) else 1
+    except ValueError as error:
+        print(f"cannot compare versions: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

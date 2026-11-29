@@ -24,7 +24,7 @@ fn empty_url_is_disabled() {
     // Nothing listens anywhere: any HTTP call would fail with an error, not `Disabled`.
     let key = SigningKey::from_bytes(&[3; 32]).verifying_key();
     for url in ["", "   "] {
-        let checked = check(url, Version::new(0, 0, 0), &[key]).unwrap();
+        let checked = check(url, Version::new(0, 0, 0), &[key], false).unwrap();
         assert_eq!(checked.result, CheckResult::Disabled, "{url:?}");
         assert!(checked.artifact.is_none());
     }
@@ -117,6 +117,7 @@ fn newer_signed_version_is_available() {
         &format!("{base}/latest.json"),
         Version::new(0, 2, 9),
         &[key.verifying_key()],
+        false,
     )
     .unwrap();
     server.join().unwrap();
@@ -144,6 +145,7 @@ fn same_version_is_up_to_date() {
         &format!("{base}/latest.json"),
         Version::new(0, 3, 0),
         &[key.verifying_key()],
+        false,
     )
     .unwrap();
     server.join().unwrap();
@@ -165,6 +167,7 @@ fn feed_signed_by_another_key_is_refused() {
         &format!("{base}/latest.json"),
         Version::new(0, 0, 1),
         &[trusted],
+        false,
     );
     server.join().unwrap();
     assert!(matches!(result, Err(UpdateError::Signature)), "{result:?}");
@@ -182,6 +185,7 @@ fn short_signature_is_refused() {
         &format!("{base}/latest.json"),
         Version::new(0, 0, 1),
         &[key.verifying_key()],
+        false,
     );
     server.join().unwrap();
     assert!(matches!(result, Err(UpdateError::Signature)), "{result:?}");
@@ -206,6 +210,7 @@ fn traversal_name_fails_the_check_before_any_download() {
         &format!("{base}/latest.json"),
         Version::new(0, 0, 1),
         &[key.verifying_key()],
+        false,
     );
     server.join().unwrap();
     assert!(
@@ -223,9 +228,42 @@ fn missing_feed_is_up_to_date() {
         &format!("{base}/latest.json"),
         Version::new(0, 1, 0),
         &[key],
+        false,
     )
     .unwrap();
     assert_eq!(checked.result, CheckResult::UpToDate);
     assert!(checked.artifact.is_none());
+    server.join().unwrap();
+}
+
+/// A stable-channel build never takes a pre-release, whatever the feed says.
+#[test]
+fn stable_channel_refuses_a_prerelease_feed() {
+    let key = SigningKey::from_bytes(&[5; 32]);
+    let body = feed("0.2.0-rc1");
+    let sig = key.sign(&body).to_bytes().to_vec();
+    let files = vec![
+        ("/latest.json".to_owned(), body.clone()),
+        ("/latest.json.sig".to_owned(), sig.clone()),
+    ];
+    let (base, server) = serve(files.clone());
+    let stable = check(
+        &format!("{base}/latest.json"),
+        Version::new(0, 1, 0),
+        &[key.verifying_key()],
+        false,
+    )
+    .unwrap();
+    assert_eq!(stable.result, CheckResult::UpToDate);
+    server.join().unwrap();
+    let (base, server) = serve(files);
+    let canary = check(
+        &format!("{base}/latest.json"),
+        Version::new(0, 1, 0),
+        &[key.verifying_key()],
+        true,
+    )
+    .unwrap();
+    assert!(matches!(canary.result, CheckResult::Available(_)));
     server.join().unwrap();
 }

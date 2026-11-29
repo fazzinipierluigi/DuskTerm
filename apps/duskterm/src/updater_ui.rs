@@ -196,11 +196,13 @@ impl Workspace {
             return;
         }
         let current = running_version();
-        let url = settings_from(self.config.module_settings.get(ID)).feed_url(current);
+        let settings = settings_from(self.config.module_settings.get(ID));
+        let url = settings.feed_url(current);
+        let canary = settings.channel_for(current) == dt_mod_updater::Channel::Canary;
         let cancel = self.updater.start();
         let job = cx.background_executor().spawn(async move {
             let keys = feed_keys()?;
-            let checked = check(&url, current, &keys)?;
+            let checked = check(&url, current, &keys, canary)?;
             let exe = checked.artifact.as_ref().and_then(|_| installed_exe());
             let plan = exe.as_deref().map(plan_for);
             Ok::<_, UpdateError>(Found { checked, plan, exe })

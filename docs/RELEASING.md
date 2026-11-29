@@ -33,6 +33,12 @@ Two signing keys exist in `.private/` (git-ignored, mode 0600):
 
 No other secret is needed: minisign is no longer used.
 
+## One tag at a time
+
+Releases run one at a time, so two tags never race on the canary feed. GitHub keeps only one
+waiting run: with three tags pushed close together, the middle one is cancelled and never
+released. Push a tag, wait for its release run to start, then push the next.
+
 ## A stable release (`X.Y.Z`, from `main`)
 
 1. On `develop`: set `version` in `Cargo.toml` (`[workspace.package]`) to `X.Y.Z`, run
