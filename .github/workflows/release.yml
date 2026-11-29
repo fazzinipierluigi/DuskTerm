@@ -64,19 +64,33 @@ jobs:
         shell: bash
         env:
           ASSET: ${{ matrix.asset }}
+          VERSION: ${{ github.ref_name }}
         run: |
           mkdir -p package
           if [ "$ASSET" = macos-universal ]; then
             cargo build --release --locked -p duskterm --target x86_64-apple-darwin
             cargo build --release --locked -p duskterm --target aarch64-apple-darwin
-            lipo -create -output package/duskterm \
+            # DuskTerm.app, so the Dock and Finder show the icon (packaging/macos).
+            app=package/DuskTerm.app/Contents
+            mkdir -p "$app/MacOS" "$app/Resources"
+            lipo -create -output "$app/MacOS/duskterm" \
               target/x86_64-apple-darwin/release/duskterm target/aarch64-apple-darwin/release/duskterm
+            cp packaging/macos/DuskTerm.icns "$app/Resources/"
+            cp packaging/macos/Info.plist "$app/"
+            # The tag, which the validate job checked against the workspace version.
+            plutil -replace CFBundleShortVersionString -string "$VERSION" "$app/Info.plist"
+            plutil -replace CFBundleVersion -string "$VERSION" "$app/Info.plist"
+            plutil -lint "$app/Info.plist"
           else
             cargo build --release --locked -p duskterm
             cp target/release/duskterm* package/
             rm -f package/*.d package/*.pdb
           fi
           cp LICENSE NOTICE.md package/
+          # The desktop entry and icons that install.sh puts in place.
+          case "$ASSET" in
+            linux-*) cp -R packaging/linux/duskterm.desktop packaging/linux/icons package/ ;;
+          esac
           # Microsoft's ConPTY (conpty.dll, OpenConsole.exe) and its license, beside duskterm.exe,
           # of the runner's architecture. The package is pinned by SHA-256 in xtask/src/winkit.rs.
           if [ "$ASSET" = windows-x86_64 ]; then
@@ -229,6 +243,9 @@ jobs:
           diff <(echo update.json) <(ls -A artifacts/update-manifest)
           cp artifacts/update-manifest/update.json dist/update.json
           expected+=(update.json)
+          # The Linux installer the README runs, from the tagged checkout.
+          cp packaging/linux/install.sh dist/install.sh
+          expected+=(install.sh)
           diff <(printf '%s\n' "${expected[@]}" | sort) <(ls -A dist | sort)
       - name: Generate latest.json and SHA256SUMS
         env:
