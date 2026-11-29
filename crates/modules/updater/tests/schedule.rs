@@ -280,6 +280,11 @@ fn stable_channel_refuses_a_prerelease_feed() {
         true,
     )
     .unwrap();
-    assert!(matches!(canary.result, CheckResult::Available(_)));
     server.join().unwrap();
+    // A build with no in-app updates (macOS) is never offered one, on either channel.
+    if TARGET == "unsupported" {
+        assert_eq!(canary.result, CheckResult::UpToDate);
+    } else {
+        assert!(matches!(canary.result, CheckResult::Available(_)));
+    }
 }
