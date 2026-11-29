@@ -72,10 +72,9 @@ that key, which would leave every installed DuskTerm unable to update.
 - The workspace version equals the tag, as today. Cargo accepts these as semver pre-releases.
 - `release.yml` triggers on `[0-9]+.[0-9]+.[0-9]+` and `[0-9]+.[0-9]+.[0-9]+-*`; `release-check`
   rejects anything the rule above refuses.
-- A stable tag must be on `origin/main` (as today). A pre-release tag must be on
-  `origin/develop` and is refused on `origin/main` when `main` has no such commit: the check is
-  "the tagged commit is an ancestor of `origin/develop`" for pre-releases and "of `origin/main`"
-  for stable tags (owner decision).
+- A stable tag's commit must be an ancestor of `origin/main` (as today); a pre-release tag's
+  commit must be an ancestor of `origin/develop` (owner decision: pre-releases come only from
+  `develop`). The validate job fetches both branches.
 - `CLAUDE.md` changes its tag rule to the list above.
 
 ### GitHub releases
