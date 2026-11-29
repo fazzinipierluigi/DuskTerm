@@ -56,3 +56,17 @@ fn every_duskterm_entry_is_translated() {
         .count();
     assert_eq!(catalog.len(), ids);
 }
+
+/// A Windows checkout gets CRLF line endings, and the catalogs are embedded as checked out.
+#[test]
+fn po_with_crlf_line_endings() {
+    let po = include_str!("../i18n/duskterm-it-IT.po").replace('\n', "\r\n");
+    let lf = parse_po(include_str!("../i18n/duskterm-it-IT.po"));
+    assert_eq!(parse_po(&po), lf);
+    let po =
+        "msgid \"\"\r\nmsgstr \"header\"\r\n\r\nmsgid \"Line \"\r\n\"one\"\r\nmsgstr \"Riga\"\r\n";
+    assert_eq!(
+        parse_po(po).get("Line one").map(String::as_str),
+        Some("Riga")
+    );
+}

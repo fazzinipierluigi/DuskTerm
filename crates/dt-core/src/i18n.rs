@@ -124,10 +124,16 @@ fn unquote(line: &str) -> Option<String> {
 #[must_use]
 pub fn parse_po(text: &str) -> HashMap<String, String> {
     let mut catalog = HashMap::new();
-    for block in text.split("\n\n") {
+    // Entries are separated by blank lines. `lines()` also drops the `\r` of CRLF endings,
+    // which a Windows checkout gives the embedded catalogs.
+    let mut lines = text.lines().map(str::trim).peekable();
+    while lines.peek().is_some() {
         let mut fields: Vec<(&str, String)> = Vec::new();
-        for line in block.lines().map(str::trim) {
-            if line.starts_with('#') || line.is_empty() {
+        for line in lines.by_ref() {
+            if line.is_empty() {
+                break;
+            }
+            if line.starts_with('#') {
                 continue;
             }
             if line.starts_with('"') {
