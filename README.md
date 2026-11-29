@@ -22,7 +22,7 @@ DuskTerm starts.
 
 ### Linux
 
-x86-64 and aarch64, with glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or newer), a
+x86-64 and aarch64, with glibc 2.28 or newer (RHEL 8, Debian 10, Ubuntu 20.04 or newer), a
 Vulkan driver, and Wayland or X11. Run one of:
 
 ```sh
