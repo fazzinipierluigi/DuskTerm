@@ -31,10 +31,12 @@ fn null_as_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D
 /// Why a release must not proceed.
 #[derive(Debug, Error)]
 pub enum ReleaseError {
-    #[error("tag {0:?} does not match ^[0-9]+\\.[0-9]+\\.[0-9]+$")]
+    #[error("tag {0:?} is not X.Y.Z, X.Y.Z-aN, X.Y.Z-bN or X.Y.Z-rcN")]
     InvalidTag(String),
-    #[error("commit {sha} is not an ancestor of {main_ref}")]
+    #[error("commit {sha} is not an ancestor of {main_ref}: stable releases come from main")]
     NotOnMain { sha: String, main_ref: String },
+    #[error("commit {sha} is not an ancestor of {develop_ref}: pre-releases come from develop")]
+    NotOnDevelop { sha: String, develop_ref: String },
     #[error("Cargo.toml version {version} does not match tag {tag}")]
     VersionMismatch { version: String, tag: String },
     #[error("required CI is not green: {0}")]
@@ -49,17 +51,11 @@ pub enum ReleaseError {
     DevKeyEmbedded,
 }
 
-/// Returns whether `tag` is exactly three dot-separated ASCII number groups without leading zeros.
+/// Returns whether `tag` is a release version: `X.Y.Z`, or a pre-release `X.Y.Z-aN`, `X.Y.Z-bN`
+/// or `X.Y.Z-rcN`, with the updater's grammar (no `v`, no leading zeros).
 #[must_use]
 pub fn valid_tag(tag: &str) -> bool {
-    let parts: Vec<&str> = tag.split('.').collect();
-    parts.len() == 3
-        && parts.iter().all(|part| {
-            // No leading zeros, as in semver and the updater's `Version`.
-            !part.is_empty()
-                && part.bytes().all(|byte| byte.is_ascii_digit())
-                && (part.len() == 1 || !part.starts_with('0'))
-        })
+    tag.parse::<dt_mod_updater::Version>().is_ok()
 }
 
 /// Requires the latest attempt of every required job to have succeeded.
@@ -115,7 +111,8 @@ fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output, ReleaseError>
         .map_err(|error| ReleaseError::Git(error.to_string()))
 }
 
-/// Checks tag format, ancestry on `main_ref`, and the workspace version.
+/// Checks tag format, ancestry (stable tags on `main_ref`, pre-release tags on `develop_ref`),
+/// and the workspace version.
 ///
 /// # Errors
 /// Returns the first [`ReleaseError`] that blocks the release.
@@ -124,13 +121,25 @@ pub fn check_release(
     tag: &str,
     sha: &str,
     main_ref: &str,
+    develop_ref: &str,
 ) -> Result<(), ReleaseError> {
-    if !valid_tag(tag) {
+    let Ok(version) = tag.parse::<dt_mod_updater::Version>() else {
         return Err(ReleaseError::InvalidTag(tag.to_owned()));
-    }
-    let ancestor = git(repo, &["merge-base", "--is-ancestor", sha, main_ref])?;
+    };
+    let branch = if version.is_prerelease() {
+        develop_ref
+    } else {
+        main_ref
+    };
+    let ancestor = git(repo, &["merge-base", "--is-ancestor", sha, branch])?;
     match ancestor.status.code() {
         Some(0) => {}
+        Some(1) if version.is_prerelease() => {
+            return Err(ReleaseError::NotOnDevelop {
+                sha: sha.to_owned(),
+                develop_ref: develop_ref.to_owned(),
+            });
+        }
         Some(1) => {
             return Err(ReleaseError::NotOnMain {
                 sha: sha.to_owned(),

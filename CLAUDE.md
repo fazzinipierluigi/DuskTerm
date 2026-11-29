@@ -5,7 +5,7 @@
 - Priority: a working, fluid product first, written efficiently. Full memory optimization comes after.
 - The project is DuskTerm and its raccoon mascot is named Dusk.
 - License: MIT. Never copy or translate kitty or iTerm2 code (GPL).
-- Work on `develop`. `main` receives only stable merges. Release tags are exactly `X.Y.Z`, with no `v`.
+- Work on `develop`. `main` receives only stable merges. Release tags are exactly `X.Y.Z` (stable, from `main`) or `X.Y.Z-aN`, `X.Y.Z-bN`, `X.Y.Z-rcN` (pre-releases, from `develop`), with no `v`.
 - The official repository is `origin` (https://github.com/fazzinipierluigi/DuskTerm.git, added 2026-11-28). Push only with the owner's explicit OK. History must contain no secrets or personal data.
 - Ask before: irreversible on-disk formats, product dependencies over 1 MB or with their own runtime, budget changes.
 - Budgets: idle **anonymous memory** (`Anonymous` in `smaps_rollup`) target ≤ 35 MB, with code pages (`Private_Clean`) reported beside it (owner, 2026-11-25: RAM matters, disk much less), per-tab ≤ 6 MB, disabled module ~0, cold start ≤ 150 ms, latency ≤ 8 ms, idle CPU ~0%, 500 MB `cat` within 1.5× Alacritty, binary ≤ 60 MB (raised by the owner on 2026-11-25).

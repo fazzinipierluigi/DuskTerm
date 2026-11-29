@@ -66,7 +66,7 @@ fn accepts_plain_semver() {
     assert!(valid_tag("1.4.2"));
     assert!(valid_tag("10.20.30"));
     let (work, sha) = repo("ok");
-    check_release(&work, "1.2.3", &sha, "origin/main").unwrap();
+    check_release(&work, "1.2.3", &sha, "origin/main", "origin/develop").unwrap();
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn rejects_v_prefix() {
     assert!(!valid_tag("v1.2.3"));
     let (work, sha) = repo("prefix");
     assert!(matches!(
-        check_release(&work, "v1.2.3", &sha, "origin/main"),
+        check_release(&work, "v1.2.3", &sha, "origin/main", "origin/develop"),
         Err(ReleaseError::InvalidTag(_))
     ));
 }
@@ -88,11 +88,69 @@ fn rejects_two_part() {
 }
 
 #[test]
-fn rejects_prerelease() {
-    assert!(!valid_tag("1.4.2-rc1"));
-    assert!(!valid_tag("1.4.2+build"));
-    assert!(!valid_tag("1.4.2\n"));
-    assert!(!valid_tag("١.٢.٣"));
+fn prerelease_tag_grammar() {
+    for tag in ["0.2.0-rc1", "0.2.0-a1", "0.2.0-b3", "1.4.2-rc10"] {
+        assert!(valid_tag(tag), "{tag}");
+    }
+    for tag in [
+        "0.2.0-rc.1",
+        "0.2.0-rc",
+        "0.2.0-rc0",
+        "canary",
+        "1.4.2+build",
+        "1.4.2\n",
+        "١.٢.٣",
+    ] {
+        assert!(!valid_tag(tag), "{tag}");
+    }
+}
+
+/// `develop` one commit ahead of `main`, pushed, with that commit's version.
+fn develop_ahead(work: &Path, version: &str) -> String {
+    git(work, &["checkout", "-b", "develop"]);
+    let sha = commit_version(work, version);
+    git(work, &["push", "origin", "develop"]);
+    sha
+}
+
+#[test]
+fn prerelease_tag_on_develop_passes() {
+    let (work, _) = repo("pre-develop");
+    let sha = develop_ahead(&work, "1.3.0-rc1");
+    check_release(&work, "1.3.0-rc1", &sha, "origin/main", "origin/develop").unwrap();
+}
+
+#[test]
+fn prerelease_tag_only_on_main_fails() {
+    let (work, _) = repo("pre-main");
+    git(&work, &["branch", "develop"]);
+    git(&work, &["push", "origin", "develop"]);
+    let sha = commit_version(&work, "1.3.0-rc1");
+    git(&work, &["push", "origin", "main"]);
+    assert!(matches!(
+        check_release(&work, "1.3.0-rc1", &sha, "origin/main", "origin/develop"),
+        Err(ReleaseError::NotOnDevelop { .. })
+    ));
+}
+
+#[test]
+fn stable_tag_only_on_develop_fails() {
+    let (work, _) = repo("stable-develop");
+    let sha = develop_ahead(&work, "1.3.0");
+    assert!(matches!(
+        check_release(&work, "1.3.0", &sha, "origin/main", "origin/develop"),
+        Err(ReleaseError::NotOnMain { .. })
+    ));
+}
+
+#[test]
+fn prerelease_version_mismatch_is_refused() {
+    let (work, _) = repo("pre-mismatch");
+    let sha = develop_ahead(&work, "1.3.0");
+    assert!(matches!(
+        check_release(&work, "1.3.0-rc1", &sha, "origin/main", "origin/develop"),
+        Err(ReleaseError::VersionMismatch { .. })
+    ));
 }
 
 #[test]
@@ -110,7 +168,7 @@ fn rejects_commit_not_on_main() {
     git(&work, &["checkout", "-b", "develop"]);
     let sha = commit_version(&work, "1.2.4");
     assert!(matches!(
-        check_release(&work, "1.2.4", &sha, "origin/main"),
+        check_release(&work, "1.2.4", &sha, "origin/main", "origin/develop"),
         Err(ReleaseError::NotOnMain { .. })
     ));
 }
@@ -119,7 +177,7 @@ fn rejects_commit_not_on_main() {
 fn rejects_version_mismatch() {
     let (work, sha) = repo("mismatch");
     assert!(matches!(
-        check_release(&work, "1.2.4", &sha, "origin/main"),
+        check_release(&work, "1.2.4", &sha, "origin/main", "origin/develop"),
         Err(ReleaseError::VersionMismatch { .. })
     ));
 }

@@ -299,7 +299,8 @@ fn ci_gate(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
 }
 
 fn release_check(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
-    let (mut tag, mut sha, mut main_ref) = (None, None, "origin/main".to_owned());
+    let (mut tag, mut sha) = (None, None);
+    let (mut main_ref, mut develop_ref) = ("origin/main".to_owned(), "origin/develop".to_owned());
     while let Some(flag) = args.next() {
         let value = args
             .next()
@@ -308,6 +309,7 @@ fn release_check(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
             "--tag" => tag = Some(value),
             "--sha" => sha = Some(value),
             "--main-ref" => main_ref = value,
+            "--develop-ref" => develop_ref = value,
             _ => bail!("unknown release-check flag: {flag}"),
         }
     }
@@ -315,7 +317,13 @@ fn release_check(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let sha = sha.context("--sha is required")?;
     xtask::release_check::release_key_is_embedded()?;
     xtask::winkit::check_windows_package(&std::env::current_dir()?)?;
-    xtask::release_check::check_release(&std::env::current_dir()?, &tag, &sha, &main_ref)?;
+    xtask::release_check::check_release(
+        &std::env::current_dir()?,
+        &tag,
+        &sha,
+        &main_ref,
+        &develop_ref,
+    )?;
     println!("release {tag} at {sha} is valid");
     Ok(())
 }
