@@ -177,9 +177,9 @@
 
 ### Task 10: Optimization round and phase close
 
-- [ ] **Step 1:** Look for large wins in what this plan touched (CLAUDE.md rule): start-up cost of the update check, module activation, release build size with the new deps (none expected). Record findings in `docs/benchmarks/`.
-- [ ] **Step 2:** `cargo test --workspace --locked && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo fmt --check` — expected PASS.
-- [ ] **Step 3:** Update `docs/AUTONOMOUS-DECISIONS.md` with the calls made in this plan; commit `docs: close the channels and modules plan`.
+- [x] **Step 1:** Look for large wins in what this plan touched (CLAUDE.md rule): start-up cost of the update check, module activation, release build size with the new deps (none expected). Record findings in `docs/benchmarks/`.
+- [x] **Step 2:** `cargo test --workspace --locked && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo fmt --check` — expected PASS.
+- [x] **Step 3:** Update `docs/AUTONOMOUS-DECISIONS.md` with the calls made in this plan; commit `docs: close the channels and modules plan`.
 
 ### Task 11: Interface font separate from the terminal font (owner request, 2026-11-29)
 
