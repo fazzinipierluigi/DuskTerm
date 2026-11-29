@@ -1,6 +1,6 @@
 # Update channels and CI signing: design
 
-Date: 2026-11-29. Status: owner answers of 2026-11-29 included; awaiting approval.
+Date: 2026-11-29. Status: approved by the owner on 2026-11-29.
 
 ## Intent
 
